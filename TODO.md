@@ -13,19 +13,14 @@ When an item is finished, delete it here and record any decision it produced in 
 
 This is a proposal, not an agreement.
 
-1. Commit what exists (A1), so every later change has a history to sit on.
-2. Split the design notes into `docs/` (A2), while they are still small enough to move cheaply.
-3. Matej reviews the proof of concept (B1).
-4. Polish the proof of concept into a library (B2 to B6), using what the review decides.
-5. Explore proof automation (C1) before writing many more proofs by hand.
-6. Start the proving stack with the fast field (D1 to D3).
+1. Split the design notes into `docs/` (A2), while they are still small enough to move cheaply.
+2. Matej reviews the proof of concept (B1).
+3. Polish the proof of concept into a library (B2 to B6), using what the review decides.
+4. Explore proof automation (C1) before writing many more proofs by hand.
+5. Start the proving stack with the fast field (D1 to D3).
 
 ## A. Repository and documentation
 
-- **A1. Start committing, with a readable history. (Matej)** Nothing is committed yet. The existing
-  work should go in as a short series of commits that each make sense alone (project notes, field
-  layer, circuit core, compiler and checker, gadgets and tests, proofs package), not as one commit.
-  Agree on a commit message convention at the same time.
 - **A2. Split `DESIGNS.md` and keep the design notes in `docs/`. (Matej)** The file is getting large.
   Split it by topic, for example decisions, requirements, proof-of-concept results, open questions
   and prior art. Update the wording of `AGENTS.md` to match, including where new entries go. This

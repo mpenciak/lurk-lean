@@ -218,6 +218,11 @@ Small choices that are cheap to revisit.
 - Scope names are explicit strings.
 - The runtime is a Lake package with no dependencies. Proofs are a second package in `proofs/`.
 
+### D14. Keep a clean git history with small, focused commits (Decided, 2026-11-19)
+
+Work is committed in small commits with clear separation of concerns, with each commit leaving the
+repository in a clean, building state. `AGENTS.md` carries the commit guidelines.
+
 ## Choices made while implementing
 
 All of these are **Implemented, not reviewed**. They were made while writing the proof of concept
@@ -339,3 +344,6 @@ Surveyed 2026-11-19 by reading the source. Nothing was built or benchmarked.
 - 2026-11-19. Matej listed next steps: evaluate `lean4-scalar-arrays`, explore `grind` and `SymM`
   for proof automation, polish the proof of concept after his review, start committing, and split
   this file into `docs/`. They are in `TODO.md` with further items. None is started.
+- 2026-11-19. Matej set the git history practice (small commits with clear separation of concerns,
+  D14) and asked to add it to `AGENTS.md`. Committed the existing documentation, runtime package,
+  tests, and proofs package as a series of incremental commits.

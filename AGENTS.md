@@ -25,6 +25,17 @@ is in the code but Matej has not confirmed it. An **Open** entry has no answer y
 
 The runtime package must not import Mathlib or depend on any package. Proofs go in `proofs/`.
 
+## Git commits
+
+Keep a clean git history with small, focused commits separated by concern:
+
+- Make one logical change per commit. Do not bundle unrelated edits, refactors, documentation
+  updates, or features together.
+- Keep the repository building and passing tests at every commit (`lake build` and `lake test`
+  for the runtime; `cd proofs && lake build` for proofs).
+- Write a clear, concise imperative subject line (for example, `Add bit-decomposition gadget`) and
+  add a body explaining why when the change is not self-evident.
+
 ## Keep `DESIGNS.md` current
 
 This project is design-led. `DESIGNS.md` is how context survives between sessions, so updating it is
