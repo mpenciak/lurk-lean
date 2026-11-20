@@ -6,7 +6,7 @@ import LurkProofs.Gadgets.IsEqual
 `isZeroNaive` tests for zero with three constraints where `isZero` uses two. Both implement
 `isZeroSpec`. Because `isEqualWith` was proved against that spec alone, the equality test built on
 either one implements `isEqualSpec` with no further proof. This is refinement in the first sense of
-DESIGNS.md, P5: replace a gadget by a cheaper one and keep every theorem above it.
+docs/decisions.md, D12: replace a gadget by a cheaper one and keep every theorem above it.
 -/
 
 namespace Lurk

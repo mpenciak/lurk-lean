@@ -3,7 +3,7 @@ import Lurk.Circuit.Compile
 /-!
 # Finding unsatisfied constraints and reporting sizes
 
-These are the developer-facing tools of DESIGNS.md, P4. `Compiled.check` runs the witness program
+These are the developer-facing tools of docs/decisions.md, D11. `Compiled.check` runs the witness program
 and names every constraint that fails. `Compiled.report` prints the size of every scope.
 -/
 

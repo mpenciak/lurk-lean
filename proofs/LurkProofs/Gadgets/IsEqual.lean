@@ -3,7 +3,7 @@ import LurkProofs.Gadgets.IsZero
 /-!
 # `isEqualWith` implements its spec, for any implementation of `isZeroSpec`
 
-This is the composition test of the verification interface (DESIGNS.md, P5). The proofs below never
+This is the composition test of the verification interface (docs/decisions.md, D12). The proofs below never
 unfold the zero test they are given. They use its spec only. Any gadget that implements `isZeroSpec`
 can therefore be plugged in, and the result implements `isEqualSpec`.
 -/

@@ -3,9 +3,9 @@ import Lurk.Circuit.Lin
 /-!
 # The circuit builder
 
-A circuit is data: a flat list of operations, built once (DESIGNS.md, P1). `Circuit F H α` is the
+A circuit is data: a flat list of operations, built once (docs/decisions.md, D7). `Circuit F H α` is the
 monad that builds it. `F` is the field and `H` is the type of advice, the prover-side data that
-witness generators may read (DESIGNS.md, D6).
+witness generators may read (docs/decisions.md, D6).
 
 The builder never sees a witness value, so the list of operations cannot depend on one. Every run of
 the same circuit therefore has the same shape, which is what Nova requires.

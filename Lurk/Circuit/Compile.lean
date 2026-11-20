@@ -7,7 +7,7 @@ import Lurk.Circuit.Basic
 
 * the R1CS shape, as three sparse matrices;
 * the witness program, the allocation generators in order;
-* debugging data: where each constraint came from, and the size of every scope (DESIGNS.md, P4).
+* debugging data: where each constraint came from, and the size of every scope (docs/decisions.md, D11).
 
 The variable vector is laid out as in Nova: `z = (aux, 1, pub)`.
 -/

@@ -4,7 +4,7 @@ import Lurk.Field.Basic
 # Variables, assignments and linear combinations
 
 A wire in a circuit is a linear combination of variables, `Lin F`. It is kept as an expression tree
-because a tree has a structurally recursive `eval` that is easy to reason about (DESIGNS.md, Q1).
+because a tree has a structurally recursive `eval` that is easy to reason about (docs/decisions.md, D9).
 The compiler turns each tree into a sparse row.
 -/
 

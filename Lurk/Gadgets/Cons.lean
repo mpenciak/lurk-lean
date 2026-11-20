@@ -4,7 +4,7 @@ import Lurk.Circuit.Spec
 /-!
 # Tagged pointers and `car`
 
-This is the gadget that needs advice (DESIGNS.md, D6). A Lurk pointer is a tag and a hash. To take
+This is the gadget that needs advice (docs/decisions.md, D6). A Lurk pointer is a tag and a hash. To take
 a cons cell apart, the circuit allocates the two component pointers and constrains their hash to
 equal the cell's hash. The witness generator cannot compute the components from the hash. It gets
 them from the prover's store, through the `HasConsPreimage` capability.

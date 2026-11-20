@@ -4,7 +4,7 @@ import Lurk.Circuit.Basic
 # Basic gadgets
 
 The gadgets here show the two ways a gadget pairs constraints with witness generation
-(DESIGNS.md, R2). `mul` and `select` are in tandem style: the generator is the obvious consequence
+(docs/requirements.md, R2). `mul` and `select` are in tandem style: the generator is the obvious consequence
 of the constraint. `isZero` is in by-hand style: the generator supplies a hint (an inverse) that the
 constraints then check. `isEqualWith` only composes.
 -/

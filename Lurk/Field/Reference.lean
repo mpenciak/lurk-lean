@@ -5,7 +5,7 @@ import Lurk.Field.Basic
 
 `Fp p` is arithmetic modulo `p` on `Nat`. It is slow and exists for tests only: it lets the circuit
 DSL run before the fast field is written, and it will serve as a test oracle for the fast field
-(DESIGNS.md, P7). The prover must not use it.
+(docs/poc-results.md). The prover must not use it.
 -/
 
 namespace Lurk

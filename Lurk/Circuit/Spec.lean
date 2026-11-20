@@ -5,11 +5,11 @@ import Lurk.Circuit.Semantics
 
 A gadget is a function from input wires to a circuit that returns output wires. Its meaning is a
 `Spec`: a relation between the values of its inputs and the values of its outputs. A gadget
-implements a spec when it is `Sound` and `Complete` for it (DESIGNS.md, P5).
+implements a spec when it is `Sound` and `Complete` for it (docs/decisions.md, D12).
 
 A parent gadget is proved against the specs of its children, never against their constraints. Two
 gadgets that implement the same spec are therefore interchangeable in every parent's proof. That is
-the refinement workflow of DESIGNS.md, R4.
+the refinement workflow of docs/requirements.md, R4.
 
 This file only states the definitions. The proofs are in the proofs package.
 -/

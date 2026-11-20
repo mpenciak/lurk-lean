@@ -6,7 +6,7 @@ import Lurk.Field.Basic
 /-!
 # The lawful side of the field interface
 
-The runtime's `PrimeField` lists operations and no laws (DESIGNS.md, D4). Proofs are stated over a
+The runtime's `PrimeField` lists operations and no laws (docs/decisions.md, D4). Proofs are stated over a
 `FieldModel`: a Mathlib `Field` with the extra operations `PrimeField` asks for. Every `FieldModel`
 is a `PrimeField` whose arithmetic is the field's own, so a gadget instantiated at a `FieldModel`
 can be reasoned about with Mathlib's lemmas and tactics.
