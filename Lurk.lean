@@ -6,3 +6,5 @@ import Lurk.Circuit.Semantics
 import Lurk.Circuit.Spec
 import Lurk.Circuit.Compile
 import Lurk.Circuit.Check
+import Lurk.Gadgets.Basic
+import Lurk.Gadgets.Bits
