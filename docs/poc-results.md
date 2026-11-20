@@ -1,0 +1,47 @@
+# Proof of concept: results
+
+Scope as agreed (was P7): the DSL only, on a slow reference field, with one verified gadget.
+Finished 2026-11-19.
+
+## What exists and works
+
+- The builder, the compiler to an R1CS shape and witness program, the checker and the size report.
+- Gadgets: `mul`, `square`, `assertEq`, `assertBool`, `isZero`, `isEqual`, `select`, `toBits`, and
+  `uncons`/`car` over a tagged pointer with a stand-in hash and the `HasConsPreimage` capability.
+- The reference field: the Pasta scalar fields as `Nat` arithmetic modulo `p`. Tests only.
+- 30 tests pass (`lake test`). They cover satisfied and unsatisfied witnesses, a forged witness, a
+  deliberately wrong generator located by the checker, missing advice, and sibling scope naming.
+- Proofs, with no `sorry` and only Lean's standard axioms: `isZero` implements its spec; an equality
+  test built on any implementation of that spec implements the equality spec; a second,
+  three-constraint zero test implements the same spec, and the equality test on top of it is
+  verified by the same theorem with no new proof.
+
+## What we learned
+
+- **Composition needed no reasoning about variable indices** (this was Q3). Soundness quantifies
+  over all assignments and never mentions an index. Completeness assumes the assignment agrees with
+  each generator and also never needs two indices to differ. The bookkeeping that is heavy in
+  `clean` is confined here to one theorem we have not yet proved (gap 1 below).
+- **Mathlib's tactics work on runtime gadgets unchanged.** `simp` unfolded a gadget to its
+  constraint equations over the field, and `linear_combination` and field lemmas closed them. The
+  bridge in I6 added no friction.
+- **The proofs are short but repetitive.** Each one is: unfold, `simp`, split on a case, close. A
+  small tactic should do the first two steps.
+- **Shape parameters fight unification.** Stating a theorem about `fun xy => gadget xy.1 xy.2`
+  failed to infer the shape. Gadgets that are to be verified should take one argument of an explicit
+  shape type.
+
+## Gaps between what is proved and what runs
+
+1. **Honest assignments are not yet linked to the witness program.** Completeness says that an
+   assignment agreeing with every generator satisfies the constraints. That the executable witness
+   program produces such an assignment requires each generator to read only earlier variables. That
+   property is neither stated nor proved, and this is where variable bookkeeping will appear.
+2. **The compiler is not verified.** Theorems are about the list of operations. That a compiled row
+   evaluates to the same value as its `Lin` tree is tested, not proved.
+3. **No concrete field has a `FieldModel` instance.** The theorems hold for every `FieldModel`.
+   Applying them to the reference field or the fast field needs a proof that the field is a field,
+   which needs primality of the Pasta moduli. CompPoly has those proofs.
+4. **Only `isZero` and the equality test are verified.** `mul`, `select`, `toBits` and `uncons` are
+   tested only. `toBits` is sound only for widths below the field's bit length, which its
+   documentation says and nothing enforces.

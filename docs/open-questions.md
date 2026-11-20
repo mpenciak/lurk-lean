@@ -1,0 +1,57 @@
+# Open questions, proposals, and unreviewed choices
+
+Unsettled items live here: **Proposed** recommendations (`P`), **Implemented, not reviewed** choices
+made while writing code (`I`), and **Open** questions (`Q`). When a proposal or implementation
+choice is confirmed, move it to [decisions.md](decisions.md) with a new `D` number (noting any old
+`P` or `I` number).
+
+## Proposals
+
+None currently awaiting confirmation. Earlier proposals P1 to P8 were confirmed or completed (see
+[decisions.md](decisions.md) and [poc-results.md](poc-results.md)).
+
+## Choices made while implementing
+
+All of these are **Implemented, not reviewed**. They were made while writing the proof of concept
+and Matej has not yet seen them.
+
+- **I1. The builder is `Nat → α × List (Op F H)`.** A circuit takes the index of the next free
+  variable and returns its result and its operations. The next free index afterwards is computed
+  from the operations, so no separate counter can disagree with them. This is `clean`'s
+  representation. It costs time proportional to circuit size times nesting depth to build, which
+  happens once.
+- **I2. Scopes are `enter` and `exit` markers in a flat list**, not a nested tree. The semantics
+  ignore the markers, so every definition and lemma is plain recursion on a list. The compiler
+  rebuilds the tree for the report.
+- **I3. Two allocation operations**: one variable, or `n` variables computed together. The second
+  lets a hint do one lookup and return several values.
+- **I4. An assignment (`Env`) is a pair of functions from indices to values.** At run time the
+  functions read from arrays. Statements quantify over all such functions, which keeps array bounds
+  out of proofs.
+- **I5. The runtime field class is `PrimeField`**: zero, one, the four operations, negation,
+  casts from `Nat`, a canonical `toNat`, and decidable equality. It has no laws.
+- **I6. Proofs are stated over `FieldModel`**, a Mathlib `Field` with the same extra operations.
+  Every `FieldModel` is a `PrimeField` whose arithmetic is the field's own, so Mathlib's lemmas and
+  tactics apply directly to a gadget's constraints.
+- **I7. A `Spec` has three parts**: `pre` (assumed of the inputs), `advice` (assumed of the advice,
+  needed only for completeness, since a malicious prover is not bound by it) and `post`.
+- **I8. A `Shape` class** describes containers of wires (`Single`, `Both`, `Ptr`), so that soundness
+  can be stated once for all gadgets. D13 deferred a generic class until proofs needed one; stating
+  `Sound` needed it.
+- **I9. Sibling scopes with the same name are renamed apart** (`isZero`, `isZero[1]`), where
+  bellpepper would panic.
+- **I10. The code does not use Lean's module system.** Mathlib now warns about importers that do
+  not. Moving to it is a mechanical change we should make before the code base grows.
+
+## Open questions
+
+- **Q4. Reference model for field proofs.** Whether proofs about our fast field go directly to
+  `ZMod p` or through CompPoly's verified Pasta fields. Bears on gap 3 (see [poc-results.md](poc-results.md)).
+- **Q5. Modelling hash collision resistance** in the top-level statement about Lurk reduction.
+- **Q7. What to build next.** The candidate work and a suggested order are in [TODO.md](TODO.md). The
+  order has not been agreed.
+
+## Answered questions
+
+Q1 became D9, Q2 became D6, Q6 became D5. Q3 (variable bookkeeping in proofs) is answered in part
+under "What we learned" in [poc-results.md](poc-results.md) and survives as gap 1.

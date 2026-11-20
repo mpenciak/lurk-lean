@@ -1,41 +1,34 @@
 # To do
 
-Things to do and things to consider, in no fixed commitment. `DESIGNS.md` records what has been
-decided; this file records what has not been done yet. Nothing here is started unless it says so.
+Things to do and things to consider, in no fixed commitment. The design notes in `docs/` record
+what has been decided; this file records what has not been done yet. Nothing here is started unless
+it says so.
 
 Items marked **(Matej)** were raised by Matej on 2026-11-19. The rest were added while writing this
-file, mostly from the gaps the proof of concept left open (see "Proof of concept: results" in
-`DESIGNS.md`).
+file, mostly from the gaps the proof of concept left open (see `docs/poc-results.md`).
 
-When an item is finished, delete it here and record any decision it produced in `DESIGNS.md`.
+When an item is finished, delete it here and record any decision it produced in `docs/decisions.md`
+(and note it in `docs/log.md`).
 
 ## Suggested order
 
 This is a proposal, not an agreement.
 
-1. Split the design notes into `docs/` (A2), while they are still small enough to move cheaply.
-2. Matej reviews the proof of concept (B1).
-3. Polish the proof of concept into a library (B2 to B6), using what the review decides.
-4. Explore proof automation (C1) before writing many more proofs by hand.
-5. Start the proving stack with the fast field (D1 to D3).
+1. Matej reviews the proof of concept (B1).
+2. Polish the proof of concept into a library (B2 to B6), using what the review decides.
+3. Explore proof automation (C1) before writing many more proofs by hand.
+4. Start the proving stack with the fast field (D1 to D3).
 
 ## A. Repository and documentation
 
-- **A2. Split `DESIGNS.md` and keep the design notes in `docs/`. (Matej)** The file is getting large.
-  Split it by topic, for example decisions, requirements, proof-of-concept results, open questions
-  and prior art. Update the wording of `AGENTS.md` to match, including where new entries go. This
-  file should probably move to `docs/` too.
-- **A3. Make agent instructions load automatically.** Claude Code reads `CLAUDE.md`, not
-  `AGENTS.md`. A one-line `CLAUDE.md` containing `@AGENTS.md` would make every session pick the
-  instructions up.
 - **A4. Continuous integration.** Build and test the runtime package, build the proofs package, and
   fail on `sorry`. Worth having once commits start.
 - **A5. A README.** What the project is, how to build it, and where the design notes are.
 
 ## B. From proof of concept to library
 
-- **B1. Review the implementation choices. (Matej)** Entries I1 to I10 in `DESIGNS.md` were made
-  while writing code and have not been reviewed. Each one becomes a decision or gets changed.
+- **B1. Review the implementation choices. (Matej)** Entries I1 to I10 in `docs/open-questions.md`
+  were made while writing code and have not been reviewed. Each one becomes a decision or gets changed.
 - **B2. Polish the proof of concept into a solid library that the Lurk and Nova circuits can be
   built on. (Matej)** After B1. This covers naming, the public API of the builder, documentation of
   every gadget, and a short guide to writing and verifying a gadget.
@@ -84,8 +77,8 @@ This is a proposal, not an agreement.
 - **D3. Benchmark against CompPoly (decision D5).** Compare our field with CompPoly's verified
   eight-limb implementation, use the faster one, and keep the other as a test oracle.
 - **D4. Give a concrete field a `FieldModel` instance.** Needed before any gadget theorem applies to
-  a field we actually run on (gap 3). Depends on Q4 in `DESIGNS.md`: prove against `ZMod p` directly
-  or reuse CompPoly's proofs, including primality of the Pasta moduli.
+  a field we actually run on (gap 3). Depends on Q4 in `docs/open-questions.md`: prove against
+  `ZMod p` directly or reuse CompPoly's proofs, including primality of the Pasta moduli.
 
 ## E. The rest of the proving stack
 
@@ -99,4 +92,4 @@ In rough dependency order. None of this is designed yet; each needs its own disc
   needs in-circuit curve arithmetic and non-native field arithmetic as gadgets.
 - **E5. The Lurk language and its reduction step**: decide the language subset, write the evaluator,
   and write the step circuit. This is where the top-level correctness statement lives, including how
-  hash collision resistance is modelled (Q5 in `DESIGNS.md`).
+  hash collision resistance is modelled (Q5 in `docs/open-questions.md`).

@@ -1,0 +1,21 @@
+# Design log
+
+Chronological log of sessions that changed the design.
+
+- 2026-11-19. Surveyed existing Lean circuit DSLs and decided to write our own (D1). Matej set
+  requirements R1 to R4, the extern policy (D2) and the documentation practice (D3). Proposals P1 to P6
+  and questions Q1 to Q6 were written in response.
+- 2026-11-19. Matej confirmed the Mathlib-free runtime (P6 became D4) and the field plan (Q6 became
+  D5), then chose the typed advice parameter with capability classes (Q2 became D6).
+- 2026-11-19. Matej confirmed P1 to P5, the proof-of-concept scope (P7), the working defaults (P8)
+  and the expression tree for linear combinations (Q1). These became D7 to D13.
+- 2026-11-19. The proof of concept was written and passes its tests and proofs. Implementation
+  choices I1 to I10, the results and four gaps are recorded above. Q7 (what to build next) is open.
+- 2026-11-19. Matej listed next steps: evaluate `lean4-scalar-arrays`, explore `grind` and `SymM`
+  for proof automation, polish the proof of concept after his review, start committing, and split
+  `DESIGNS.md` into `docs/`. They are in `TODO.md` with further items. None is started.
+- 2026-11-19. Matej set the git history practice (small commits with clear separation of concerns,
+  D14) and asked to add it to `AGENTS.md`. Committed the existing documentation, runtime package,
+  tests, and proofs package as a series of incremental commits.
+- 2026-11-19. Split `DESIGNS.md` into topic files under `docs/`, moved `TODO.md` to `docs/TODO.md`,
+  and updated `AGENTS.md` and Lean module docstrings to match.
