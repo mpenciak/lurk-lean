@@ -21,10 +21,28 @@ feasible, each commit records a short list of the highest-leverage items to insp
   **newest first**.
 - Each commit includes a `Review-Guide: RG-<n>` trailer in its commit message so commits and entries
   cross-reference cleanly.
+- Historical commits prior to `RG-1` (before D15) are backfilled below `RG-1` in reverse
+  chronological order tagged by their short commit SHA (`[<short-sha>]`), while commits from D15
+  onward use sequential `RG-<n>` tags with `Review-Guide: RG-<n>` commit trailers.
 - Point directly to the exact files, declarations, or doc entries to check, and explain briefly what
   to verify. Skip routine boilerplate and tactic-level proof bodies.
 
 ---
+
+## [RG-2] Backfill review guide for historical commits (2026-11-20)
+
+- **Historical backfill convention** (`docs/review-guide.md`, "Conventions"): Verify the
+  `[<short-sha>]` tagging convention for pre-D15 commits backfilled below `RG-1` (keeping sequential
+  `RG-<n>` tags and `Review-Guide: RG-<n>` trailers for commits from D15 onward).
+- **High-leverage spec and soundness entries** (`docs/review-guide.md`, `a11d825`, `7528e04`,
+  `119706b`, `8b52860`, `22275c8`, `2346e5a`, `bce7573`, `ee210ef`, `53b0eab`): Skim the backfilled
+  entries for the runtime field/DSL core, compiler, gadgets, and `proofs/` package — these capture
+  the top-level `Spec`/`Sound`/`Complete` boundary, unverified assumptions (`toBits` width, `select`
+  booleanity, unguarded `uncons` tags, `toyHash`), unreviewed choices (I1–I10), and PoC gaps
+  (gaps 1–4) that warrant human eyes.
+- **Baseline docs and CI trust boundaries** (`docs/review-guide.md`, `92bc699`, `7a9db19`,
+  `c1fcbec`): Skim the initial project-doc entry (requirements R1–R4, decisions D1–D13, choices
+  I1–I10) and CI axiom-audit entries to confirm the overall trust boundary and backlog alignment.
 
 ## [RG-1] Add per-commit review guide requirement and documentation (2026-11-20)
 
@@ -34,3 +52,267 @@ feasible, each commit records a short list of the highest-leverage items to insp
   you want to review agent commits.
 - **Decision record** (`docs/decisions.md`, D15): Verify that D15 accurately captures the scope,
   rationale, and rejected alternatives for the review guide practice.
+
+## [c1fcbec] Use lean-action built-in axiom-audit instead of inline Lean script (2026-11-20)
+
+- **Built-in axiom audit on both packages** (`.github/workflows/ci.yml`, `runtime` and `proofs`
+  jobs): Replaces the inline `sorryAx` script from `7a9db19` with `leanprover/lean-action@v1`'s
+  `axiom-audit: "true"` on both jobs. Verify that `axiom-audit`'s default ruleset (rejecting
+  `sorryAx` and non-standard axioms across `Lurk` and `LurkProofs`) matches your trust boundary and
+  confirm whether future `@[extern]` primitives (D2) will need configuration.
+
+## [7a910a2] Add project README (2026-11-19)
+
+- **Top-level overview and status** (`README.md`): Quick sanity check that the project summary, PoC
+  status claims, repository layout, and build/test commands match how you want the repository
+  presented externally.
+
+## [7a9db19] Add GitHub Actions CI workflow using lean-action (2026-11-19)
+
+- **CI triggers and build gates** (`.github/workflows/ci.yml`, `runtime` and `proofs` jobs): Verify
+  the workflow triggers (`push` to `main`, `pull_request`, `workflow_dispatch`), the use of
+  `leanprover/lean-action@v1` (with Mathlib cache fetching), and the asymmetry in warning enforcement
+  — `runtime` builds with `--wfail`, while `proofs` omits `--wfail` until it migrates to Lean's
+  module system (I10; `docs/TODO.md`, B3).
+- **Inline `sorryAx` check (superseded)** (`.github/workflows/ci.yml`, `Fail on sorry` step):
+  Embedded a Lean script rejecting `sorryAx` across `Lurk` and `LurkProofs` (later replaced by
+  `lean-action`'s built-in `axiom-audit` in `c1fcbec`).
+
+## [7b8950b] Update design-note references in Lean module docstrings (2026-11-19)
+
+- **Mechanical docstring citation update** (`Lurk/**/*.lean`, `proofs/LurkProofs/**/*.lean`):
+  Updates `DESIGNS.md` and pre-confirmation P/Q references in 12 module docstrings to the split
+  `docs/` files and settled IDs (D4, D6, D7, D9, D11, D12, R2, R4; `docs/poc-results.md`); no code
+  or specification changes.
+
+## [c50a132] Split DESIGNS.md into docs/ and move TODO.md (2026-11-19)
+
+- **Documentation structure and routing rules** (`docs/README.md`, `AGENTS.md`): Verify that
+  splitting `DESIGNS.md` by topic (`requirements.md`, `decisions.md`, `open-questions.md`,
+  `poc-results.md`, `prior-art.md`, `log.md`, `TODO.md`) and the updated `AGENTS.md`
+  entry-placement rules match how you want design context maintained.
+- **Dropped TODO item** (`docs/TODO.md`): Confirm that dropping item A3 (a `CLAUDE.md` shim to
+  auto-load `AGENTS.md`) alongside removing completed A2 was intentional.
+
+## [33ba386] Document git commit guidelines and update design notes and TODO (2026-11-19)
+
+- **Git commit policy** (`AGENTS.md`, "Git commits"; `DESIGNS.md`, D14 — moved to
+  `docs/decisions.md` in `c50a132`): Verify that D14 and the commit rules (one logical change per
+  commit, building and passing tests at every commit, imperative subject lines) reflect your
+  intended workflow.
+
+## [53b0eab] Add gadget refinement example for zero-test implementations (2026-11-19)
+
+- **Spec-based refinement theorems** (`proofs/LurkProofs/Examples/Refinement.lean`,
+  `isEqual_implements`, `isEqualNaive_implements`; D12, `docs/poc-results.md`): Verify that
+  swapping `isZero` (2 constraints) for `isZeroNaive` (3 constraints) reuses `isEqualWith_implements`
+  with no new parent proof (demonstrating refinement form 1 of D12), and note that `isEqual` is
+  verified via `isEqualWith isZero` rather than its curried wrapper due to `Shape` unification
+  limits (`docs/poc-results.md`).
+- **Alternative implementation and proof scope** (`proofs/LurkProofs/Examples/Refinement.lean`,
+  `isZeroNaive`, `isZeroNaive_implements`; `docs/poc-results.md`, gaps 1, 3): Confirm that
+  `isZeroNaive` is a proof-only example (parameterized by `[FieldModel F]` rather than runtime
+  `[PrimeField F]`) adding a redundant `assertBool b` constraint, and shares the project-wide
+  verification gaps (no concrete Pasta `FieldModel` instance, gap 3; `Complete` not yet linked to
+  the executable witness program, gap 1).
+
+## [ee210ef] Verify isZero and compositional isEqualWith gadgets (2026-11-19)
+
+- **Top-level gadget specs** (`proofs/LurkProofs/Gadgets/IsZero.lean`, `isZeroSpec`;
+  `proofs/LurkProofs/Gadgets/IsEqual.lean`, `isEqualSpec`; `docs/open-questions.md`, I6, I7):
+  Verify that both specs state the intended output relations (`b = if x = 0 then 1 else 0` and
+  `b = if xy.1 = xy.2 then 1 else 0`) with trivial `pre` and `advice` assumptions (I7), polymorphic
+  over arbitrary advice `H` and `[FieldModel F]` (I6).
+- **Compositional proof interface** (`proofs/LurkProofs/Gadgets/IsEqual.lean`, `isEqualWith_sound`,
+  `isEqualWith_complete`, `isEqualWith_implements`; D12; `docs/open-questions.md`, I8): Verify that
+  the theorems abstract over any `isZero' : Lin F → Circuit F H (Lin F)` satisfying `isZeroSpec`
+  without unfolding it (D12), using the uncurried `Both Single Single` input shape (I8).
+- **Verification boundaries and gaps** (`proofs/LurkProofs/Gadgets/IsZero.lean`,
+  `isZero_implements`; `docs/poc-results.md`, gaps 1–4): Note that these are the only verified
+  gadgets so far (gap 4), that `Complete` reasons about `Honest` assignments over the op list
+  rather than the compiled R1CS/witness program (gaps 1–2), and that no concrete field instantiates
+  `FieldModel` yet (gap 3).
+
+## [bce7573] Initialize proofs Lake package and FieldModel bridge (2026-11-19)
+
+- **Proofs package isolation and configuration** (`proofs/lakefile.toml`, `proofs/lean-toolchain`,
+  `proofs/LurkProofs.lean`; D4, D13; `docs/open-questions.md`, I10): Verify the separate
+  `lurkProofs` package layout depending on `lurk` (`path = ".."`) and Mathlib `v4.36.0` (D4, D13)
+  with `autoImplicit = false`, and note that Lean's module system is not yet enabled (I10).
+- **`FieldModel` bridge and missing `toNat` laws** (`proofs/LurkProofs/Field.lean`, `FieldModel`,
+  `PrimeField` instance; `docs/open-questions.md`, I5, I6): Verify how `FieldModel` bridges
+  Mathlib's `Field` to the lawless runtime `PrimeField` (I5). In particular, check that `toNat`
+  currently has no laws connecting it to field arithmetic or a modulus (fine for `isZero`/`isEqual`,
+  but insufficient once `toBits` or range checks are verified) and that Mathlib's `0⁻¹ = 0` matches
+  `PrimeField`'s convention.
+- **No concrete `FieldModel` instance** (`proofs/LurkProofs/Field.lean`; `docs/poc-results.md`,
+  gap 3; `docs/open-questions.md`, Q4): Confirm that theorems over `FieldModel` are not yet
+  connected to the reference field or future Pasta fields; doing so requires proving the field laws
+  and primality of the Pasta moduli (directly or via CompPoly, Q4).
+
+## [e2fd49d] Add test suite for reference field, compiler, checker, and gadgets (2026-11-19)
+
+- **Test driver setup** (`lakefile.toml`, `Tests/Main.lean`): Confirm wiring `Tests.Main` as the
+  `lake test` driver (`testDriver = "tests"`), running 30 assertions over `Pasta.PallasScalar`.
+- **Coverage of unverified components** (`Tests/Main.lean`, `demo`, `Store`, `brokenDouble`;
+  `docs/poc-results.md`, gaps 2, 4; `docs/open-questions.md`, I9): Tests cover field identities,
+  `Lin.toRow` cancellation, gadget happy/failure paths (including a forged `isZero` witness,
+  `toBits` overflow, and `uncons` with `Store` advice and missing-advice failure), sibling scope
+  renaming (I9), out-of-range variable rejection, and `brokenDouble` checker localization. Because
+  the compiler (gap 2) and most gadgets (`mul`, `select`, `toBits`, `uncons`; gap 4) are not yet
+  proved, verify whether any critical untested cases (e.g., `Pasta.VestaScalar`, `allocN` directly,
+  or wrong `pub.size`) warrant coverage.
+
+## [2346e5a] Add tagged pointer and cons-cell advice gadgets (2026-11-19)
+
+- **Pointer shape and advice capability** (`Lurk/Gadgets/Cons.lean`, `Ptr`, `Shape Ptr`,
+  `HasConsPreimage`, `consTag`; D6, D13; `docs/open-questions.md`, I3, I8): Verify the `Ptr`
+  structure (`tag`, `hash`; D13, I8) and the `HasConsPreimage H F` advice capability class (D6),
+  including the total-closure fallback where missing advice (`none`) yields four zeros via
+  `allocN 4` (I3, D13) so the hash constraint fails cleanly in the checker.
+- **Stand-in hash and unguarded tag assumption** (`Lurk/Gadgets/Cons.lean`, `toyHash`,
+  `toyHashGadget`, `uncons`, `car`; `docs/open-questions.md`, Q5): Confirm that
+  `toyHash`/`toyHashGadget` (a 3-constraint degree-5 polynomial) is strictly a non-collision-resistant
+  stand-in for Poseidon (see Q5 for modelling collision resistance), and verify the contract that
+  `uncons` and `car` do *not* constrain `p.tag = consTag` — callers must enforce the tag check.
+- **Unverified gadgets** (`Lurk/Gadgets/Cons.lean`, `toyHashGadget`, `uncons`, `car`;
+  `docs/poc-results.md`, gap 4): None of these gadgets have `Spec`s or soundness/completeness proofs
+  yet; `toyHashGadget` and `uncons` are exercised by tests only, and `car` is neither verified nor
+  directly tested.
+
+## [22275c8] Add core arithmetic, comparison, and bit-decomposition gadgets (2026-11-19)
+
+- **Core gadget constraints and unguarded preconditions** (`Lurk/Gadgets/Basic.lean`, `assertEq`,
+  `assertBool`, `mul`, `square`, `isZero`, `select`; D10): Check the R1CS constraints and witness
+  hints (D10), especially that `select` assumes `cond` is already boolean (`0` or `1`) and is
+  unsound otherwise, and that `isZero`'s witness generator calls `(x.eval env)⁻¹` unconditionally,
+  relying on `PrimeField`'s total `Inv` convention (`0⁻¹ = 0`) so it does not fail on zero.
+- **Compositional `isEqualWith` API** (`Lurk/Gadgets/Basic.lean`, `isEqualWith`, `isEqual`;
+  `docs/open-questions.md`, I8; `docs/poc-results.md`): Verify the higher-order `isEqualWith`
+  signature taking an explicit pair `Lin F × Lin F` (rather than curried arguments) to keep `Shape`
+  inference working in proofs (I8; `docs/poc-results.md`).
+- **`toBits` bit-width soundness boundary** (`Lurk/Gadgets/Bits.lean`, `toBits`, `pow2`;
+  `docs/poc-results.md`, gap 4): Verify the `k + 1` constraints (booleanity plus `∑ bᵢ 2ⁱ = x`) and
+  the unguarded soundness assumption that `2^k` must not exceed the field modulus — nothing enforces
+  that `k` is below the field bit length or checks `< p` for full-width decompositions, and the hint
+  relies on `PrimeField.toNat` returning the canonical representative (gap 4).
+- **Unverified gadgets** (`Lurk/Gadgets/Basic.lean`, `Lurk/Gadgets/Bits.lean`;
+  `docs/poc-results.md`, gap 4): Only `isZero` and `isEqualWith` are verified in `proofs/`;
+  `assertEq`, `assertBool`, `mul`, `square`, `select`, and `toBits` are currently tested only.
+
+## [7e14b75] Add constraint checker and scope size report (2026-11-19)
+
+- **Constraint checker and failure format** (`Lurk/Circuit/Check.lean`, `Failure`,
+  `Compiled.failures`, `Compiled.check`; D11): Verify that `check` reporting every unsatisfied
+  constraint (rather than stopping at the first) with global index, scope path/local index/label,
+  and `PrimeField.toNat`-formatted `a`, `b`, `c` values matches your debugging expectations.
+- **Per-scope size report** (`Lurk/Circuit/Check.lean`, `ScopeNode.render`, `Compiled.report`; D9,
+  D11): Renders an indented table of inclusive (`total`) per-scope `constraints`, `allocs`,
+  `nnz A/B/C`, and `lin nodes`, plus variable counts. Confirm whether inclusive totals alone
+  (without `own`-only columns) give enough signal to spot `Lin` tree blow-up and constraint
+  hotspots.
+
+## [8b52860] Add R1CS compiler and witness generator (2026-11-19)
+
+- **Nova R1CS layout and unverified normalization** (`Lurk/Circuit/Compile.lean`, `R1CS`, `Var.col`,
+  `oneCol`, `R1CS.assemble`, `Lin.toRow`, `Row.eval`; D13; `docs/poc-results.md`, gap 2): Encodes
+  `z = (aux, 1, pub)` (`aux i ↦ i`, constant `1 ↦ numAux`, `pub i ↦ numAux + 1 + i`) and normalizes
+  `Lin` trees into sorted, merged, zero-filtered sparse rows. Confirm the `z` layout matches Nova,
+  and note that equivalence of `Row.eval` to `Lin.eval` is tested only, not proved (gap 2).
+- **Compilation checks, scope tree, and sibling renaming** (`Lurk/Circuit/Compile.lean`,
+  `compileOps`, `Circuit.compile`, `Lin.inRange`, `ConstraintInfo`, `Stats`, `ScopeNode`; D11;
+  `docs/open-questions.md`, I2, I9): Rebuilds the scope tree from flat `enter`/`exit` markers (I2),
+  rejects unbalanced scopes or out-of-range variables via `Except String`, and silently renames
+  duplicate sibling scopes (`name`, `name[1]`, …; I9). Confirm you want automatic sibling renaming
+  instead of an error, and note `Lin.inRange` validates indices against final `numAux` rather than
+  allocation order.
+- **Witness execution and array-backed `Env`** (`Lurk/Circuit/Compile.lean`, `WitStep`,
+  `Env.ofArrays`, `Compiled.witgen`, `Compiled.assignment`; `docs/open-questions.md`, I4;
+  `docs/poc-results.md`, gap 1): Runs generators in allocation order over `Env.ofArrays pub aux`,
+  where out-of-bounds indices silently read as `0` (so a generator reading a not-yet-allocated
+  variable reads `0` instead of failing). Note that linking `witgen` to `Honest` is unproved
+  (gap 1).
+
+## [119706b] Add circuit semantics and gadget specification interface (2026-11-19)
+
+- **Operational semantics predicates** (`Lurk/Circuit/Semantics.lean`, `ConstraintsHold`, `Honest`;
+  `docs/open-questions.md`, I2; `docs/poc-results.md`, gap 1): `ConstraintsHold` conjoins
+  `a.eval env * b.eval env = c.eval env` over `enforce` ops while ignoring scope markers (I2).
+  `Honest h env n ops` equates each allocated `env.aux` slot with its generator evaluated on `env`
+  itself — check carefully that `Honest` does not enforce causal ordering (generators reading only
+  earlier variables), leaving the link to executable `witgen` as gap 1.
+- **Top-level gadget specification and correctness boundary** (`Lurk/Circuit/Spec.lean`, `Spec`,
+  `Sound`, `Complete`, `Implements`; D12; `docs/open-questions.md`, I7): Verify the core ZK
+  verification contract: `Spec` separates `pre`, `advice` (assumed only in `Complete`, never in
+  `Sound`, since a malicious prover is unbound by advice; I7), and `post`; `Sound` quantifies over
+  arbitrary starting index `n`, assignment `env`, and input wires `x`; and `Complete` concludes
+  `ConstraintsHold` (yielding `post` via `Sound`).
+- **Wire-container `Shape` class** (`Lurk/Circuit/Spec.lean`, `Shape`, `Single`, `Both`,
+  `evalShape`; D13; `docs/open-questions.md`, I8): Introduces `Shape` to map `Lin.eval` uniformly
+  over wire containers in `Sound`/`Complete`. Confirm this departure from D13 (which deferred a
+  generic class) and note the ergonomics constraint in `docs/poc-results.md` (verified gadgets must
+  take one argument of an explicit shape type for unification).
+
+## [7528e04] Add linear combinations and circuit builder monad (2026-11-19)
+
+- **Variables, assignments, and `Lin` expression trees** (`Lurk/Circuit/Lin.lean`, `Var`, `Env`,
+  `Lin`, `Lin.eval`, `Lin.size`; D8, D9, D13; `docs/open-questions.md`, I4): `Env F` represents
+  assignments as total functions `pub`/`aux : Nat → F` (I4, keeping array bounds out of proofs),
+  and `Lin F` is an unnormalized expression tree with structurally recursive `eval` (D9) and `size`
+  for blow-up reporting. Confirm this wire and assignment model.
+- **Flat operation IR and allocation primitives** (`Lurk/Circuit/Basic.lean`, `Op`, `alloc`,
+  `allocN`, `enforce`, `scope`; D6, D7, D13; `docs/open-questions.md`, I2, I3): `Op F H` uses flat
+  `enter`/`exit` scope markers instead of a nested tree (I2) and provides both single `alloc` and
+  batched `allocN` (I3) with total witness closures `H → Env F → …` (D6, D13). Confirm these
+  primitives and their signatures.
+- **Builder monad representation** (`Lurk/Circuit/Basic.lean`, `Circuit`, `Circuit.bind`,
+  `allocCount`; D7; `docs/open-questions.md`, I1): `Circuit F H α := Nat → α × List (Op F H)`
+  computes the next free auxiliary index from `allocCount` rather than threading a separate counter
+  (I1). Confirm the O(size × nesting depth) one-time build cost is an acceptable trade-off for
+  eliminating counter-disagreement invariants.
+
+## [a11d825] Initialize runtime Lake package and field layer (2026-11-19)
+
+- **Runtime Lake package and toolchain** (`lakefile.toml`, `lean-toolchain`, `lake-manifest.json`,
+  `Lurk.lean`; D4; `docs/open-questions.md`, I10): Dependency-free `lurk` package pinned to
+  `leanprover/lean4:v4.36.0` with `autoImplicit = false`. Confirm the package boundary (no Mathlib,
+  D4) and note I10 (Lean's module system is not yet enabled).
+- **Lawless operational `PrimeField` boundary** (`Lurk/Field/Basic.lean`, `PrimeField`,
+  `PrimeField.toNat`, `PrimeField.decEq`; D4; `docs/open-questions.md`, I5, I6): Defines the
+  runtime field interface (`0`, `1`, `+`, `-`, `neg`, `*`, `inv`, `NatCast`, canonical `toNat`, and
+  `[instance_reducible, instance]` `decEq`) with no algebraic laws (laws live in `FieldModel` in
+  `proofs/`, I6). Verify the documented `0⁻¹ = 0` convention for witness generators and whether the
+  operation set covers everything fast fields and gadgets will need.
+- **Reference Pasta fields and moduli** (`Lurk/Field/Reference.lean`, `Fp`, `Fp.inv`, `Pasta.p`,
+  `Pasta.q`, `Pasta.PallasScalar`, `Pasta.VestaScalar`; `docs/poc-results.md`, gap 3): Double-check
+  the hardcoded hex moduli `Pasta.p` and `Pasta.q` and the scalar-field pairing
+  (`PallasScalar := Fp q`, `VestaScalar := Fp p`). Note that `Fp.inv` uses Fermat's little theorem
+  (`a ^ (p - 2)`) assuming primality without a proof, and no `FieldModel` instance exists yet
+  (gap 3).
+
+## [92bc699] Add project documentation, design notes, and gitignore (2026-11-19)
+
+- **Project specification and fixed constraints** (`PROJECT.md`): Verify the prose goals and
+  cryptographic constraints (minimal Lisp/lambda-calculus Lurk VM, Nova over the Pallas/Vesta curve
+  cycle, fast `UInt64`-limb Montgomery field arithmetic, parallel Pippenger MSM, and formally
+  verifiable R1CS circuit DSL).
+- **Requirements and settled architectural decisions** (`DESIGNS.md`, R1–R4, D1–D13 — split into
+  `docs/requirements.md` and `docs/decisions.md` in `c50a132`): Validate that the settled
+  requirements (R1–R4) and design decisions — especially rolling a custom R1CS DSL (D1, D7–D9), the
+  `@[extern]` trust boundary (D2), the Mathlib-free runtime split (D4), typed advice capabilities
+  (D6), and the `Spec`/`Sound`/`Complete` verification and refinement model (D12) — accurately
+  record what was agreed.
+- **Unreviewed implementation choices** (`DESIGNS.md`, I1–I10 — moved to `docs/open-questions.md`
+  in `c50a132`): These ten PoC choices (builder state I1, flat scope markers I2, multi-alloc I3,
+  functional `Env` I4, lawless `PrimeField` I5, `FieldModel` bridge I6, three-part `Spec` I7,
+  `Shape` class I8, sibling-scope renaming I9, no Lean module system I10) are marked **Implemented,
+  not reviewed** and need confirmation or revision (`docs/TODO.md`, B1).
+- **PoC verification gaps, open questions, and roadmap** (`DESIGNS.md`, "Proof of concept: results"
+  / "Gaps between what is proved and what runs", Q4, Q5, Q7; `TODO.md` — moved to
+  `docs/poc-results.md`, `docs/open-questions.md`, and `docs/TODO.md` in `c50a132`): Review the
+  four documented gaps between proved theorems and execution, the open questions (Q4 field proof
+  model, Q5 hash collision resistance, Q7 build order), and the proposed roadmap ordering in
+  `TODO.md`.
+- **Baseline agent instructions** (`AGENTS.md`, `.gitignore`): Check the initial design-led
+  workflow rules, entry-status discipline, and no-Mathlib runtime rule (later updated in `33ba386`
+  and `c50a132`).
