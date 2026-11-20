@@ -1,0 +1,8 @@
+name = "lurk"
+defaultTargets = ["Lurk"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "Lurk"
