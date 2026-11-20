@@ -1,8 +1,13 @@
 name = "lurk"
 defaultTargets = ["Lurk"]
+testDriver = "tests"
 
 [leanOptions]
 autoImplicit = false
 
 [[lean_lib]]
 name = "Lurk"
+
+[[lean_exe]]
+name = "tests"
+root = "Tests.Main"
