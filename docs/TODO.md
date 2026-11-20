@@ -21,8 +21,6 @@ This is a proposal, not an agreement.
 
 ## A. Repository and documentation
 
-- **A4. Continuous integration.** Build and test the runtime package, build the proofs package, and
-  fail on `sorry`. Worth having once commits start.
 - **A5. A README.** What the project is, how to build it, and where the design notes are.
 
 ## B. From proof of concept to library

@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    name: Runtime build and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          build-args: "--wfail"
+          test: true
+
+  proofs:
+    name: Proofs build and sorry check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: proofs
+          test: false
+          # Note: add `build-args: "--wfail"` once proofs migrate to Lean's module system (TODO B3).
+      - name: Fail on sorry
+        working-directory: proofs
+        run: |
+          lake env lean --stdin <<'EOF'
+          import Lurk
+          import LurkProofs
+          import Lean
+          open Lean in
+          #eval show CoreM Unit from do
+            let env ← getEnv
+            let mut bad : Array Name := #[]
+            for (n, _) in env.constants.map₁ do
+              if let some modIdx := env.getModuleIdxFor? n then
+                let modName := env.header.moduleNames[modIdx]!
+                if modName.getRoot == `Lurk || modName.getRoot == `LurkProofs then
+                  let axioms ← collectAxioms n
+                  if axioms.contains ``sorryAx then
+                    bad := bad.push n
+            if !bad.isEmpty then
+              throwError "declarations using sorry: {bad}"
+          EOF
