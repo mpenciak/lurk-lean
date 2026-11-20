@@ -182,3 +182,25 @@ Small choices that are cheap to revisit.
 
 Work is committed in small commits with clear separation of concerns, with each commit leaving the
 repository in a clean, building state. `AGENTS.md` carries the commit guidelines.
+
+### D15. Every commit comes with a review guide (Decided, 2026-11-20)
+
+Every commit adds a short, tagged entry (`RG-1`, `RG-2`, ...) to
+[review-guide.md](review-guide.md) and includes a matching `Review-Guide: RG-<n>` trailer in its
+commit message. When an agent makes commits, it also includes a short review-guide blurb in its
+response to the user.
+
+Reason: Matej relies primarily on agents to write the implementation and cannot read thousands of
+lines of code across commits, but wants continuous human verification of high-leverage items —
+especially designs, library structure and infrastructure, and top-level specifications (both prose
+and Lean, particularly for ZK circuits) that determine correctness. A per-commit guide lets human
+review focus directly on the exact files, declarations, and design entries that matter.
+
+Alternatives rejected:
+
+- Putting the review guide only in git commit messages. Harder to scan across sessions and keep
+  cross-referenced with `docs/`.
+- Putting the review guide only in agent chat responses. Lost between sessions and detached from the
+  commit history.
+- Reviewing raw git diffs without a guide. Does not scale when agents produce large implementations
+  and proofs.

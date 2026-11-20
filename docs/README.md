@@ -34,5 +34,6 @@ Code layout:
 | [open-questions.md](open-questions.md) | Proposals (`P`), unreviewed implementation choices (`I`), open questions (`Q`), and answered questions. |
 | [poc-results.md](poc-results.md) | Circuit DSL proof-of-concept results, lessons learned, and remaining gaps. |
 | [prior-art.md](prior-art.md) | Surveyed external projects. |
+| [review-guide.md](review-guide.md) | Per-commit human review guides (`RG` entries). |
 | [log.md](log.md) | Chronological log of sessions that changed the design. |
 | [TODO.md](TODO.md) | Planned work and items under consideration. |

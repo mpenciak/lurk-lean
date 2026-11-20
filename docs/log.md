@@ -19,3 +19,6 @@ Chronological log of sessions that changed the design.
   tests, and proofs package as a series of incremental commits.
 - 2026-11-19. Split `DESIGNS.md` into topic files under `docs/`, moved `TODO.md` to `docs/TODO.md`,
   and updated `AGENTS.md` and Lean module docstrings to match.
+- 2026-11-20. Matej introduced the per-commit review guide practice (D15): created
+  `docs/review-guide.md` with sequential `RG` tags per commit, updated `AGENTS.md` with review-guide
+  and response-blurb instructions, and linked it from `docs/README.md` and `README.md`.

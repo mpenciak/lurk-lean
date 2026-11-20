@@ -13,6 +13,8 @@ Read `PROJECT.md` and the design notes in `docs/` in full:
      questions (`Q`).
    - `docs/poc-results.md`: proof-of-concept results, lessons learned, and remaining gaps.
    - `docs/prior-art.md`: surveyed external projects (read when relevant).
+   - `docs/review-guide.md`: per-commit human review guides (`RG` entries; check the latest tag
+     before committing).
 3. `docs/TODO.md`: the list of work that is planned or under consideration. Add to it when new work
    comes up, and delete an item when it is finished.
 
@@ -40,6 +42,42 @@ Keep a clean git history with small, focused commits separated by concern:
   for the runtime; `cd proofs && lake build` for proofs).
 - Write a clear, concise imperative subject line (for example, `Add bit-decomposition gadget`) and
   add a body explaining why when the change is not self-evident.
+- Include a review guide entry in `docs/review-guide.md` and a `Review-Guide: RG-<n>` trailer in
+  the commit message for every commit (see "Review guide" below).
+
+## Review guide
+
+Matej relies primarily on agents to implement this codebase and cannot read thousands of lines of
+code per change, so every commit must come with a short **review guide** pointing out the top-level
+items that your judgment suggests need human verification or validation (decision D15).
+
+What to highlight (use judgment; not exhaustive, but these are the most crucial):
+
+- **Top-level specifications**, both in prose (`docs/`) and in Lean (`Spec` definitions, theorem
+  signatures, preconditions/assumptions, trusted boundaries/axioms, and especially ZK circuit
+  specifications that govern correctness).
+- **Designs and unreviewed choices**: new or modified design decisions, trade-offs, and `I` entries.
+- **Library structure and infrastructure**: package/module layout, public APIs, typeclass
+  boundaries, build/CI configuration, and `@[extern]` primitives.
+- **Other high-leverage items**: subtle soundness boundaries, known gaps, or non-obvious
+  assumptions that deserve human eyes.
+
+What to leave out: routine boilerplate, mechanical refactors, and tactic-level proof scripts (point
+to the theorem statement, its assumptions, and any axioms or gaps instead). For trivial commits, a
+single bullet noting what (if anything) warrants a quick check is enough.
+
+How to record and present it:
+
+1. Prepend a new entry to `docs/review-guide.md` (newest first) using the next unused sequential
+   tag (`RG-1`, `RG-2`, ...; never reuse a number):
+   `## [RG-<n>] <commit subject> (<YYYY-MM-DD>)`.
+2. Keep the list short and concrete: name the exact files, declarations, or doc entries to inspect
+   and briefly state *what* to verify.
+3. Add a `Review-Guide: RG-<n>` trailer to the commit message (include the `docs/review-guide.md`
+   update in that same commit).
+4. In your response to the user whenever you make commits, include a short **Review guide** blurb
+   naming the `RG-<n>` tag(s), highlighting the key items for human review, and pointing to
+   `docs/review-guide.md`.
 
 ## Keep `docs/` current
 
@@ -62,6 +100,7 @@ Where entries go:
   questions: `docs/open-questions.md`.
 - Proof-of-concept results, benchmarks, or gaps: `docs/poc-results.md`.
 - Surveyed outside projects: `docs/prior-art.md`.
+- Per-commit human review guides (`RG`): `docs/review-guide.md`.
 - Summary of current state and code layout: `docs/README.md` ("Where things stand").
 - Planned work and backlog items: `docs/TODO.md`.
 - Session-by-session history of design changes: `docs/log.md`.
@@ -73,7 +112,8 @@ How to write an entry:
 - Keep entries at the level of design. Do not restate what the code already says.
 - Give each entry a status and a date. Use absolute dates.
 - Keep the existing numbering (D for decisions, R for requirements, P for proposals, I for choices
-  made while implementing, Q for open questions) so that entries can be cited. Never reuse a number.
+  made while implementing, Q for open questions, RG for review guides) so that entries can be cited.
+  Never reuse a number.
 - When you make a design choice while writing code, record it as an `I` entry in
   `docs/open-questions.md` and tell Matej. When a proposal or `I` entry is confirmed, move it to
   `docs/decisions.md` with a new `D` number and note the old `P` or `I` number.

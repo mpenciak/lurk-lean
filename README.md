@@ -55,5 +55,5 @@ lake build
 ## Documentation
 
 - [Project goals and constraints](PROJECT.md)
-- [Design notes](docs/README.md) ([decisions](docs/decisions.md), [requirements](docs/requirements.md), [open questions](docs/open-questions.md), [PoC results](docs/poc-results.md))
+- [Design notes](docs/README.md) ([decisions](docs/decisions.md), [requirements](docs/requirements.md), [open questions](docs/open-questions.md), [PoC results](docs/poc-results.md), [review guide](docs/review-guide.md))
 - [Planned work (`TODO`)](docs/TODO.md)
