@@ -19,10 +19,6 @@ This is a proposal, not an agreement.
 3. Explore proof automation (C1) before writing many more proofs by hand.
 4. Start the proving stack with the fast field (D1 to D3).
 
-## A. Repository and documentation
-
-- **A5. A README.** What the project is, how to build it, and where the design notes are.
-
 ## B. From proof of concept to library
 
 - **B1. Review the implementation choices. (Matej)** Entries I1 to I10 in `docs/open-questions.md`
