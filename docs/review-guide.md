@@ -29,6 +29,36 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-56] Add `Verified` bundles, all `AllWires` instances, and split core causality modules (AUD-8 Wave 4A) (2026-11-22)
+
+- **Bundled `Verified` / `AssertSpec.Verified` specifications & R1CS lifting**
+  (`proofs/LurkProofs/Witness.lean`, `Verified`, `Spec.Verified`, `AssertSpec.Verified`,
+  `AssertSpec.Verified.toSpec`; `proofs/LurkProofs/Compiler.lean`, `Verified.compile_sound_isSat`,
+  `Verified.compile_complete_isSat`, `AssertSpec.Verified.compile_sound_isSat`,
+  `AssertSpec.Verified.compile_complete_isSat`):
+  Verify `Verified` bundles `Implements main S` and `GadgetCausal main` (and `AssertSpec.Verified`
+  bundles `A.Implements main` and `GadgetCausal (Out := UnitShape) main`), and verify
+  `Verified.compile_complete_isSat` / `AssertSpec.Verified.compile_complete_isSat` replace the raw
+  `OpsCausal 0 ((main x).ops 0)` hypothesis with `AllWires.all (Lin.auxBelow 0) x` (ensuring
+  initial top-level inputs contain no forward auxiliary references).
+- **`AllWires` shape instances & causality helpers** (`proofs/LurkProofs/Causality/Helpers.lean`):
+  Verify `AllWires` instances and `@[simp]` lemmas match every custom `Shape` in `Lurk/Gadgets/`
+  (`Ptr`, `CurvePoint`, `ScalarMulInput`, `TranscriptState`, `Limbs`, `LimbsAddOut`,
+  `LimbsMulModOut`, `MerkleInput`, `MerkleVerifyInput`, `RelaxedR1CSInstance`, `R1CSInstance`,
+  `NovaFoldInput`, `NovaNIFSInput`, `CycleRelaxedR1CSInstance`, `CycleR1CSInstance`,
+  `CycleNovaFoldInput`, `CycleNovaNIFSInput`), and verify `opsCausal_bind_guard` /
+  `output_bind_guard` / `size_bind_guard` and `causal_*` combinators moved cleanly from
+  `Causality.lean`.
+- **Core causality split & missing core gadgets** (`proofs/LurkProofs/Gadgets/Basic.lean`,
+  `materializeIfLarge_implements`; `proofs/LurkProofs/Causality/{Basic,Bool,Bits,Mux,Cons}.lean`;
+  `proofs/LurkProofs/Causality.lean`; `proofs/LurkProofs.lean`):
+  Verify `GadgetCausal` and `Verified` / `AssertSpec.Verified` coverage across all core gadgets in
+  `Basic` (adding `materializeIfLarge` and `isEqual_verified`), `Bool` (adding `assertNotEqual`,
+  `divUnchecked`, `divChecked`), `Bits` (including canonical/modulus variants), `Mux` (new module
+  covering `select2`, `mux2`, `mux2Const`, `assertSumOne`, `assertListBool`, `assertOneHotStrict`,
+  `caseSelect`, `caseSelectVec`, `caseSelectOneHot`, `caseSelectOneHotVec`), and `Cons`; verify
+  `Causality.lean` temporarily retains `PoseidonCausality` and `EndToEndFp` until Wave 4B.
+
 ## [RG-55] Rename misleading gadgets and standardize spec conventions (AUD-15) (2026-11-22)
 
 - **Misleading gadget renames & checked `lessThanChecked`** (`Lurk/Gadgets/Bool.lean`,

@@ -153,4 +153,29 @@ theorem materialize_implements (label : String := "materialize") :
     Implements (fun x : Lin F => materialize (F := F) (H := H) x label) materializeSpec :=
   ⟨materialize_sound label, materialize_complete label⟩
 
+/-! ## `materializeIfLarge` -/
+
+theorem materializeIfLarge_sound (threshold : Nat) (label : String := "materialize") :
+    Sound (fun x : Lin F => materializeIfLarge (F := F) (H := H) threshold x label)
+      materializeSpec := by
+  intro n env x _ hc
+  by_cases h : x.size ≤ threshold
+  · simp [materializeIfLarge, h, materializeSpec]
+  · simp only [materializeIfLarge, h, ↓reduceIte] at hc ⊢
+    exact materialize_sound label n env x trivial hc
+
+theorem materializeIfLarge_complete (threshold : Nat) (label : String := "materialize") :
+    Complete (fun x : Lin F => materializeIfLarge (F := F) (H := H) threshold x label)
+      materializeSpec := by
+  intro n h' env x _ _ hh
+  by_cases h : x.size ≤ threshold
+  · simp [materializeIfLarge, h]
+  · simp only [materializeIfLarge, h, ↓reduceIte] at hh ⊢
+    exact materialize_complete label n h' env x trivial trivial hh
+
+theorem materializeIfLarge_implements (threshold : Nat) (label : String := "materialize") :
+    Implements (fun x : Lin F => materializeIfLarge (F := F) (H := H) threshold x label)
+      materializeSpec :=
+  ⟨materializeIfLarge_sound threshold label, materializeIfLarge_complete threshold label⟩
+
 end Lurk

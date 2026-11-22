@@ -5,6 +5,12 @@ public import LurkProofs.ReferenceField
 public import LurkProofs.Tactics
 public import LurkProofs.Witness
 public import LurkProofs.Compiler
+public import LurkProofs.Causality.Helpers
+public import LurkProofs.Causality.Basic
+public import LurkProofs.Causality.Bool
+public import LurkProofs.Causality.Bits
+public import LurkProofs.Causality.Mux
+public import LurkProofs.Causality.Cons
 public import LurkProofs.Causality
 public import LurkProofs.Gadgets.Basic
 public import LurkProofs.Gadgets.Bool

@@ -333,6 +333,59 @@ def GadgetCausal {In Out : Type → Type} [AllWires In] [AllWires Out]
 
 end Causality
 
+/-! ## Bundled verification (`Verified` and `AssertSpec.Verified`) -/
+
+section Verified
+
+variable {F H : Type} {In Out : Type → Type}
+
+/-- A gadget is fully `Verified` for `S` when it both `Implements` `S` (`Sound` and `Complete`) and
+is causally ordered (`GadgetCausal`), so executable witness generation succeeds and satisfies the
+compiled R1CS. -/
+structure Verified [PrimeField F] [Shape In] [Shape Out] [AllWires In] [AllWires Out]
+    (main : In (Lin F) → Circuit F H (Out (Lin F))) (S : Spec F H In Out) : Prop where
+  implements : Implements main S
+  causal : GadgetCausal main
+
+/-- Spec-first dot notation for `Verified` (mirroring `Spec.Implements`, C3). -/
+abbrev Spec.Verified [PrimeField F] [Shape In] [Shape Out] [AllWires In] [AllWires Out]
+    (S : Spec F H In Out) (main : In (Lin F) → Circuit F H (Out (Lin F))) : Prop :=
+  Lurk.Verified main S
+
+theorem Verified.sound [PrimeField F] [Shape In] [Shape Out] [AllWires In] [AllWires Out]
+    {main : In (Lin F) → Circuit F H (Out (Lin F))} {S : Spec F H In Out}
+    (v : Verified main S) : Sound main S :=
+  v.implements.sound
+
+theorem Verified.complete [PrimeField F] [Shape In] [Shape Out] [AllWires In] [AllWires Out]
+    {main : In (Lin F) → Circuit F H (Out (Lin F))} {S : Spec F H In Out}
+    (v : Verified main S) : Complete main S :=
+  v.implements.complete
+
+/-- An assertion gadget is fully `Verified` for `A` when it both implements `A` and is causally
+ordered (`GadgetCausal`). -/
+structure AssertSpec.Verified [PrimeField F] [Shape In] [AllWires In]
+    (A : AssertSpec F H In) (main : In (Lin F) → Circuit F H Unit) : Prop where
+  implements : A.Implements main
+  causal : GadgetCausal (Out := UnitShape) main
+
+theorem AssertSpec.Verified.sound [PrimeField F] [Shape In] [AllWires In]
+    {A : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}
+    (v : A.Verified main) : A.Sound main :=
+  v.implements.sound
+
+theorem AssertSpec.Verified.complete [PrimeField F] [Shape In] [AllWires In]
+    {A : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}
+    (v : A.Verified main) : A.Complete main :=
+  v.implements.complete
+
+theorem AssertSpec.Verified.toSpec [PrimeField F] [Shape In] [AllWires In]
+    {A : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}
+    (v : A.Verified main) : A.toSpec.Verified main :=
+  ⟨v.implements.toSpec, v.causal⟩
+
+end Verified
+
 /-! ## Witness steps, extraction, and executable witness generation -/
 
 section WitSteps

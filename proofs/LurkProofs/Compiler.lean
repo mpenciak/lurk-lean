@@ -836,6 +836,63 @@ theorem AssertSpec.compile_complete_isSat {In : Type → Type} [Shape In]
     compileOps_witgen_honest hcomp hcausal h pub
   exact hcomp_spec 0 h (Env.ofArrays pub (c.witgen h pub)) x hpre hprop hadv hhonest
 
+/-- **End-to-end Soundness from `Verified`**: lifts a `Verified` gadget's soundness from
+`c.shape.isSat (R1CS.assemble aux pub) = true` to `S.post`. -/
+theorem Verified.compile_sound_isSat {In Out : Type → Type} [Shape In] [Shape Out]
+    [AllWires In] [AllWires Out]
+    {main : In (Lin F) → Circuit F H (Out (Lin F))} {S : Spec F H In Out}
+    (hv : Verified main S) {numPub : Nat} {x : In (Lin F)} {c : Compiled F H}
+    (hcomp : (main x).compile numPub = .ok c)
+    {aux pub : Array F} (haux : aux.size = c.shape.numAux) (hpub : pub.size = numPub)
+    (hpre : S.pre (evalShape (Env.ofArrays pub aux) x))
+    (hsat : c.shape.isSat (R1CS.assemble aux pub) = true) :
+    S.post (evalShape (Env.ofArrays pub aux) x)
+      (evalShape (Env.ofArrays pub aux) ((main x).output 0)) :=
+  Circuit.compile_sound_isSat hv.implements.sound hcomp haux hpub hpre hsat
+
+/-- **End-to-end Completeness from `Verified`**: given a `Verified` gadget and initial input wires
+with no forward auxiliary references (`AllWires.all (Lin.auxBelow 0) x`), executable witness
+generation `c.witgen h pub` satisfies the compiled R1CS (`c.isSat h pub = true`). -/
+theorem Verified.compile_complete_isSat {In Out : Type → Type} [Shape In] [Shape Out]
+    [AllWires In] [AllWires Out]
+    {main : In (Lin F) → Circuit F H (Out (Lin F))} {S : Spec F H In Out}
+    (hv : Verified main S) {numPub : Nat} {x : In (Lin F)} {c : Compiled F H}
+    (hcomp : (main x).compile numPub = .ok c)
+    (hx : AllWires.all (Lin.auxBelow 0) x)
+    {h : H} {pub : Array F} (hpub : pub.size = numPub)
+    (hpre : S.pre (evalShape (Env.ofArrays pub (c.witgen h pub)) x))
+    (hadv : S.advice h (evalShape (Env.ofArrays pub (c.witgen h pub)) x)) :
+    c.isSat h pub = true :=
+  Circuit.compile_complete_isSat hv.implements.complete hcomp (hv.causal 0 x hx).1 hpub hpre hadv
+
+/-- **End-to-end Soundness from `AssertSpec.Verified`**: lifts a `Verified` assertion gadget's
+soundness from `c.shape.isSat (R1CS.assemble aux pub) = true` to `A.prop`. -/
+theorem AssertSpec.Verified.compile_sound_isSat {In : Type → Type} [Shape In] [AllWires In]
+    {main : In (Lin F) → Circuit F H Unit} {A : AssertSpec F H In}
+    (hv : A.Verified main) {numPub : Nat} {x : In (Lin F)} {c : Compiled F H}
+    (hcomp : (main x).compile numPub = .ok c)
+    {aux pub : Array F} (haux : aux.size = c.shape.numAux) (hpub : pub.size = numPub)
+    (hpre : A.pre (evalShape (Env.ofArrays pub aux) x))
+    (hsat : c.shape.isSat (R1CS.assemble aux pub) = true) :
+    A.prop (evalShape (Env.ofArrays pub aux) x) :=
+  AssertSpec.compile_sound_isSat hv.implements.sound hcomp haux hpub hpre hsat
+
+/-- **End-to-end Completeness from `AssertSpec.Verified`**: given a `Verified` assertion gadget
+and initial input wires with no forward auxiliary references (`AllWires.all (Lin.auxBelow 0) x`),
+executable witness generation `c.witgen h pub` satisfies the compiled R1CS (`c.isSat h pub = true`). -/
+theorem AssertSpec.Verified.compile_complete_isSat {In : Type → Type} [Shape In] [AllWires In]
+    {main : In (Lin F) → Circuit F H Unit} {A : AssertSpec F H In}
+    (hv : A.Verified main) {numPub : Nat} {x : In (Lin F)} {c : Compiled F H}
+    (hcomp : (main x).compile numPub = .ok c)
+    (hx : AllWires.all (Lin.auxBelow 0) x)
+    {h : H} {pub : Array F} (hpub : pub.size = numPub)
+    (hpre : A.pre (evalShape (Env.ofArrays pub (c.witgen h pub)) x))
+    (hprop : A.prop (evalShape (Env.ofArrays pub (c.witgen h pub)) x))
+    (hadv : A.advice h (evalShape (Env.ofArrays pub (c.witgen h pub)) x)) :
+    c.isSat h pub = true :=
+  AssertSpec.compile_complete_isSat hv.implements.complete hcomp (hv.causal 0 x hx).1
+    hpub hpre hprop hadv
+
 end EndToEnd
 
 end Lurk
