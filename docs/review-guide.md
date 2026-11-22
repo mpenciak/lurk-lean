@@ -29,6 +29,24 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-3] Verify Cons gadgets and add tag-checked Ptr/cons combinators (2026-11-22)
+
+- **Compositional pointer & cons specs** (`proofs/LurkProofs/Gadgets/Cons.lean`, `ptrHashSpec`,
+  `consSpec`, `unconsSpec`, `unconsCheckedSpec`, `carSpec`, `carCheckedSpec`, `cdrSpec`; D6, D12):
+  Verify that `consWith`/`unconsWith`/`unconsCheckedWith`/`carWith`/`carCheckedWith` abstract over
+  any `hashPair` implementing `ptrHashSpec nativeHash`, that `Spec.advice` is excluded from every
+  `Sound` theorem, and that `unconsCheckedWith_sound_uncond` / `carCheckedWith_sound_uncond` /
+  `unconsChecked_sound_uncond` enforce `p.tag = consTag` unconditionally without assuming it in
+  `pre`.
+- **Pointer selection & equality** (`Lurk/Gadgets/Cons.lean`, `assertPtrEq`, `selectPtr`;
+  `proofs/LurkProofs/Gadgets/Cons.lean`, `assertPtrEq_sound`, `selectPtrSpec`): Verify
+  `selectPtrSpec` requires booleanity `cond = 0 ∨ cond = 1` in `pre` (2 constraints, 2 allocs) and
+  `assertPtrEq` has unconditional soundness (2 constraints, 0 allocs).
+- **Cons gadget API & backward compatibility** (`Lurk/Gadgets/Cons.lean`, `unconsWith`,
+  `unconsCheckedWith`, `consWith`, `toyHashGadget`): Confirm `uncons`/`car` preserve exact PoC
+  constraints/scopes/labels and total `none => #v[0, 0, 0, 0]` fallback, while `unconsCheckedWith`
+  adds 1 constraint for `p.tag = consTag` and prepares for Poseidon substitution.
+
 ## [RG-2] Backfill review guide for historical commits (2026-11-20)
 
 - **Historical backfill convention** (`docs/review-guide.md`, "Conventions"): Verify the

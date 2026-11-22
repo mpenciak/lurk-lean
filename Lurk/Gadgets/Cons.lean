@@ -16,11 +16,16 @@ anything but exercising the DSL.
 namespace Lurk
 
 /-- A tagged pointer: a tag saying what kind of data it is, and the hash of that data. -/
+@[ext]
 structure Ptr (α : Type) where
   tag : α
   hash : α
+  deriving DecidableEq, Repr
 
 instance : Shape Ptr := ⟨fun f p => ⟨f p.tag, f p.hash⟩⟩
+
+@[simp] theorem evalShape_ptr {F : Type} [PrimeField F] (env : Env F) (p : Ptr (Lin F)) :
+    evalShape (In := Ptr) env p = ⟨p.tag.eval env, p.hash.eval env⟩ := rfl
 
 variable {F H : Type} [PrimeField F]
 
@@ -30,6 +35,22 @@ def consTag : F := ((1 : Nat) : F)
 /-- Advice that can produce the two components of a cons cell from the cell's hash. -/
 class HasConsPreimage (H F : Type) where
   consPreimage : H → F → Option (Ptr F × Ptr F)
+
+/-- Constrain two pointers to have equal tags and equal hashes. Two constraints. -/
+def assertPtrEq (p q : Ptr (Lin F)) (label : String := "") : Circuit F H Unit :=
+  scope "assertPtrEq" do
+    let tagLabel := if label.isEmpty then "tag eq" else s!"{label} (tag)"
+    let hashLabel := if label.isEmpty then "hash eq" else s!"{label} (hash)"
+    assertEq p.tag q.tag tagLabel
+    assertEq p.hash q.hash hashLabel
+
+/-- Select pointer `a` if `cond = 1` and `b` if `cond = 0`. Two constraints.
+`cond` must already be constrained to `{0, 1}`. -/
+def selectPtr (cond : Lin F) (a b : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+  scope "selectPtr" do
+    let tag ← select cond a.tag b.tag
+    let hash ← select cond a.hash b.hash
+    pure ⟨tag, hash⟩
 
 /-- The stand-in hash of two pointers, computed directly on values. -/
 def toyHash (car cdr : Ptr F) : F :=
@@ -46,11 +67,23 @@ def toyHashGadget (car cdr : Ptr (Lin F)) : Circuit F H (Lin F) := scope "toyHas
   let s4 ← square s2
   mul s4 s
 
-/-- Take a cons cell apart: return pointers `car` and `cdr` whose hash is the cell's hash.
+/-- Construct a cons cell pointer from its two component pointers using any hash gadget
+`hashPair`. No extra constraints beyond `hashPair`. -/
+def consWith (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
+    (cd : Ptr (Lin F) × Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+  scope "cons" do
+    let hash ← hashPair cd
+    pure ⟨.const consTag, hash⟩
+
+/-- Take a cons cell apart using any hash gadget `hashPair`: return pointers `car` and `cdr`
+whose hash under `hashPair` equals `p.hash`.
 
 The components come from the advice. If the advice has no entry for the hash, the generator returns
-zeros and the hash constraint fails. This gadget does not check the cell's tag. -/
-def uncons [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+zeros and the hash constraint fails. This gadget does not check `p.tag`; use `unconsCheckedWith`
+when tag enforcement is required. -/
+def unconsWith [HasConsPreimage H F]
+    (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
+    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
   scope "uncons" do
     let w ← allocN 4 fun h env =>
       match HasConsPreimage.consPreimage h (p.hash.eval env) with
@@ -58,12 +91,45 @@ def uncons [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) ×
       | none => #v[0, 0, 0, 0]
     let car : Ptr (Lin F) := ⟨w[0], w[1]⟩
     let cdr : Ptr (Lin F) := ⟨w[2], w[3]⟩
-    let hash ← toyHashGadget car cdr
+    let hash ← hashPair (car, cdr)
     assertEq hash p.hash "hash of components = hash of cell"
     pure (car, cdr)
 
-/-- The first component of a cons cell. -/
+/-- Tag-checked `uncons`: enforces `p.tag = consTag` and opens the cons cell with `hashPair`. -/
+def unconsCheckedWith [HasConsPreimage H F]
+    (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
+    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+  scope "unconsChecked" do
+    assertEq p.tag (.const consTag) "pointer tag = consTag"
+    unconsWith hashPair p
+
+/-- Take a cons cell apart using `toyHashGadget`. Does not check `p.tag`. -/
+def uncons [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+  unconsWith (fun cd => toyHashGadget cd.1 cd.2) p
+
+/-- Tag-checked `uncons` using `toyHashGadget`: enforces `p.tag = consTag`. -/
+def unconsChecked [HasConsPreimage H F] (p : Ptr (Lin F)) :
+    Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+  unconsCheckedWith (fun cd => toyHashGadget cd.1 cd.2) p
+
+/-- The first component of a cons cell, parameterized by `hashPair`. -/
+def carWith [HasConsPreimage H F]
+    (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
+    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+  return (← unconsWith hashPair p).1
+
+/-- The first component of a tag-checked cons cell, parameterized by `hashPair`. -/
+def carCheckedWith [HasConsPreimage H F]
+    (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
+    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+  return (← unconsCheckedWith hashPair p).1
+
+/-- The first component of a cons cell (using `toyHashGadget`). -/
 def car [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
   return (← uncons p).1
+
+/-- The second component of a cons cell (using `toyHashGadget`). -/
+def cdr [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+  return (← uncons p).2
 
 end Lurk
