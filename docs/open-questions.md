@@ -57,6 +57,12 @@ and Matej has not yet seen them.
   `AssertSpec` separates input preconditions (`pre`) from the enforced property (`prop`): `Sound`
   concludes `prop` from `pre` and `ConstraintsHold` alone (never vacuous, excluding `advice`), while
   `Complete` assumes `pre ∧ prop ∧ advice`.
+- **I13. Dual-tool `Lin` blow-up mitigation and `Compiled.blowupWarnings` (2026-11-22).** To address
+  linear-combination tree blow-up (D9, TODO B8) without sacrificing constraint count or sparse-row
+  density, the DSL provides three complementary mechanisms: zero-constraint `Lin.compact`/
+  `compactIfLarge` (flattening and merging terms via `List.mergeSort`), optional `materialize`/
+  `materializeIfLarge` (1 constraint `x * 1 = v` to reduce `nnz`), and automatic per-scope
+  `Compiled.blowupWarnings` (default `ratio := 4`, `minNodes := 64`, surfaced by `Compiled.report`).
 
 ## Open questions
 

@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-14] Use mergeSort in toRow, expose CompileState, add blow-up warnings and polish tests (2026-11-22)
+
+- **O(n log n) `Lin.toRow`, public `CompileState`, and B8 blow-up warnings**
+  (`Lurk/Circuit/Compile.lean`, `mergeRowAux`, `Lin.toRow`, `Frame`, `CompileState`, `compileStep`,
+  `compileOpsLoop`; `Lurk/Circuit/Check.lean`, `BlowupWarning`, `Compiled.blowupWarnings`,
+  `Compiled.reportWith`; `docs/open-questions.md`, I13; TODO B5, B8): Verify that `Lin.toRow`
+  (`List.mergeSort` + `mergeRowAux`) yields strictly ascending non-zero columns and eliminates
+  `Array.qsort` duplicate-column slowdown, `compileOpsLoop` preserves `compileOps` semantics while
+  exposing loop invariants for B4/B5 proofs, and `BlowupWarning` checks per-scope `own` stats
+  (`ratio := 4`, `minNodes := 64`). Confirm unreviewed implementation choice I13.
+- **Polish test suite & wiring** (`Tests/CircuitPolish.lean`, `Tests/Main.lean`): Wires
+  `Tests.CircuitPolish.run` (34 checks covering `Lin.compact`, `materialize`, `forVec`/`foldVec`,
+  `BlowupWarning`, and 56-round partial-mix benchmarks) into `Tests/Main.lean`.
+
 ## [RG-13] Expand Shape instances, add spec-first dot notation, and add AssertSpec (2026-11-22)
 
 - **Non-vacuous `AssertSpec`, spec-first dot notation & `Shape` library** (`Lurk/Circuit/Spec.lean`,

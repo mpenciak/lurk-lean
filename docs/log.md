@@ -26,3 +26,5 @@ Chronological log of sessions that changed the design.
   reference instance (I11).
 - 2026-11-22. Added spec-first `Spec.Sound`/`Complete`/`Implements`, expanded `Shape` combinators,
   and introduced non-vacuous `AssertSpec` for assertion gadgets (I12; completed C3).
+- 2026-11-22. Implemented dual-tool `Lin` blow-up mitigation (`Lin.compact`, `materialize`,
+  `Compiled.blowupWarnings`) and switched `Lin.toRow` to `List.mergeSort` (I13; completed B8).

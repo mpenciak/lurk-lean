@@ -46,14 +46,28 @@ def Lin.collect [PrimeField F] (numAux : Nat) (coef : F) : Lin F → Row F → R
   | .neg a, acc => collect numAux (-coef) a acc
   | .scale c a, acc => collect numAux (coef * c) a acc
 
-/-- The sparse row of a linear combination: terms merged by column, zeros dropped. -/
+/-- Merge adjacent entries with equal column indices and drop zero coefficients (tail-recursive).
+Preserves ascending column order when given an ascending sorted list. -/
+def mergeRowAux [PrimeField F] (acc : List (Nat × F)) :
+    List (Nat × F) → List (Nat × F)
+  | [] => acc.reverse
+  | (j, c) :: rest =>
+    match acc with
+    | (j', c') :: tail =>
+      if j = j' then
+        let s := c' + c
+        if s = 0 then mergeRowAux tail rest else mergeRowAux ((j', s) :: tail) rest
+      else
+        if c = 0 then mergeRowAux acc rest else mergeRowAux ((j, c) :: acc) rest
+    | [] =>
+      if c = 0 then mergeRowAux [] rest else mergeRowAux [(j, c)] rest
+
+/-- The sparse row of a linear combination: terms merged by column, zeros dropped, sorted by
+column index. Uses `List.mergeSort` for guaranteed `O(n log n)` time on duplicate columns and
+direct permutation reasoning (`List.mergeSort_perm`). -/
 def Lin.toRow [PrimeField F] (numAux : Nat) (l : Lin F) : Row F :=
-  let sorted := (l.collect numAux 1 #[]).qsort fun x y => x.1 < y.1
-  let merged : Row F := sorted.foldl (init := #[]) fun acc (j, c) =>
-    match acc.back? with
-    | some (j', c') => if j' = j then acc.pop.push (j, c' + c) else acc.push (j, c)
-    | none => acc.push (j, c)
-  merged.filter fun (_, c) => c ≠ 0
+  let sorted := (l.collect numAux 1 #[]).toList.mergeSort fun x y => x.1 ≤ y.1
+  (mergeRowAux [] sorted).toArray
 
 /-- The dot product of a sparse row with the variable vector. -/
 def Row.eval [PrimeField F] (row : Row F) (z : Array F) : F :=
@@ -73,6 +87,21 @@ structure R1CS (F : Type) where
 namespace R1CS
 
 def numConstraints (s : R1CS F) : Nat := s.a.size
+
+/-- Total length of the variable vector `z = (aux, 1, pub)`. -/
+def numVars (s : R1CS F) : Nat := s.numAux + 1 + s.numPub
+
+/-- Total number of non-zero entries in matrix `A`. -/
+def nnzA (s : R1CS F) : Nat := s.a.foldl (fun acc row => acc + row.size) 0
+
+/-- Total number of non-zero entries in matrix `B`. -/
+def nnzB (s : R1CS F) : Nat := s.b.foldl (fun acc row => acc + row.size) 0
+
+/-- Total number of non-zero entries in matrix `C`. -/
+def nnzC (s : R1CS F) : Nat := s.c.foldl (fun acc row => acc + row.size) 0
+
+/-- Total number of non-zero entries across `A`, `B`, and `C`. -/
+def nnz (s : R1CS F) : Nat := s.nnzA + s.nnzB + s.nnzC
 
 /-- Assemble the variable vector from auxiliary values and public inputs. -/
 def assemble [PrimeField F] (aux pub : Array F) : Array F := (aux.push 1) ++ pub
@@ -113,8 +142,11 @@ structure Stats where
   nnzB : Nat := 0
   nnzC : Nat := 0
   /-- Total size of the `Lin` trees that were compiled. Much larger than the non-zero count means a
-  large combination is being rebuilt where it should be allocated once. -/
+  large combination is being rebuilt where it should be compacted or materialized. -/
   linNodes : Nat := 0
+
+/-- Total non-zero entries contributed across `A`, `B`, and `C`. -/
+def Stats.nnz (s : Stats) : Nat := s.nnzA + s.nnzB + s.nnzC
 
 def Stats.add (x y : Stats) : Stats where
   constraints := x.constraints + y.constraints
@@ -158,15 +190,82 @@ structure Compiled (F H : Type) where
   scopes : ScopeNode
 
 /-- A scope that is still open during compilation. -/
-private structure Frame where
+structure Frame where
   name : String
   own : Stats := {}
   children : Array ScopeNode := #[]
   /-- The names children asked for, used to keep the names of siblings distinct. -/
   requested : Array String := #[]
 
-private def Frame.close (f : Frame) : ScopeNode :=
+/-- Close an open scope frame into a `ScopeNode`. -/
+def Frame.close (f : Frame) : ScopeNode :=
   .mk f.name (f.children.foldl (fun s c => s.add c.total) f.own) f.own f.children
+
+/-- State threaded across operations during `compileOps`. Exposed so verification modules can state
+loop invariants over compilation directly. -/
+structure CompileState (F H : Type) where
+  a : Array (Row F) := #[]
+  b : Array (Row F) := #[]
+  c : Array (Row F) := #[]
+  info : Array ConstraintInfo := #[]
+  witness : Array (WitStep F H) := #[]
+  top : Frame := { name := "circuit" }
+  /-- The open scopes other than the innermost one, outermost first. -/
+  outer : Array Frame := #[]
+
+/-- Process one operation during compilation. -/
+def compileStep [PrimeField F] (numPub numAux : Nat) (st : CompileState F H) (op : Op F H) :
+    Except String (CompileState F H) :=
+  match op with
+  | .alloc gen =>
+    .ok { st with
+      witness := st.witness.push (.one gen)
+      top := { st.top with own := { st.top.own with allocs := st.top.own.allocs + 1 } } }
+  | .allocN n gen =>
+    .ok { st with
+      witness := st.witness.push (.many n gen)
+      top := { st.top with own := { st.top.own with allocs := st.top.own.allocs + n } } }
+  | .enforce la lb lc label =>
+    let path := (st.outer.push st.top).map (·.name)
+    let here : ConstraintInfo := { path, localIndex := st.top.own.constraints, label }
+    if !(la.inRange numPub numAux && lb.inRange numPub numAux && lc.inRange numPub numAux) then
+      .error s!"constraint {here} mentions a variable that does not exist"
+    else
+      let ra := la.toRow numAux
+      let rb := lb.toRow numAux
+      let rc := lc.toRow numAux
+      .ok { st with
+        a := st.a.push ra
+        b := st.b.push rb
+        c := st.c.push rc
+        info := st.info.push here
+        top := { st.top with own := { st.top.own with
+          constraints := st.top.own.constraints + 1
+          nnzA := st.top.own.nnzA + ra.size
+          nnzB := st.top.own.nnzB + rb.size
+          nnzC := st.top.own.nnzC + rc.size
+          linNodes := st.top.own.linNodes + la.size + lb.size + lc.size } } }
+  | .enter name =>
+    let earlier := (st.top.requested.filter (· == name)).size
+    let unique := if earlier = 0 then name else s!"{name}[{earlier}]"
+    .ok { st with
+      outer := st.outer.push { st.top with requested := st.top.requested.push name }
+      top := { name := unique } }
+  | .exit =>
+    match st.outer.back? with
+    | none => .error "a scope was closed that was never opened"
+    | some parent =>
+      .ok { st with
+        outer := st.outer.pop
+        top := { parent with children := parent.children.push st.top.close } }
+
+/-- Process a list of operations sequentially from an initial `CompileState`. -/
+def compileOpsLoop [PrimeField F] (numPub numAux : Nat) :
+    CompileState F H → List (Op F H) → Except String (CompileState F H)
+  | st, [] => .ok st
+  | st, op :: ops => do
+    let st' ← compileStep numPub numAux st op
+    compileOpsLoop numPub numAux st' ops
 
 /-- Compile the operations of a circuit with `numPub` public inputs.
 
@@ -175,57 +274,14 @@ that does not exist. The builder's own combinators cannot produce the first two.
 def compileOps [PrimeField F] (numPub : Nat) (ops : List (Op F H)) :
     Except String (Compiled F H) := do
   let numAux := allocCount ops
-  let mut a : Array (Row F) := #[]
-  let mut b : Array (Row F) := #[]
-  let mut c : Array (Row F) := #[]
-  let mut info : Array ConstraintInfo := #[]
-  let mut witness : Array (WitStep F H) := #[]
-  let mut top : Frame := { name := "circuit" }
-  -- The open scopes other than the innermost one, outermost first.
-  let mut outer : Array Frame := #[]
-  for op in ops do
-    match op with
-    | .alloc gen =>
-      witness := witness.push (.one gen)
-      top := { top with own := { top.own with allocs := top.own.allocs + 1 } }
-    | .allocN n gen =>
-      witness := witness.push (.many n gen)
-      top := { top with own := { top.own with allocs := top.own.allocs + n } }
-    | .enforce la lb lc label =>
-      let path := (outer.push top).map (·.name)
-      let here : ConstraintInfo := { path, localIndex := top.own.constraints, label }
-      unless la.inRange numPub numAux && lb.inRange numPub numAux && lc.inRange numPub numAux do
-        throw s!"constraint {here} mentions a variable that does not exist"
-      let ra := la.toRow numAux
-      let rb := lb.toRow numAux
-      let rc := lc.toRow numAux
-      a := a.push ra
-      b := b.push rb
-      c := c.push rc
-      info := info.push here
-      top := { top with own := { top.own with
-        constraints := top.own.constraints + 1
-        nnzA := top.own.nnzA + ra.size
-        nnzB := top.own.nnzB + rb.size
-        nnzC := top.own.nnzC + rc.size
-        linNodes := top.own.linNodes + la.size + lb.size + lc.size } }
-    | .enter name =>
-      let earlier := (top.requested.filter (· == name)).size
-      let unique := if earlier = 0 then name else s!"{name}[{earlier}]"
-      outer := outer.push { top with requested := top.requested.push name }
-      top := { name := unique }
-    | .exit =>
-      match outer.back? with
-      | none => throw "a scope was closed that was never opened"
-      | some parent =>
-        outer := outer.pop
-        top := { parent with children := parent.children.push top.close }
-  unless outer.isEmpty do
-    throw s!"scope {top.name} was never closed"
+  let st ← compileOpsLoop numPub numAux {} ops
+  unless st.outer.isEmpty do
+    throw s!"scope {st.top.name} was never closed"
   return {
-    shape := { numPub, numAux, a, b, c }
-    witness, info
-    scopes := top.close }
+    shape := { numPub, numAux, a := st.a, b := st.b, c := st.c }
+    witness := st.witness
+    info := st.info
+    scopes := st.top.close }
 
 /-- Compile a circuit with `numPub` public inputs. -/
 def Circuit.compile [PrimeField F] (numPub : Nat) (circuit : Circuit F H α) :
@@ -245,6 +301,10 @@ def witgen [PrimeField F] (c : Compiled F H) (h : H) (pub : Array F) : Array F :
 /-- Run the witness program and assemble the full variable vector. -/
 def assignment [PrimeField F] (c : Compiled F H) (h : H) (pub : Array F) : Array F :=
   R1CS.assemble (c.witgen h pub) pub
+
+/-- Run the witness program and check whether the assembled assignment satisfies every constraint. -/
+def isSat [PrimeField F] (c : Compiled F H) (h : H) (pub : Array F) : Bool :=
+  c.shape.isSat (c.assignment h pub)
 
 end Compiled
 

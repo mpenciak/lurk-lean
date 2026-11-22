@@ -1,5 +1,6 @@
 import Lurk
 import Std.Data.HashMap
+import Tests.CircuitPolish
 import Tests.GadgetsBits
 import Tests.GadgetsPoseidon
 import Tests.GadgetsNova
@@ -160,6 +161,9 @@ def main : IO UInt32 := do
       "circuit/demo/uncons#0 (hash of components = hash of cell)")
   -- The shape does not depend on the advice or the inputs: it was compiled once, above.
   expect "demo: shape" (demoC.shape.numConstraints == 18 && demoC.shape.numAux == 18)
+
+  let polishFailed ← Tests.CircuitPolish.run
+  failed.modify (· + polishFailed)
 
   let bitsFailed ← Tests.GadgetsBits.run
   failed.modify (· + bitsFailed)

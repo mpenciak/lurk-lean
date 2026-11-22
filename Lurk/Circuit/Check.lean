@@ -72,9 +72,64 @@ def ScopeNode.render (node : ScopeNode) : String :=
       toString s.nnzC, toString s.linNodes]
   "\n".intercalate (header :: body)
 
-/-- The size report of a compiled circuit. -/
+/-- A scope whose `Lin` expression trees grew much larger than the sparse non-zero entries
+they produced (docs/decisions.md, D9; docs/TODO.md, B8). -/
+structure BlowupWarning where
+  /-- Slash-separated scope path. -/
+  path : String
+  /-- Total `Lin` tree nodes compiled directly in this scope. -/
+  linNodes : Nat
+  /-- Total non-zero sparse entries produced directly in this scope. -/
+  nnz : Nat
+  deriving DecidableEq, Repr
+
+def BlowupWarning.toString (w : BlowupWarning) : String :=
+  let ratio := w.linNodes / max 1 w.nnz
+  s!"warning: scope {w.path} has {w.linNodes} lin nodes for {w.nnz} nnz (~{ratio}x); \
+     consider `Lin.compact` or `materialize`"
+
+instance : ToString BlowupWarning := ⟨BlowupWarning.toString⟩
+
+/-- Walk the scope tree and collect every scope whose own `linNodes` is at least `minNodes` and
+strictly exceeds `ratio * max 1 own.nnz`. -/
+private partial def ScopeNode.collectBlowup (node : ScopeNode) (prefixPath : String)
+    (ratio minNodes : Nat) : Array BlowupWarning :=
+  let here := if prefixPath.isEmpty then node.name else s!"{prefixPath}/{node.name}"
+  let nnz := node.own.nnz
+  let self : Array BlowupWarning :=
+    if node.own.linNodes ≥ minNodes && node.own.linNodes > ratio * max 1 nnz then
+      #[{ path := here, linNodes := node.own.linNodes, nnz }]
+    else
+      #[]
+  node.children.foldl (init := self) fun acc child =>
+    acc ++ child.collectBlowup here ratio minNodes
+
+/-- Return every scope in the tree that triggers a `Lin` blow-up warning. -/
+def ScopeNode.blowupWarnings (node : ScopeNode) (ratio : Nat := 4) (minNodes : Nat := 64) :
+    Array BlowupWarning :=
+  node.collectBlowup "" ratio minNodes
+
+/-- Return every scope in the compiled circuit whose `Lin` trees grew disproportionately large
+relative to the sparse non-zero entries they produced (docs/TODO.md, B8). -/
+def Compiled.blowupWarnings (c : Compiled F H) (ratio : Nat := 4) (minNodes : Nat := 64) :
+    Array BlowupWarning :=
+  c.scopes.blowupWarnings ratio minNodes
+
+/-- The size report of a compiled circuit, appending `Lin` blow-up warnings (if any) using the
+given thresholds. -/
+def Compiled.reportWith (c : Compiled F H) (ratio : Nat := 4) (minNodes : Nat := 64) : String :=
+  let base :=
+    s!"{c.scopes.render}\n\
+       variables: {c.shape.numAux} auxiliary, {c.shape.numPub} public, 1 constant"
+  let warnings := c.blowupWarnings ratio minNodes
+  if warnings.isEmpty then
+    base
+  else
+    let lines := warnings.toList.map toString
+    s!"{base}\n{"\n".intercalate lines}"
+
+/-- The size report of a compiled circuit (with default `Lin` blow-up warnings). -/
 def Compiled.report (c : Compiled F H) : String :=
-  s!"{c.scopes.render}\n\
-     variables: {c.shape.numAux} auxiliary, {c.shape.numPub} public, 1 constant"
+  c.reportWith
 
 end Lurk

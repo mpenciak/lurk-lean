@@ -41,9 +41,6 @@ This is a proposal, not an agreement.
 - **B7. Measure the DSL on a realistic circuit.** Build time, witness generation time and memory for
   something the size of a Poseidon permutation. This tests the cost of the builder representation
   (I1) and of one closure per allocation before more is built on them.
-- **B8. Guard against blow-up of linear combinations.** The size report shows tree size next to
-  non-zero count (D9). Decide whether to warn, or to normalize eagerly, when a tree grows far beyond
-  the row it produces.
 
 ## D. Fields
 
