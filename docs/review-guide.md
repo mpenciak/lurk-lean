@@ -29,6 +29,15 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-24] Add practical developer guide to writing and verifying gadgets (2026-11-22)
+
+- **Developer gadget writing & verification guide** (`docs/gadget-guide.md`, `docs/README.md`,
+  `docs/TODO.md`; B2, D4, D6, D10, D12, B8): Verify the soundness-boundary rules (never placing
+  checked predicates or advice in `Spec.pre`; `AssertSpec` for `Unit` assertions; completeness-only
+  `advice` for checked value-returning gadgets) and alignment with landed `Lurk/Circuit/*` and
+  `proofs/LurkProofs/{Field,Tactics,Witness,Compiler}.lean`. Links `docs/gadget-guide.md` from
+  `docs/README.md` and closes TODO B2.
+
 ## [RG-23] Polish Circuit DSL docstrings, Compiled accessors, and Spec/AssertSpec lemmas (2026-11-22)
 
 - **API polish, `Compiled` accessors & `AssertSpec.weaken`** (`Lurk/Circuit/Spec.lean`,

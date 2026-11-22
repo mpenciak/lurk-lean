@@ -23,9 +23,6 @@ This is a proposal, not an agreement.
 
 - **B1. Review the implementation choices. (Matej)** Entries I1 to I10 in `docs/open-questions.md`
   were made while writing code and have not been reviewed. Each one becomes a decision or gets changed.
-- **B2. Polish the proof of concept into a solid library that the Lurk and Nova circuits can be
-  built on. (Matej)** After B1. This covers naming, the public API of the builder, documentation of
-  every gadget, and a short guide to writing and verifying a gadget.
 - **B3. Move to Lean's module system.** Mathlib already warns that our proofs package imports it
   without one (I10). CompPoly uses the module system to keep runtime definitions free of imports,
   which is the same split we want (D4).
