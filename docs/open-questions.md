@@ -87,6 +87,20 @@ and Matej has not yet seen them.
   top-level circuit specification has no standard way to state which wires are public. Address this
   (for example, via tracked public-input allocation or a structured public-input layout) before
   building the Lurk VM step circuit (TODO E5).
+- **I16. `ppDigest` is a caller-supplied field element absorbed first (2026-11-22; AUD-3, D18).**
+  `NovaNIFSInput` gains `ppDigest : α`, absorbed before everything else by the SAFE transcript
+  (`DomainTag.novaNIFSIOPattern = [.absorb 16, .squeeze 1]`). The library neither computes it nor
+  constrains it to be a hash of the R1CS shape or the public parameters: that is the surrounding
+  circuit's job (it should be a public input, or a constant, fixed by the circuit being folded).
+  Rejected: hashing the shape inside the verifier (the shape is not available as data to a circuit).
+- **I17. The checked NIFS verifier asserts only the prover-supplied points (2026-11-22; AUD-6).**
+  `novaNIFSVerifyCheckedWith` runs `assertOnCurve'` on `fresh.commW` and `commT` only. The running
+  commitments are an invariant carried from the previous verified fold (the output of
+  `novaNIFSVerifyWith` is on the curve whenever its four inputs are, `onCurve_novaNIFSVerifyWith`),
+  so the specification takes `onCurve b` of them as `pre`, and the surrounding circuit owes it for
+  the base case. `assertOnCurve'` is a parameter so the proof depends only on `assertOnCurveSpec`
+  (D12). Rejected: asserting all four points (2 × 7 extra constraints per fold for a fact already
+  guaranteed by induction).
 
 ## Open questions
 

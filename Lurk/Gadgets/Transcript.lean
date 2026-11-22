@@ -3,6 +3,7 @@ module
 public import Lurk.Gadgets.Poseidon
 public import Lurk.Gadgets.Curve
 public import Lurk.Gadgets.DomainTag
+public import Lurk.Gadgets.NonNative
 
 /-!
 # Poseidon-Sponge Fiat-Shamir Transcript (Random Oracle)
@@ -101,6 +102,13 @@ def absorbPointWith {rate : Nat} (hr : 0 < rate)
     (st : TranscriptState rate F) (p : CurvePoint F) : TranscriptState rate F :=
   absorbFieldsWith hr perm st [p.x, p.y, p.isInf]
 
+/-- Absorb a non-native multi-limb integer `x : Limbs k` as its `k` little-endian limb field
+elements (`x.limbs[0]` first). -/
+def absorbLimbsWith {rate k : Nat} (hr : 0 < rate)
+    (perm : Vector F (rate + 1) → Vector F (rate + 1))
+    (st : TranscriptState rate F) (x : Limbs k F) : TranscriptState rate F :=
+  absorbFieldsWith hr perm st x.limbs.toList
+
 /-- Absorb a Lurk tagged pointer `(tag, hash)` as two field elements. -/
 def absorbPtrWith {rate : Nat} (hr : 0 < rate)
     (perm : Vector F (rate + 1) → Vector F (rate + 1))
@@ -146,6 +154,11 @@ def absorbFields {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate +
 def absorbPoint {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
     (st : TranscriptState rate F) (p : CurvePoint F) : TranscriptState rate F :=
   absorbPointWith hr (poseidonPerm params) st p
+
+/-- Poseidon-backed native `absorbLimbs`. -/
+def absorbLimbs {rate k : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+    (st : TranscriptState rate F) (x : Limbs k F) : TranscriptState rate F :=
+  absorbLimbsWith hr (poseidonPerm params) st x
 
 /-- Poseidon-backed native `absorbPtr`. -/
 def absorbPtr {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
@@ -223,6 +236,15 @@ def absorbPointGadgetWith {rate : Nat} (hr : 0 < rate)
   scope "transcriptAbsorbPoint" do
     absorbFieldsGadgetWith hr perm st [p.x, p.y, p.isInf]
 
+/-- In-circuit `absorbLimbs` for a non-native `Limbs k (Lin F)` integer (its `k` limb wires,
+`limbs[0]` first). -/
+def absorbLimbsGadgetWith {rate k : Nat} (hr : 0 < rate)
+    (perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
+    (st : TranscriptState rate (Lin F)) (x : Limbs k (Lin F)) :
+    Circuit F H (TranscriptState rate (Lin F)) :=
+  scope "transcriptAbsorbLimbs" do
+    absorbFieldsGadgetWith hr perm st x.limbs.toList
+
 /-- In-circuit `absorbPtr` for a Lurk `Ptr (Lin F)` (`tag`, `hash`). -/
 def absorbPtrGadgetWith {rate : Nat} (hr : 0 < rate)
     (perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
@@ -274,6 +296,12 @@ def absorbPointGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (r
     (st : TranscriptState rate (Lin F)) (p : CurvePoint (Lin F)) (materializePeriod : Nat := 1) :
     Circuit F H (TranscriptState rate (Lin F)) :=
   absorbPointGadgetWith hr (fun s => poseidonPermGadget params s materializePeriod) st p
+
+/-- Poseidon-backed in-circuit `absorbLimbs`. -/
+def absorbLimbsGadget {rate k : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+    (st : TranscriptState rate (Lin F)) (x : Limbs k (Lin F)) (materializePeriod : Nat := 1) :
+    Circuit F H (TranscriptState rate (Lin F)) :=
+  absorbLimbsGadgetWith hr (fun s => poseidonPermGadget params s materializePeriod) st x
 
 /-- Poseidon-backed in-circuit `absorbPtr`. -/
 def absorbPtrGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))

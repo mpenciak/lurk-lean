@@ -37,3 +37,6 @@ Chronological log of sessions that changed the design.
 - 2026-11-22. Confirmed circuit audit decisions D16–D21 (covering AUD-4, AUD-1, AUD-3, AUD-5, AUD-7,
   and AUD-9; revising I5 and I11), recorded I15 (raw `pubInput i` / separate `numPub` from AUD-16
   for E5), and deferred AUD-17 to the R4 optimization workflow.
+- 2026-11-22. Bound the single-field NIFS transcript to a caller-supplied `ppDigest` (SAFE pattern
+  `[.absorb 16, .squeeze 1]`, `I16`), added the checked NIFS verifier that asserts only the
+  prover-supplied points (`I17`, AUD-6) and `Transcript.absorbLimbs` (finishes AUD-10).

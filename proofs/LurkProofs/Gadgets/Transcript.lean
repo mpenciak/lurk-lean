@@ -256,6 +256,47 @@ theorem absorbPointGadgetWith_implements {rate : Nat} (hr : 0 < rate)
       (absorbPointSpec hr nativePerm) :=
   ⟨absorbPointGadgetWith_sound hr hi.sound, absorbPointGadgetWith_complete hr hi.complete⟩
 
+/-- Specification for `absorbLimbsGadgetWith`: exact agreement with native `absorbLimbsWith`. -/
+def absorbLimbsSpec {rate k : Nat} (hr : 0 < rate)
+    (nativePerm : Vector F (rate + 1) → Vector F (rate + 1)) :
+    Spec F H (Both (TranscriptState rate) (Limbs k)) (TranscriptState rate) where
+  post stx out := out = absorbLimbsWith hr nativePerm stx.1 stx.2
+
+theorem absorbLimbsGadgetWith_sound {rate k : Nat} (hr : 0 < rate)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
+      perm (permSpec nativePerm)) :
+    Sound (In := Both (TranscriptState rate) (Limbs k)) (Out := TranscriptState rate)
+      (fun stx => absorbLimbsGadgetWith hr perm stx.1 stx.2)
+      (absorbLimbsSpec hr nativePerm) := by
+  intro n env ⟨st, x⟩ _ hc
+  circuit_simp [absorbLimbsGadgetWith] at hc
+  have h := absorbFieldsGadgetWith_sound hr hs x.limbs.toList st n env hc
+  simpa [absorbLimbsSpec, absorbLimbsWith, absorbLimbsGadgetWith, Vector.toList_map] using h
+
+theorem absorbLimbsGadgetWith_complete {rate k : Nat} (hr : 0 < rate)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
+      perm (permSpec nativePerm)) :
+    Complete (In := Both (TranscriptState rate) (Limbs k)) (Out := TranscriptState rate)
+      (fun stx => absorbLimbsGadgetWith hr perm stx.1 stx.2)
+      (absorbLimbsSpec hr nativePerm) := by
+  intro n h env ⟨st, x⟩ _ _ hh
+  circuit_simp [absorbLimbsGadgetWith] at hh ⊢
+  exact absorbFieldsGadgetWith_complete hr hc x.limbs.toList st n h env hh
+
+theorem absorbLimbsGadgetWith_implements {rate k : Nat} (hr : 0 < rate)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hi : Implements (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
+      perm (permSpec nativePerm)) :
+    Implements (In := Both (TranscriptState rate) (Limbs k)) (Out := TranscriptState rate)
+      (fun stx => absorbLimbsGadgetWith hr perm stx.1 stx.2)
+      (absorbLimbsSpec hr nativePerm) :=
+  ⟨absorbLimbsGadgetWith_sound hr hi.sound, absorbLimbsGadgetWith_complete hr hi.complete⟩
+
 /-- Specification for `absorbPtrGadgetWith`: exact agreement with native `absorbPtrWith`. -/
 def absorbPtrSpec {rate : Nat} (hr : 0 < rate)
     (nativePerm : Vector F (rate + 1) → Vector F (rate + 1)) :
@@ -496,6 +537,13 @@ theorem absorbPtrGadget_implements {rate : Nat} (hr : 0 < rate)
       (fun stp => absorbPtrGadget (F := F) (H := H) hr params stp.1 stp.2 materializePeriod)
       (absorbPtrSpec hr (poseidonPerm params)) :=
   absorbPtrGadgetWith_implements hr (poseidonPerm_implements_permSpec params materializePeriod)
+
+theorem absorbLimbsGadget_implements {rate k : Nat} (hr : 0 < rate)
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
+    Implements (In := Both (TranscriptState rate) (Limbs k)) (Out := TranscriptState rate)
+      (fun stx => absorbLimbsGadget (F := F) (H := H) hr params stx.1 stx.2 materializePeriod)
+      (absorbLimbsSpec hr (poseidonPerm params)) :=
+  absorbLimbsGadgetWith_implements hr (poseidonPerm_implements_permSpec params materializePeriod)
 
 theorem squeezeFieldGadget_implements {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :

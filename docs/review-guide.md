@@ -29,6 +29,41 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-52] Bind the NIFS transcript to `ppDigest`, add a checked NIFS verifier and `Transcript.absorbLimbs` (AUD-3, AUD-6, AUD-10, AUD-12) (2026-11-22)
+
+- **NIFS challenge binding** (`Lurk/Gadgets/NovaFold.lean`, `NovaNIFSInput.ppDigest`,
+  `novaNIFSChallengeWith`/`novaNIFSChallengeGadgetWith`, `Lurk/Gadgets/DomainTag.lean`,
+  `novaNIFSIOPattern`): Verify the transcript is now a SAFE `Transcript.initPattern` over
+  `DomainTag.novaNIFSIOPattern = [.absorb 16, .squeeze 1]` with `DomainTag.novaNIFSDomainSep`,
+  that the 16 absorbed elements are `ppDigest` (first), `running` (`commW`, `commE`, `u`, `x`),
+  `fresh` (`commW`, `x`) and `commT` (the old pattern said 12 although 15 elements were absorbed),
+  and that the free `domainTag : F` parameter is gone from every `novaNIFS*` gadget, native function
+  and theorem. `ppDigest` is just a field element supplied by the caller (see `I16`): nothing
+  constrains it to be a digest of the R1CS shape.
+- **Checked verifier and caller obligations** (`novaNIFSVerifyCheckedWith`,
+  `novaNIFSVerifyCheckedCompact`; `proofs/LurkProofs/Gadgets/NovaFold.lean`,
+  `novaNIFSVerifyCheckedSpec`, `novaNIFSVerifyCheckedWith_implements`,
+  `novaNIFSVerifyCheckedCompact_implements`): Verify `Sound` assumes `onCurve b` ONLY for
+  `running.commW`/`running.commE` (`pre`), nothing about `fresh.commW`/`commT`; those two are in
+  completeness-only `advice` and in `post` (together with `out = novaNIFSVerifyWith …` and
+  `onCurve b out.commW ∧ onCurve b out.commE`). Verify the docstrings of `novaNIFSVerifyGadgetWith`,
+  `novaNIFSVerifyCompact` and `novaNIFSVerifyCheckedWith` list exactly which `assertOnCurve b`
+  obligations the caller owes. `assertOnCurve'` is a parameter (D12), not a hard-wired call.
+- **`Transcript.absorbLimbs`** (`Lurk/Gadgets/Transcript.lean`, `absorbLimbsWith`/
+  `absorbLimbsGadgetWith`/`absorbLimbs`/`absorbLimbsGadget`; `absorbLimbsSpec`,
+  `absorbLimbsGadgetWith_implements`): absorbs the `k` limbs of a `Limbs k` in order
+  (`x.limbs.toList`); `Lurk.Gadgets.Transcript` now imports `Lurk.Gadgets.NonNative` (finishes
+  AUD-10).
+- **`assertBitsBoolSpec`** (`proofs/LurkProofs/Gadgets/NovaFold.lean`, `assertBitsBool_implements`):
+  `AssertSpec` with no `pre` and `prop bits := ∀ i < k, bits[i] = 0 ∨ bits[i] = 1` (AUD-12, NovaFold
+  part; `assertTag`/`assertPtrEq` in `Cons` remain).
+- **Tests** (`Tests/GadgetsNova.lean`): NIFS tests now use the Neptune Pasta parameters
+  (`neptuneVestaT3`/`neptunePallasT3`, `RP = 55`) instead of `mkBenchParams`; verify
+  `ppDigest`-sensitivity, that `novaNIFSVerifyCheckedCompact` costs exactly 14 more constraints, and
+  that it rejects off-curve and non-canonical-infinity (`(1, 0, 1)`, `(0, 5, 1)`) `fresh.commW` and
+  `commT` which the unchecked verifier accepts. The compact-vs-materialized Poseidon saving is
+  `8 * 2 * 55 = 880` constraints (the previous `896` was for the old 15-element transcript).
+
 ## [RG-51] Add missing non-native arithmetic gadgets and proofs (AUD-10) (2026-11-22)
 
 - **New specs** (`proofs/LurkProofs/Gadgets/NonNative.lean`, `limbsOfBitsSpec`, `limbsToFieldSpec`,

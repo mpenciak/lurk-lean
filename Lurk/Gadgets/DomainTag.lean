@@ -144,9 +144,11 @@ def poseidonSpongeDomainSep : UInt32 := 0x53504e47
 /-- Custom domain tag reserved for generic non-SAFE `poseidonSponge` invocations (`id = 1`). -/
 def poseidonSpongeDefaultTag : Nat := customTag 1
 
-/-- Standard SAFE I/O pattern for single-field Nova NIFS (`absorbPoint` x3, `absorbField` x3,
-`squeezeField` x1 = 12 absorbs, 1 squeeze). -/
-def novaNIFSIOPattern : IOPattern := [.absorb 12, .squeeze 1]
+/-- Standard SAFE I/O pattern for single-field Nova NIFS: `ppDigest` (1 field element), `running`
+(`commW` and `commE` as 3 elements each, plus `u` and `x`: 8), `fresh` (`commW` as 3 elements plus
+`x`: 4) and `commT` (3 elements) are absorbed (16 elements in total), followed by 1 squeezed
+challenge. -/
+def novaNIFSIOPattern : IOPattern := [.absorb 16, .squeeze 1]
 
 /-- Standard SAFE I/O pattern for cycle-aware Nova NIFS (`ppDigest`, `running`, `fresh`, `commT`,
 followed by 1 squeezed challenge). Parameterized by the number of absorbed field elements

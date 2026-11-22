@@ -16,7 +16,7 @@ Every entry carries a status:
 ## Where things stand
 
 The circuit DSL, proof automation, end-to-end compiler/witness verification, and a full verified
-gadget library are implemented and passing `lake build --wfail`, `lake test` (400/400 checks), and
+gadget library are implemented and passing `lake build --wfail`, `lake test` (628/628 checks), and
 `cd proofs && lake build --wfail` (zero `sorry`, standard Lean axioms only, Lean `module` system
 enabled across both packages):
 
