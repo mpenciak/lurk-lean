@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-58] Add Transcript causality and Verified proofs (AUD-8 Wave 4B) (2026-11-22)
+
+- **Transcript causality & `Verified` bundles** (`proofs/LurkProofs/Causality/Transcript.lean`,
+  wired into `proofs/LurkProofs/Causality.lean` and `proofs/LurkProofs.lean`): Verify
+  `GadgetCausal` and `Verified` coverage for `initPatternGadget` (plus `@[simp]
+  initPatternLin_auxBelow` and `addLaneLin_auxBelow`), all 7 `*With` sponge gadgets
+  (`absorbFieldGadgetWith`, `absorbFieldsGadgetWith`, `absorbPointGadgetWith`,
+  `absorbPtrGadgetWith`, `absorbLimbsGadgetWith`, `squeezeFieldGadgetWith`,
+  `squeezeFieldsGadgetWith`), and the 7 Poseidon-backed wrappers (`absorbFieldGadget`,
+  `absorbFieldsGadget`, `absorbPointGadget`, `absorbPtrGadget`, `absorbLimbsGadget`,
+  `squeezeFieldGadget`, `squeezeFieldsGadget`), which temporarily take
+  `(hperm : GadgetCausal ... (fun s => poseidonPermGadget params s materializePeriod))` until
+  `Causality/Poseidon.lean` lands.
+
 ## [RG-57] Add Curve causality and Verified proofs (AUD-8 Wave 4B) (2026-11-22)
 
 - **Curve causality & `Verified` bundles** (`proofs/LurkProofs/Causality/Curve.lean`, wired into
