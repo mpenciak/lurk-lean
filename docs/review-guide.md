@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-43] Add Cons AssertSpecs and make unconsCheckedSpec non-vacuous (AUD-11, AUD-12) (2026-11-22)
+
+- **Non-vacuous `Cons` specifications** (`proofs/LurkProofs/Gadgets/Cons.lean`, `unconsCheckedSpec`,
+  `carCheckedSpec`, `unconsCheckedWith_sound_uncond`): Verify `p.tag = consTag` moved from `pre`
+  to completeness-only `advice` (so `Implements.sound` enforces the cons tag without an input
+  precondition), `unconsCheckedWith_sound_uncond` remains temporarily as a 1-line corollary for
+  Wave 1 `Poseidon.lean` compatibility, and unused `carCheckedWith_sound_uncond` /
+  `unconsChecked_sound_uncond` were removed.
+- **Assertion specs** (`proofs/LurkProofs/Gadgets/Cons.lean`, `assertTagSpec`,
+  `assertTag_implements`, `assertPtrEqSpec`, `assertPtrEq_implements`): Verify `assertTagSpec`
+  (`AssertSpec F H Ptr`, `prop p := p.tag = expectedTag`) and `assertPtrEqSpec`
+  (`AssertSpec F H (Both Ptr Ptr)`, `prop pq := pq.1 = pq.2`) have non-vacuous `Sound` and
+  matching `Complete` proofs.
+
 ## [RG-42] Emphasize lean-beam-first workflow and module encapsulation (2026-11-22)
 
 - **Agent build/iteration guidance** (`AGENTS.md`, "Build and test"): Verify `lean-beam` (`lean_update`,
