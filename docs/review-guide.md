@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-10] Verify Poseidon permutation, hash, sponge, and Poseidon-backed Cons gadgets (2026-11-22)
+
+- **Poseidon permutation, hash & sponge verification** (`proofs/LurkProofs/Gadgets/Poseidon.lean`,
+  `sboxSpec`, `sbox_eq_pow`, `sboxGadget_sound_pow`, `fullRoundSpec`, `partialRoundSpec`,
+  `poseidonPermSpec`, `poseidonHash2Spec`, `poseidonHash4Spec`, `poseidonSpongeGadget_sound`/
+  `complete`; E1): Verify exact agreement with native Poseidon for ALL `PoseidonParams F t`, both
+  `pow5`/`pow7` (linked algebraically to `x^5`/`x^7`), and all `materializePeriod : Nat` via O(1)
+  round-loop induction.
+- **D12 compositional Poseidon-backed cons proofs** (`proofs/LurkProofs/Gadgets/Poseidon.lean`,
+  `poseidonHashPtrsGadget_implements`, `consPoseidon_implements`, `unconsPoseidon_implements`,
+  `unconsCheckedPoseidon_sound_uncond`, `unconsCheckedPoseidon_implements`; D6, D12): Verify zero
+  unfolding of `consWith`/`unconsWith`/`unconsCheckedWith` internals, exclusion of `Spec.advice`
+  from all `Sound` proofs, and unconditional tag+hash soundness (`p.tag = consTag`) in
+  `unconsCheckedPoseidon_sound_uncond`.
+- **Root proof wiring** (`proofs/LurkProofs.lean`): Wires `LurkProofs.Gadgets.Poseidon` into
+  `LurkProofs`.
+
 ## [RG-9] Add and verify in-circuit Pasta elliptic curve gadgets (2026-11-22)
 
 - **Pasta curve representation & complete native ops** (`Lurk/Gadgets/Curve.lean`, `CurvePoint`,
