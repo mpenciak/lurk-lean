@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-63] Close out audit documentation, README, PoC results, TODO, log, and gadget guide (2026-11-22)
+
+- **Audit & roadmap closeout** (`docs/audit-2026-11-22.md`, `docs/TODO.md`, `docs/log.md`): Verify
+  `AUD-1` through `AUD-16` are marked **Done** with exact `RG-38`–`RG-62` commit citations,
+  `AUD-17` remains deferred to the R4 optimization workflow (`TODO.md` C4), `E1` reflects Neptune
+  Grain-LFSR Pasta Poseidon parameters/KATs/bijectivity done with concrete `Valid` proof tracked
+  under `C5`, and `docs/log.md` summarizes the audit remediation session (`RG-38`–`RG-63`).
+- **Status, PoC gaps & developer guide** (`docs/README.md`, `docs/poc-results.md`,
+  `docs/gadget-guide.md`): Verify `docs/README.md` matches the `738/738` `lake test` count, exact
+  constraint counts (`10,383c`/`10,397c` single-field NIFS; `21,450c`/`22,652c` cycle NIFS), and
+  current module layout; verify `docs/poc-results.md` updates Gap 1 to reflect full `GadgetCausal`
+  + `Verified` coverage across all verified gadgets and end-to-end `Fp p` `R1CS.isSat` NIFS
+  theorems; and verify `docs/gadget-guide.md` documents `PrimeField.modulus`/`guard`/`Op.fail`,
+  `AssertSpec`, `Verified`, `DomainTag`/SAFE `Transcript`, safe default naming (`uncons`, `*Checked`,
+  `*Unchecked`, `*Toy`), and the collection-combinator usability patterns (`size_for*_of_zero`,
+  `foldVec` zipping + prefix bridge + `P := fun _ _ => True`, `opsCausal_forVec`).
+
 ## [RG-62] Add NovaFold causality, Verified bundles, and end-to-end Fp p NIFS theorems (AUD-8 Wave 4C) (2026-11-22)
 
 - **NovaFold causality & `Verified` bundles** (`proofs/LurkProofs/Causality/NovaFold.lean`, wired

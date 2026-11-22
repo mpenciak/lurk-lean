@@ -16,39 +16,59 @@ Every entry carries a status:
 ## Where things stand
 
 The circuit DSL, proof automation, end-to-end compiler/witness verification, and a full verified
-gadget library are implemented and passing `lake build --wfail`, `lake test` (724/724 checks), and
+gadget library are implemented and passing `lake build --wfail`, `lake test` (738/738 checks), and
 `cd proofs && lake build --wfail` (zero `sorry`, standard Lean axioms only, Lean `module` system
 enabled across both packages):
 
-- **Circuit DSL (`Lurk/Circuit/`)**: builder monad, `Lin` combinators and zero-constraint
-  `Lin.compact`, `materialize`, collection combinators, `Shape` library, `Spec` / `AssertSpec`,
-  O(n log n) `List.mergeSort` R1CS compiler, checker, and per-scope `BlowupWarning` reports (B2,
-  B3, B8, C3; [gadget-guide.md](gadget-guide.md)).
+- **Circuit DSL (`Lurk/Circuit/`)**: O(N) well-formed `Array`-accumulator builder monad (`Op.fail`
+  / `guard` for build-time parameter checks; `I1`, D16), `Lin` combinators and zero-constraint
+  `Lin.compact`, `materialize`, collection combinators (`forList`/`forVec`/`forFin`,
+  `mapList`/`mapVec`, `foldList`/`foldVec`/`foldFin`), `Shape` library, `Spec` / `AssertSpec`,
+  O(n log n) `List.mergeSort` R1CS compiler (with `R1CS.isSat` size checks and scope-name
+  validation), checker, and per-scope `BlowupWarning` reports (B2, B3, B8, C3;
+  [gadget-guide.md](gadget-guide.md)).
 - **Gadget library (`Lurk/Gadgets/`)**: `Basic`, `Bool` (boolean ops, `assertNotZero`, `condSwap`,
-  `safeDiv`, `divChecked`), `Bits` (`fromBits`, `toBits`, `lessThanConst`, `toBitsStrict`,
-  `lessThan`), `Mux` (`mux2`, `mux2Const`, `assertOneHot*`, `caseSelect*`), `Cons` (tagged pointers,
-  `assertTag`, `isPtrEqual`, `consWith`/`unconsCheckedWith`), `Poseidon` (materialized and
-  zero-extra-constraint `Lin.compact` 240c/288c permutations, hashes, sponge), `Merkle` (generic +
-  Poseidon), `Transcript` (duplex Poseidon Fiat-Shamir), `Curve` (in-circuit Pasta curves),
-  `NonNative` (multi-limb modular arithmetic), and `NovaFold` (both single-field NIFS at 10,383c and
-  cycle-aware non-native NIFS at 21,450c / checked 22,652c on full Pasta parameters).
+  `divUnchecked`, `divChecked`), `Bits` (`fromBits`, `toBits`, `lessThanConst`, `toBitsStrict`,
+  `toBitsCanonical`, `lessThanUnchecked`, `lessThanChecked`), `Mux` (`mux2`, `mux2Const`,
+  `assertSumOne`, `assertOneHotStrict`, `caseSelect*`), `Cons` (tagged pointers, `assertTag`,
+  `isPtrEqual`, safe tag-checked `uncons`/`carChecked`, `*Unchecked`/`*Toy`), `DomainTag` (central
+  domain-tag registry and SAFE `IOPattern` hasher), `Poseidon` (materialized and
+  zero-extra-constraint `Lin.compact` permutations, Neptune Grain-LFSR / Cauchy-MDS Pasta
+  parameters `neptunePallasT3`/`T5` & `neptuneVestaT3`/`T5` with BLS12-381 `Fr` & Pasta KATs,
+  hashes, non-empty sponge, `unconsPoseidon*`), `Merkle` (generic + Poseidon), `Transcript` (SAFE
+  pattern-bound duplex Poseidon Fiat-Shamir with `absorbLimbs`), `Curve` (in-circuit Pasta curves
+  with canonical `(0, 0, 1)` infinity), `NonNative` (multi-limb modular arithmetic including
+  canonical `limbsMulMod`, `limbsAddMod`, `limbsMulAddMod`, `limbsReduce`, `limbsOfBits`,
+  `limbsToField`, `fieldToLimbs`), and `NovaFold` (single-field `ppDigest`-bound NIFS at 10,383c /
+  checked 10,397c, and cycle-aware non-native NIFS at 21,450c / checked 22,652c on full Pasta
+  parameters).
 - **Verification & automation (`proofs/LurkProofs/`)**: `FieldModel` with prime-field `toNat` laws
   and concrete runtime `FieldModel (Fp p)` (odd prime `p`), `Tactics` (`@[lurk_circuit]`,
   `circuit_sound!`/`complete!`/`implements!`/`use`/`step`/`split`/`causal`, `Loops`, `Causality`),
   verified witness generation (`Witness.lean`, B4) and R1CS compiler (`Compiler.lean`, B5),
-  end-to-end runtime `Fp p` `R1CS.isSat` theorems (`Causality.lean`), and full `Sound`/`Complete`/
-  `Implements` proofs for every gadget above.
-- **Not yet built**: fast four-limb Pasta field (D1–D3), native Pasta curve arithmetic / parallel
-  Pippenger MSM / full Nova prover (E2–E4), audited Grain-LFSR Poseidon round constants (E1), and
-  the Lurk language/VM step circuit (E5).
+  Mathlib `WeierstrassCurve.Affine.Point` elliptic-curve group homomorphism (`Gadgets/CurveGroup.lean`,
+  D20), `PoseidonParams.Valid` & bijectivity (`Gadgets/Poseidon.lean`, D21), and `Verified` /
+  `AssertSpec.Verified` bundles + complete causality coverage (`Causality/*.lean`) with end-to-end
+  runtime `Fp p` `R1CS.isSat` soundness and completeness theorems for core gadgets and both
+  single-field and cycle-aware `NovaFold` (`Causality/NovaFold.lean`, AUD-8).
+- **Not yet built**: fast four-limb Pasta field (D1–D3), concrete `PoseidonParams.Valid` discharge
+  for `neptune*` and `FieldModel` for Pasta fields (C5, D4), native Pasta curve arithmetic /
+  parallel Pippenger MSM / full Nova prover (E2–E4), and the Lurk language/VM step circuit (E5,
+  resolving `I15`).
 
 Code layout:
 
 - The repository root is the runtime Lake package `lurk`, with no dependencies (D4).
   `Lurk/Field` is the field interface and the slow reference field. `Lurk/Circuit` is the DSL.
-  `Lurk/Gadgets` is the gadget library. `Tests/` is the modular test library with `Tests/Main.lean`
-  as the test executable.
-- `proofs/` is a second Lake package, `lurkProofs`, that depends on the runtime and on Mathlib.
+  `Lurk/Gadgets` is the gadget library (`Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `DomainTag`,
+  `Poseidon`, `Merkle`, `Transcript`, `Curve`, `NonNative`, `NovaFold`). `Tests/` is the modular
+  test library (`CircuitPolish`, `GadgetsBits`, `GadgetsNonNative`, `GadgetsNova`, `GadgetsPoseidon`)
+  with `Tests/Main.lean` as the test executable.
+- `proofs/` is a second Lake package, `lurkProofs`, that depends on the runtime and on Mathlib:
+  `Gadgets/` holds `Spec`/`AssertSpec` correctness proofs plus `CurveGroup.lean`; `Causality/`
+  holds per-gadget `GadgetCausal` and `Verified` proofs (`Helpers`, `Basic`, `Bool`, `Bits`, `Mux`,
+  `Cons`, `Curve`, `Transcript`, `Poseidon`, `Merkle`, `NonNative`, `NovaFold`) re-exported by
+  `Causality.lean`.
 
 ## Files in this directory
 
@@ -61,6 +81,6 @@ Code layout:
 | [prior-art.md](prior-art.md) | Surveyed external projects. |
 | [review-guide.md](review-guide.md) | Per-commit human review guides (`RG` entries). |
 | [gadget-guide.md](gadget-guide.md) | Practical developer guide to writing and verifying gadgets. |
-| [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed (`AUD-1`–`AUD-16` in progress, `AUD-17` deferred). |
+| [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` deferred to R4. |
 | [log.md](log.md) | Chronological log of sessions that changed the design. |
 | [TODO.md](TODO.md) | Planned work and items under consideration. |

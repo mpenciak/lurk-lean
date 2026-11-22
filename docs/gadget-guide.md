@@ -20,6 +20,21 @@ A practical guide to building, testing, profiling, and formally verifying R1CS g
   plain `public section` (without `@[expose]`) and expose a minimal `public theorem` equational API
   (`output_*`, `ops_*`, `size_*`) so downstream modules and linters never unfold internal `run` or
   `Array` accumulator steps during `whnf`.
+- **Compile-time parameter guards (`PrimeField.modulus`, `guard`, `Op.fail`, D16)**: validate static
+  soundness preconditions (such as `2 ^ k ≤ PrimeField.modulus F`, `bound ≤ PrimeField.modulus F`,
+  non-zero limb moduli) with `guard cond msg` at circuit build time instead of relying solely on
+  proof hypotheses. Compiling a failing `guard` (`Op.fail`) returns `.error msg`, and its
+  `ConstraintsHold` semantics is `False`. Prefer canonical parameterless forms (`toBitsCanonical`)
+  over passing free modulus/bound integers.
+- **Safe defaults & naming (`D19`, `AUD-15`)**: default names must enforce their full invariants
+  (`uncons` takes a hash gadget and enforces `p.tag = consTag`; `divChecked`, `lessThanChecked`,
+  `assertOneHotStrict` check their preconditions). Mark variants that skip checks or use test-only
+  hashes explicitly with `Unchecked` or `Toy` (`unconsUnchecked`, `divUnchecked`, `lessThanUnchecked`,
+  `unconsCheckedToy`).
+- **Central domain tags & SAFE `Transcript` (`D18`)**: register all protocol separators and hash
+  tags in `Lurk/Gadgets/DomainTag.lean` (never pass ad-hoc raw tag literals), initialize Fiat-Shamir
+  transcripts with SAFE static I/O-pattern binding (`Transcript.initPattern` / `initPatternLin`), and
+  absorb an explicit `ppDigest` first when binding challenges to public parameters (`I16`).
 
 ## 2. Building a gadget
 
@@ -72,9 +87,21 @@ Every gadget owns both its constraints and its witness generation (R2):
   - `Circuit.mapList` / `Circuit.mapVec`: map a gadget over a list/vector, preserving length.
   - `Circuit.foldList` / `Circuit.foldVec` / `Circuit.foldFin`: thread an accumulator across steps.
 
-  `Lurk/Circuit/Semantics.lean` provides index-free compositional Soundness and Completeness
-  lifting lemmas for all of these (`constraintsHold_forVec_get`, `output_mapVec_get`,
-  `foldList_sound`, `foldList_complete`, etc.), avoiding manual allocation-offset arithmetic.
+  `Lurk/Circuit/Semantics.lean` and `proofs/LurkProofs/Tactics/Causality.lean` provide lifting
+  lemmas for these combinators, avoiding manual `*Aux` recursion and index-offset arithmetic:
+  - Elementwise `forVec` / `forList` loops lift cleanly via `constraintsHold_forVec_get`,
+    `constraintsHold_forVec_of_honest`, `constraintsHold_forList_mem`, and
+    `constraintsHold_forList_of_honest`; when zero-allocation loops precede later steps, rewrite
+    their allocation count with `size_forList_of_zero`, `size_forVec_of_zero`, or
+    `size_forFin_of_zero`, and prove causality in a few lines with `opsCausal_forVec` /
+    `opsCausal_forList`.
+  - `foldVec` (`foldVec_sound` / `foldVec_complete`) matches `List.foldl` specifications naturally.
+    Because `foldList_sound` exposes membership `x ∈ xs` without prefix indices, zip parallel inputs
+    via `Vector.ofFn` before folding (as in `merkleRootWith`), bridge index-based specs with a
+    small `List.take`/prefix lemma, and instantiate `P := fun _ _ => True` in `foldVec_complete`
+    when completeness relies only on static inputs.
+  - `mapVec` lifts soundness/completeness via `output_mapVec_get` and
+    `constraintsHold_mapVec_of_honest`, and `opsCausal_mapVec` proves `OpsCausal` directly.
 
 ### Compositional `*With` parameterization (D12, R4)
 
@@ -160,9 +187,11 @@ theorem select_implements : selectSpec.Implements fun (c, a, b) => select c a b 
 
 ### Assertion gadgets: `AssertSpec`
 
-For `Unit`-returning assertion gadgets (`assertEq`, `assertBool`, `assertNotZero`, `assertOnCurve`,
-`assertLessThanConst`), **do not** put the enforced property in `Spec.pre` (that makes `Sound`
-vacuous: `P x → ConstraintsHold → P x`). Instead, use `AssertSpec F H In` (`AssertSpec.ofProp`):
+For `Unit`-returning assertion gadgets (`assertEq`, `assertBool`, `assertNotZero`, `assertTag`,
+`assertPtrEq`, `assertVecBool`, `assertOnCurve`, `assertLessThanConst`,
+`assertLimbsLessThanConst`, `assertLimbsCanonical`), **do not** put the enforced property in
+`Spec.pre` (that makes `Sound` vacuous: `P x → ConstraintsHold → P x`). Instead, use
+`AssertSpec F H In` (`AssertSpec.ofProp`):
 - `AssertSpec.Sound`: assumes `pre` alone and concludes `prop`.
 - `AssertSpec.Complete`: assumes `pre`, `prop`, and `advice`, and concludes `ConstraintsHold`.
 - `AssertSpec.toSpec`: embeds an `AssertSpec` into a `Spec F H In UnitShape` if needed.
@@ -202,14 +231,17 @@ simp set avoids touching the global simp set:
 `Sound` and `Complete` reason over the operation list `List (Op F H)`. Two proof modules close the
 gap to the compiled R1CS artifact:
 
-- **Causal witness generation (`proofs/LurkProofs/Witness.lean`, B4)**: prove `GadgetCausal` (or
-  `OpsCausal`) showing each `alloc`/`allocN` generator reads only `pub` and earlier `aux < cur`.
-  Then `Compiled.witgen_honest_of_extract` / `compileOps_witgen_honest` guarantees executable
+- **Causal witness generation and `Verified` bundles (`proofs/LurkProofs/Witness.lean`, B4,
+  AUD-8)**: prove `GadgetCausal` (in `proofs/LurkProofs/Causality/<Module>.lean`) showing each
+  `alloc`/`allocN` generator reads only `pub` and earlier `aux < cur`, and package `Implements` +
+  `GadgetCausal` into `Verified main S` (`S.Verified main`) or `A.Verified main`. Then
+  `Compiled.witgen_honest_of_extract` / `compileOps_witgen_honest` guarantees executable
   `Compiled.witgen` produces an `Honest` assignment.
 - **Compiled R1CS equivalence (`proofs/LurkProofs/Compiler.lean`, B5)**: `Row.eval_toRow`,
-  `compileOps_isSat_iff_constraintsHold`, `Circuit.compile_sound_isSat`,
-  `Circuit.compile_complete_isSat`, and `AssertSpec.compile_{sound,complete}_isSat` lift `Sound`
-  and `Complete` directly to the compiled sparse matrices `R1CS.isSat` / `Compiled.isSat`.
+  `compileOps_isSat_iff_constraintsHold`, `Verified.compile_{sound,complete}_isSat`,
+  `AssertSpec.Verified.compile_{sound,complete}_isSat`, `Circuit.compile_{sound,complete}_isSat`,
+  and `AssertSpec.compile_{sound,complete}_isSat` lift `Verified` / `Sound` / `Complete` directly
+  to the compiled sparse matrices `R1CS.isSat` / `Compiled.isSat`.
 
 ## 6. Testing and pre-commit checklist
 

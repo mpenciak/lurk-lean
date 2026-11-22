@@ -14,23 +14,22 @@ When an item is finished, delete it here and record any decision it produced in 
 
 This is a proposal, not an agreement. (Items B2–B8 and C1–C3 are complete.)
 
-1. Matej reviews the unreviewed implementation choices I1–I14 (B1).
-2. Start the proving stack with the fast field (D1 to D4), audited Poseidon constants (E1), native
-   Pasta curves & MSM (E2–E3), full Nova prover (E4), and the Lurk VM (E5).
+1. Matej reviews the unreviewed implementation choices I1–I18 (B1).
+2. Start the proving stack with the fast field (D1 to D4), concrete `Valid` / primality proofs
+   (C5), native Pasta curves & MSM (E2–E3), full Nova prover (E4), and the Lurk VM (E5).
 
 ## B. From proof of concept to library
 
-- **B1. Review the implementation choices. (Matej)** Entries I1 to I14 in `docs/open-questions.md`
+- **B1. Review the implementation choices. (Matej)** Entries I1 to I18 in `docs/open-questions.md`
   were made while writing code and have not been reviewed. Each one becomes a decision or gets changed.
 
 ## C. Audit follow-ups
 
-- **C4. Work through the circuit audit of 2026-11-22.** `docs/audit-2026-11-22.md` lists findings
-  `AUD-1` to `AUD-17` with a dispatch table. Decisions `D16`–`D21` (covering `AUD-1`, `AUD-3`,
-  `AUD-4`, `AUD-5`, `AUD-7`, `AUD-9`) were confirmed on 2026-11-22; fixes `AUD-1` through `AUD-16`
-  are in progress, and `AUD-17` (constraint-count optimization targets) is deferred to the R4
-  optimization workflow. Delete each finding's entry from the audit's summary table (or mark it done
-  there) as it lands, and delete this item when none remain.
+- **C4. Circuit audit optimization targets (`AUD-17`).** `docs/audit-2026-11-22.md` findings
+  `AUD-1` through `AUD-16` are complete (`RG-38`–`RG-63`). `AUD-17` (constraint-count optimization
+  targets for `limbsMulMod`, `scalarMulBits`, and `toBitsStrict`) remains deferred to the R4
+  optimization workflow; delete this item once those optimization targets are resolved or folded
+  into R4 benchmarks.
 - **C5. Discharge `PoseidonParams.Valid` for the concrete Neptune Pasta parameter sets.**
   `poseidonPerm_bijective` (RG-49) is proved for any `Valid` parameters, but `neptunePallasT3`/
   `T5` and `neptuneVestaT3`/`T5` are not yet shown `Valid` (the S-box exponent coprimality with
@@ -56,8 +55,12 @@ This is a proposal, not an agreement. (Items B2–B8 and C1–C3 are complete.)
 
 In rough dependency order. None of this is designed yet; each needs its own discussion first.
 
-- **E1. Poseidon over the Pasta fields**, as a native function and as a gadget. It replaces the
-  stand-in hash in `uncons` and is the first large gadget.
+- **E1. Poseidon over the Pasta fields (gadgets & Neptune constants done; `RG-47`–`RG-49`).**
+  Neptune Grain-LFSR round constants, Cauchy MDS, native functions, materialized/`Lin.compact`
+  gadgets (`neptunePallasT3`/`T5`, `neptuneVestaT3`/`T5`), BLS12-381 `Fr` bit-for-bit & Pasta KATs,
+  and `PoseidonParams.Valid` / bijectivity are implemented. Remaining proof work is discharging
+  `PoseidonParams.Valid` on the concrete Pasta parameter sets (tracked under `C5` above, depending
+  on `D4`).
 - **E2. The Pallas and Vesta curves**: point arithmetic tuned for these two curves.
 - **E3. Multi-scalar multiplication**: parallel Pippenger, for Pedersen commitments.
 - **E4. Nova**: relaxed R1CS, the folding scheme, and the verifier circuit. The verifier circuit

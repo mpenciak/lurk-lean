@@ -33,10 +33,16 @@ Finished 2026-11-19.
 
 ## Gaps between what is proved and what runs
 
-1. **Honest assignments are not yet linked to the witness program (closed 2026-11-22).**
+1. **Honest assignments are not yet linked to the witness program (closed 2026-11-22;
+   full library coverage closed in AUD-8, `RG-56`–`RG-62`).**
    `proofs/LurkProofs/Witness.lean` formalizes causal ordering (`Env.AgreeBelow`, `Lin.auxBelow`,
-   `GenCausal`, `OpsCausal`, `GadgetCausal`; I14) and proves `Compiled.witgen_honest_of_extract`
-   (linked to `compileOps` in `proofs/LurkProofs/Compiler.lean`).
+   `GenCausal`, `OpsCausal`, `GadgetCausal`, and `Verified`/`AssertSpec.Verified` bundling
+   `Implements ∧ GadgetCausal`; I14) and proves `Compiled.witgen_honest_of_extract`
+   (linked to `compileOps` in `proofs/LurkProofs/Compiler.lean`). Every verified gadget across
+   `proofs/LurkProofs/Causality/*` (`Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `Curve`, `Transcript`,
+   `Poseidon`, `Merkle`, `NonNative`, `NovaFold`) now has both `GadgetCausal` and `Verified`
+   proofs, including end-to-end `Fp p` `R1CS.isSat` soundness and completeness theorems for both
+   `novaNIFSVerifyCheckedCompact` and `cycleNovaNIFSVerifyCheckedCompact`.
 2. **The compiler is not verified (closed 2026-11-22).** `proofs/LurkProofs/Compiler.lean` proves
    `Lin.eval_compact`, `Row.eval_toRow`, `compileOps_witgen_honest`,
    `compileOps_isSat_iff_constraintsHold`, and end-to-end `Circuit`/`AssertSpec.compile_{sound,complete}_isSat`.

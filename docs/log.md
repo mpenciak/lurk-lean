@@ -43,3 +43,13 @@ Chronological log of sessions that changed the design.
 - 2026-11-22. Implemented and verified the cycle-aware Nova folding verifier (`cycleNova*`, D17,
   AUD-1, `I18`) folding `arity` non-native `Limbs k` public inputs modulo `m` with `assertLimbsCanonical`,
   SAFE `novaCycleNIFSIOPattern`, and an explicit no-wrap condition for `u' = u₁ + r`.
+- 2026-11-22. Completed full circuit audit remediation (`AUD-1`–`AUD-16`, `RG-38`–`RG-63`): added
+  `PrimeField.modulus` + `Op.fail`/`guard` (`D16`), `O(N)` `Array`-accumulator `Circuit` (`I1`),
+  `R1CS.isSat` size checks & scope-name validation (`AUD-16`), `DomainTag` + SAFE `Transcript` +
+  non-empty sponge + `ppDigest` binding (`D18`, `I16`), safe tag-checked `uncons` (`D19`), canonical
+  infinity & Mathlib `WeierstrassCurve.Affine.Point` homomorphism (`D20`), Neptune Grain-LFSR /
+  Cauchy-MDS Pasta Poseidon parameters + KATs + `PoseidonParams.Valid` bijectivity (`D21`), canonical
+  `limbsMulMod` + missing non-native arithmetic (`AUD-2`, `AUD-10`), cycle-aware Nova verifier
+  (`D17`, `I18`), deduplicated combinators & unambiguous gadget names (`AUD-13`, `AUD-15`), `Verified`
+  bundles + split `Causality/*` coverage with end-to-end `Fp p` `R1CS.isSat` theorems (`AUD-8`),
+  and updated design documentation (`RG-63`, `AUD-17` deferred to R4).
