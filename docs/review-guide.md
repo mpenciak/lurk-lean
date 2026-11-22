@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-78] Record Lean vs. Rust pasta_curves benchmark baselines and E6 targets (2026-11-22)
+
+- **Benchmark baselines** ([docs/benchmarks.md](benchmarks.md)): Verify the Lean (`lake exe bench`)
+  vs. Rust `pasta_curves` v0.5.2 (used by `lurk-beta` / `arecibo`) baseline numbers and root-cause
+  breakdown (0.73×–1.13× core field ops, 1.38× `inv`, 2.45× `sqrt`, ~1.3× curve ops, 1.85× seq /
+  2.62× par `2^16` Pippenger MSM).
+- **Optimization backlog** ([docs/TODO.md](TODO.md) `E6`, [docs/README.md](README.md)): Verify the
+  concrete gap-closing items added under `E6` (dedicated `sqr`, `inv`/`sqrt` addition chains, flat
+  unboxed point/bucket buffers, and `Task.spawn` allocator-contention reduction) and the link in
+  `docs/README.md`.
+
 ## [RG-77] Add curve/MSM benchmarks and close out E2–E3 design docs (2026-11-22)
 
 - **Native curve & MSM benchmarks** (`Tests/CurveBench.lean`, `Tests/BenchMain.lean`,
