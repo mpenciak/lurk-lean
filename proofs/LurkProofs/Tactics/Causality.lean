@@ -1,7 +1,9 @@
-import Lean
-import LurkProofs.Witness
-import LurkProofs.Compiler
-import LurkProofs.Tactics.Loops
+module
+
+public meta import Lean
+public import LurkProofs.Witness
+public import LurkProofs.Compiler
+public import LurkProofs.Tactics.Loops
 
 /-!
 # Proof automation for witness causality (`GadgetCausal`, `OpsCausal`, `GenCausal`, `Lin.auxBelow`)
@@ -22,6 +24,8 @@ Extends `LurkProofs.Witness` with:
    - `circuit_causal [defs...]`: opens a `GadgetCausal` (or `OpsCausal`) goal, unfolds `[defs...]`,
      splits conjunctions, and discharges `GenCausal` and `auxBelow` subgoals automatically.
 -/
+
+@[expose] public section
 
 namespace Lurk
 
@@ -231,6 +235,14 @@ theorem GadgetCausal.comp {In Mid Out : Type → Type} [AllWires In] [AllWires M
   exact ⟨⟨hc1, hc2⟩, hout2⟩
 
 end OpsCausalCombinators
+
+end Lurk
+
+end
+
+public meta section
+
+namespace Lurk
 
 /-! ## Meta tactics for causality (`circuit_aux_below`, `circuit_gen_causal`, `circuit_causal`) -/
 

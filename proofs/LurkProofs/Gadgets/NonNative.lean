@@ -1,6 +1,8 @@
-import LurkProofs.Field
-import LurkProofs.Tactics
-import Lurk.Gadgets.NonNative
+module
+
+public import LurkProofs.Field
+public import LurkProofs.Tactics
+public import Lurk.Gadgets.NonNative
 
 /-!
 # Verification of non-native multi-limb integer and modular arithmetic
@@ -19,6 +21,8 @@ Proves:
    `limbsMulSpec` and `limbsAddSpec`): verifies `val(a) * val(b) = val(q) * val(m) + val(r)`
    and modular congruence `(val(a) * val(b)) % val(m) = val(r) % val(m)`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

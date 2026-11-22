@@ -40,8 +40,10 @@ and Matej has not yet seen them.
   `Sound` needed it.
 - **I9. Sibling scopes with the same name are renamed apart** (`isZero`, `isZero[1]`), where
   bellpepper would panic.
-- **I10. The code does not use Lean's module system.** Mathlib now warns about importers that do
-  not. Moving to it is a mechanical change we should make before the code base grows.
+- **I10. The code does not use Lean's module system (superseded 2026-11-22).** Both `lurk` and
+  `lurkProofs` (all 48 `.lean` files) now use Lean's `module` system (`module`, `public import`,
+  `@[expose] public section`, and `public meta section` for tactics/simp attrs), eliminating all
+  Mathlib import warnings and enabling `build-args: "--wfail"` on `proofs/` in CI (TODO B3).
 - **I11. `modulus` and `toNat` laws live directly on `FieldModel` (2026-11-22).** Rather than
   introducing a separate prime-field subclass on top of `FieldModel` (I6), `FieldModel` directly
   requires `modulus : ℕ`, `toNat_lt`, `cast_toNat`, and `toNat_natCast`, from which `CharP F modulus`

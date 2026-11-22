@@ -1,9 +1,11 @@
-import LurkProofs.Tactics
-import LurkProofs.Gadgets.Basic
-import LurkProofs.Gadgets.Bool
-import LurkProofs.Gadgets.Bits
-import LurkProofs.Gadgets.Poseidon
-import Lurk.Gadgets.Merkle
+module
+
+public import LurkProofs.Tactics
+public import LurkProofs.Gadgets.Basic
+public import LurkProofs.Gadgets.Bool
+public import LurkProofs.Gadgets.Bits
+public import LurkProofs.Gadgets.Poseidon
+public import Lurk.Gadgets.Merkle
 
 /-!
 # Verification of compositional Merkle inclusion gadgets
@@ -13,6 +15,8 @@ Verifies `merkleRootWith`, `assertMerkleVerifyWith`, and `assertMerkleVerifyChec
 `hash2Spec hash2` (docs/decisions.md, D12), and derives 1-line corollaries for both materialized
 `poseidonHash2Gadget` and zero-extra-constraint `poseidonHash2CompactGadget` (R4 refinement).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

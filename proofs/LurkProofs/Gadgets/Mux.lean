@@ -1,7 +1,9 @@
-import LurkProofs.Tactics
-import LurkProofs.Gadgets.Basic
-import LurkProofs.Gadgets.Bool
-import Lurk.Gadgets.Mux
+module
+
+public import LurkProofs.Tactics
+public import LurkProofs.Gadgets.Basic
+public import LurkProofs.Gadgets.Bool
+public import Lurk.Gadgets.Mux
 
 /-!
 # Verification of multi-way multiplexer and one-hot dispatch gadgets
@@ -17,6 +19,8 @@ Verifies all gadgets in `Lurk/Gadgets/Mux.lean`:
 - `caseSelectOneHot`: one-hot refinement saving 1 constraint (`k - 1` constraints for `k ≥ 1`)
   that implements the same weighted-sum / one-hot semantics under `Σ cᵢ = 1` (D12 / R4).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

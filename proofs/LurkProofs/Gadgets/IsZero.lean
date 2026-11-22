@@ -1,10 +1,14 @@
-import LurkProofs.Field
-import Lurk.Circuit.Spec
-import Lurk.Gadgets.Basic
+module
+
+public import LurkProofs.Field
+public import Lurk.Circuit.Spec
+public import Lurk.Gadgets.Basic
 
 /-!
 # `isZero` implements its spec
 -/
+
+@[expose] public section
 
 namespace Lurk
 

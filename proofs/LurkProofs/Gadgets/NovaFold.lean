@@ -1,10 +1,12 @@
-import LurkProofs.Field
-import LurkProofs.Tactics
-import LurkProofs.Gadgets.Bits
-import LurkProofs.Gadgets.Curve
-import LurkProofs.Gadgets.Poseidon
-import LurkProofs.Gadgets.Transcript
-import Lurk.Gadgets.NovaFold
+module
+
+public import LurkProofs.Field
+public import LurkProofs.Tactics
+public import LurkProofs.Gadgets.Bits
+public import LurkProofs.Gadgets.Curve
+public import LurkProofs.Gadgets.Poseidon
+public import LurkProofs.Gadgets.Transcript
+public import Lurk.Gadgets.NovaFold
 
 /-!
 # Verification of the Nova Relaxed R1CS folding verifier gadget
@@ -18,6 +20,8 @@ Proves:
    `novaFoldStrictGadget`), using only `scalarMulBitsSpec` and `pointAddSpec` without unfolding
    curve gadget internals.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

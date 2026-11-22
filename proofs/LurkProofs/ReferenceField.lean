@@ -1,6 +1,8 @@
-import Mathlib.FieldTheory.Finite.Basic
-import LurkProofs.Field
-import Lurk.Field.Reference
+module
+
+public import Mathlib.FieldTheory.Finite.Basic
+public import LurkProofs.Field
+public import Lurk.Field.Reference
 
 /-!
 # `FieldModel` instance for the runtime reference field `Fp p`
@@ -19,6 +21,8 @@ Note on `2 < p`: when `p = 2`, `p - 2 = 0`, so `powMod 2 0 (2 - 2) = 1 % 2 = 1`,
 primes `p > 2` (including both Pasta moduli `Pasta.p` and `Pasta.q`), `p - 2 ≥ 1`, so
 `0 ^ (p - 2) = 0` and `Fp.inv 0 = 0` holds unconditionally.
 -/
+
+@[expose] public section
 
 namespace Lurk
 
@@ -172,7 +176,7 @@ instance instFieldModel (p : Nat) [Fact (Nat.Prime p)] [Fact (2 < p)] : FieldMod
   toNat_natCast n := rfl
 
 /-- Helper extracting the `PrimeField` instance induced purely by `FieldModel`. -/
-private abbrev fieldModelToPrimeField (F : Type) [FieldModel F] : PrimeField F := inferInstance
+abbrev fieldModelToPrimeField (F : Type) [FieldModel F] : PrimeField F := inferInstance
 
 /-- Both the runtime `PrimeField (Fp p)` instance and the `FieldModel (Fp p)`-induced
 `PrimeField (Fp p)` instance are definitionally equal (`rfl`) to the runtime `Fp` operations,

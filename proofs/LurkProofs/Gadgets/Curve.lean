@@ -1,7 +1,9 @@
-import LurkProofs.Field
-import LurkProofs.Gadgets.IsZero
-import LurkProofs.Gadgets.IsEqual
-import Lurk.Gadgets.Curve
+module
+
+public import LurkProofs.Field
+public import LurkProofs.Gadgets.IsZero
+public import LurkProofs.Gadgets.IsEqual
+public import Lurk.Gadgets.Curve
 
 /-!
 # Verification of in-circuit Pasta elliptic curve gadgets
@@ -13,6 +15,8 @@ Proves:
    `pointAddWith`, and `scalarMulBitsWith` (and their default instantiations), compositionally
    through child specs alone (docs/decisions.md, D12).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

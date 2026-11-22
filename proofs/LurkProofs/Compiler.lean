@@ -1,8 +1,10 @@
-import LurkProofs.Field
-import LurkProofs.Witness
-import Lurk.Circuit.Compile
-import Lurk.Circuit.Semantics
-import Lurk.Circuit.Spec
+module
+
+public import LurkProofs.Field
+public import LurkProofs.Witness
+public import Lurk.Circuit.Compile
+public import Lurk.Circuit.Semantics
+public import Lurk.Circuit.Spec
 
 /-!
 # Compiler verification and end-to-end R1CS soundness/completeness (Gaps 1 & 2 / TODO B4 & B5)
@@ -24,6 +26,8 @@ Verifies:
    - `Circuit.compile_sound_isSat`: lifts gadget `Sound` from `R1CS.isSat` to `S.post`.
    - `Circuit.compile_complete_isSat`: lifts gadget `Complete` + causality to `c.isSat h pub = true`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

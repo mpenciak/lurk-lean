@@ -1,7 +1,9 @@
-import LurkProofs.Tactics
-import LurkProofs.Gadgets.Basic
-import LurkProofs.Gadgets.Bool
-import Lurk.Gadgets.Bits
+module
+
+public import LurkProofs.Tactics
+public import LurkProofs.Gadgets.Basic
+public import LurkProofs.Gadgets.Bool
+public import Lurk.Gadgets.Bits
 
 /-!
 # Verification of bit decomposition, constant comparison, and field comparison gadgets
@@ -16,6 +18,8 @@ Verifies all gadgets in `Lurk/Gadgets/Bits.lean`:
   total-completeness modulus specialization when `bound = FieldModel.modulus F ≤ 2 ^ k`.
 - `lessThan`: comparing two `k`-bit field elements when `2 ^ (k + 1) ≤ FieldModel.modulus F`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

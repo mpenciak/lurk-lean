@@ -1,8 +1,10 @@
-import LurkProofs.Field
-import LurkProofs.Tactics
-import LurkProofs.Compiler
-import LurkProofs.Gadgets.Cons
-import Lurk.Gadgets.Poseidon
+module
+
+public import LurkProofs.Field
+public import LurkProofs.Tactics
+public import LurkProofs.Compiler
+public import LurkProofs.Gadgets.Cons
+public import Lurk.Gadgets.Poseidon
 
 /-!
 # Verification of Poseidon Hash and Poseidon-backed Lurk Cons Gadgets
@@ -18,6 +20,8 @@ Proves `Spec`, `Sound`, `Complete`, and `Implements` for:
 * D12 compositional verification of `poseidonHashPtrsGadget`, `consPoseidon`, `unconsPoseidon`,
   and `unconsCheckedPoseidon` (including unconditional tag-check soundness).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

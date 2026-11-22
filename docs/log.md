@@ -32,3 +32,5 @@ Chronological log of sessions that changed the design.
   `Compiled.witgen` produces `Honest` assignments (I14; closed TODO B4 / PoC gap 1).
 - 2026-11-22. Verified `Lin.compact`, `Lin.toRow`, `compileOps`, and end-to-end `R1CS.isSat`
   soundness/completeness (closed TODO B5 / PoC gap 2).
+- 2026-11-22. Migrated both `lurk` and `lurkProofs` (all 48 `.lean` files) to Lean's `module`
+  system and enabled `--wfail` on `proofs/` in CI (superseded I10; closed TODO B3).

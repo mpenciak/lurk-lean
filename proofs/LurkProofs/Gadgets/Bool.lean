@@ -1,6 +1,8 @@
-import LurkProofs.Gadgets.Basic
-import LurkProofs.Gadgets.IsZero
-import Lurk.Gadgets.Bool
+module
+
+public import LurkProofs.Gadgets.Basic
+public import LurkProofs.Gadgets.IsZero
+public import Lurk.Gadgets.Bool
 
 /-!
 # Verification of boolean, comparison, division, and swap gadgets
@@ -9,6 +11,8 @@ Specifies and proves soundness and completeness for `boolNot`, `boolAnd`, `boolO
 `assertNotZero`, `assertNotEqual`, `safeDiv`, `divChecked`, `isNonZeroWith`, `isNonZero`, and
 `condSwap` from `Lurk/Gadgets/Bool.lean`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

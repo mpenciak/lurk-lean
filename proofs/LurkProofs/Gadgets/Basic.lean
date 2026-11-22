@@ -1,5 +1,7 @@
-import LurkProofs.Tactics
-import Lurk.Gadgets.Basic
+module
+
+public import LurkProofs.Tactics
+public import Lurk.Gadgets.Basic
 
 /-!
 # Verification of basic gadgets
@@ -11,6 +13,8 @@ Specifies and proves soundness and completeness for the foundational gadgets in
 `Sound`, and assumes `prop` in `Complete`), keeping soundness strictly non-vacuous against a
 malicious prover.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

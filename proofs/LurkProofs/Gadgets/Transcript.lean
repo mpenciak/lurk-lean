@@ -1,7 +1,9 @@
-import LurkProofs.Field
-import LurkProofs.Tactics
-import LurkProofs.Gadgets.Poseidon
-import Lurk.Gadgets.Transcript
+module
+
+public import LurkProofs.Field
+public import LurkProofs.Tactics
+public import LurkProofs.Gadgets.Poseidon
+public import Lurk.Gadgets.Transcript
 
 /-!
 # Verification of Poseidon-Sponge Fiat-Shamir Transcript Gadgets
@@ -18,6 +20,8 @@ Every `*With` theorem is proved compositionally against an arbitrary permutation
 implementing `permSpec nativePerm` (docs/decisions.md, D12), with concrete Poseidon corollaries
 instantiated via `poseidonPermGadget_implements`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

@@ -30,6 +30,6 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: proofs
+          build-args: "--wfail"
           test: "false"
           axiom-audit: "true"
-          # Note: add `build-args: "--wfail"` once proofs migrate to Lean's module system (TODO B3).

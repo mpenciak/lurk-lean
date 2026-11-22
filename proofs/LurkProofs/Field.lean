@@ -1,14 +1,21 @@
-import Mathlib.Algebra.Field.Basic
-import Mathlib.Algebra.Field.ZMod
-import Mathlib.Algebra.CharP.Defs
-import Mathlib.Tactic.Ring
-import Mathlib.Tactic.LinearCombination
-import Lurk.Field.Basic
+module
+
+public meta import Lean.Meta.Tactic.Simp
+public import Mathlib.Algebra.Field.Basic
+public import Mathlib.Algebra.Field.ZMod
+public import Mathlib.Algebra.CharP.Defs
+public import Mathlib.Tactic.Ring
+public import Mathlib.Tactic.LinearCombination
+public import Lurk.Field.Basic
+
+public meta section
 
 /-- Dedicated simp set for unfolding and simplifying Lurk circuit operations, constraints,
 honest witness predicates, linear combinations, and wire shapes. Populated in
 `LurkProofs.Tactics` (declared here so `Tactics.lean` can populate it in the same package). -/
 register_simp_attr lurk_circuit
+
+end
 
 /-!
 # The lawful side of the field interface
@@ -26,6 +33,8 @@ modular arithmetic equations for `toNat` on `0`, `1`, `+`, `*`, `^`, `-`, and su
 To apply a theorem proved here to a concrete runtime field, give that field a `FieldModel` instance
 whose operations are the runtime ones. `ZMod p` (for prime `p`) is provided as a reference instance.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

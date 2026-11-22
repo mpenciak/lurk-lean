@@ -1,7 +1,9 @@
-import LurkProofs.Field
-import Lurk.Circuit.Compile
-import Lurk.Circuit.Semantics
-import Lurk.Circuit.Spec
+module
+
+public import LurkProofs.Field
+public import Lurk.Circuit.Compile
+public import Lurk.Circuit.Semantics
+public import Lurk.Circuit.Spec
 
 /-!
 # Witness generation soundness (Gap 1 / TODO B4)
@@ -28,6 +30,8 @@ Key definitions and theorems:
 - `Compiled.witgen_honest_of_extract`: if `c.witness.toList = extractWitness ops` and
   `OpsCausal 0 ops`, then `Honest h (Env.ofArrays pub (c.witgen h pub)) 0 ops`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

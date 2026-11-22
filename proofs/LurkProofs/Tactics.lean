@@ -1,11 +1,13 @@
-import Lean
-import Mathlib.Algebra.Field.Basic
-import Mathlib.Tactic.Ring
-import Mathlib.Tactic.LinearCombination
-import LurkProofs.Field
-import LurkProofs.Tactics.Loops
-import LurkProofs.Tactics.Causality
-import Lurk.Circuit.Spec
+module
+
+public meta import Lean
+public import Mathlib.Algebra.Field.Basic
+public import Mathlib.Tactic.Ring
+public import Mathlib.Tactic.LinearCombination
+public import LurkProofs.Field
+public import LurkProofs.Tactics.Loops
+public import LurkProofs.Tactics.Causality
+public import Lurk.Circuit.Spec
 
 /-!
 # Proof automation for Lurk circuits
@@ -40,6 +42,8 @@ for gadget verification (docs/TODO.md, C1 & C2):
   generalizing the child's output wire and allocation offset `n + size` so offset arithmetic
   never accumulates.
 -/
+
+@[expose] public section
 
 namespace Lurk
 
@@ -454,6 +458,14 @@ theorem seqRight_enforce_complete {a b c : Lin F} {l : String} {β : Type}
   exact ⟨heq, hcont hh⟩
 
 end Composition
+
+end Lurk
+
+end
+
+public meta section
+
+namespace Lurk
 
 /-! ## Meta tactic helpers (`circuit_split`, `circuit_use`, `circuit_step`, smart openers) -/
 

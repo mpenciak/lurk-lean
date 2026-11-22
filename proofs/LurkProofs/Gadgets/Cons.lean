@@ -1,9 +1,11 @@
-import LurkProofs.Field
-import LurkProofs.Tactics
-import LurkProofs.Gadgets.IsEqual
-import LurkProofs.Gadgets.Bool
-import Lurk.Circuit.Spec
-import Lurk.Gadgets.Cons
+module
+
+public import LurkProofs.Field
+public import LurkProofs.Tactics
+public import LurkProofs.Gadgets.IsEqual
+public import LurkProofs.Gadgets.Bool
+public import Lurk.Circuit.Spec
+public import Lurk.Gadgets.Cons
 
 /-!
 # Verification of Lurk pointer and cons-cell gadgets
@@ -20,6 +22,8 @@ the `Implements` bundle (whose `pre` includes `p.tag = consTag` so completeness 
 stronger unconditional soundness theorem (`*_sound_uncond`) that requires NO precondition on
 `p.tag`, proving that the R1CS constraints themselves enforce `p.tag = consTag` against any prover.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

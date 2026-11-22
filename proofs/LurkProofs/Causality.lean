@@ -1,13 +1,15 @@
-import LurkProofs.ReferenceField
-import LurkProofs.Witness
-import LurkProofs.Compiler
-import LurkProofs.Gadgets.IsZero
-import LurkProofs.Gadgets.IsEqual
-import LurkProofs.Gadgets.Basic
-import LurkProofs.Gadgets.Bool
-import LurkProofs.Gadgets.Bits
-import LurkProofs.Gadgets.Cons
-import LurkProofs.Gadgets.Poseidon
+module
+
+public import LurkProofs.ReferenceField
+public import LurkProofs.Witness
+public import LurkProofs.Compiler
+public import LurkProofs.Gadgets.IsZero
+public import LurkProofs.Gadgets.IsEqual
+public import LurkProofs.Gadgets.Basic
+public import LurkProofs.Gadgets.Bool
+public import LurkProofs.Gadgets.Bits
+public import LurkProofs.Gadgets.Cons
+public import LurkProofs.Gadgets.Poseidon
 
 /-!
 # Compositional causality proofs and end-to-end `Fp p` R1CS verification
@@ -23,6 +25,8 @@ This module demonstrates the full verification chain from `docs/poc-results.md` 
    `Compiled.isSat`, using the runtime `Fp p` instance from `Lurk/Field/Reference.lean` via
    `LurkProofs.ReferenceField` (zero typeclass diamond, zero gaps).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

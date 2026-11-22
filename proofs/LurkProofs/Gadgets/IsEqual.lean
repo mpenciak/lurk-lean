@@ -1,4 +1,6 @@
-import LurkProofs.Gadgets.IsZero
+module
+
+public import LurkProofs.Gadgets.IsZero
 
 /-!
 # `isEqualWith` implements its spec, for any implementation of `isZeroSpec`
@@ -7,6 +9,8 @@ This is the composition test of the verification interface (docs/decisions.md, D
 unfold the zero test they are given. They use its spec only. Any gadget that implements `isZeroSpec`
 can therefore be plugged in, and the result implements `isEqualSpec`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

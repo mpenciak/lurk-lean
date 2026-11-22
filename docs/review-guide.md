@@ -29,6 +29,18 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-36] Migrate proofs package to Lean module system and enable CI --wfail (2026-11-22)
+
+- **Proofs Lean `module` migration & `public meta` boundaries** (`proofs/LurkProofs.lean`,
+  `proofs/LurkProofs/**/*.lean`; `docs/open-questions.md`, I10; TODO B3): Verify `public meta section`
+  boundaries in `Field.lean` (`register_simp_attr lurk_circuit`), `Tactics.lean`, and
+  `Tactics/Causality.lean`, `fieldModelToPrimeField` public visibility in `ReferenceField.lean`,
+  and zero warnings under `cd proofs && lake build --wfail` (4133 jobs, zero spec or proof-logic
+  changes).
+- **CI strict warning gate & doc updates** (`.github/workflows/ci.yml`, `docs/open-questions.md`,
+  `docs/TODO.md`, `docs/log.md`): Enables `build-args: "--wfail"` on the `proofs` CI job, marks
+  I10 superseded, updates B1 range to I1–I14, and closes TODO B3.
+
 ## [RG-35] Migrate runtime package (Lurk/ and Tests/) to Lean module system (2026-11-22)
 
 - **Runtime Lean `module` migration** (`Lurk.lean`, `Lurk/**/*.lean`, `Tests/*.lean`; B3, D4):

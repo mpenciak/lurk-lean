@@ -21,11 +21,8 @@ This is a proposal, not an agreement.
 
 ## B. From proof of concept to library
 
-- **B1. Review the implementation choices. (Matej)** Entries I1 to I10 in `docs/open-questions.md`
+- **B1. Review the implementation choices. (Matej)** Entries I1 to I14 in `docs/open-questions.md`
   were made while writing code and have not been reviewed. Each one becomes a decision or gets changed.
-- **B3. Move to Lean's module system.** Mathlib already warns that our proofs package imports it
-  without one (I10). CompPoly uses the module system to keep runtime definitions free of imports,
-  which is the same split we want (D4).
 
 ## D. Fields
 

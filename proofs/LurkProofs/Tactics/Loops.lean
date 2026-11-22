@@ -1,6 +1,8 @@
-import Mathlib.Algebra.BigOperators.Group.Finset.Basic
-import LurkProofs.Field
-import Lurk.Circuit.Spec
+module
+
+public import Mathlib.Algebra.BigOperators.Group.Finset.Basic
+public import LurkProofs.Field
+public import Lurk.Circuit.Spec
 
 /-!
 # Loop, fold, and `Lin` sum automation lemmas
@@ -15,6 +17,8 @@ with reusable lemmas for:
    `constraintsHold_forList_of_honest`.
 3. Standard `List.foldlM` invariant-preserving soundness and completeness in `Circuit F H`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

@@ -1,4 +1,6 @@
-import LurkProofs.Gadgets.IsEqual
+module
+
+public import LurkProofs.Gadgets.IsEqual
 
 /-!
 # Example: swapping one implementation of a spec for another
@@ -8,6 +10,8 @@ import LurkProofs.Gadgets.IsEqual
 either one implements `isEqualSpec` with no further proof. This is refinement in the first sense of
 docs/decisions.md, D12: replace a gadget by a cheaper one and keep every theorem above it.
 -/
+
+@[expose] public section
 
 namespace Lurk
 
