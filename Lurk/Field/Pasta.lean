@@ -39,6 +39,10 @@ def pR2Mod : Limbs4 :=
 /-- `-Pasta.p⁻¹ mod 2^64`. -/
 def pNegInv : UInt64 := 0x992d30ecffffffff
 
+/-- Fermat inversion exponent `Pasta.p - 2` in 4 little-endian `UInt64` limbs. -/
+def pMinus2Limbs : Limbs4 :=
+  ⟨0x992d30ecffffffff, 0x224698fc094cf91b, 0x0000000000000000, 0x4000000000000000⟩
+
 /-- Vesta base / Pallas scalar modulus `Pasta.q` in 4 little-endian `UInt64` limbs. -/
 def qLimbs : Limbs4 :=
   ⟨0x8c46eb2100000001, 0x224698fc0994a8dd, 0x0000000000000000, 0x4000000000000000⟩
@@ -54,6 +58,10 @@ def qR2Mod : Limbs4 :=
 /-- `-Pasta.q⁻¹ mod 2^64`. -/
 def qNegInv : UInt64 := 0x8c46eb20ffffffff
 
+/-- Fermat inversion exponent `Pasta.q - 2` in 4 little-endian `UInt64` limbs. -/
+def qMinus2Limbs : Limbs4 :=
+  ⟨0x8c46eb20ffffffff, 0x224698fc0994a8dd, 0x0000000000000000, 0x4000000000000000⟩
+
 theorem pLimbs_toNat : pLimbs.toNat = Pasta.p := by decide
 theorem pLimbs_lt : pLimbs.toNat < 2 ^ 255 := by decide
 theorem pRMod_toNat : pRMod.toNat = 2 ^ 256 % Pasta.p := by decide
@@ -61,6 +69,7 @@ theorem pRMod_lt : pRMod.toNat < pLimbs.toNat := by decide
 theorem pR2Mod_toNat : pR2Mod.toNat = (2 ^ 256 * 2 ^ 256) % Pasta.p := by decide
 theorem pR2Mod_lt : pR2Mod.toNat < pLimbs.toNat := by decide
 theorem pNegInv_spec : (pLimbs.l0.toNat * pNegInv.toNat + 1) % 2 ^ 64 = 0 := by decide
+theorem pMinus2Limbs_toNat : pMinus2Limbs.toNat = Pasta.p - 2 := by decide
 
 theorem qLimbs_toNat : qLimbs.toNat = Pasta.q := by decide
 theorem qLimbs_lt : qLimbs.toNat < 2 ^ 255 := by decide
@@ -69,6 +78,7 @@ theorem qRMod_lt : qRMod.toNat < qLimbs.toNat := by decide
 theorem qR2Mod_toNat : qR2Mod.toNat = (2 ^ 256 * 2 ^ 256) % Pasta.q := by decide
 theorem qR2Mod_lt : qR2Mod.toNat < qLimbs.toNat := by decide
 theorem qNegInv_spec : (qLimbs.l0.toNat * qNegInv.toNat + 1) % 2 ^ 64 = 0 := by decide
+theorem qMinus2Limbs_toNat : qMinus2Limbs.toNat = Pasta.q - 2 := by decide
 
 end Pasta
 
@@ -136,7 +146,9 @@ def pow (a : PallasFp) (e : Nat) : PallasFp :=
 
 /-- Multiplicative inverse via Fermat's little theorem `a ^ (Pasta.p - 2)`. Sends `0` to `0`. -/
 def inv (a : PallasFp) : PallasFp :=
-  pow a (Pasta.p - 2)
+  ⟨Limbs4.montPowLimbs4 Pasta.pLimbs Pasta.pNegInv Pasta.pRMod a.val Pasta.pMinus2Limbs,
+    Pasta.pLimbs_toNat ▸ Limbs4.montPowLimbs4_toNat_lt Pasta.pLimbs_lt Pasta.pRMod_lt
+      (Pasta.pLimbs_toNat.symm ▸ a.isLt)⟩
 
 /-- Convert from reference `Fp Pasta.p`. -/
 @[inline] def ofFp (x : Fp Pasta.p) : PallasFp :=
@@ -228,7 +240,9 @@ def pow (a : VestaFp) (e : Nat) : VestaFp :=
 
 /-- Multiplicative inverse via Fermat's little theorem `a ^ (Pasta.q - 2)`. Sends `0` to `0`. -/
 def inv (a : VestaFp) : VestaFp :=
-  pow a (Pasta.q - 2)
+  ⟨Limbs4.montPowLimbs4 Pasta.qLimbs Pasta.qNegInv Pasta.qRMod a.val Pasta.qMinus2Limbs,
+    Pasta.qLimbs_toNat ▸ Limbs4.montPowLimbs4_toNat_lt Pasta.qLimbs_lt Pasta.qRMod_lt
+      (Pasta.qLimbs_toNat.symm ▸ a.isLt)⟩
 
 /-- Convert from reference `Fp Pasta.q`. -/
 @[inline] def ofFp (x : Fp Pasta.q) : VestaFp :=

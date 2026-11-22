@@ -387,6 +387,141 @@ theorem montPow_toZMod {m : Limbs4} {negInv : UInt64} {oneMont base : Limbs4} {e
       ((base.toNat : ZMod m.toNat) * (2 ^ 256 : ZMod m.toNat)⁻¹) ^ exp :=
   montPow_toZMod_of_eq rfl hm h2m hneg hone hbase
 
+private theorem uint64_and_one_toNat (w : UInt64) : (w &&& 1).toNat = w.toNat % 2 := by
+  rw [UInt64.toNat_and, show (1 : UInt64).toNat = 1 from rfl, Nat.and_one_is_mod]
+
+private theorem uint64_shr_one_toNat (w : UInt64) : (w >>> 1).toNat = w.toNat / 2 := by
+  rw [UInt64.toNat_shiftRight, show (1 : UInt64).toNat % 64 = 1 from rfl,
+    Nat.shiftRight_eq_div_pow, pow_one]
+
+private theorem montPowWord_toZMod_aux {m : Limbs4} {negInv : UInt64} {n : ℕ}
+    [Fact (Nat.Prime n)] (hn : m.toNat = n) (hm : m.toNat < 2 ^ 255) (h2n : 2 < n)
+    (hneg : (negInv.toNat * m.l0.toNat) % 2 ^ 64 = 2 ^ 64 - 1)
+    (bits : ℕ) :
+    ∀ {acc base : Limbs4} (w : UInt64), acc.toNat < n → base.toNat < n →
+      let res := montPowWord m negInv acc base w bits
+      ((res.1.toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹ =
+        ((acc.toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹) *
+          ((base.toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹) ^ (w.toNat % 2 ^ bits)) ∧
+      ((res.2.toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹ =
+        ((base.toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹) ^ (2 ^ bits)) := by
+  induction bits with
+  | zero =>
+    intro acc base w _ _
+    simp [montPowWord, Nat.mod_one]
+  | succ bits ih =>
+    intro acc base w hacc hbase
+    unfold montPowWord
+    dsimp only
+    have hbase' : (montMulNoInline m negInv base base).toNat < n := by
+      rw [← hn]; exact montMul_toNat_lt hm (hn.symm ▸ hbase)
+    have hbase_eq :
+        ((montMulNoInline m negInv base base).toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹ =
+          ((base.toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹) ^ 2 := by
+      unfold montMulNoInline
+      rw [zmod_montMul_inv h2n (montMul_toZMod_of_eq hn hm hbase hneg), sq]
+    generalize montMulNoInline m negInv base base = base' at hbase' hbase_eq ⊢
+    have hmod_decomp :
+        w.toNat % 2 + 2 * ((w >>> 1).toNat % 2 ^ bits) = w.toNat % 2 ^ (bits + 1) := by
+      rw [uint64_shr_one_toNat, pow_succ', Nat.mod_mul]
+    by_cases hbit : ((w &&& 1) == 1) = true
+    · simp only [hbit, ↓reduceIte]
+      have hodd : w.toNat % 2 = 1 := by
+        have h := beq_iff_eq.mp hbit
+        have h' := congrArg UInt64.toNat h
+        rw [uint64_and_one_toNat] at h'
+        exact h'
+      have hacc' : (montMulNoInline m negInv acc base).toNat < n := by
+        rw [← hn]; exact montMul_toNat_lt hm (hn.symm ▸ hbase)
+      have hacc_eq :
+          ((montMulNoInline m negInv acc base).toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹ =
+            ((acc.toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹) *
+              ((base.toNat : ZMod n) * (2 ^ 256 : ZMod n)⁻¹) := by
+        unfold montMulNoInline
+        exact zmod_montMul_inv h2n (montMul_toZMod_of_eq hn hm hbase hneg)
+      generalize montMulNoInline m negInv acc base = acc' at hacc' hacc_eq ⊢
+      obtain ⟨ih1, ih2⟩ := ih (w >>> 1) hacc' hbase'
+      refine ⟨?_, ?_⟩
+      · rw [ih1, hacc_eq, hbase_eq, ← pow_mul, mul_assoc, ← pow_succ']
+        have hexp : 2 * ((w >>> 1).toNat % 2 ^ bits) + 1 = w.toNat % 2 ^ (bits + 1) := by omega
+        rw [hexp]
+      · rw [ih2, hbase_eq, ← pow_mul, ← pow_succ']
+    · simp only [hbit, Bool.false_eq_true, ↓reduceIte]
+      have heven : w.toNat % 2 = 0 := by
+        have hne : (w &&& 1) ≠ 1 := fun heq => hbit (beq_iff_eq.mpr heq)
+        have hne' : (w &&& 1).toNat ≠ 1 := fun heq => hne (UInt64.toNat_inj.mp heq)
+        rw [uint64_and_one_toNat] at hne'
+        omega
+      obtain ⟨ih1, ih2⟩ := ih (w >>> 1) hacc hbase'
+      refine ⟨?_, ?_⟩
+      · rw [ih1, hbase_eq, ← pow_mul]
+        have hexp : 2 * ((w >>> 1).toNat % 2 ^ bits) = w.toNat % 2 ^ (bits + 1) := by omega
+        rw [hexp]
+      · rw [ih2, hbase_eq, ← pow_mul, ← pow_succ']
+
+/-- `montPowWord` processes `bits` LSBs of `w` in Montgomery form. -/
+theorem montPowWord_toZMod {m : Limbs4} {negInv : UInt64} {acc base : Limbs4} {w : UInt64}
+    {bits : ℕ} [Fact (Nat.Prime m.toNat)] (hm : m.toNat < 2 ^ 255) (h2m : 2 < m.toNat)
+    (hneg : (negInv.toNat * m.l0.toNat) % 2 ^ 64 = 2 ^ 64 - 1)
+    (hacc : acc.toNat < m.toNat) (hbase : base.toNat < m.toNat) :
+    let res := montPowWord m negInv acc base w bits
+    ((res.1.toNat : ZMod m.toNat) * (2 ^ 256 : ZMod m.toNat)⁻¹ =
+      ((acc.toNat : ZMod m.toNat) * (2 ^ 256 : ZMod m.toNat)⁻¹) *
+        ((base.toNat : ZMod m.toNat) * (2 ^ 256 : ZMod m.toNat)⁻¹) ^ (w.toNat % 2 ^ bits)) ∧
+    ((res.2.toNat : ZMod m.toNat) * (2 ^ 256 : ZMod m.toNat)⁻¹ =
+      ((base.toNat : ZMod m.toNat) * (2 ^ 256 : ZMod m.toNat)⁻¹) ^ (2 ^ bits)) :=
+  montPowWord_toZMod_aux rfl hm h2m hneg bits w hacc hbase
+
+private theorem montPowLimbs4_toZMod_of_eq {m : Limbs4} {negInv : UInt64}
+    {oneMont base exp : Limbs4} {p : ℕ}
+    [Fact (Nat.Prime p)] (hp : m.toNat = p) (hm : m.toNat < 2 ^ 255) (h2p : 2 < p)
+    (hneg : (negInv.toNat * m.l0.toNat) % 2 ^ 64 = 2 ^ 64 - 1)
+    (hone : oneMont.toNat = 2 ^ 256 % p) (hbase : base.toNat < p) :
+    ((montPowLimbs4 m negInv oneMont base exp).toNat : ZMod p) * (2 ^ 256 : ZMod p)⁻¹ =
+      ((base.toNat : ZMod p) * (2 ^ 256 : ZMod p)⁻¹) ^ exp.toNat := by
+  unfold montPowLimbs4
+  generalize hk : (64 : ℕ) = k
+  dsimp only
+  have hone_lt : oneMont.toNat < p := by
+    rw [hone]; exact Nat.mod_lt _ (by omega)
+  have hlt1 := montPowWord_toNat_lt (negInv := negInv) (w := exp.l0) (bits := k) hm
+    (hp.symm ▸ hone_lt) (hp.symm ▸ hbase)
+  have hz1 := montPowWord_toZMod_aux hp hm h2p hneg k exp.l0 hone_lt hbase
+  rw [hp] at hlt1
+  generalize montPowWord m negInv oneMont base exp.l0 k = r1 at hlt1 hz1 ⊢
+  have hlt2 := montPowWord_toNat_lt (negInv := negInv) (w := exp.l1) (bits := k) hm
+    (hp.symm ▸ hlt1.1) (hp.symm ▸ hlt1.2)
+  have hz2 := montPowWord_toZMod_aux hp hm h2p hneg k exp.l1 hlt1.1 hlt1.2
+  rw [hp] at hlt2
+  generalize montPowWord m negInv r1.1 r1.2 exp.l1 k = r2 at hlt2 hz2 ⊢
+  have hlt3 := montPowWord_toNat_lt (negInv := negInv) (w := exp.l2) (bits := k) hm
+    (hp.symm ▸ hlt2.1) (hp.symm ▸ hlt2.2)
+  have hz3 := montPowWord_toZMod_aux hp hm h2p hneg k exp.l2 hlt2.1 hlt2.2
+  rw [hp] at hlt3
+  generalize montPowWord m negInv r2.1 r2.2 exp.l2 k = r3 at hlt3 hz3 ⊢
+  have hz4 := montPowWord_toZMod_aux hp hm h2p hneg k exp.l3 hlt3.1 hlt3.2
+  generalize montPowWord m negInv r3.1 r3.2 exp.l3 k = r4 at hz4 ⊢
+  subst hk
+  have hl0 : exp.l0.toNat % 2 ^ 64 = exp.l0.toNat := Nat.mod_eq_of_lt exp.l0.toNat_lt_size
+  have hl1 : exp.l1.toNat % 2 ^ 64 = exp.l1.toNat := Nat.mod_eq_of_lt exp.l1.toNat_lt_size
+  have hl2 : exp.l2.toNat % 2 ^ 64 = exp.l2.toNat := Nat.mod_eq_of_lt exp.l2.toNat_lt_size
+  have hl3 : exp.l3.toNat % 2 ^ 64 = exp.l3.toNat := Nat.mod_eq_of_lt exp.l3.toNat_lt_size
+  rw [hz4.1, hz3.1, hz3.2, hz2.1, hz2.2, hz1.1, hz1.2,
+    zmod_oneMont_mul_inv h2p hone, one_mul, hl0, hl1, hl2, hl3]
+  simp only [← pow_mul, ← pow_add]
+  congr 1
+  unfold toNat
+  omega
+
+/-- Fixed-width 4-limb Montgomery exponentiation computes `((base * R⁻¹) ^ exp.toNat)`. -/
+theorem montPowLimbs4_toZMod {m : Limbs4} {negInv : UInt64} {oneMont base exp : Limbs4}
+    [Fact (Nat.Prime m.toNat)] (hm : m.toNat < 2 ^ 255) (h2m : 2 < m.toNat)
+    (hneg : (negInv.toNat * m.l0.toNat) % 2 ^ 64 = 2 ^ 64 - 1)
+    (hone : oneMont.toNat = 2 ^ 256 % m.toNat) (hbase : base.toNat < m.toNat) :
+    ((montPowLimbs4 m negInv oneMont base exp).toNat : ZMod m.toNat) * (2 ^ 256 : ZMod m.toNat)⁻¹ =
+      ((base.toNat : ZMod m.toNat) * (2 ^ 256 : ZMod m.toNat)⁻¹) ^ exp.toNat :=
+  montPowLimbs4_toZMod_of_eq rfl hm h2m hneg hone hbase
+
 /-! ### Modulus-transported wrappers (avoids `ZMod m.toNat` on concrete `Limbs4` constants) -/
 
 private theorem addMod_toZMod_of_eq {m a b : Limbs4} {p : ℕ} (hp : m.toNat = p)
@@ -560,8 +695,16 @@ theorem toZMod_pow (a : PallasFp) (e : ℕ) : (PallasFp.pow a e).toZMod = a.toZM
     pNegInv_mod Pasta.pRMod_toNat a.isLt
 
 theorem toZMod_inv (a : PallasFp) : (PallasFp.inv a).toZMod = a.toZMod⁻¹ := by
-  unfold PallasFp.inv
-  rw [toZMod_pow]
+  have hpow : (PallasFp.inv a).toZMod = a.toZMod ^ (Pasta.p - 2) := by
+    rw [toZMod_eq, toZMod_eq]
+    have hval : (PallasFp.inv a).val =
+        Limbs4.montPowLimbs4 Pasta.pLimbs Pasta.pNegInv Pasta.pRMod a.val Pasta.pMinus2Limbs := by
+      unfold PallasFp.inv; dsimp only
+    rw [hval,
+      Limbs4.montPowLimbs4_toZMod_of_eq Pasta.pLimbs_toNat Pasta.pLimbs_lt Pasta.two_lt_p_fact.out
+        pNegInv_mod Pasta.pRMod_toNat a.isLt,
+      Pasta.pMinus2Limbs_toNat]
+  rw [hpow]
   have hp2 : 2 < Pasta.p := Pasta.two_lt_p_fact.out
   by_cases ha : a.toZMod = 0
   · rw [ha, inv_zero]
@@ -783,8 +926,16 @@ theorem toZMod_pow (a : VestaFp) (e : ℕ) : (VestaFp.pow a e).toZMod = a.toZMod
     qNegInv_mod Pasta.qRMod_toNat a.isLt
 
 theorem toZMod_inv (a : VestaFp) : (VestaFp.inv a).toZMod = a.toZMod⁻¹ := by
-  unfold VestaFp.inv
-  rw [toZMod_pow]
+  have hpow : (VestaFp.inv a).toZMod = a.toZMod ^ (Pasta.q - 2) := by
+    rw [toZMod_eq, toZMod_eq]
+    have hval : (VestaFp.inv a).val =
+        Limbs4.montPowLimbs4 Pasta.qLimbs Pasta.qNegInv Pasta.qRMod a.val Pasta.qMinus2Limbs := by
+      unfold VestaFp.inv; dsimp only
+    rw [hval,
+      Limbs4.montPowLimbs4_toZMod_of_eq Pasta.qLimbs_toNat Pasta.qLimbs_lt Pasta.two_lt_q_fact.out
+        qNegInv_mod Pasta.qRMod_toNat a.isLt,
+      Pasta.qMinus2Limbs_toNat]
+  rw [hpow]
   have hq2 : 2 < Pasta.q := Pasta.two_lt_q_fact.out
   by_cases ha : a.toZMod = 0
   · rw [ha, inv_zero]

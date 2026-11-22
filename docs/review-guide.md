@@ -29,6 +29,18 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-70] Optimize Limbs4 C codegen (branchless carries, single-alloc condSub, zero-GMP montPowLimbs4) (2026-11-22)
+
+- **Branchless carries & single-allocation `condSub`** (`Lurk/Field/Limbs4.lean`): Verify `adc`/
+  `sbb` using `(decide (...)).toUInt64` and inlined `condSub` keep the exact same single `@[extern]`
+  `mulHi` boundary and preserve all `*_spec`/`*_toNat_lt` lemmas, cutting `add` to 2.7 ns/op, `sub`
+  to 1.9 ns/op, `mul` to 17.1 ns/op, and `sqr` to 16.0 ns/op.
+- **Zero-GMP `montPowLimbs4` inversion** (`Lurk/Field/Limbs4.lean`, `Lurk/Field/Pasta.lean`,
+  `proofs/LurkProofs/PastaField.lean`): Verify `montPowWord`/`montPowLimbs4`, `pMinus2Limbs`/
+  `qMinus2Limbs` (`by decide`), and `montPowWord_toZMod`/`montPowLimbs4_toZMod` preserve
+  `FieldModel` (standard Lean axioms only, `rfl` runtime `PrimeField` agreement) while cutting `inv`
+  from 22.9 µs/op to 6.65 µs/op (4.06× faster than CompPoly8, 9.02× faster than `Nat` `Fp`).
+
 ## [RG-69] Add FieldModel instances and Poseidon bijectivity for fast PallasFp/VestaFp (D4, D41) (2026-11-22)
 
 - **Montgomery-to-`ZMod` bridge & `FieldModel` instances** (`proofs/LurkProofs/PastaField.lean`,

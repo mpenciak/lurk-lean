@@ -30,17 +30,17 @@ def mulHi (a b : UInt64) : UInt64 :=
 /-- Add with carry: returns `(lo, co)` with `a + b + c = lo + co * 2^64`. -/
 @[inline] def adc (a b c : UInt64) : UInt64 × UInt64 :=
   let s1 := a + b
-  let c1 : UInt64 := if s1 < a then 1 else 0
+  let c1 : UInt64 := (decide (s1 < a)).toUInt64
   let s2 := s1 + c
-  let c2 : UInt64 := if s2 < s1 then 1 else 0
+  let c2 : UInt64 := (decide (s2 < s1)).toUInt64
   (s2, c1 + c2)
 
 /-- Subtract with borrow: returns `(lo, bo)` with `a + bo * 2^64 = b + borrow + lo`. -/
 @[inline] def sbb (a b borrow : UInt64) : UInt64 × UInt64 :=
   let d1 := a - b
-  let b1 : UInt64 := if a < b then 1 else 0
+  let b1 : UInt64 := (decide (a < b)).toUInt64
   let d2 := d1 - borrow
-  let b2 : UInt64 := if d1 < borrow then 1 else 0
+  let b2 : UInt64 := (decide (d1 < borrow)).toUInt64
   (d2, b1 + b2)
 
 /-- Multiply-accumulate: returns `(lo, hi)` with `acc + a * b + carry = lo + hi * 2^64`. -/
@@ -78,8 +78,8 @@ theorem adc_spec (a b c : UInt64) :
   have hc := c.toNat_lt_size
   have hsz : UInt64.size = 2 ^ 64 := rfl
   rw [hsz] at ha hb hc
-  simp only [UInt64.toNat_add, UInt64.lt_iff_toNat_lt]
-  split <;> split <;> simp <;> omega
+  simp only [UInt64.toNat_add, UInt64.lt_iff_toNat_lt, Bool.toUInt64]
+  split <;> split <;> simp_all <;> omega
 
 theorem adc_carry_le_one (a b c : UInt64) (hc : c.toNat ≤ 1) :
     (adc a b c).2.toNat ≤ 1 := by
@@ -99,8 +99,8 @@ theorem sbb_spec (a b borrow : UInt64) :
   have hbr := borrow.toNat_lt_size
   have hsz : UInt64.size = 2 ^ 64 := rfl
   rw [hsz] at ha hb hbr
-  simp only [UInt64.toNat_sub, UInt64.toNat_add, UInt64.lt_iff_toNat_lt]
-  split <;> split <;> simp <;> omega
+  simp only [UInt64.toNat_sub, UInt64.toNat_add, UInt64.lt_iff_toNat_lt, Bool.toUInt64]
+  split <;> split <;> simp_all <;> omega
 
 theorem sbb_borrow_le_one (a b borrow : UInt64) (hbr : borrow.toNat ≤ 1) :
     (sbb a b borrow).2.toNat ≤ 1 := by
@@ -274,25 +274,40 @@ theorem subWithBorrow_spec (a b : Limbs4) :
 
 /-- Conditional subtraction: if `x ≥ m` then `x - m` else `x`. -/
 @[inline] def condSub (m x : Limbs4) : Limbs4 :=
-  let (d, borrow) := subWithBorrow x m
-  if borrow == 0 then d else x
+  let (d0, b0) := sbb x.l0 m.l0 0
+  let (d1, b1) := sbb x.l1 m.l1 b0
+  let (d2, b2) := sbb x.l2 m.l2 b1
+  let (d3, b3) := sbb x.l3 m.l3 b2
+  if b3 == 0 then ⟨d0, d1, d2, d3⟩ else ⟨x.l0, x.l1, x.l2, x.l3⟩
 
 theorem condSub_toNat (m x : Limbs4) :
     (condSub m x).toNat = if x.toNat < m.toNat then x.toNat else x.toNat - m.toNat := by
   unfold condSub
-  dsimp only
   have hspec := subWithBorrow_spec x m
+  have hsub_def : subWithBorrow x m =
+      (⟨(sbb x.l0 m.l0 0).1,
+        (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).1,
+        (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).1,
+        (sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).1⟩,
+       (sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).2) := rfl
   have hx := x.toNat_lt
   have hm := m.toNat_lt
   have hd := (subWithBorrow x m).1.toNat_lt
+  have hx_eta : (⟨x.l0, x.l1, x.l2, x.l3⟩ : Limbs4) = x := by cases x; rfl
+  dsimp only
+  rw [hx_eta]
   by_cases hbr : (subWithBorrow x m).2 == 0
-  · simp only [hbr, ↓reduceIte]
+  · have hbr' : (sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).2 == 0 := hbr
+    simp only [hbr', ↓reduceIte]
     have hbr0 : (subWithBorrow x m).2.toNat = 0 := by
       have := beq_iff_eq.mp hbr
       simp [this]
     rw [hbr0] at hspec
+    change (subWithBorrow x m).1.toNat = _
     split <;> omega
-  · simp only [hbr, Bool.false_eq_true, ↓reduceIte]
+  · have hbr' : ((sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).2 == 0) = false :=
+      Bool.eq_false_iff.mpr hbr
+    simp only [hbr', Bool.false_eq_true, ↓reduceIte]
     have hbrne : (subWithBorrow x m).2.toNat ≠ 0 := by
       intro h0
       apply hbr
@@ -670,6 +685,56 @@ theorem montPow_toNat_lt {m : Limbs4} {negInv : UInt64} {oneMont base : Limbs4} 
     (hm : m.toNat < 2 ^ 255) (hone : oneMont.toNat < m.toNat) (hbase : base.toNat < m.toNat) :
     (montPow m negInv oneMont base exp).toNat < m.toNat :=
   montPowAux_toNat_lt hm hone hbase
+
+/-- Out-of-line Montgomery multiplication helper for loops (`montPowWord`) so the loop stays compact
+while keeping `montMul` itself `@[inline]` for straight-line callers. -/
+@[noinline] def montMulNoInline (m : Limbs4) (negInv : UInt64) (a b : Limbs4) : Limbs4 :=
+  montMul m negInv a b
+
+/-- Process `bits` least-significant bits of a 64-bit exponent word `w` in Montgomery form,
+returning `(acc * base^(w mod 2^bits), base^(2^bits))` without any `Nat` bignum operations. -/
+def montPowWord (m : Limbs4) (negInv : UInt64) (acc base : Limbs4) (w : UInt64) :
+    Nat → Limbs4 × Limbs4
+  | 0 => (acc, base)
+  | bits + 1 =>
+    let acc' := if (w &&& 1) == 1 then montMulNoInline m negInv acc base else acc
+    let base' := montMulNoInline m negInv base base
+    montPowWord m negInv acc' base' (w >>> 1) bits
+
+theorem montPowWord_toNat_lt {m : Limbs4} {negInv : UInt64} {acc base : Limbs4} {w : UInt64}
+    {bits : Nat} (hm : m.toNat < 2 ^ 255) (hacc : acc.toNat < m.toNat)
+    (hbase : base.toNat < m.toNat) :
+    (montPowWord m negInv acc base w bits).1.toNat < m.toNat ∧
+    (montPowWord m negInv acc base w bits).2.toNat < m.toNat := by
+  induction bits generalizing acc base w with
+  | zero => exact ⟨hacc, hbase⟩
+  | succ bits ih =>
+    unfold montPowWord
+    dsimp only
+    apply ih
+    · split
+      · exact montMul_toNat_lt hm hbase
+      · exact hacc
+    · exact montMul_toNat_lt hm hbase
+
+/-- Fixed-width 256-bit Montgomery exponentiation using a 4-limb exponent `exp`, avoiding all
+`Nat` bignum division/modulo operations. -/
+def montPowLimbs4 (m : Limbs4) (negInv : UInt64) (oneMont base exp : Limbs4) : Limbs4 :=
+  let (acc1, base1) := montPowWord m negInv oneMont base exp.l0 64
+  let (acc2, base2) := montPowWord m negInv acc1 base1 exp.l1 64
+  let (acc3, base3) := montPowWord m negInv acc2 base2 exp.l2 64
+  (montPowWord m negInv acc3 base3 exp.l3 64).1
+
+theorem montPowLimbs4_toNat_lt {m : Limbs4} {negInv : UInt64} {oneMont base exp : Limbs4}
+    (hm : m.toNat < 2 ^ 255) (hone : oneMont.toNat < m.toNat) (hbase : base.toNat < m.toNat) :
+    (montPowLimbs4 m negInv oneMont base exp).toNat < m.toNat := by
+  unfold montPowLimbs4
+  generalize (64 : Nat) = n
+  dsimp only
+  have h1 := montPowWord_toNat_lt (negInv := negInv) (w := exp.l0) (bits := n) hm hone hbase
+  have h2 := montPowWord_toNat_lt (negInv := negInv) (w := exp.l1) (bits := n) hm h1.1 h1.2
+  have h3 := montPowWord_toNat_lt (negInv := negInv) (w := exp.l2) (bits := n) hm h2.1 h2.2
+  exact (montPowWord_toNat_lt (negInv := negInv) (w := exp.l3) (bits := n) hm h3.1 h3.2).1
 
 end Limbs4
 
