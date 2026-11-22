@@ -8,6 +8,7 @@ public import Tests.GadgetsPoseidon
 public import Tests.GadgetsNova
 public import Tests.GadgetsNonNative
 public import Tests.FieldPasta
+public import Tests.FieldBench
 
 /-!
 # Tests for the circuit DSL
@@ -197,6 +198,9 @@ def main : IO UInt32 := do
 
   let fieldPastaFailed ← Tests.FieldPasta.run
   failed.modify (· + fieldPastaFailed)
+
+  let fieldOracleFailed ← Tests.FieldBench.runOracleTests
+  failed.modify (· + fieldOracleFailed)
 
   let n ← failed.get
   IO.println (if n == 0 then "\nall tests passed" else s!"\n{n} test(s) failed")

@@ -29,6 +29,15 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-68] Add CompPoly 8-limb differential oracle and native field benchmarks (D3, D5) (2026-11-22)
+
+- **CompPoly 8-limb oracle & benchmark harness** (`Tests/FieldBench.lean`, `Tests/BenchMain.lean`,
+  `lakefile.toml`, `Tests/Main.lean`): Verify the faithful zero-import port of
+  `Verified-zkEVM/CompPoly`'s 8-limb (32-in-64) Montgomery Pasta field (`CompPoly8.{PallasFp,VestaFp}`),
+  the 3-way differential oracle wired into `lake test` (`PallasFp`/`VestaFp` == `CompPoly8` == `Fp`
+  on edge cases, 128 random 256-bit pairs, and Neptune Poseidon `t=3`/`t=5`), and the `lake exe bench`
+  executable benchmarking 4-limb vs. CompPoly8 vs. native `Nat` `Fp Pasta.p`.
+
 ## [RG-67] Prove Pasta primality and discharge PoseidonParams.Valid for Neptune Pasta sets (C5, D4) (2026-11-22)
 
 - **Kernel-checked Pasta primality** (`proofs/LurkProofs/PastaPrime.lean`, `Pasta.p_prime`,
