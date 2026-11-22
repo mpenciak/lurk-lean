@@ -33,10 +33,10 @@ Finished 2026-11-19.
 
 ## Gaps between what is proved and what runs
 
-1. **Honest assignments are not yet linked to the witness program.** Completeness says that an
-   assignment agreeing with every generator satisfies the constraints. That the executable witness
-   program produces such an assignment requires each generator to read only earlier variables. That
-   property is neither stated nor proved, and this is where variable bookkeeping will appear.
+1. **Honest assignments are not yet linked to the witness program (closed 2026-11-22).**
+   `proofs/LurkProofs/Witness.lean` formalizes causal ordering (`Env.AgreeBelow`, `Lin.auxBelow`,
+   `GenCausal`, `OpsCausal`, `GadgetCausal`; I14) and proves `Compiled.witgen_honest_of_extract`
+   (linked to `compileOps` in `proofs/LurkProofs/Compiler.lean`).
 2. **The compiler is not verified.** Theorems are about the list of operations. That a compiled row
    evaluates to the same value as its `Lin` tree is tested, not proved.
 3. **No concrete field has a `FieldModel` instance.** The theorems hold for every `FieldModel`.

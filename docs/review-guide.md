@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-20] Verify executable witness generation under causal ordering (2026-11-22)
+
+- **Causal witness generation bridge** (`proofs/LurkProofs/Witness.lean`, `Env.AgreeBelow`,
+  `Lin.auxBelow`, `GenCausal`, `OpsCausal`, `AllWires`, `GadgetCausal`, `extractWitness`,
+  `Compiled.witgen_size`, `Compiled.witgen_stepsHonest`, `Compiled.witgen_honest_of_extract`;
+  `docs/open-questions.md`, I14; `docs/poc-results.md`, gap 1; D7, I4): Verify that `OpsCausal`
+  captures generators reading only `pub` and earlier `aux < k` (without needing `FieldModel`),
+  `Compiled.witgen_honest_of_extract` connects executable `witgen` to `Honest`, and confirm
+  unreviewed implementation choice I14 (proving causality compositionally per gadget via
+  `GadgetCausal` rather than restricting generators to an interpreted witness IR).
+- **Wiring & TODO B4 / gap 1 closure** (`proofs/LurkProofs.lean`, `docs/TODO.md`,
+  `docs/poc-results.md`, `docs/log.md`): Wires `LurkProofs.Witness` into `LurkProofs` and closes
+  TODO B4 / PoC gap 1.
+
 ## [RG-19] Add and verify Poseidon-sponge Fiat-Shamir Transcript gadgets for Nova (2026-11-22)
 
 - **Duplex Poseidon Fiat-Shamir Transcript** (`Lurk/Gadgets/Transcript.lean`, `TranscriptState`,

@@ -63,6 +63,12 @@ and Matej has not yet seen them.
   `compactIfLarge` (flattening and merging terms via `List.mergeSort`), optional `materialize`/
   `materializeIfLarge` (1 constraint `x * 1 = v` to reduce `nnz`), and automatic per-scope
   `Compiled.blowupWarnings` (default `ratio := 4`, `minNodes := 64`, surfaced by `Compiled.report`).
+- **I14. Compositional per-gadget causality (`GadgetCausal`) rather than a witness IR (2026-11-22).**
+  To bridge executable `Compiled.witgen` to `Honest` (TODO B4, PoC gap 1) without restricting witness
+  generators to an interpreted IR (rejected in D7) or adding array-bounds bookkeeping to `Env` (I4),
+  causal ordering (`GenCausal`, `OpsCausal`, `GadgetCausal`) is proved compositionally per gadget
+  over `Lin.auxBelow` and `AllWires`, with `Compiled.witgen_honest_of_extract` and
+  `compileOps_witgen_honest` proving that causal circuits yield honest witness assignments.
 
 ## Open questions
 

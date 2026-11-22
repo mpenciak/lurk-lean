@@ -29,10 +29,6 @@ This is a proposal, not an agreement.
 - **B3. Move to Lean's module system.** Mathlib already warns that our proofs package imports it
   without one (I10). CompPoly uses the module system to keep runtime definitions free of imports,
   which is the same split we want (D4).
-- **B4. Close the gap between proofs and the witness program.** State and prove that the executable
-  witness program produces an assignment that agrees with every generator, given that each generator
-  reads only earlier variables (gap 1). Decide whether that property is proved per gadget or
-  guaranteed by how generators are written.
 - **B5. Verify the compiler.** Prove that a compiled row evaluates to the same value as its `Lin`
   tree, so that theorems about operations become theorems about the R1CS matrices (gap 2). ArkLib's
   definition of the R1CS relation is a possible target.
