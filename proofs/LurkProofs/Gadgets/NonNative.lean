@@ -1,6 +1,7 @@
 module
 
 public import LurkProofs.Field
+public import LurkProofs.Compiler
 public import LurkProofs.Tactics
 public import LurkProofs.Gadgets.Bits
 public import LurkProofs.Gadgets.IsEqual
@@ -906,6 +907,41 @@ theorem assertLimbsLessThanConst_implements {w k : Nat} {mLimbs : Limbs k F}
     (assertLimbsLessThanConstSpec (F := F) (H := H) w mLimbs).Implements
       (assertLimbsLessThanConst w mLimbs) :=
   ⟨assertLimbsLessThanConst_sound, assertLimbsLessThanConst_complete hw hmBd⟩
+
+/-! ## `assertLimbsCanonical` -/
+
+/-- `AssertSpec` for `assertLimbsCanonical w mLimbs`: enforces that `x` is a canonical residue,
+i.e. `limbsBounded w x ∧ limbsToNat w x < limbsToNat w mLimbs`. -/
+def assertLimbsCanonicalSpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
+    AssertSpec F H (Limbs k) where
+  prop x := limbsBounded w x ∧ limbsToNat w x < limbsToNat w mLimbs
+
+theorem assertLimbsCanonical_sound {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) :
+    (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).Sound (assertLimbsCanonical w mLimbs) := by
+  intro n env x _ hc
+  circuit_simp [assertLimbsCanonical] at hc
+  obtain ⟨hcR, hcL⟩ := hc
+  have hbd := assertLimbsRange_sound (H := H) hw n env x trivial hcR
+  simp only [assertLimbsRangeSpec] at hbd
+  exact ⟨hbd, assertLimbsLessThanConst_sound _ env x hbd hcL⟩
+
+theorem assertLimbsCanonical_complete {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
+    (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).Complete
+      (assertLimbsCanonical w mLimbs) := by
+  intro n h env x _ hprop _ hh
+  simp only [assertLimbsCanonicalSpec] at hprop
+  circuit_simp [assertLimbsCanonical] at hh ⊢
+  obtain ⟨hhR, hhL⟩ := hh
+  have hcR := assertLimbsRange_complete (H := H) hw n h env x trivial hprop.1 trivial hhR
+  exact ⟨hcR, assertLimbsLessThanConst_complete hw hmBd _ h env x hprop.1 hprop.2 trivial hhL⟩
+
+theorem assertLimbsCanonical_implements {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
+    (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).Implements
+      (assertLimbsCanonical w mLimbs) :=
+  ⟨assertLimbsCanonical_sound hw, assertLimbsCanonical_complete hw hmBd⟩
 
 end RangeAndEqProofs
 
@@ -1911,7 +1947,7 @@ private theorem bitsPrefixNat_of_limbsOfBitsLin {k w : Nat} (hw : 2 ^ w ≤ Fiel
     have ih := bitsPrefixNat_of_limbsOfBitsLin hw env bits hbool m hm_le
     simp only [limbsToNatAux, Vector.getElem_map, FieldModel.primeField_toNat]
     rw [ih]
-    simp only [limbsOfBitsLin, Vector.getElem_ofFn]
+    simp only [limbsOfBitsLin, Vector.getElem_ofFn, Lin.eval_compact]
     have hslice_bool : ∀ j : Fin w, IsBool ((limbBitsSlice k w bits ⟨m, hmlt⟩)[j].eval env) := by
       intro j
       simpa [limbBitsSlice] using hbool ⟨m * w + j.val, limbSlice_idx_lt hmlt j.isLt⟩
@@ -1955,7 +1991,7 @@ theorem limbsOfBits_sound (k w : Nat) :
     have hbd : limbsBounded w (evalShape (In := Limbs k) env (limbsOfBitsLin k w bits)) := by
       intro i hi
       simp only [evalShape_limbs, Vector.getElem_map, limbsOfBitsLin, Vector.getElem_ofFn,
-        FieldModel.primeField_toNat]
+        Lin.eval_compact, FieldModel.primeField_toNat]
       have hslice_bool : ∀ j : Fin w, IsBool ((limbBitsSlice k w bits ⟨i, hi⟩)[j].eval env) := by
         intro j
         simpa [limbBitsSlice] using hbool ⟨i * w + j.val, limbSlice_idx_lt hi j.isLt⟩
@@ -2014,7 +2050,7 @@ theorem limbsToFieldGadget_implements (w : Nat) {k : Nat} :
     (limbsToFieldSpec (F := F) (H := H) (k := k) w).Implements (limbsToFieldGadget w) :=
   ⟨limbsToFieldGadget_sound w, limbsToFieldGadget_complete w⟩
 
-private theorem bitsPrefixNat_zeroPad {m n : Nat} (hle : m ≤ n) (v : Vector F m) :
+theorem bitsPrefixNat_zeroPad {m n : Nat} (hle : m ≤ n) (v : Vector F m) :
     ∀ (j : Nat), j ≤ n →
       bitsPrefixNat (Vector.ofFn fun i : Fin n => if h : i.val < m then v[i.val] else 0) j =
         if j ≤ m then bitsPrefixNat v j else bitsPrefixNat v m
@@ -2038,7 +2074,7 @@ private theorem bitsPrefixNat_zeroPad {m n : Nat} (hle : m ≤ n) (v : Vector F 
       · have hnot_le_j : ¬ (j ≤ m) := by omega
         simp [bitsPrefixNat, ih, hnot_le_j, hnot_le_j1, hpad0]
 
-private theorem bitsToNat_zeroPad {m n : Nat} (hle : m ≤ n) (v : Vector F m) :
+theorem bitsToNat_zeroPad {m n : Nat} (hle : m ≤ n) (v : Vector F m) :
     bitsToNat (Vector.ofFn fun i : Fin n => if h : i.val < m then v[i.val] else 0) =
       bitsToNat v := by
   unfold bitsToNat

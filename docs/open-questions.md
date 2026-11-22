@@ -101,6 +101,18 @@ and Matej has not yet seen them.
   the base case. `assertOnCurve'` is a parameter so the proof depends only on `assertOnCurveSpec`
   (D12). Rejected: asserting all four points (2 × 7 extra constraints per fold for a fact already
   guaranteed by induction).
+- **I18. Cycle-aware NIFS verifier instance layout, transcript order, and caller-owned `u'` no-wrap invariant (2026-11-22; AUD-1, D17).**
+  `CycleRelaxedR1CSInstance arity k` and `CycleR1CSInstance arity k` store `arity` public inputs
+  as `Vector (Limbs k α) arity`, and `limbsVecFlat` absorbs them in index order (`x[0]`'s
+  little-endian limbs first) into a SAFE transcript with pattern
+  `DomainTag.novaCycleNIFSIOPattern (14 + 2 * arity * k)` and separator
+  `DomainTag.novaCycleNIFSDomainSep` (`ppDigest` first, then `running`, `fresh`, `commT`).
+  `cycleNovaNIFSVerifyCheckedWith` enforces `assertOnCurve'` on `fresh.commW` / `commT` and
+  `assertLimbsCanonical w mLimbs` on every prover-supplied `fresh.x[j]`, while leaving
+  `running.{commW, commE}` on-curve, `running.x` `limbsBounded w` (and `< m` for completeness),
+  and the `u' = u₁ + r` no-wrap bound (`toNat running.u + 2 ^ challBits < min(modulus F, m)`) as
+  caller-owned invariants / explicit specification hypotheses. Rejected: hard-coding `arity = 2`,
+  adding an in-circuit range check on `u'`, or re-checking `running` on every fold.
 
 ## Open questions
 

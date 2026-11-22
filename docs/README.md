@@ -16,7 +16,7 @@ Every entry carries a status:
 ## Where things stand
 
 The circuit DSL, proof automation, end-to-end compiler/witness verification, and a full verified
-gadget library are implemented and passing `lake build --wfail`, `lake test` (628/628 checks), and
+gadget library are implemented and passing `lake build --wfail`, `lake test` (724/724 checks), and
 `cd proofs && lake build --wfail` (zero `sorry`, standard Lean axioms only, Lean `module` system
 enabled across both packages):
 
@@ -30,8 +30,8 @@ enabled across both packages):
   `assertTag`, `isPtrEqual`, `consWith`/`unconsCheckedWith`), `Poseidon` (materialized and
   zero-extra-constraint `Lin.compact` 240c/288c permutations, hashes, sponge), `Merkle` (generic +
   Poseidon), `Transcript` (duplex Poseidon Fiat-Shamir), `Curve` (in-circuit Pasta curves),
-  `NonNative` (multi-limb modular arithmetic), and `NovaFold` (end-to-end verified Nova NIFS
-  verifier, 10,407c on full Pasta parameters).
+  `NonNative` (multi-limb modular arithmetic), and `NovaFold` (both single-field NIFS at 10,383c and
+  cycle-aware non-native NIFS at 21,450c / checked 22,652c on full Pasta parameters).
 - **Verification & automation (`proofs/LurkProofs/`)**: `FieldModel` with prime-field `toNat` laws
   and concrete runtime `FieldModel (Fp p)` (odd prime `p`), `Tactics` (`@[lurk_circuit]`,
   `circuit_sound!`/`complete!`/`implements!`/`use`/`step`/`split`/`causal`, `Loops`, `Causality`),

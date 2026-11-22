@@ -21,6 +21,7 @@ Provides:
   - `assertLimbsRange w x`: constrains every limb `< 2^w` (`k * (w + 1)` constraints)
   - `assertLimbsEq a b`: constrains limb-wise equality (`k` constraints)
   - `assertLimbsLessThanConst w mLimbs x`: constrains `limbsToNat w x < limbsToNat w mLimbs`
+  - `assertLimbsCanonical w mLimbs x`: `assertLimbsRange` followed by `assertLimbsLessThanConst`
   - `limbsOfBits k w bits` / `limbsToField w x`: zero-constraint conversions between bits, `Limbs`,
     and `Lin F`
   - `fieldToLimbs k w fullBits hle x`: canonical field-to-limbs conversion via `toBitsCanonical`
@@ -237,6 +238,15 @@ def assertLimbsLessThanConst (w : Nat) {k : Nat} (mLimbs : Limbs k F)
   | none => assertEq 0 1 "limbs < 0 impossible"
   | some lt => assertEq lt 1 "limbs < modulus"
 
+/-- Constrain `x` to be a canonical `w`-bit-limbed residue modulo `mLimbs`: every limb is in
+`[0, 2 ^ w)` (`assertLimbsRange`) and `limbsToNat w x < limbsToNat w mLimbs`
+(`assertLimbsLessThanConst`). `k * (w + 1)` range constraints plus the comparison. Used to check
+prover-supplied public inputs of a folded instance. -/
+def assertLimbsCanonical (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x : Limbs k (Lin F)) : Circuit F H Unit := scope "assertLimbsCanonical" do
+  assertLimbsRange w x
+  assertLimbsLessThanConst w mLimbs x
+
 /-- Carry-propagating addition over the first `m` limbs, returning the `m` sum limbs in a
 `Vector (Lin F) m` and the carry-out bit. -/
 def limbsAddAux (w : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
@@ -421,9 +431,10 @@ def limbBitsSlice {α : Type} (k w : Nat) (bits : Vector α (k * w)) (i : Fin k)
         _ ≤ k * w := Nat.mul_le_mul_right w h1)
 
 /-- Zero-constraint linear recomposition of a `(k * w)`-bit vector (LSB-first) into `k` `w`-bit
-limbs via `fromBitsLin`. -/
+limbs via `fromBitsLin` followed by zero-constraint `Lin.compact` (eliminating zero-padding and
+duplicate tree overhead). -/
 def limbsOfBitsLin (k w : Nat) (bits : Vector (Lin F) (k * w)) : Limbs k (Lin F) :=
-  ⟨Vector.ofFn fun i : Fin k => fromBitsLin (limbBitsSlice k w bits i)⟩
+  ⟨Vector.ofFn fun i : Fin k => Lin.compact (fromBitsLin (limbBitsSlice k w bits i))⟩
 
 /-- Recompose a `(k * w)`-bit boolean vector (LSB-first) into `k` `w`-bit limbs (`0` constraints).
 Guards `2 ^ w ≤ PrimeField.modulus F`. -/

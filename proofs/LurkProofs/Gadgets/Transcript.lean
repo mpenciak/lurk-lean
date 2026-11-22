@@ -197,6 +197,29 @@ def absorbFieldsSpec {rate : Nat} (hr : 0 < rate)
     Spec F H (Both (TranscriptState rate) (ListOf Single)) (TranscriptState rate) where
   post stxs out := out = absorbFieldsWith hr nativePerm stxs.1 stxs.2
 
+theorem absorbFieldsGadgetWith_soundSpec {rate : Nat} (hr : 0 < rate)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
+      perm (permSpec nativePerm)) :
+    Sound (In := Both (TranscriptState rate) (ListOf Single)) (Out := TranscriptState rate)
+      (fun stxs => absorbFieldsGadgetWith hr perm stxs.1 stxs.2)
+      (absorbFieldsSpec hr nativePerm) := by
+  intro n env ⟨st, xs⟩ _ hc
+  have h := absorbFieldsGadgetWith_sound hr hs xs st n env hc
+  simpa [absorbFieldsSpec, evalShape, Shape.map] using h
+
+theorem absorbFieldsGadgetWith_completeSpec {rate : Nat} (hr : 0 < rate)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
+      perm (permSpec nativePerm)) :
+    Complete (In := Both (TranscriptState rate) (ListOf Single)) (Out := TranscriptState rate)
+      (fun stxs => absorbFieldsGadgetWith hr perm stxs.1 stxs.2)
+      (absorbFieldsSpec hr nativePerm) := by
+  intro n h env ⟨st, xs⟩ _ _ hh
+  exact absorbFieldsGadgetWith_complete hr hc xs st n h env hh
+
 theorem absorbFieldsGadgetWith_implements {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
@@ -204,14 +227,8 @@ theorem absorbFieldsGadgetWith_implements {rate : Nat} (hr : 0 < rate)
       perm (permSpec nativePerm)) :
     Implements (In := Both (TranscriptState rate) (ListOf Single)) (Out := TranscriptState rate)
       (fun stxs => absorbFieldsGadgetWith hr perm stxs.1 stxs.2)
-      (absorbFieldsSpec hr nativePerm) where
-  sound := by
-    intro n env ⟨st, xs⟩ _ hc
-    have h := absorbFieldsGadgetWith_sound hr hi.sound xs st n env hc
-    simpa [absorbFieldsSpec, evalShape, Shape.map] using h
-  complete := by
-    intro n h env ⟨st, xs⟩ _ _ hh
-    exact absorbFieldsGadgetWith_complete hr hi.complete xs st n h env hh
+      (absorbFieldsSpec hr nativePerm) :=
+  ⟨absorbFieldsGadgetWith_soundSpec hr hi.sound, absorbFieldsGadgetWith_completeSpec hr hi.complete⟩
 
 /-! ## Curve-point and pointer absorption (`absorbPointGadgetWith`, `absorbPtrGadgetWith`) -/
 

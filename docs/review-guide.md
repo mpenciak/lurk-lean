@@ -29,6 +29,46 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-53] Add cycle-aware Nova folding verifier with non-native public inputs mod m (AUD-1 / D17) (2026-11-22)
+
+- **Cycle shapes, native semantics, and runtime gadgets** (`Lurk/Gadgets/NovaFold.lean`,
+  `CycleRelaxedR1CSInstance`, `CycleR1CSInstance`, `CycleNovaFoldInput`, `CycleNovaNIFSInput`,
+  `cycleNovaFold`, `cycleNovaFoldNoWrap`, `cycleNovaNIFSChallengeWith`/`GadgetWith`,
+  `cycleFoldXWith`, `cycleNovaFoldWith`, `cycleNovaNIFSVerifyGadgetWith`/
+  `cycleNovaNIFSVerifyCheckedWith`/`cycleNovaNIFSVerifyCompact`/`cycleNovaNIFSVerifyCheckedCompact`;
+  `D17`, `I18`): Verify that single-field `novaFold`/`novaNIFSVerify*` are explicitly documented
+  as the abstract Nova §4 single-field verifier while `cycleNova*` fold `arity` non-native
+  `Limbs k` public inputs modulo `mLimbs` (`x'[j] = (x₁[j] + r · x₂[j]) % m` over `Nat`),
+  absorb `14 + 2 * arity * k` elements via SAFE `DomainTag.novaCycleNIFSIOPattern` +
+  `DomainTag.novaCycleNIFSDomainSep` (`ppDigest` first, then `running`, `fresh`, `commT`), and
+  enforce compile-time guards `challBits ≤ k * w`, `2 ^ challBits ≤ limbsToNat w mLimbs`,
+  `2 ^ w ≤ PrimeField.modulus F`, and `limbsBoundedBool w mLimbs`.
+- **Prover-input checking & `assertLimbsCanonical`** (`Lurk/Gadgets/NonNative.lean`,
+  `assertLimbsCanonical`, `limbsOfBitsLin`; `proofs/LurkProofs/Gadgets/NonNative.lean`,
+  `assertLimbsCanonicalSpec`, `assertLimbsCanonical_implements`;
+  `proofs/LurkProofs/Gadgets/Transcript.lean`, `absorbFieldsGadgetWith_soundSpec`/
+  `completeSpec`): Verify `assertLimbsCanonical`
+  chains `assertLimbsRange w` and `assertLimbsLessThanConst w mLimbs` (also used in
+  `cycleNovaNIFSVerifyCheckedWith` on every `fresh.x[j]` alongside `assertOnCurve` on `fresh.commW`
+  and `commT`), and that `limbsOfBitsLin` applies zero-constraint `Lin.compact` to eliminate
+  zero-padding `Lin` tree blow-up inside `limbsMul` (verified via `Lin.eval_compact`).
+- **Top-level cycle specs and no-wrap boundary** (`proofs/LurkProofs/Gadgets/NovaFold.lean`,
+  `cycleFoldXSpec`, `cycleNovaFoldSpec`, `cycleNovaNIFSChallengeSpec`, `cycleNovaNIFSVerifySpec`,
+  `cycleNovaNIFSVerifyCheckedSpec`, and their `*_implements` + `cycleNovaNIFSVerifyWith_u_noWrap`):
+  Verify `cycleNovaNIFSVerifyCheckedSpec.Sound` assumes `pre` ONLY for `running` (`onCurve b` on
+  `running.commW`/`running.commE` and `limbsBounded w` on `running.x[j]`), assumes NOTHING about
+  prover-supplied `fresh.commW`, `commT`, or `fresh.x`, proves canonical output bounds
+  (`limbsBounded w out.x[j] ∧ limbsToNat w out.x[j] < m`), and states the explicit caller-owned
+  no-wrap condition (`toNat running.u + 2 ^ challBits < min(modulus F, m)`) for `u' = u₁ + r`
+  (no in-circuit `u'` range check, `I18`). All cycle theorems depend only on `[propext,
+  Classical.choice, Quot.sound]`.
+- **Tests & metrics** (`Tests/GadgetsNova.lean`): Verify `runCycleNovaTests` (`arity = 2, k = 4,
+  w = 64, cw = 66, 255/128`) over both `Pasta.PallasScalar` (`m = Pasta.p`, `neptunePallasT3`) and
+  `Pasta.VestaScalar` (`m = Pasta.q`, `neptuneVestaT3`): `cycleNovaNIFSVerifyCompact` = 21,450c /
+  21,321a (`blowupWarnings = 0`) and `cycleNovaNIFSVerifyCheckedCompact` = 22,652c / 22,499a
+  (`blowupWarnings = 0`); rejects off-curve/non-canonical points, unreduced/out-of-range
+  `fresh.x`, forged outputs, and invalid compile-time parameters (724/724 `lake test` checks pass).
+
 ## [RG-52] Bind the NIFS transcript to `ppDigest`, add a checked NIFS verifier and `Transcript.absorbLimbs` (AUD-3, AUD-6, AUD-10, AUD-12) (2026-11-22)
 
 - **NIFS challenge binding** (`Lurk/Gadgets/NovaFold.lean`, `NovaNIFSInput.ppDigest`,

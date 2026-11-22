@@ -258,6 +258,189 @@ private def runNovaNIFSTests {F : Type} [PrimeField F] (fieldName : String)
 private def pubLimbs {F : Type} [PrimeField F] (k offset : Nat) : Limbs k (Lin F) :=
   ⟨Vector.ofFn fun i : Fin k => pubInput (offset + i.val)⟩
 
+private def limbsArr {F : Type} [PrimeField F] {k : Nat} (l : Limbs k F) : Array F :=
+  l.limbs.toArray
+
+private def limbsVecArr {F : Type} [PrimeField F] {arity k : Nat} (xs : Vector (Limbs k F) arity) :
+    Array F :=
+  xs.toList.foldl (fun acc l => acc ++ limbsArr l) #[]
+
+private def cycleRelaxedArr {F : Type} [PrimeField F] {arity k : Nat}
+    (inst : CycleRelaxedR1CSInstance arity k F) : Array F :=
+  pointArr inst.commW ++ pointArr inst.commE ++ #[inst.u] ++ limbsVecArr inst.x
+
+private def pubCycleRelaxed {F : Type} [PrimeField F] (arity k offset : Nat) :
+    CycleRelaxedR1CSInstance arity k (Lin F) :=
+  ⟨pubPoint offset, pubPoint (offset + 3), pubInput (offset + 6),
+   Vector.ofFn fun j : Fin arity => pubLimbs k (offset + 7 + k * j.val)⟩
+
+private def assertCycleRelaxedEq {F H : Type} [PrimeField F] {arity k : Nat}
+    (a b : CycleRelaxedR1CSInstance arity k (Lin F)) : Circuit F H Unit := do
+  assertPointEq a.commW b.commW
+  assertPointEq a.commE b.commE
+  assertEq a.u b.u "cycle relaxed.u"
+  Circuit.forFin arity fun j => assertLimbsEq a.x[j] b.x[j]
+
+/-- Cycle-aware Nova NIFS verifier tests (`arity = 2`, `k = 4`, `w = 64`, `cw = 66`) over the circuit
+field `F`, whose public inputs live modulo the OTHER Pasta modulus `m` (D17, AUD-1). -/
+private def runCycleNovaTests {F : Type} [PrimeField F] (fieldName : String)
+    (params : PoseidonParams F 3) (m : Nat) (failed : IO.Ref Nat) : IO Unit := do
+  let expect := expect failed
+  let b : F := pastaB
+  let g : CurvePoint F := ⟨-(1 : F), ((2 : Nat) : F), 0⟩
+  let g2 := pointDouble g
+  let g3 := pointAdd g2 g
+  let g5 := pointAdd g2 g3
+  let inf : CurvePoint F := CurvePoint.inf
+  let w := 64
+  let cw := 66
+  let fullBits := 255
+  let challBits := 128
+  let mLimbs : Limbs 4 F := natToLimbs 4 64 m
+  let ppDigest : F := ((0x70704469676573 : Nat) : F)
+  let limbsOf (n : Nat) : Limbs 4 F := natToLimbs 4 64 n
+  let xVec (a b' : Nat) : Vector (Limbs 4 F) 2 := #v[limbsOf a, limbsOf b']
+  let xBig : Nat := 0x123456789abcdef0fedcba98765432100123456789abcdef1122334455667788
+  let xBig2 : Nat := 0x2fedcba9876543210123456789abcdef88776655443322110fedcba987654321
+
+  -- Public inputs: ppDigest (1) | running (15) | fresh (3 + 8) | commT (3) | expected (15) = 45.
+  let mkPub (inp : CycleNovaNIFSInput 2 4 F) (out : CycleRelaxedR1CSInstance 2 4 F) : Array F :=
+    #[inp.ppDigest] ++ cycleRelaxedArr inp.running ++ pointArr inp.fresh.commW ++
+    limbsVecArr inp.fresh.x ++ pointArr inp.commT ++ cycleRelaxedArr out
+  let cycInput : CycleNovaNIFSInput 2 4 (Lin F) :=
+    ⟨pubInput 0, pubCycleRelaxed 2 4 1,
+     ⟨pubPoint 16, Vector.ofFn fun j : Fin 2 => pubLimbs 4 (19 + 4 * j.val)⟩, pubPoint 27⟩
+
+  let cycC ← compile! (F := F) (H := Unit) 45 (do
+    let out ← cycleNovaNIFSVerifyCompact (rate := 2) (by omega) params w cw mLimbs
+      fullBits challBits (by omega) cycInput
+    assertCycleRelaxedEq out (pubCycleRelaxed 2 4 30))
+  let cycChkC ← compile! (F := F) (H := Unit) 45 (do
+    let out ← cycleNovaNIFSVerifyCheckedCompact (rate := 2) (by omega) params b w cw mLimbs
+      fullBits challBits (by omega) cycInput
+    assertCycleRelaxedEq out (pubCycleRelaxed 2 4 30))
+
+  -- Size and blow-up metrics.
+  for (label, c) in [("cycleNovaNIFSVerifyCompact", cycC), ("cycleNovaNIFSVerifyCheckedCompact", cycChkC)] do
+    let st := c.scopes.total
+    let nnz := st.nnzA + st.nnzB + st.nnzC
+    IO.println s!"{fieldName} {label}(arity=2, k=4, w=64, cw=66, 255/128): \
+      constraints={st.constraints}, allocs={st.allocs}, nnz=({st.nnzA}, {st.nnzB}, {st.nnzC}) \
+      [total {nnz}], linNodes={st.linNodes}, blowupWarnings={c.blowupWarnings.size}"
+    for bw in c.blowupWarnings do
+      IO.println s!"  blowup: {bw}"
+    expect s!"{fieldName}: {label}: zero blowupWarnings and linear linNodes (< 4 * nnz)"
+      (c.blowupWarnings.isEmpty && st.linNodes < 4 * nnz)
+  -- The checked verifier adds 2 assertOnCurve (7c each) + 2 canonical public-input checks.
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCheckedCompact adds checks for fresh.commW, commT and fresh.x"
+    (cycChkC.shape.numConstraints > cycC.shape.numConstraints + 14)
+
+  -- Honest folds, compared against pure `Nat` reference arithmetic.
+  let checkFold (label : String) (inp : CycleNovaNIFSInput 2 4 F) : IO Unit := do
+    let out := cycleNovaNIFSVerify (rate := 2) (by omega) params w mLimbs challBits inp
+    let rNat := PrimeField.toNat
+      (cycleNovaNIFSChallengeWith (rate := 2) (by omega) (poseidonPerm params) inp) % 2 ^ challBits
+    let rBits : Vector F challBits := natToBits challBits rNat
+    let xRef (j : Fin 2) : Nat :=
+      (limbsToNat w inp.running.x[j] + rNat * limbsToNat w inp.fresh.x[j]) % m
+    expect s!"{fieldName}: cycle fold {label}: x'[j] = (x₁[j] + r * x₂[j]) mod m (Nat reference)"
+      (limbsToNat w out.x[0] == xRef 0 && limbsToNat w out.x[1] == xRef 1 &&
+       limbsToNat w out.x[0] < m && limbsToNat w out.x[1] < m &&
+       limbsBoundedBool w out.x[0] && limbsBoundedBool w out.x[1])
+    expect s!"{fieldName}: cycle fold {label}: u' = u₁ + r natively without wrap"
+      (PrimeField.toNat out.u == PrimeField.toNat inp.running.u + rNat)
+    expect s!"{fieldName}: cycle fold {label}: commW', commE' match native curve reference"
+      (out.commW == pointAdd inp.running.commW (scalarMulBits inp.fresh.commW rBits) &&
+       out.commE == pointAdd inp.running.commE (scalarMulBits inp.commT rBits) &&
+       isOnCurve b out.commW && isOnCurve b out.commE)
+    expect s!"{fieldName}: cycle fold {label}: cycleNovaNIFSVerifyCompact satisfied"
+      (cycC.check () (mkPub inp out)).isEmpty
+    expect s!"{fieldName}: cycle fold {label}: cycleNovaNIFSVerifyCheckedCompact satisfied"
+      (cycChkC.check () (mkPub inp out)).isEmpty
+    let wrongModulus := (limbsToNat w inp.running.x[0] + rNat * limbsToNat w inp.fresh.x[0]) %
+      PrimeField.modulus F
+    expect s!"{fieldName}: cycle fold {label}: x'[0] differs from reduction modulo modulus F (AUD-1)"
+      (wrongModulus != xRef 0 || limbsToNat w inp.fresh.x[0] * rNat + limbsToNat w inp.running.x[0] < m)
+
+  let inp1 : CycleNovaNIFSInput 2 4 F :=
+    ⟨ppDigest, ⟨g2, g3, ((7 : Nat) : F), xVec (m - 1) xBig⟩, ⟨g, xVec 5 (m - 2)⟩, g5⟩
+  checkFold "large x (x₁[0] = m - 1)" inp1
+  let inp2 : CycleNovaNIFSInput 2 4 F :=
+    ⟨ppDigest, ⟨g3, g2, ((11 : Nat) : F), xVec xBig 0⟩, ⟨g5, xVec xBig2 (m - 1)⟩, g⟩
+  checkFold "x₁ = (xBig, 0), x₂ = (xBig2, m - 1)" inp2
+  let inpBase : CycleNovaNIFSInput 2 4 F :=
+    ⟨ppDigest, ⟨inf, inf, 0, xVec 0 0⟩, ⟨g, xVec 99 xBig⟩, g2⟩
+  checkFold "base case (O, O, 0, 0)" inpBase
+  let inpZero : CycleNovaNIFSInput 2 4 F :=
+    ⟨ppDigest, ⟨g2, g3, ((7 : Nat) : F), xVec 123 456⟩, ⟨g, xVec 0 0⟩, g5⟩
+  checkFold "x₂ = 0 leaves x₁" inpZero
+
+  let out1 := cycleNovaNIFSVerify (rate := 2) (by omega) params w mLimbs challBits inp1
+
+  -- Forged outputs / tampered inputs are rejected.
+  let forgedX : CycleRelaxedR1CSInstance 2 4 F :=
+    { out1 with x := out1.x.set 1 (limbsOf ((limbsToNat w out1.x[1] + 1) % m)) }
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCompact rejects forged x'[1]"
+    !(cycC.check () (mkPub inp1 forgedX)).isEmpty
+  let forgedU : CycleRelaxedR1CSInstance 2 4 F := { out1 with u := out1.u + 1 }
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCompact rejects forged u'"
+    !(cycC.check () (mkPub inp1 forgedU)).isEmpty
+  let forgedW : CycleRelaxedR1CSInstance 2 4 F := { out1 with commW := g }
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCompact rejects forged commW'"
+    !(cycC.check () (mkPub inp1 forgedW)).isEmpty
+  let tamperedX : CycleNovaNIFSInput 2 4 F :=
+    { inp1 with running := { inp1.running with x := xVec (m - 2) xBig } }
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCompact rejects tampered running.x (Fiat-Shamir binding)"
+    !(cycC.check () (mkPub tamperedX out1)).isEmpty
+  let inpPP : CycleNovaNIFSInput 2 4 F := { inp1 with ppDigest := ppDigest + 1 }
+  expect s!"{fieldName}: cycle NIFS challenge depends on ppDigest"
+    (cycleNovaNIFSChallengeWith (rate := 2) (by omega) (poseidonPerm params) inp1 !=
+      cycleNovaNIFSChallengeWith (rate := 2) (by omega) (poseidonPerm params) inpPP)
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCompact rejects output folded under a different ppDigest"
+    !(cycC.check () (mkPub inpPP out1)).isEmpty
+
+  -- AUD-6 / AUD-1: the checked verifier rejects invalid prover-supplied points and public inputs.
+  let offCurve : CurvePoint F := ⟨1, 1, 0⟩
+  let nonCanonInf : CurvePoint F := ⟨1, 0, 1⟩
+  let checkRejects (label : String) (bad : CycleNovaNIFSInput 2 4 F) (uncheckedAccepts : Bool) :
+      IO Unit := do
+    let outBad := cycleNovaNIFSVerify (rate := 2) (by omega) params w mLimbs challBits bad
+    expect s!"{fieldName}: cycleNovaNIFSVerifyCheckedCompact rejects {label}"
+      !(cycChkC.check () (mkPub bad outBad)).isEmpty
+    if uncheckedAccepts then
+      expect s!"{fieldName}: unchecked cycleNovaNIFSVerifyCompact accepts {label} (caller owes the check)"
+        (cycC.check () (mkPub bad outBad)).isEmpty
+  checkRejects "off-curve fresh.commW (1, 1, 0)"
+    { inp1 with fresh := { inp1.fresh with commW := offCurve } } true
+  checkRejects "non-canonical infinity fresh.commW (1, 0, 1)"
+    { inp1 with fresh := { inp1.fresh with commW := nonCanonInf } } true
+  checkRejects "off-curve commT (1, 1, 0)" { inp1 with commT := offCurve } true
+  checkRejects "non-canonical infinity commT (1, 0, 1)" { inp1 with commT := nonCanonInf } true
+  checkRejects "non-reduced fresh.x[1] = m + 5 (bounded limbs, value >= m)"
+    { inp1 with fresh := { inp1.fresh with x := xVec 5 (m + 5) } } true
+  checkRejects "out-of-range fresh.x[0] (limb 2^64 + 3 >= 2^w)"
+    { inp1 with fresh := { inp1.fresh with
+        x := #v[⟨#v[((2 ^ 64 + 3 : Nat) : F), 0, 0, 0]⟩, limbsOf 0] } } false
+
+  -- Compile-time parameter guards (AUD-4 style): challenge must fit in k limbs and below m,
+  -- 2 ^ w ≤ modulus F, and mLimbs must be w-bounded.
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCompact challBits=300 > k*w=256 fails compilation"
+    (isCompileError ((do
+      cycleNovaNIFSVerifyCompact (H := Unit) (rate := 2) (by omega) params w cw mLimbs
+        320 300 (by omega) cycInput).compile 45))
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCompact with 2^challBits > m fails compilation"
+    (isCompileError ((do
+      cycleNovaNIFSVerifyCompact (H := Unit) (rate := 2) (by omega) params w cw
+        (natToLimbs 4 64 (2 ^ 100)) fullBits challBits (by omega) cycInput).compile 45))
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCompact with 2^w > modulus fails compilation (w=256)"
+    (isCompileError ((do
+      cycleNovaNIFSVerifyCompact (H := Unit) (rate := 2) (by omega) params 256 260 mLimbs
+        fullBits challBits (by omega) cycInput).compile 45))
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCompact with out-of-range mLimbs fails compilation"
+    (isCompileError ((do
+      cycleNovaNIFSVerifyCompact (H := Unit) (rate := 2) (by omega) params w cw
+        ⟨#v[((2 ^ 64 + 1 : Nat) : F), 0, 0, 1]⟩ fullBits challBits (by omega) cycInput).compile 45))
+
 private def runNonNativeTests (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
 
@@ -535,6 +718,12 @@ def run : IO Nat := do
   -- on both Pallas (𝔽_p) and Vesta (𝔽_q).
   runNovaNIFSTests (F := Pasta.VestaScalar) "Pallas (𝔽_p)" PoseidonParams.neptuneVestaT3 failed
   runNovaNIFSTests (F := Pasta.PallasScalar) "Vesta (𝔽_q)" PoseidonParams.neptunePallasT3 failed
+
+  -- Cycle-aware Nova NIFS verifier (non-native x mod the other Pasta modulus, D17) on both curves.
+  runCycleNovaTests (F := Pasta.PallasScalar) "Vesta (𝔽_q, m = p)" PoseidonParams.neptunePallasT3
+    Pasta.p failed
+  runCycleNovaTests (F := Pasta.VestaScalar) "Pallas (𝔽_p, m = q)" PoseidonParams.neptuneVestaT3
+    Pasta.q failed
 
   -- Non-native multi-limb & 256-bit Pasta modular multiplication tests.
   runNonNativeTests failed

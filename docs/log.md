@@ -40,3 +40,6 @@ Chronological log of sessions that changed the design.
 - 2026-11-22. Bound the single-field NIFS transcript to a caller-supplied `ppDigest` (SAFE pattern
   `[.absorb 16, .squeeze 1]`, `I16`), added the checked NIFS verifier that asserts only the
   prover-supplied points (`I17`, AUD-6) and `Transcript.absorbLimbs` (finishes AUD-10).
+- 2026-11-22. Implemented and verified the cycle-aware Nova folding verifier (`cycleNova*`, D17,
+  AUD-1, `I18`) folding `arity` non-native `Limbs k` public inputs modulo `m` with `assertLimbsCanonical`,
+  SAFE `novaCycleNIFSIOPattern`, and an explicit no-wrap condition for `u' = u₁ + r`.
