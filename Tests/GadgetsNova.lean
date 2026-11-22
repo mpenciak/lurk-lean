@@ -1,9 +1,11 @@
-import Lurk.Field.Reference
-import Lurk.Circuit.Check
-import Lurk.Gadgets.Basic
-import Lurk.Gadgets.Curve
-import Lurk.Gadgets.NovaFold
-import Lurk.Gadgets.NonNative
+module
+
+public import Lurk.Field.Reference
+public import Lurk.Circuit.Check
+public import Lurk.Gadgets.Basic
+public import Lurk.Gadgets.Curve
+public import Lurk.Gadgets.NovaFold
+public import Lurk.Gadgets.NonNative
 
 /-!
 # Runtime tests for Nova verifier gadgets (Curve, NovaFold, NonNative)
@@ -13,6 +15,8 @@ Exercises in-circuit Pasta elliptic curve arithmetic on both Pallas (`y² = x³ 
 all edge cases (infinity, doubling, negation, 2-torsion, forged witnesses), `scalarMulBits`,
 and `Compiled.report` constraint / `linNodes` metrics.
 -/
+
+public section
 
 namespace Tests.GadgetsNova
 

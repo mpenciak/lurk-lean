@@ -1,5 +1,7 @@
-import Lurk.Gadgets.Basic
-import Lurk.Gadgets.Cons
+module
+
+public import Lurk.Gadgets.Basic
+public import Lurk.Gadgets.Cons
 
 /-!
 # Poseidon hash function and R1CS gadgets
@@ -31,6 +33,8 @@ for `t = 3, R_P = 56`). `poseidonPermGadget` therefore accepts `materializePerio
 * `materializePeriod = 0`: never materializes (optimal constraint count, only suitable for small
   `R_P` or when paired with a zero-constraint `Lin` compaction pass).
 -/
+
+@[expose] public section
 
 namespace Lurk
 
@@ -472,6 +476,16 @@ def mkCauchyMDS {F : Type} [PrimeField F] (t : Nat) : Vector (Vector F t) t :=
     Vector.ofFn fun j : Fin t =>
       (((i.val + j.val + t + 2 : Nat) : F))⁻¹
 
+end PoseidonParams
+
+end Lurk
+
+end
+
+public section
+
+namespace Lurk.PoseidonParams
+
 /-- Deterministic SplitMix64 step for generating non-trivial test/benchmark round constants. -/
 private def splitmix64 (state : UInt64) : UInt64 × UInt64 :=
   let s := state + 0x9e3779b97f4a7c15
@@ -507,6 +521,6 @@ def mkBenchParams {F : Type} [PrimeField F] (t : Nat) (sboxExp : SboxExp)
     roundConstants := rcs
     mds := mkCauchyMDS t }
 
-end PoseidonParams
+end Lurk.PoseidonParams
 
-end Lurk
+end

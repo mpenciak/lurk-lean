@@ -29,6 +29,14 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-35] Migrate runtime package (Lurk/ and Tests/) to Lean module system (2026-11-22)
+
+- **Runtime Lean `module` migration** (`Lurk.lean`, `Lurk/**/*.lean`, `Tests/*.lean`; B3, D4):
+  Verify that `@[expose] public section` exposes runtime circuit/gadget definitions to downstream
+  proofs while keeping `Lurk/Circuit/Check.lean` formatting helpers and
+  `PoseidonParams.{splitmix64,nextNat256}` private, with zero circuit/spec logic changes and zero
+  Mathlib imports in `Lurk/` (D4).
+
 ## [RG-34] Add and verify end-to-end Nova NIFS verifier gadget (2026-11-22)
 
 - **End-to-end Fiat-Shamir NIFS transcript & truncation spec** (`Lurk/Gadgets/NovaFold.lean`,

@@ -1,4 +1,6 @@
-import Lurk.Gadgets.Bool
+module
+
+public import Lurk.Gadgets.Bool
 
 /-!
 # Bit decomposition, constant comparison, strict full-width decomposition, and comparison
@@ -12,6 +14,8 @@ Provides:
 - `toBitsStrict`: full-width bit decomposition with `< bound` range check (B6).
 - `lessThan`: compares two `k`-bit field elements in `k + 2` constraints (`2 ^ (k + 1) ≤ p`).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

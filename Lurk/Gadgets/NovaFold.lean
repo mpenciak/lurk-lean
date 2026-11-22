@@ -1,7 +1,9 @@
-import Lurk.Gadgets.Basic
-import Lurk.Gadgets.Bits
-import Lurk.Gadgets.Curve
-import Lurk.Gadgets.Transcript
+module
+
+public import Lurk.Gadgets.Basic
+public import Lurk.Gadgets.Bits
+public import Lurk.Gadgets.Curve
+public import Lurk.Gadgets.Transcript
 
 /-!
 # Nova Relaxed R1CS folding verifier gadget
@@ -22,6 +24,8 @@ internals. `novaFoldStrictWith` additionally enforces booleanity of `rBits` and 
 `∑ 2ⁱ · rBits[i] = r` in-circuit, preventing a malicious prover from supplying mismatched `r` and
 `rBits`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

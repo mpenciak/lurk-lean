@@ -1,10 +1,12 @@
-import Lurk.Field.Reference
-import Lurk.Circuit.Check
-import Lurk.Gadgets.Basic
-import Lurk.Gadgets.Bool
-import Lurk.Gadgets.Bits
-import Lurk.Gadgets.Mux
-import Lurk.Gadgets.Merkle
+module
+
+public import Lurk.Field.Reference
+public import Lurk.Circuit.Check
+public import Lurk.Gadgets.Basic
+public import Lurk.Gadgets.Bool
+public import Lurk.Gadgets.Bits
+public import Lurk.Gadgets.Mux
+public import Lurk.Gadgets.Merkle
 
 /-!
 # Runtime tests for Basic, Bool, Bits, and Mux gadgets
@@ -12,6 +14,8 @@ import Lurk.Gadgets.Merkle
 Standalone test suite exercising happy paths, forged witnesses, boundary cases, and printing
 `Compiled.report` constraint counts & `linNodes` metrics.
 -/
+
+public section
 
 namespace Tests.GadgetsBits
 

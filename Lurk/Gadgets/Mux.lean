@@ -1,4 +1,6 @@
-import Lurk.Gadgets.Bool
+module
+
+public import Lurk.Gadgets.Bool
 
 /-!
 # Multi-way multiplexer and one-hot dispatch gadgets
@@ -13,6 +15,8 @@ Provides standard R1CS multi-way selectors for Lurk evaluation step dispatch and
 - `caseSelectOneHot`: one-hot selector saving 1 constraint via `v₀ + Σᵢ≥₁ cᵢ · (vᵢ - v₀)`
   (`k - 1` constraints, `k - 1` allocs for `k ≥ 1`, fresh output variable for `k ≥ 2`).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

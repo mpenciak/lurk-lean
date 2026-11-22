@@ -1,4 +1,6 @@
-import Lurk.Circuit.Basic
+module
+
+public import Lurk.Circuit.Basic
 
 /-!
 # What a circuit means
@@ -18,6 +20,8 @@ This file provides `LawfulMonad (Circuit F H)`, `@[simp]` lemmas rewriting `outp
 collection combinators (`forList`, `forVec`, `mapList`, `mapVec`, `foldList`, `foldVec`). Nothing
 in this file needs Mathlib.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

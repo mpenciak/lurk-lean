@@ -1,4 +1,6 @@
-import Lurk.Circuit.Lin
+module
+
+public import Lurk.Circuit.Lin
 
 /-!
 # The circuit builder
@@ -19,6 +21,8 @@ Core primitives:
   structurally recursive collection combinators with compositional proof lemmas in
   `Lurk.Circuit.Semantics`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

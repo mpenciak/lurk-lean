@@ -1,4 +1,6 @@
-import Lurk
+module
+
+public import Lurk
 
 /-!
 # Tests for Circuit DSL polish (B2, B8, C3)
@@ -15,6 +17,8 @@ Exercises:
   `Vec`, `VecOf`, `ListOf`, `ArrayOf`), spec-first `Spec.Implements`, and `AssertSpec.Implements`
   on curried gadgets without wrappers.
 -/
+
+public section
 
 namespace Tests.CircuitPolish
 

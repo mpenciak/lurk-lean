@@ -1,5 +1,7 @@
-import Lurk.Gadgets.Basic
-import Lurk.Circuit.Spec
+module
+
+public import Lurk.Gadgets.Basic
+public import Lurk.Circuit.Spec
 
 /-!
 # Non-native multi-limb integer and modular arithmetic
@@ -23,6 +25,8 @@ Provides:
     `a * b = q * m + r` via witness hints for `(q, r)` and compositional calls to
     `assertLimbsRange`, `limbsMul`, and `limbsAdd` (docs/decisions.md, D12).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

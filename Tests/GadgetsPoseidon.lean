@@ -1,8 +1,10 @@
-import Lurk.Field.Reference
-import Lurk.Circuit.Check
-import Lurk.Gadgets.Poseidon
-import Lurk.Gadgets.Transcript
-import Std.Data.HashMap
+module
+
+public import Lurk.Field.Reference
+public import Lurk.Circuit.Check
+public import Lurk.Gadgets.Poseidon
+public import Lurk.Gadgets.Transcript
+public import Std.Data.HashMap
 
 /-!
 # Poseidon and Lurk Pointer/Cons Tests & B7/B8 Benchmarks
@@ -17,6 +19,8 @@ Exercises:
   `t = 5`, `R_F = 8`, `R_P = 56`, `α = 5`);
 * B8 blow-up measurement: unmaterialized `materializePeriod = 0` growth across `R_P = 2..12`.
 -/
+
+public section
 
 namespace Lurk.Tests.Poseidon
 

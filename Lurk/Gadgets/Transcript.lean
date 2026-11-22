@@ -1,5 +1,7 @@
-import Lurk.Gadgets.Poseidon
-import Lurk.Gadgets.Curve
+module
+
+public import Lurk.Gadgets.Poseidon
+public import Lurk.Gadgets.Curve
 
 /-!
 # Poseidon-Sponge Fiat-Shamir Transcript (Random Oracle)
@@ -15,6 +17,8 @@ Every circuit operation has a `*With` variant parameterized by an arbitrary perm
 purely through `poseidonPermSpec` (docs/decisions.md, D12) — allowing zero-proof substitution of
 optimized Poseidon implementations (e.g. `Lin.compact`).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

@@ -1,4 +1,6 @@
-import Lurk.Field.Basic
+module
+
+public import Lurk.Field.Basic
 
 /-!
 # Variables, assignments and linear combinations
@@ -13,6 +15,8 @@ Provides:
 - Combinators `Lin.sum`, `Lin.dot`, `Lin.comb`, `Lin.sumVec`, and `Lin.dotVec`.
 - Zero-constraint tree compaction `Lin.compact` and `Lin.compactIfLarge` (docs/TODO.md, B8).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

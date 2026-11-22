@@ -1,6 +1,8 @@
-import Lurk.Circuit.Spec
-import Lurk.Gadgets.Bits
-import Lurk.Gadgets.Poseidon
+module
+
+public import Lurk.Circuit.Spec
+public import Lurk.Gadgets.Bits
+public import Lurk.Gadgets.Poseidon
 
 /-!
 # Compositional Merkle tree inclusion gadgets
@@ -18,6 +20,8 @@ bits `isRight` are already boolean (e.g., from `toBits`), while `assertMerkleVer
 additionally enforces `assertBool` on every direction bit (+1 constraint per level) so soundness
 holds unconditionally even on untrusted witness paths.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

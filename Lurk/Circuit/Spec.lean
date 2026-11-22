@@ -1,4 +1,6 @@
-import Lurk.Circuit.Semantics
+module
+
+public import Lurk.Circuit.Semantics
 
 /-!
 # Specifications of gadgets
@@ -24,6 +26,8 @@ For a practical walkthrough of writing and verifying gadgets, see `docs/gadget-g
 This file only states the definitions and generic combinators; concrete gadget proofs live in
 `proofs/LurkProofs/`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

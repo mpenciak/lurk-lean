@@ -1,15 +1,19 @@
-import Lurk
-import Std.Data.HashMap
-import Tests.CircuitPolish
-import Tests.GadgetsBits
-import Tests.GadgetsPoseidon
-import Tests.GadgetsNova
+module
+
+public import Lurk
+public import Std.Data.HashMap
+public import Tests.CircuitPolish
+public import Tests.GadgetsBits
+public import Tests.GadgetsPoseidon
+public import Tests.GadgetsNova
 
 /-!
 # Tests for the circuit DSL
 
 Run with `lake test`. Every circuit here is over the reference model of the Pallas scalar field.
 -/
+
+public section
 
 open Lurk
 

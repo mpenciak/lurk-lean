@@ -1,4 +1,6 @@
-import Lurk.Gadgets.Basic
+module
+
+public import Lurk.Gadgets.Basic
 
 /-!
 # Boolean and comparison gadgets
@@ -12,6 +14,8 @@ linear combination (`1 - b`).
 boolean indicator in two constraints by composing with `isZero`, and `condSwap` conditionally swaps
 two wires in one constraint.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

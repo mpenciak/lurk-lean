@@ -1,4 +1,6 @@
-import Lurk.Field.Basic
+module
+
+public import Lurk.Field.Basic
 
 /-!
 # Reference prime fields
@@ -7,6 +9,8 @@ import Lurk.Field.Basic
 DSL run before the fast field is written, and it will serve as a test oracle for the fast field
 (docs/poc-results.md). The prover must not use it.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

@@ -1,4 +1,6 @@
-import Lurk.Circuit.Compile
+module
+
+public import Lurk.Circuit.Compile
 
 /-!
 # Finding unsatisfied constraints, reporting sizes, and diagnosing `Lin` blow-up
@@ -12,6 +14,8 @@ These are the developer-facing tools of docs/decisions.md, D11 and docs/TODO.md,
 - `Compiled.blowupWarnings` / `ScopeNode.blowupWarnings`: inspect `Lin` tree blow-up warnings
   programmatically (e.g. in tests and CI regressions).
 -/
+
+public section
 
 namespace Lurk
 

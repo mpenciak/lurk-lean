@@ -1,3 +1,5 @@
+module
+
 /-!
 # The field interface that circuits are written against
 
@@ -6,6 +8,8 @@ operations a prover needs and nothing else, so that nothing here depends on Math
 (docs/decisions.md, D4). The algebraic and `toNat`/modulus laws live in `proofs/LurkProofs/Field.lean`
 (`FieldModel`), which builds a `PrimeField` instance out of a Mathlib `Field`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

@@ -1,6 +1,8 @@
-import Lurk.Gadgets.Basic
-import Lurk.Gadgets.Bool
-import Lurk.Circuit.Spec
+module
+
+public import Lurk.Gadgets.Basic
+public import Lurk.Gadgets.Bool
+public import Lurk.Circuit.Spec
 
 /-!
 # Tagged pointers and `car`
@@ -13,6 +15,8 @@ them from the prover's store, through the `HasConsPreimage` capability.
 The hash here is a stand-in, not Poseidon. It is not collision resistant and must not be used for
 anything but exercising the DSL.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

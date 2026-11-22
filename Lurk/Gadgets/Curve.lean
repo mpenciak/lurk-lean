@@ -1,5 +1,7 @@
-import Lurk.Gadgets.Basic
-import Lurk.Circuit.Spec
+module
+
+public import Lurk.Gadgets.Basic
+public import Lurk.Circuit.Spec
 
 /-!
 # In-circuit Pasta elliptic curve arithmetic
@@ -14,6 +16,8 @@ A curve point is represented as `(x, y, isInf)` (`CurvePoint`), matching Nova's 
 Every gadget here is parameterized by its child gadgets (`*With` variants) so proofs compose through
 child specs alone (docs/decisions.md, D12), and witness generators are total (`0⁻¹ = 0`).
 -/
+
+@[expose] public section
 
 namespace Lurk
 

@@ -1,4 +1,6 @@
-import Lurk.Circuit.Basic
+module
+
+public import Lurk.Circuit.Basic
 
 /-!
 # Basic gadgets
@@ -8,6 +10,8 @@ The gadgets here show the two ways a gadget pairs constraints with witness gener
 of the constraint. `isZero` is in by-hand style: the generator supplies a hint (an inverse) that the
 constraints then check. `isEqualWith` only composes.
 -/
+
+@[expose] public section
 
 namespace Lurk
 

@@ -1,4 +1,6 @@
-import Lurk.Circuit.Basic
+module
+
+public import Lurk.Circuit.Basic
 
 /-!
 # Compiling a circuit
@@ -14,6 +16,8 @@ The variable vector is laid out as in Nova: `z = (aux, 1, pub)`. The compilation
 (`Frame`, `CompileState`, `compileStep`, `compileOpsLoop`) is public so `proofs/LurkProofs/Compiler.lean`
 and `Witness.lean` can verify compilation and witness generation by structural induction on `ops`.
 -/
+
+@[expose] public section
 
 namespace Lurk
 
