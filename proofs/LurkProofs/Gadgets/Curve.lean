@@ -640,7 +640,7 @@ theorem scalarMulBitsAuxWith_sound {k : Nat}
           ((scalarMulBitsAuxWith double' add' selectPt' p bits m hm acc).output n) =
         scalarMulBitsAux (evalShape (In := CurvePoint) env p) (bits.map (Lin.eval env)) m hm
           (evalShape (In := CurvePoint) env acc)
-  | 0, _, _, _, _, _ => rfl
+  | 0, _, _, _, _, _ => by simp [scalarMulBitsAuxWith, scalarMulBitsAux]
   | m + 1, hm, n, acc, hacc, hc => by
     simp only [scalarMulBitsAuxWith, Circuit.ops_bind, Circuit.output_bind,
       constraintsHold_append] at hc ⊢
@@ -697,7 +697,7 @@ theorem scalarMulBitsAuxWith_complete {k : Nat}
       (acc.isInf.eval env = 0 ∨ acc.isInf.eval env = 1) →
       Honest h env n ((scalarMulBitsAuxWith double' add' selectPt' p bits m hm acc).ops n) →
       ConstraintsHold env ((scalarMulBitsAuxWith double' add' selectPt' p bits m hm acc).ops n)
-  | 0, _, _, _, _, _ => trivial
+  | 0, _, _, _, _, _ => by simp [scalarMulBitsAuxWith]
   | m + 1, hm, n, acc, hacc, hh => by
     simp only [scalarMulBitsAuxWith, Circuit.ops_bind, Circuit.size,
       honest_append, constraintsHold_append] at hh ⊢

@@ -215,7 +215,7 @@ theorem Sound.scope [PrimeField F] [Shape In] [Shape Out]
     (hs : Sound main S) (name : String) :
     Sound (fun x => Lurk.scope name (main x)) S := by
   intro n env x hpre hc
-  simp at hc
+  simp at hc ⊢
   exact hs n env x hpre hc
 
 theorem Complete.scope [PrimeField F] [Shape In]
@@ -270,7 +270,7 @@ theorem Sound.comp [PrimeField F] [Shape In] [Shape Mid] [Shape Out]
     (hpost : ∀ x y z, S.pre x → S₁.post x y → S₂.post y z → S.post x z) :
     Sound (fun x => g₁ x >>= g₂) S := by
   intro n env x hpre hc
-  simp only [Circuit.ops_bind, constraintsHold_append] at hc
+  simp only [Circuit.ops_bind, Circuit.output_bind, constraintsHold_append] at hc ⊢
   have hp1 := h₁ n env x (hpre₁ _ hpre) hc.1
   have hp2 := h₂ (n + (g₁ x).size n) env ((g₁ x).output n) (hpre₂ _ _ hpre hp1) hc.2
   exact hpost _ _ _ hpre hp1 hp2
@@ -387,7 +387,7 @@ theorem AssertSpec.Sound.scope [PrimeField F] [Shape In]
     (hs : S.Sound main) (name : String) :
     S.Sound (fun x => Lurk.scope name (main x)) := by
   intro n env x hpre hc
-  simp at hc
+  simp at hc ⊢
   exact hs n env x hpre hc
 
 theorem AssertSpec.Complete.scope [PrimeField F] [Shape In]

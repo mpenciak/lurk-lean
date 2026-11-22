@@ -484,7 +484,7 @@ theorem lessThanConst_sound (k bound : Nat) :
     | some w =>
       rw [hout] at haux
       dsimp only at haux
-      simp only [bitsToNat]
+      simp only [bitsToNat, Circuit.output_pure]
       exact haux
 
 theorem lessThanConst_complete (k bound : Nat) :

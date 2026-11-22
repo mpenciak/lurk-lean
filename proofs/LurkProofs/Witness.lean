@@ -227,10 +227,12 @@ def OpsCausal : Nat → List (Op F H) → Prop
   | cons a as ih => cases a <;> simp [ih, and_assoc, Nat.add_assoc]
 
 @[simp] theorem opsCausal_pure (n : Nat) (a : α) :
-    OpsCausal n ((pure a : Circuit F H α).ops n) := trivial
+    OpsCausal n ((pure a : Circuit F H α).ops n) := by
+  simp [Circuit.ops_pure]
 
 @[simp] theorem opsCausal_pure_eq (n : Nat) (a : α) :
-    OpsCausal n ((Pure.pure a : Circuit F H α).ops n) := trivial
+    OpsCausal n ((Pure.pure a : Circuit F H α).ops n) :=
+  opsCausal_pure n a
 
 @[simp] theorem opsCausal_bind (n : Nat) (c : Circuit F H α) (f : α → Circuit F H β) :
     OpsCausal n ((c >>= f).ops n) ↔

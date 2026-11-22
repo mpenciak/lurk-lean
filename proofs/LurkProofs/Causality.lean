@@ -51,7 +51,8 @@ theorem causal_bind {n : Nat} {c : Circuit F H α} {f : α → Circuit F H β}
     exact ⟨hc.1, h1⟩
   · have hsz : (Bind.bind c f).size n = c.size n + (f (c.output n)).size (n + c.size n) :=
       Circuit.size_bind n c f
-    have hout : (Bind.bind c f).output n = (f (c.output n)).output (n + c.size n) := rfl
+    have hout : (Bind.bind c f).output n = (f (c.output n)).output (n + c.size n) :=
+      Circuit.output_bind n c f
     rw [hsz, hout, ← Nat.add_assoc]
     exact h2
 
@@ -182,7 +183,7 @@ theorem boolNot_causal :
     GadgetCausal (F := F) (H := H) (In := Single) (Out := Single) boolNot := by
   intro n b hb
   simp only [boolNot, allWires_single] at hb ⊢
-  exact ⟨trivial, ⟨trivial, hb⟩⟩
+  simpa using hb
 
 theorem boolAnd_causal :
     GadgetCausal (F := F) (H := H) (In := Pair) (Out := Single)
@@ -269,7 +270,7 @@ theorem fromBits_causal (k : Nat) :
     GadgetCausal (F := F) (H := H) (In := Vec k) (Out := Single) fromBits := by
   intro n bits hb
   simp only [fromBits, fromBitsLin, allWires_vecOf, allWires_single] at hb ⊢
-  exact ⟨trivial, fromBitsPrefix_auxBelow hb⟩
+  simpa using fromBitsPrefix_auxBelow hb
 
 private theorem assertBitsBoolPrefix_causal {k : Nat} (bits : Vector (Lin F) k) (m n : Nat) :
     OpsCausal n ((assertBitsBoolPrefix (H := H) bits m).ops n) ∧
@@ -342,31 +343,31 @@ private theorem lessThanConstAux_causal {k : Nat} (bound : Nat) (bits : Vector (
       · simp only [hbit, ↓reduceIte]
         cases prev with
         | none =>
-            refine ⟨trivial, fun w hw => ?_⟩
+            refine ⟨by simp, fun w hw => ?_⟩
             simp only [Circuit.output_pure, Option.some.injEq] at hw
             subst hw
-            exact ⟨trivial, hbm⟩
+            simpa using hbm
         | some w0 =>
             have hw0 : w0.auxBelow s := hres w0 rfl
             have hor := boolOr_causal (F := F) (H := H) s (1 - bits.getD m 0, w0) ⟨⟨trivial, hbm⟩, hw0⟩
             refine causal_bind_lin (Q := Popt) hor fun s' r _ hr => ?_
-            refine ⟨trivial, fun w hw => ?_⟩
+            refine ⟨by simp, fun w hw => ?_⟩
             simp only [Circuit.output_pure, Option.some.injEq] at hw
             subst hw
-            exact hr
+            simpa using hr
       · simp only [hbit, Bool.false_eq_true, ↓reduceIte]
         cases prev with
         | none =>
-            refine ⟨trivial, fun w hw => ?_⟩
+            refine ⟨by simp, fun w hw => ?_⟩
             simp at hw
         | some w0 =>
             have hw0 : w0.auxBelow s := hres w0 rfl
             have hand := boolAnd_causal (F := F) (H := H) s (1 - bits.getD m 0, w0) ⟨⟨trivial, hbm⟩, hw0⟩
             refine causal_bind_lin (Q := Popt) hand fun s' r _ hr => ?_
-            refine ⟨trivial, fun w hw => ?_⟩
+            refine ⟨by simp, fun w hw => ?_⟩
             simp only [Circuit.output_pure, Option.some.injEq] at hw
             subst hw
-            exact hr
+            simpa using hr
 
 theorem lessThanConst_causal (k bound : Nat) :
     GadgetCausal (F := F) (H := H) (In := Vec k) (Out := Single) (lessThanConst k bound) := by
@@ -403,7 +404,7 @@ theorem toBitsStrict_causal (k bound : Nat) :
   have hlt := assertLessThanConst_causal (F := F) (H := H) k bound m bits hbits
   refine causal_seq (Q := fun m' (v : Vector (Lin F) k) => ∀ (i : Nat) (hi : i < k), v[i].auxBelow m')
     hlt.1 fun m' hmm' => ?_
-  exact ⟨trivial, fun i hi => (hbits i hi).mono hmm'⟩
+  simpa using fun i hi => (hbits i hi).mono hmm'
 
 theorem toBitsCanonical_causal (k : Nat) :
     GadgetCausal (F := F) (H := H) (In := Single) (Out := Vec k) (toBitsCanonical k) := by
@@ -420,7 +421,7 @@ theorem lessThan_causal (k : Nat) :
   have harg : (xy.1 + Lin.const (pow2 k) - xy.2).auxBelow n := ⟨⟨hxy.1, trivial⟩, hxy.2⟩
   have htb := toBits_causal (F := F) (H := H) (k + 1) n _ harg
   refine causal_bind_vec (Q := fun m (w : Lin F) => w.auxBelow m) htb fun m bits _ hbits => ?_
-  exact ⟨trivial, ⟨trivial, hbits k (by omega)⟩⟩
+  simpa using hbits k (by omega)
 
 end BitsCausality
 
@@ -473,7 +474,7 @@ theorem selectPtr_causal :
     ⟨hx.1.mono hnm1, hx.2.1.2.mono hnm1, hx.2.2.2.mono hnm1⟩
   refine causal_bind_lin (Q := fun m (p : Ptr (Lin F)) => p.tag.auxBelow m ∧ p.hash.auxBelow m)
     h2 fun m2 hash hm12 hhash => ?_
-  exact ⟨trivial, ⟨htag.mono hm12, hhash⟩⟩
+  simpa using ⟨htag.mono hm12, hhash⟩
 
 theorem toyHashGadget_causal :
     GadgetCausal (F := F) (H := H) (In := Both Ptr Ptr) (Out := Single)
@@ -499,7 +500,7 @@ theorem consWith_causal {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (
   have h1 := hh n cd hcd
   refine causal_bind_lin (Q := fun m (p : Ptr (Lin F)) => p.tag.auxBelow m ∧ p.hash.auxBelow m)
     h1 fun m hash _ hhash => ?_
-  exact ⟨trivial, ⟨trivial, hhash⟩⟩
+  simpa using hhash
 
 theorem unconsWith_causal [HasConsPreimage H F]
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
@@ -523,9 +524,13 @@ theorem unconsWith_causal [HasConsPreimage H F]
       ∀ (i : Nat) (hi : i < 4), ((allocN 4 fun h env =>
         match HasConsPreimage.consPreimage (H := H) (F := F) h (p.hash.eval env) with
         | some (car, cdr) => #v[car.tag, car.hash, cdr.tag, cdr.hash]
-        | none => #v[(0 : F), 0, 0, 0]).output n)[i].auxBelow (n + 4) := by
+        | none => #v[(0 : F), 0, 0, 0]).output n)[i].auxBelow
+          (n + (allocN 4 fun h env =>
+            match HasConsPreimage.consPreimage (H := H) (F := F) h (p.hash.eval env) with
+            | some (car, cdr) => #v[car.tag, car.hash, cdr.tag, cdr.hash]
+            | none => #v[(0 : F), 0, 0, 0]).size n) := by
     refine ⟨by simpa using hgen, fun i hi => ?_⟩
-    simp only [output_allocN, Vector.getElem_ofFn, Lin.auxBelow_var_aux]
+    simp only [size_allocN, output_allocN, Vector.getElem_ofFn, Lin.auxBelow_var_aux]
     omega
   let Qout : Nat → Ptr (Lin F) × Ptr (Lin F) → Prop := fun m out =>
     (out.1.tag.auxBelow m ∧ out.1.hash.auxBelow m) ∧
@@ -539,8 +544,9 @@ theorem unconsWith_causal [HasConsPreimage H F]
   refine causal_bind_lin (Q := Qout) hhash fun m2 hash hm12 _ => ?_
   refine causal_seq (Q := Qout) (by simp [assertEq]) fun m3 hm23 => ?_
   have hm13 : m1 ≤ m3 := Nat.le_trans hm12 hm23
-  exact ⟨trivial, ⟨⟨(hw' 0 (by omega)).mono hm13, (hw' 1 (by omega)).mono hm13⟩,
-    ⟨(hw' 2 (by omega)).mono hm13, (hw' 3 (by omega)).mono hm13⟩⟩⟩
+  simpa using And.intro
+    ⟨(hw' 0 (by omega)).mono hm13, (hw' 1 (by omega)).mono hm13⟩
+    ⟨(hw' 2 (by omega)).mono hm13, (hw' 3 (by omega)).mono hm13⟩
 
 theorem unconsCheckedWith_causal [HasConsPreimage H F]
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
@@ -638,7 +644,7 @@ private theorem mapPrefixAux_causal {t : Nat} {f : Lin F → Circuit F H (Lin F)
   induction k with
   | zero =>
       intro _ n _
-      refine ⟨trivial, fun i hi => by omega⟩
+      refine ⟨by simp [mapPrefixAux], fun i hi => by omega⟩
   | succ k ih =>
       intro hk n hs
       simp only [mapPrefixAux]
@@ -648,7 +654,7 @@ private theorem mapPrefixAux_causal {t : Nat} {f : Lin F → Circuit F H (Lin F)
       refine causal_bind_vec (Q := Qk) hinit fun m1 v hnm1 hv => ?_
       have hy := hf m1 s[k] ((hs k hk).mono hnm1)
       refine causal_bind_lin (Q := Qk) hy fun m2 y hm12 hy' => ?_
-      refine ⟨trivial, fun i hi => ?_⟩
+      refine ⟨by simp, fun i hi => ?_⟩
       simp only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero]
       by_cases hlt : i < k
       · rw [Vector.getElem_push_lt hlt]
@@ -669,15 +675,15 @@ private theorem materializeTailAux_causal {t : Nat} (s : Vector (Lin F) t) :
   induction k with
   | zero =>
       intro _ n _
-      refine ⟨trivial, fun i hi => by omega⟩
+      refine ⟨by simp [materializeTailAux], fun i hi => by omega⟩
   | succ k ih =>
       cases k with
       | zero =>
           intro hk n hs
-          refine ⟨trivial, fun i hi => ?_⟩
+          refine ⟨by simp [materializeTailAux], fun i hi => ?_⟩
           have hi0 : i = 0 := by omega
           subst hi0
-          exact hs 0 (by omega)
+          simpa [materializeTailAux] using hs 0 (by omega)
       | succ k' =>
           intro hk n hs
           unfold materializeTailAux
@@ -688,7 +694,7 @@ private theorem materializeTailAux_causal {t : Nat} (s : Vector (Lin F) t) :
           have hy := materializeWire_causal (F := F) (H := H) m1 s[k' + 1]
             ((hs (k' + 1) hk).mono hnm1)
           refine causal_bind_lin (Q := Qk) hy fun m2 y hm12 hy' => ?_
-          refine ⟨trivial, fun i hi => ?_⟩
+          refine ⟨by simp, fun i hi => ?_⟩
           simp only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero]
           by_cases hlt : i < k' + 1
           · rw [Vector.getElem_push_lt hlt]
@@ -716,7 +722,7 @@ theorem fullRoundGadget_causal {t : Nat} (exp : SboxExp) (mds : Vector (Vector F
   have hmap := mapPrefixAux_causal (F := F) (H := H) (sboxGadget_causal (F := F) (H := H) exp)
     (addRoundConstantsLin rc s) t (Nat.le_refl t) n hs1
   refine causal_bind_vec (Q := Qt) hmap fun m v _ hv => ?_
-  exact ⟨trivial, mdsMulLin_auxBelow mds hv⟩
+  simpa using mdsMulLin_auxBelow mds hv
 
 theorem partialRoundGadget_causal {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
     (rc : Vector F t) (doMaterialize : Bool := true) :
@@ -744,17 +750,18 @@ theorem partialRoundGadget_causal {t : Nat} (exp : SboxExp) (mds : Vector (Vecto
     cases doMaterialize with
     | false =>
         simp only [Bool.false_eq_true, ↓reduceIte]
-        refine causal_bind_vec (Q := Qt) (c := pure _) ⟨trivial, hs2⟩ fun m2 v _ hv => ?_
-        exact ⟨trivial, mdsMulLin_auxBelow mds hv⟩
+        refine causal_bind_vec (Q := Qt) (c := pure _) ⟨by simp, by simpa using hs2⟩
+          fun m2 v _ hv => ?_
+        simpa using mdsMulLin_auxBelow mds hv
     | true =>
         simp only [↓reduceIte]
         have hmat := materializeTailAux_causal (F := F) (H := H)
           (Vector.ofFn fun j : Fin t => if j.val = 0 then y0 else (addRoundConstantsLin rc s)[j])
           t (Nat.le_refl t) m1 hs2
         refine causal_bind_vec (Q := Qt) hmat fun m2 v _ hv => ?_
-        exact ⟨trivial, mdsMulLin_auxBelow mds hv⟩
+        simpa using mdsMulLin_auxBelow mds hv
   · simp only [ht, ↓reduceDIte]
-    exact ⟨trivial, mdsMulLin_auxBelow mds hs1⟩
+    simpa using mdsMulLin_auxBelow mds hs1
 
 private theorem fullRoundsLoopGadget_causal {t : Nat} (params : PoseidonParams F t) :
     ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds),
@@ -764,7 +771,7 @@ private theorem fullRoundsLoopGadget_causal {t : Nat} (params : PoseidonParams F
   induction k with
   | zero =>
       intro offset _ n s hs
-      exact ⟨trivial, hs⟩
+      simpa [fullRoundsLoopGadget] using hs
   | succ k ih =>
       intro offset hk n s hs
       simp only [fullRoundsLoopGadget, allWires_vecOf, allWires_single] at hs ⊢
@@ -784,7 +791,7 @@ private theorem partialRoundsLoopGadget_causal {t : Nat} (params : PoseidonParam
   induction k with
   | zero =>
       intro offset _ n s hs
-      exact ⟨trivial, hs⟩
+      simpa [partialRoundsLoopGadget] using hs
   | succ k ih =>
       intro offset hk n s hs
       simp only [partialRoundsLoopGadget, allWires_vecOf, allWires_single] at hs ⊢
@@ -830,7 +837,7 @@ theorem poseidonHash2Gadget_causal (params : PoseidonParams F 3)
   have hperm := poseidonPermGadget_causal (F := F) (H := H) params materializePeriod n
     #v[.const ((2 : Nat) : F), xy.1, xy.2] hinit
   refine causal_bind_vec (Q := fun m (w : Lin F) => w.auxBelow m) hperm fun m out _ hout => ?_
-  exact ⟨trivial, hout 1 (by omega)⟩
+  simpa using hout 1 (by omega)
 
 end PoseidonCausality
 

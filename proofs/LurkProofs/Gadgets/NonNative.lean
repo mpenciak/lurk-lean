@@ -393,7 +393,7 @@ private theorem nat_testBit_sum (n : Nat) :
 private theorem rangeBitsBoolAux_size {w : Nat} (bits : Vector (Lin F) w) :
     ∀ (m : Nat) (hm : m ≤ w) (n : Nat),
       (rangeBitsBoolAux (H := H) bits m hm).size n = 0
-  | 0, _, _ => rfl
+  | 0, _, _ => by simp [rangeBitsBoolAux]
   | m + 1, hm, n => by
     circuit_simp [rangeBitsBoolAux, assertBool]
     exact rangeBitsBoolAux_size bits m (Nat.le_of_succ_le hm) n
@@ -418,7 +418,7 @@ private theorem rangeBitsBoolAux_complete {w : Nat} (h : H) (env : Env F)
       (∀ i (hi : i < m), bits[i].eval env = 0 ∨ bits[i].eval env = 1) →
       Honest h env n ((rangeBitsBoolAux (H := H) bits m hm).ops n) →
       ConstraintsHold env ((rangeBitsBoolAux (H := H) bits m hm).ops n)
-  | 0, _, _, _, _ => trivial
+  | 0, _, _, _, _ => by simp [rangeBitsBoolAux]
   | m + 1, hm, n, hbool, hh => by
     circuit_simp [rangeBitsBoolAux, assertBool] at hh ⊢
     refine ⟨rangeBitsBoolAux_complete h env bits m (Nat.le_of_succ_le hm) n
@@ -501,7 +501,7 @@ theorem assertLimbsRangeAux_complete {w k : Nat} (hw : 2 ^ w ≤ FieldModel.modu
       (∀ i (hi : i < m), FieldModel.toNat (x.limbs[i].eval env) < 2 ^ w) →
       Honest h env n ((assertLimbsRangeAux (H := H) w x m hm).ops n) →
       ConstraintsHold env ((assertLimbsRangeAux (H := H) w x m hm).ops n)
-  | 0, _, _, _, _ => trivial
+  | 0, _, _, _, _ => by simp [assertLimbsRangeAux]
   | m + 1, hm, n, hbd, hh => by
     circuit_simp [assertLimbsRangeAux] at hh ⊢
     obtain ⟨hhPrev, hhM⟩ := hh
@@ -556,7 +556,7 @@ theorem assertLimbsEqAux_complete {k : Nat} (h : H) (env : Env F) (a b : Limbs k
       (∀ i (hi : i < m), a.limbs[i].eval env = b.limbs[i].eval env) →
       Honest h env n ((assertLimbsEqAux (H := H) a b m hm).ops n) →
       ConstraintsHold env ((assertLimbsEqAux (H := H) a b m hm).ops n)
-  | 0, _, _, _, _ => trivial
+  | 0, _, _, _, _ => by simp [assertLimbsEqAux]
   | m + 1, hm, n, heq, hh => by
     circuit_simp [assertLimbsEqAux, assertEq] at hh ⊢
     refine ⟨assertLimbsEqAux_complete h env a b m (Nat.le_of_succ_le hm) n
@@ -714,7 +714,7 @@ private theorem limbsAddAux_complete {w k : Nat} (hw : 2 ^ (w + 1) ≤ FieldMode
     ∀ (m : Nat) (hm : m ≤ k) (n : Nat),
       Honest h env n ((limbsAddAux (H := H) w a b m hm).ops n) →
       ConstraintsHold env ((limbsAddAux (H := H) w a b m hm).ops n)
-  | 0, _, _, _ => trivial
+  | 0, _, _, _ => by simp [limbsAddAux]
   | m + 1, hm, n, hh => by
     have hw_le : 2 ^ w ≤ FieldModel.modulus F := by
       have : 2 ^ w ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (Nat.le_succ w)
@@ -812,7 +812,7 @@ private theorem schoolbookColGadgetAux_complete {k : Nat} (h : H) (env : Env F)
     ∀ (m : Nat) (hm : m ≤ k) (n : Nat),
       Honest h env n ((schoolbookColGadgetAux (H := H) a b t m hm).ops n) →
       ConstraintsHold env ((schoolbookColGadgetAux (H := H) a b t m hm).ops n)
-  | 0, _, _, _ => trivial
+  | 0, _, _, _ => by simp [schoolbookColGadgetAux]
   | m + 1, hm, n, hh => by
     simp only [schoolbookColGadgetAux] at hh ⊢
     by_cases hcond : m ≤ t ∧ t - m < k
@@ -952,7 +952,7 @@ private theorem limbsMulCarryAux_complete {w cw k : Nat}
     ∀ (m : Nat) (hm : m ≤ 2 * k) (n : Nat),
       Honest h env n ((limbsMulCarryAux (H := H) w cw a b m hm).ops n) →
       ConstraintsHold env ((limbsMulCarryAux (H := H) w cw a b m hm).ops n)
-  | 0, _, _, _ => trivial
+  | 0, _, _, _ => by simp [limbsMulCarryAux]
   | m + 1, hm, n, hh => by
     have hw_le : 2 ^ w ≤ FieldModel.modulus F := by
       have : 2 ^ w ≤ 2 ^ (w + cw) := Nat.pow_le_pow_right (by omega) (Nat.le_add_right w cw)

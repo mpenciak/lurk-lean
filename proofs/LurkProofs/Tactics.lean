@@ -115,11 +115,13 @@ variable {F H α β : Type}
 
 /-- Desugared `do`-block bind (`Bind.bind`) rewrites via `Circuit.ops_bind`. -/
 @[lurk_circuit] theorem Circuit.ops_bind_eq (c : Circuit F H α) (f : α → Circuit F H β) (n : Nat) :
-    (Bind.bind c f).ops n = c.ops n ++ (f (c.output n)).ops (n + c.size n) := rfl
+    (Bind.bind c f).ops n = c.ops n ++ (f (c.output n)).ops (n + c.size n) :=
+  Circuit.ops_bind n c f
 
 @[lurk_circuit] theorem Circuit.output_bind_eq (c : Circuit F H α) (f : α → Circuit F H β)
     (n : Nat) :
-    (Bind.bind c f).output n = (f (c.output n)).output (n + c.size n) := rfl
+    (Bind.bind c f).output n = (f (c.output n)).output (n + c.size n) :=
+  Circuit.output_bind n c f
 
 @[lurk_circuit] theorem Circuit.size_bind_eq (c : Circuit F H α) (f : α → Circuit F H β)
     (n : Nat) :
@@ -129,11 +131,13 @@ variable {F H α β : Type}
 /-- `SeqRight.seqRight` (an unbound statement `c; d` in `do`-notation) rewrites via `bind`. -/
 @[lurk_circuit] theorem Circuit.ops_seqRight (c : Circuit F H α) (d : Unit → Circuit F H β)
     (n : Nat) :
-    (SeqRight.seqRight c d).ops n = c.ops n ++ (d ()).ops (n + c.size n) := rfl
+    (SeqRight.seqRight c d).ops n = c.ops n ++ (d ()).ops (n + c.size n) :=
+  Circuit.ops_bind n c (fun _ => d ())
 
 @[lurk_circuit] theorem Circuit.output_seqRight (c : Circuit F H α) (d : Unit → Circuit F H β)
     (n : Nat) :
-    (SeqRight.seqRight c d).output n = (d ()).output (n + c.size n) := rfl
+    (SeqRight.seqRight c d).output n = (d ()).output (n + c.size n) :=
+  Circuit.output_bind n c (fun _ => d ())
 
 @[lurk_circuit] theorem Circuit.size_seqRight (c : Circuit F H α) (d : Unit → Circuit F H β)
     (n : Nat) :
@@ -142,13 +146,13 @@ variable {F H α β : Type}
 
 /-- Unfold `Pure.pure` when `do`-notation emits `Pure.pure` directly. -/
 @[lurk_circuit] theorem Circuit.ops_pure_eq (a : α) (n : Nat) :
-    (Pure.pure a : Circuit F H α).ops n = [] := rfl
+    (Pure.pure a : Circuit F H α).ops n = [] := Circuit.ops_pure n a
 
 @[lurk_circuit] theorem Circuit.output_pure_eq (a : α) (n : Nat) :
-    (Pure.pure a : Circuit F H α).output n = a := rfl
+    (Pure.pure a : Circuit F H α).output n = a := Circuit.output_pure n a
 
 @[lurk_circuit] theorem Circuit.size_pure_eq (a : α) (n : Nat) :
-    (Pure.pure a : Circuit F H α).size n = 0 := rfl
+    (Pure.pure a : Circuit F H α).size n = 0 := Circuit.size_pure n a
 
 /-- Direct `Honest` and `ConstraintsHold` reductions for `Bind.bind` and `SeqRight.seqRight`
 so `Honest` and `ConstraintsHold` always agree on `n + c.size n` without unfolding `Circuit.size`. -/

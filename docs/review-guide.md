@@ -29,6 +29,26 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-40] Make Circuit builder O(N) via well-formed Array accumulator (AUD-14) (2026-11-22)
+
+- **Well-formed `Array` builder & module encapsulation** (`Lurk/Circuit/Basic.lean`, `Circuit`,
+  `Circuit.wf`, `Circuit.bind`, `Circuit.scope`, `Circuit.mapVec`; `docs/open-questions.md`, `I1`):
+  Verify `Circuit.wf` ensures `output`, `ops`, and `size` match a fresh `#[]` run (`r.1 = r0.1 ∧
+  r.2.1 = acc ++ r0.2.1 ∧ r.2.2 = n + allocCount r0.2.1.toList`), and verify `Circuit`, `output`,
+  `ops`, `pure`, `bind`, `Monad`, `mapVec`, `alloc`, `allocN`, `enforce`, `fail`, and `scope`
+  reside in non-exposed `public section`s so downstream proof modules rewrite via the `@[simp]`
+  equational API rather than reducing `run` / `Array.push` in `whnf`.
+- **Equational API & `LawfulMonad` shift** (`Lurk/Circuit/Basic.lean`, `Lurk/Circuit/Semantics.lean`,
+  `Lurk/Circuit/Spec.lean`, `proofs/LurkProofs/{Tactics,Witness,Causality}.lean`,
+  `proofs/LurkProofs/Tactics/Causality.lean`, `proofs/LurkProofs/Gadgets/{Bits,Curve,NonNative,NovaFold}.lean`):
+  Inspect `Circuit.ext`, `LawfulMonad (Circuit F H)`, and the `public theorem` equational lemmas
+  moved from `Semantics.lean` to `Basic.lean`; downstream changes replace bare `rfl`/`trivial` on
+  unexposed `Circuit.ops`/`output`/`size` with the equational `@[simp]` lemmas.
+- **Regression test & compiled benchmark** (`Tests/CircuitPolish.lean`, `docs/audit-2026-11-22.md`):
+  Verify the 4000-step left-nested `assertBitsBoolPrefix` regression test and compiled scaling
+  benchmark (`1000/2000/4000/8000` wires: `69/137/279/600` µs pure build, `406/826/1598/3309` µs
+  compile).
+
 ## [RG-39] Add PrimeField.modulus, Op.fail, and runtime soundness guards (AUD-4) (2026-11-22)
 
 - **Field & DSL failure boundary** (`Lurk/Field/Basic.lean`, `PrimeField.modulus`;

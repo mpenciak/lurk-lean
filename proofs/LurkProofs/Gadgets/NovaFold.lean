@@ -74,7 +74,7 @@ theorem eval_bitsRecompose {k : Nat} (env : Env F) (bits : Vector (Lin F) k) :
 theorem assertBitsBoolAux_size {k : Nat} (bits : Vector (Lin F) k) :
     ∀ (m : Nat) (hm : m ≤ k) (n : Nat),
       (assertBitsBoolAux (H := H) bits m hm).size n = 0
-  | 0, _, _ => rfl
+  | 0, _, _ => by simp [assertBitsBoolAux]
   | m + 1, hm, n => by
     circuit_simp [assertBitsBoolAux, assertBool]
     exact assertBitsBoolAux_size bits m (Nat.le_of_succ_le hm) n
@@ -109,7 +109,7 @@ theorem assertBitsBoolAux_complete {k : Nat} (h : H) (env : Env F) (bits : Vecto
       (∀ i (hi : i < m), bits[i].eval env = 0 ∨ bits[i].eval env = 1) →
       Honest h env n ((assertBitsBoolAux (H := H) bits m hm).ops n) →
       ConstraintsHold env ((assertBitsBoolAux (H := H) bits m hm).ops n)
-  | 0, _, _, _, _ => trivial
+  | 0, _, _, _, _ => by simp [assertBitsBoolAux]
   | m + 1, hm, n, hbits, hh => by
     circuit_simp [assertBitsBoolAux, assertBool] at hh ⊢
     refine ⟨assertBitsBoolAux_complete h env bits m (Nat.le_of_succ_le hm) n

@@ -166,6 +166,7 @@ theorem opsCausal_mapList (n : Nat) (xs : List α) (f : α → Circuit F H β)
 theorem opsCausal_mapVec {k : Nat} (n : Nat) (xs : Vector α k) (f : α → Circuit F H β)
     (hstep : ∀ (i : Nat) (hi : i < k), ∀ m, n ≤ m → OpsCausal m ((f xs[i]).ops m)) :
     OpsCausal n ((Circuit.mapVec xs f).ops n) := by
+  rw [Circuit.ops_mapVec]
   apply opsCausal_mapList n xs.toList f
   intro x hx m hm
   rw [List.mem_iff_getElem] at hx

@@ -257,6 +257,30 @@ def run : IO Nat := do
   IO.println s!"      [B8 summary] mat-56:  {mat56C.shape.numConstraints}c, nnz={mat56C.shape.nnz}, \
     linNodes={mat56C.scopes.total.linNodes}, warnings={mat56C.blowupWarnings.size}"
 
+  -- 7. AUD-14: O(N) Circuit builder under deep left-nested binds (assertBitsBoolPrefix).
+  let leftNestedCircuit (n : Nat) : Circuit F Unit Unit :=
+    let bits : Vector (Lin F) n := Vector.ofFn fun i : Fin n => pubInput i.1
+    assertBitsBoolPrefix bits n
+  let prefix4000 ← compile! 4000 (leftNestedCircuit 4000)
+  expect "AUD-14: 4000-step left-nested assertBitsBoolPrefix compiles (4000c, 0 aux)"
+    (prefix4000.shape.numConstraints == 4000 && prefix4000.shape.numAux == 0)
+  expect "AUD-14: 4000-step left-nested circuit satisfied on all-1 inputs"
+    (prefix4000.isSat () (Array.replicate 4000 (1 : F)))
+  expect "AUD-14: 4000-step left-nested circuit rejects non-bit input"
+    (!prefix4000.isSat () ((Array.replicate 4000 (1 : F)).set! 2999 (f 2)))
+  for k in [1000, 2000, 4000, 8000] do
+    let t0 ← IO.monoNanosNow
+    let c := leftNestedCircuit k
+    let opsLen := (c.ops 0).length
+    let t1 ← IO.monoNanosNow
+    let comp ← compile! k (leftNestedCircuit k)
+    let t2 ← IO.monoNanosNow
+    let buildUs := (t1 - t0) / 1000
+    let compileUs := (t2 - t1) / 1000
+    IO.println s!"      [AUD-14 bench] k={k}: build={buildUs}us, compile={compileUs}us \
+      ({opsLen} ops, {comp.shape.numConstraints}c)"
+    expect s!"AUD-14: left-nested ops length == {k}" (opsLen == k && comp.shape.numConstraints == k)
+
   failed.get
 
 end Tests.CircuitPolish

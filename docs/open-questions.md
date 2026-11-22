@@ -15,11 +15,19 @@ None currently awaiting confirmation. Earlier proposals P1 to P8 were confirmed 
 All of these are **Implemented, not reviewed**. They were made while writing the proof of concept
 and Matej has not yet seen them.
 
-- **I1. The builder is `Nat → α × List (Op F H)`.** A circuit takes the index of the next free
-  variable and returns its result and its operations. The next free index afterwards is computed
-  from the operations, so no separate counter can disagree with them. This is `clean`'s
-  representation. It costs time proportional to circuit size times nesting depth to build, which
-  happens once.
+- **I1. The builder is a well-formed `Array` accumulator (`Circuit`, updated 2026-11-22 for
+  AUD-14).** `Circuit F H α` is a structure carrying
+  `run : Nat → Array (Op F H) → α × Array (Op F H) × Nat` together with a proved well-formedness
+  invariant (`wf`) ensuring the accumulator is strictly append-only, the result and emitted
+  operations depend only on the starting index `n`, and the returned counter equals
+  `n + allocCount`. Threading the `Array` accumulator and counter through `bind` and `scope`
+  eliminates the quadratic `allocCount` + `List.append` cost of left-nested loops (`O(N)` build
+  time) while keeping the pure `output`/`ops`/`size` interface (`run n #[]`) so no counter can
+  disagree with the operations. `Circuit`, `output`, `ops`, `pure`, `bind`, `Monad`, `mapVec`,
+  and the primitive ops (`alloc`, `allocN`, `enforce`, `fail`, `scope`) sit in non-exposed `public
+  section`s so importing modules rewrite through the `public theorem` equational API instead of
+  unfolding `run` or `Array.push` in `whnf`. *(Replaces the earlier `Nat → α × List (Op F H)`
+  representation.)*
 - **I2. Scopes are `enter` and `exit` markers in a flat list**, not a nested tree. The semantics
   ignore the markers, so every definition and lemma is plain recursion on a list. The compiler
   rebuilds the tree for the report.
