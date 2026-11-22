@@ -3,6 +3,8 @@ import Mathlib.Algebra.Field.Basic
 import Mathlib.Tactic.Ring
 import Mathlib.Tactic.LinearCombination
 import LurkProofs.Field
+import LurkProofs.Tactics.Loops
+import LurkProofs.Tactics.Causality
 import Lurk.Circuit.Spec
 
 /-!

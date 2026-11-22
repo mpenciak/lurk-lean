@@ -29,6 +29,15 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-31] Add witness-causality automation (circuit_causal, circuit_gen_causal, circuit_aux_below) (2026-11-22)
+
+- **Witness-causality lemmas & meta tactics** (`proofs/LurkProofs/Tactics/Causality.lean`,
+  `proofs/LurkProofs/Tactics.lean`, `opsCausal_{forList,forVec,forIn,mapList,mapVec,foldList,foldVec}`,
+  `GadgetCausal.{scope,comp}`, `circuit_aux_below`, `circuit_gen_causal`, `circuit_causal`): Verify
+  index-monotonicity (`n ≤ m`) across collection combinators, `GadgetCausal.{scope,comp}`, and
+  re-export of `Loops` & `Causality` from `LurkProofs.Tactics` with zero regressions across all
+  proof modules.
+
 ## [RG-30] Add loop, fold, ForIn, and Lin-sum lemmas in Tactics/Loops.lean (2026-11-22)
 
 - **Loop, fold, `ForIn`, and `Lin`-sum automation lemmas** (`proofs/LurkProofs/Tactics/Loops.lean`,
