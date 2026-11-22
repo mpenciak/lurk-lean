@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-74] Add native Pallas and Vesta Jacobian curve arithmetic (E2, D42, D45) (2026-11-22)
+
+- **Native Pasta curves** (`Lurk/Curve/Pasta.lean`, wired into `Lurk.lean`): Verify `Pallas.{Affine,Jacobian}`
+  (base `PallasFp`, scalar `VestaFp`) and `Vesta.{Affine,Jacobian}` (base `VestaFp`, scalar `PallasFp`)
+  on `y² = x³ + 5` (`a = 0, b = 5`):
+  - `dbl-2009-l` doubling (2M + 5S), `madd-2007-bl` mixed Jacobian+Affine addition (7M + 4S), and
+    `add-2007-bl` Jacobian+Jacobian addition (11M + 5S), with explicit edge-case handling (`Z = 0`,
+    `Y = 0`, `P = Q`, `P = -Q`).
+  - Montgomery batch inversion (`batchToAffine`, 1 field inversion + `3n` multiplications, handling
+    infinity entries) and zero-GMP `scalarMulLimbs4` / `scalarMul`.
+  - Lossless `toCurvePoint` / `ofCurvePoint` and `toCurvePointFp` / `ofCurvePointFp` conversions to
+    in-circuit `CurvePoint`.
+- **Differential & group-law tests** (`Tests/CurvePasta.lean`, wired into `Tests/Main.lean`): Verify
+  generator validity, prime group orders (`[q - 1]·G + G = ∞` for Pallas, `[p - 1]·G + G = ∞` for
+  Vesta), edge cases (`∞`, `P = Q`, `P = -Q`, `Z ≠ 1`), 32 random pairs against verified `CurvePoint`
+  (`pointDouble`, `pointAdd`, `pointNeg`, `scalarMulBits`), group axioms, and `batchToAffine`.
+
 ## [RG-73] Add Tonelli-Shanks sqrt and limb helpers to PallasFp and VestaFp (2026-11-22)
 
 - **Tonelli-Shanks square root & constants** (`Lurk/Field/Pasta.lean`): Verify the precomputed
