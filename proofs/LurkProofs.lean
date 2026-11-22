@@ -14,6 +14,7 @@ public import LurkProofs.Causality.Cons
 public import LurkProofs.Causality.Curve
 public import LurkProofs.Causality.Transcript
 public import LurkProofs.Causality.Poseidon
+public import LurkProofs.Causality.Merkle
 public import LurkProofs.Causality
 public import LurkProofs.Gadgets.Basic
 public import LurkProofs.Gadgets.Bool

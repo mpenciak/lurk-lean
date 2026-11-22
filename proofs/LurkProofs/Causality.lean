@@ -12,12 +12,13 @@ public import LurkProofs.Causality.Cons
 public import LurkProofs.Causality.Curve
 public import LurkProofs.Causality.Transcript
 public import LurkProofs.Causality.Poseidon
+public import LurkProofs.Causality.Merkle
 
 /-!
 # Compositional causality proofs and end-to-end `Fp p` R1CS verification
 
 Re-exports the split causality modules (`Causality.{Helpers,Basic,Bool,Bits,Mux,Cons,Curve,
-Transcript,Poseidon}`) and holds the end-to-end `Fp p` R1CS verification chain.
+Transcript,Poseidon,Merkle}`) and holds the end-to-end `Fp p` R1CS verification chain.
 -/
 
 @[expose] public section

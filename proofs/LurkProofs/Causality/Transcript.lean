@@ -1,6 +1,7 @@
 module
 
 public import LurkProofs.Causality.Helpers
+public import LurkProofs.Causality.Poseidon
 public import LurkProofs.Gadgets.Transcript
 
 /-!
@@ -12,9 +13,8 @@ Proves `GadgetCausal` and `Verified` for:
   `absorbLimbsGadgetWith`, `squeezeFieldGadgetWith`, and `squeezeFieldsGadgetWith` (parameterized by
   `GadgetCausal` / `Verified` on `perm`);
 * Poseidon-backed wrappers (`absorbFieldGadget`, `absorbFieldsGadget`, `absorbPointGadget`,
-  `absorbPtrGadget`, `absorbLimbsGadget`, `squeezeFieldGadget`, `squeezeFieldsGadget`) parameterized
-  by `GadgetCausal` on `poseidonPermGadget` so callers can instantiate `poseidonPermGadget_causal`
-  without introducing an import cycle.
+  `absorbPtrGadget`, `absorbLimbsGadget`, `squeezeFieldGadget`, `squeezeFieldsGadget`) specialized
+  with `poseidonPermGadget_causal`.
 -/
 
 @[expose] public section
@@ -230,70 +230,56 @@ theorem squeezeFieldsGadgetWith_causal {rate : Nat} (hr : 0 < rate)
       · simp only [hi0, ↓reduceDIte]
         exact hp2.1 (i - 1) (by omega)
 
-/-! ### Concrete Poseidon-backed causality wrappers (parameterized by `hperm`) -/
+/-! ### Concrete Poseidon-backed causality wrappers -/
 
 theorem absorbFieldGadget_causal {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     GadgetCausal (F := F) (H := H)
       (In := Both (TranscriptState rate) Single) (Out := TranscriptState rate)
       (fun stx => absorbFieldGadget (F := F) (H := H) hr params stx.1 stx.2 materializePeriod) :=
-  absorbFieldGadgetWith_causal hr hperm
+  absorbFieldGadgetWith_causal hr (poseidonPermGadget_causal params materializePeriod)
 
 theorem absorbFieldsGadget_causal {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     GadgetCausal (F := F) (H := H)
       (In := Both (TranscriptState rate) (ListOf Single)) (Out := TranscriptState rate)
       (fun stxs => absorbFieldsGadget (F := F) (H := H) hr params stxs.1 stxs.2 materializePeriod) :=
-  absorbFieldsGadgetWith_causal hr hperm
+  absorbFieldsGadgetWith_causal hr (poseidonPermGadget_causal params materializePeriod)
 
 theorem absorbPointGadget_causal {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     GadgetCausal (F := F) (H := H)
       (In := Both (TranscriptState rate) CurvePoint) (Out := TranscriptState rate)
       (fun stp => absorbPointGadget (F := F) (H := H) hr params stp.1 stp.2 materializePeriod) :=
-  absorbPointGadgetWith_causal hr hperm
+  absorbPointGadgetWith_causal hr (poseidonPermGadget_causal params materializePeriod)
 
 theorem absorbPtrGadget_causal {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     GadgetCausal (F := F) (H := H)
       (In := Both (TranscriptState rate) Ptr) (Out := TranscriptState rate)
       (fun stp => absorbPtrGadget (F := F) (H := H) hr params stp.1 stp.2 materializePeriod) :=
-  absorbPtrGadgetWith_causal hr hperm
+  absorbPtrGadgetWith_causal hr (poseidonPermGadget_causal params materializePeriod)
 
 theorem absorbLimbsGadget_causal {rate k : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     GadgetCausal (F := F) (H := H)
       (In := Both (TranscriptState rate) (Limbs k)) (Out := TranscriptState rate)
       (fun stx => absorbLimbsGadget (F := F) (H := H) hr params stx.1 stx.2 materializePeriod) :=
-  absorbLimbsGadgetWith_causal hr hperm
+  absorbLimbsGadgetWith_causal hr (poseidonPermGadget_causal params materializePeriod)
 
 theorem squeezeFieldGadget_causal {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     GadgetCausal (F := F) (H := H)
       (In := TranscriptState rate) (Out := Both Single (TranscriptState rate))
       (fun st => squeezeFieldGadget (F := F) (H := H) hr params st materializePeriod) :=
-  squeezeFieldGadgetWith_causal hr hperm
+  squeezeFieldGadgetWith_causal hr (poseidonPermGadget_causal params materializePeriod)
 
 theorem squeezeFieldsGadget_causal {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (k : Nat) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (k : Nat) (materializePeriod : Nat := 1) :
     GadgetCausal (F := F) (H := H)
       (In := TranscriptState rate) (Out := Both (Vec k) (TranscriptState rate))
       (fun st => squeezeFieldsGadget (F := F) (H := H) hr params k st materializePeriod) :=
-  squeezeFieldsGadgetWith_causal hr hperm k
+  squeezeFieldsGadgetWith_causal hr (poseidonPermGadget_causal params materializePeriod) k
 
 end Causality
 
@@ -373,73 +359,59 @@ theorem squeezeFieldsGadgetWith_verified {rate : Nat} (hr : 0 < rate)
   ⟨squeezeFieldsGadgetWith_implements hr hv.implements k,
    squeezeFieldsGadgetWith_causal hr hv.causal k⟩
 
-/-! ### Concrete Poseidon-backed `Verified` wrappers (parameterized by `hperm`) -/
+/-! ### Concrete Poseidon-backed `Verified` wrappers -/
 
 theorem absorbFieldGadget_verified {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     (absorbFieldSpec (F := F) (H := H) hr (poseidonPerm params)).Verified
       (fun stx => absorbFieldGadget (F := F) (H := H) hr params stx.1 stx.2 materializePeriod) :=
   ⟨absorbFieldGadget_implements hr params materializePeriod,
-   absorbFieldGadget_causal hr params materializePeriod hperm⟩
+   absorbFieldGadget_causal hr params materializePeriod⟩
 
 theorem absorbFieldsGadget_verified {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     (absorbFieldsSpec (F := F) (H := H) hr (poseidonPerm params)).Verified
       (fun stxs => absorbFieldsGadget (F := F) (H := H) hr params stxs.1 stxs.2 materializePeriod) :=
   ⟨absorbFieldsGadgetWith_implements hr
      ⟨poseidonPermGadget_sound params materializePeriod,
       poseidonPermGadget_complete params materializePeriod⟩,
-   absorbFieldsGadget_causal hr params materializePeriod hperm⟩
+   absorbFieldsGadget_causal hr params materializePeriod⟩
 
 theorem absorbPointGadget_verified {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     (absorbPointSpec (F := F) (H := H) hr (poseidonPerm params)).Verified
       (fun stp => absorbPointGadget (F := F) (H := H) hr params stp.1 stp.2 materializePeriod) :=
   ⟨absorbPointGadget_implements hr params materializePeriod,
-   absorbPointGadget_causal hr params materializePeriod hperm⟩
+   absorbPointGadget_causal hr params materializePeriod⟩
 
 theorem absorbPtrGadget_verified {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     (absorbPtrSpec (F := F) (H := H) hr (poseidonPerm params)).Verified
       (fun stp => absorbPtrGadget (F := F) (H := H) hr params stp.1 stp.2 materializePeriod) :=
   ⟨absorbPtrGadget_implements hr params materializePeriod,
-   absorbPtrGadget_causal hr params materializePeriod hperm⟩
+   absorbPtrGadget_causal hr params materializePeriod⟩
 
 theorem absorbLimbsGadget_verified {rate k : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     (absorbLimbsSpec (F := F) (H := H) (k := k) hr (poseidonPerm params)).Verified
       (fun stx => absorbLimbsGadget (F := F) (H := H) hr params stx.1 stx.2 materializePeriod) :=
   ⟨absorbLimbsGadget_implements hr params materializePeriod,
-   absorbLimbsGadget_causal hr params materializePeriod hperm⟩
+   absorbLimbsGadget_causal hr params materializePeriod⟩
 
 theorem squeezeFieldGadget_verified {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
     (squeezeFieldSpec (F := F) (H := H) hr (poseidonPerm params)).Verified
       (fun st => squeezeFieldGadget (F := F) (H := H) hr params st materializePeriod) :=
   ⟨squeezeFieldGadget_implements hr params materializePeriod,
-   squeezeFieldGadget_causal hr params materializePeriod hperm⟩
+   squeezeFieldGadget_causal hr params materializePeriod⟩
 
 theorem squeezeFieldsGadget_verified {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (k : Nat) (materializePeriod : Nat := 1)
-    (hperm : GadgetCausal (F := F) (H := H) (In := Vec (rate + 1)) (Out := Vec (rate + 1))
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)) :
+    (params : PoseidonParams F (rate + 1)) (k : Nat) (materializePeriod : Nat := 1) :
     (squeezeFieldsSpec (F := F) (H := H) hr (poseidonPerm params) k).Verified
       (Out := Both (Vec k) (TranscriptState rate))
       (fun st => squeezeFieldsGadget (F := F) (H := H) hr params k st materializePeriod) :=
   ⟨squeezeFieldsGadget_implements hr params k materializePeriod,
-   squeezeFieldsGadget_causal hr params k materializePeriod hperm⟩
+   squeezeFieldsGadget_causal hr params k materializePeriod⟩
 
 end Verified
 

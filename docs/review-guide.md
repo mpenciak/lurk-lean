@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-60] Add Merkle causality and Verified bundles, and specialize Transcript wrappers (AUD-8 Wave 4B) (2026-11-22)
+
+- **Merkle causality & `Verified` bundles** (`proofs/LurkProofs/Causality/Merkle.lean`, wired into
+  `proofs/LurkProofs/Causality.lean` and `proofs/LurkProofs.lean`): Verify `GadgetCausal` (via
+  `opsCausal_foldVec`) and `Verified` / `AssertSpec.Verified` coverage for `merkleStepWith`
+  (`_causal`), `merkleRootWith`, `assertMerkleVerifyWith`, `assertMerkleVerifyCheckedWith`
+  (preserving unconditional `pre := True` soundness), and all 6 materialized and `Lin.compact`
+  Poseidon Merkle specializations.
+- **Poseidon-backed Transcript wrapper specialization** (`proofs/LurkProofs/Causality/Transcript.lean`):
+  Verify the 7 Poseidon-backed Transcript `*_causal` and 7 `*_verified` wrappers now import
+  `LurkProofs.Causality.Poseidon` and instantiate `poseidonPermGadget_causal` directly (removing
+  their temporary `hperm` parameter).
+
 ## [RG-59] Add Poseidon causality and Verified bundles (AUD-8 Wave 4B) (2026-11-22)
 
 - **Poseidon causality & `Verified` bundles** (`proofs/LurkProofs/Causality/Poseidon.lean`, wired
