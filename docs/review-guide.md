@@ -29,6 +29,24 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-22] Add and verify multi-way mux and one-hot dispatch gadgets (2026-11-22)
+
+- **One-hot wrap-around soundness boundary** (`proofs/LurkProofs/Gadgets/Mux.lean`, `IsOneHot`,
+  `isOneHot_iff_bool_sum_one`, `assertOneHotSpec`, `assertOneHotStrictSpec`,
+  `assertOneHotStrict_sound_oneHot`): Verify the explicit `l.length ≤ FieldModel.modulus F` guard
+  preventing `p + 1` ones from wrapping to `1 mod p`, non-vacuous `AssertSpec` soundness for
+  `assertOneHot`/`assertOneHotStrict`, and `Tests/GadgetsBits.lean` rejecting non-boolean
+  `[2, -1, 0, 0]`.
+- **Multi-way mux & one-hot dispatch refinement** (`Lurk/Gadgets/Mux.lean`,
+  `select2`/`mux2`/`mux2Const`/`caseSelect`/`caseSelectOneHot`;
+  `proofs/LurkProofs/Gadgets/Mux.lean`, `mux2Spec`, `mux2ConstSpec`, `caseSelectSpec`,
+  `caseSelectOneHotSpec`, `weightedSum_of_oneHot`): Verify `IsBool` preconditions on `mux2` (3c)
+  and `mux2Const` (1c), `Σ cᵢ = 1` precondition on `caseSelectOneHot` (refining `weightedSum` with
+  `k-1` constraints), and fresh single-variable final output in `caseSelectAux` (16-way dispatch:
+  1.27–1.40× `linNodes/nnz`, 0 blow-up warnings).
+- **Wiring** (`Lurk.lean`, `proofs/LurkProofs.lean`): Wires `Lurk.Gadgets.Mux` and
+  `LurkProofs.Gadgets.Mux`.
+
 ## [RG-21] Verify Lin.compact, Lin.toRow, and compileOps end-to-end (2026-11-22)
 
 - **Zero-constraint `Lin.compact` soundness** (`proofs/LurkProofs/Compiler.lean`,

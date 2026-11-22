@@ -3,6 +3,7 @@ import Lurk.Circuit.Check
 import Lurk.Gadgets.Basic
 import Lurk.Gadgets.Bool
 import Lurk.Gadgets.Bits
+import Lurk.Gadgets.Mux
 
 /-!
 # Runtime tests for Basic, Bool, Bits, and Mux gadgets
@@ -262,6 +263,99 @@ def run : IO Nat := do
     let _ ← lessThan 8 (pubInput 1) (pubInput 2)
     pure ())
   IO.println bitsBenchC.report
+  IO.println ""
+
+  -- select2 / mux2 (3 constraints, 3 allocs)
+  let mux2C ← compile! (H := Unit) 7 (do
+    let vals : Vector (Lin F) 4 := #v[pubInput 2, pubInput 3, pubInput 4, pubInput 5]
+    let r ← mux2 (pubInput 0) (pubInput 1) vals
+    assertEq r (pubInput 6))
+  expect "mux2: 3 gadget constraints + 1 assertEq, 3 allocs"
+    (mux2C.shape.numConstraints == 4 && mux2C.shape.numAux == 3)
+  for (s0, s1, expected) in [(0, 0, 10), (1, 0, 20), (0, 1, 30), (1, 1, 40)] do
+    expect s!"mux2: (s0={s0}, s1={s1}) -> {expected}"
+      (mux2C.check () #[f s0, f s1, f 10, f 20, f 30, f 40, f expected]).isEmpty
+  let mux2Wit := mux2C.witgen () #[1, 0, f 10, f 20, f 30, f 40, f 20]
+  expect "mux2: forged wrong output rejected"
+    (!mux2C.shape.isSat (R1CS.assemble (mux2Wit.set! 2 (f 30)) #[1, 0, f 10, f 20, f 30, f 40, f 30]))
+
+  -- mux2Const (1 constraint, 1 alloc)
+  let mux2ConstC ← compile! (H := Unit) 3 (do
+    let r ← mux2Const (pubInput 0) (pubInput 1) (f 100) (f 200) (f 300) (f 400)
+    assertEq r (pubInput 2))
+  expect "mux2Const: 1 gadget constraint + 1 assertEq, 1 alloc"
+    (mux2ConstC.shape.numConstraints == 2 && mux2ConstC.shape.numAux == 1)
+  for (s0, s1, expected) in [(0, 0, 100), (1, 0, 200), (0, 1, 300), (1, 1, 400)] do
+    expect s!"mux2Const: (s0={s0}, s1={s1}) -> {expected}"
+      (mux2ConstC.check () #[f s0, f s1, f expected]).isEmpty
+  expect "mux2Const: forged output rejected"
+    (!mux2ConstC.shape.isSat (R1CS.assemble #[1] #[0, 1, f 400]))
+
+  -- assertOneHot and assertOneHotStrict
+  let ohStrictC ← compile! (H := Unit) 4 (do
+    assertOneHotStrict [pubInput 0, pubInput 1, pubInput 2, pubInput 3])
+  expect "assertOneHotStrict(4): 5 constraints, 0 allocs"
+    (ohStrictC.shape.numConstraints == 5 && ohStrictC.shape.numAux == 0)
+  expect "assertOneHotStrict(4): accepts [0, 1, 0, 0]"
+    (ohStrictC.check () #[0, 1, 0, 0]).isEmpty
+  expect "assertOneHotStrict(4): rejects all-zero [0, 0, 0, 0]"
+    ((ohStrictC.check () #[0, 0, 0, 0]).size == 1)
+  expect "assertOneHotStrict(4): rejects two-hot [1, 1, 0, 0]"
+    ((ohStrictC.check () #[1, 1, 0, 0]).size == 1)
+  expect "assertOneHotStrict(4): rejects non-boolean [2, -1, 0, 0] summing to 1"
+    ((ohStrictC.check () #[f 2, -(1 : F), 0, 0]).size == 2)
+
+  -- caseSelect (4 cases: 4 constraints, 4 allocs)
+  let caseC ← compile! (H := Unit) 9 (do
+    let pairs := [(pubInput 0, pubInput 4), (pubInput 1, pubInput 5),
+      (pubInput 2, pubInput 6), (pubInput 3, pubInput 7)]
+    let r ← caseSelect pairs
+    assertEq r (pubInput 8))
+  expect "caseSelect(4): 4 gadget constraints + 1 assertEq, 4 allocs"
+    (caseC.shape.numConstraints == 5 && caseC.shape.numAux == 4)
+  for (i, expected) in [(0, 11), (1, 22), (2, 33), (3, 44)] do
+    let pub := #[if i == 0 then (1 : F) else 0, if i == 1 then 1 else 0,
+      if i == 2 then 1 else 0, if i == 3 then 1 else 0,
+      f 11, f 22, f 33, f 44, f expected]
+    expect s!"caseSelect(4): one-hot index {i} -> {expected}" (caseC.check () pub).isEmpty
+  expect "caseSelect(4): all-zero selectors -> 0"
+    (caseC.check () #[0, 0, 0, 0, f 11, f 22, f 33, f 44, 0]).isEmpty
+  let caseWit := caseC.witgen () #[0, 1, 0, 0, f 11, f 22, f 33, f 44, f 22]
+  expect "caseSelect(4): forged output rejected"
+    (!caseC.shape.isSat (R1CS.assemble (caseWit.set! 3 (f 33))
+      #[0, 1, 0, 0, f 11, f 22, f 33, f 44, f 33]))
+
+  -- caseSelectOneHot (4 cases: 3 constraints, 3 allocs — saves 1 constraint over caseSelect)
+  let caseOHC ← compile! (H := Unit) 9 (do
+    let pairs := [(pubInput 0, pubInput 4), (pubInput 1, pubInput 5),
+      (pubInput 2, pubInput 6), (pubInput 3, pubInput 7)]
+    let r ← caseSelectOneHot pairs
+    assertEq r (pubInput 8))
+  expect "caseSelectOneHot(4): 3 gadget constraints + 1 assertEq, 3 allocs"
+    (caseOHC.shape.numConstraints == 4 && caseOHC.shape.numAux == 3)
+  for (i, expected) in [(0, 11), (1, 22), (2, 33), (3, 44)] do
+    let pub := #[if i == 0 then (1 : F) else 0, if i == 1 then 1 else 0,
+      if i == 2 then 1 else 0, if i == 3 then 1 else 0,
+      f 11, f 22, f 33, f 44, f expected]
+    expect s!"caseSelectOneHot(4): one-hot index {i} -> {expected}" (caseOHC.check () pub).isEmpty
+  let caseOHWit := caseOHC.witgen () #[1, 0, 0, 0, f 11, f 22, f 33, f 44, f 11]
+  expect "caseSelectOneHot(4): forged output rejected"
+    (!caseOHC.shape.isSat (R1CS.assemble (caseOHWit.set! 2 (f 44))
+      #[1, 0, 0, 0, f 11, f 22, f 33, f 44, f 44]))
+
+  -- 16-way dispatch benchmark (typical Lurk evaluation step dispatch)
+  let dispatch16C ← compile! (H := Unit) 32 (scope "muxSuite" do
+    let _ ← mux2 (pubInput 0) (pubInput 1) #v[pubInput 2, pubInput 3, pubInput 4, pubInput 5]
+    let _ ← mux2Const (pubInput 0) (pubInput 1) (f 1) (f 2) (f 3) (f 4)
+    let conds := (List.range 16).map fun i => pubInput i
+    let pairs := (List.range 16).map fun i => (pubInput i, pubInput (16 + i))
+    assertOneHot conds
+    let _ ← caseSelect pairs
+    let _ ← caseSelectOneHot pairs
+    pure ())
+  expect "muxSuite (with 16-way dispatch): zero blowupWarnings"
+    (dispatch16C.blowupWarnings.isEmpty)
+  IO.println dispatch16C.report
   IO.println ""
 
   failed.get

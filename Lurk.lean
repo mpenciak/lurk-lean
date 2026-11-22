@@ -9,6 +9,7 @@ import Lurk.Circuit.Check
 import Lurk.Gadgets.Basic
 import Lurk.Gadgets.Bool
 import Lurk.Gadgets.Bits
+import Lurk.Gadgets.Mux
 import Lurk.Gadgets.Cons
 import Lurk.Gadgets.Poseidon
 import Lurk.Gadgets.Curve
