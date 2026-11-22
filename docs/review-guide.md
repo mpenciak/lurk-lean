@@ -29,6 +29,24 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-21] Verify Lin.compact, Lin.toRow, and compileOps end-to-end (2026-11-22)
+
+- **Zero-constraint `Lin.compact` soundness** (`proofs/LurkProofs/Compiler.lean`,
+  `Lin.eval_compact`, `Lin.eval_compactIfLarge`, `Lin.auxBelow_compact`; B8): Proves `Lin.compact`
+  preserves `Lin.eval` unconditionally over any `[FieldModel F]` and preserves `Lin.auxBelow k`
+  (causality).
+- **Compiler verification & end-to-end `R1CS.isSat` theorems** (`proofs/LurkProofs/Compiler.lean`,
+  `Row.eval_toRow`, `compileOps_spec`, `compileOps_witgen_honest`,
+  `compileOps_isSat_iff_constraintsHold`, `Circuit.compile_{sound,complete}_isSat`,
+  `AssertSpec.compile_{sound,complete}_isSat`; `docs/poc-results.md`, gap 2; TODO B4, B5): Verify
+  that `Row.eval_toRow` requires `l.inRange pub.size aux.size = true` (so `aux` indices do not
+  collide with `oneCol`/`pub`), `compileOps_isSat_iff_constraintsHold` enforces
+  `aux.size = c.shape.numAux` and `pub.size = numPub`, and `compile_sound_isSat` keeps
+  `Spec.advice` strictly out of soundness.
+- **Wiring & TODO B5 / gap 2 closure** (`proofs/LurkProofs.lean`, `docs/TODO.md`,
+  `docs/poc-results.md`, `docs/log.md`): Wires `LurkProofs.Compiler` into `LurkProofs` and closes
+  TODO B5 / PoC gap 2.
+
 ## [RG-20] Verify executable witness generation under causal ordering (2026-11-22)
 
 - **Causal witness generation bridge** (`proofs/LurkProofs/Witness.lean`, `Env.AgreeBelow`,

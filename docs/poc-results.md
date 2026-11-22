@@ -37,8 +37,9 @@ Finished 2026-11-19.
    `proofs/LurkProofs/Witness.lean` formalizes causal ordering (`Env.AgreeBelow`, `Lin.auxBelow`,
    `GenCausal`, `OpsCausal`, `GadgetCausal`; I14) and proves `Compiled.witgen_honest_of_extract`
    (linked to `compileOps` in `proofs/LurkProofs/Compiler.lean`).
-2. **The compiler is not verified.** Theorems are about the list of operations. That a compiled row
-   evaluates to the same value as its `Lin` tree is tested, not proved.
+2. **The compiler is not verified (closed 2026-11-22).** `proofs/LurkProofs/Compiler.lean` proves
+   `Lin.eval_compact`, `Row.eval_toRow`, `compileOps_witgen_honest`,
+   `compileOps_isSat_iff_constraintsHold`, and end-to-end `Circuit`/`AssertSpec.compile_{sound,complete}_isSat`.
 3. **No concrete field has a `FieldModel` instance.** The theorems hold for every `FieldModel`.
    Applying them to the reference field or the fast field needs a proof that the field is a field,
    which needs primality of the Pasta moduli. CompPoly has those proofs.

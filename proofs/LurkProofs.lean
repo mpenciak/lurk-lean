@@ -1,6 +1,7 @@
 import LurkProofs.Field
 import LurkProofs.Tactics
 import LurkProofs.Witness
+import LurkProofs.Compiler
 import LurkProofs.Gadgets.Basic
 import LurkProofs.Gadgets.Bool
 import LurkProofs.Gadgets.Bits

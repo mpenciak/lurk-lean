@@ -30,3 +30,5 @@ Chronological log of sessions that changed the design.
   `Compiled.blowupWarnings`) and switched `Lin.toRow` to `List.mergeSort` (I13; completed B8).
 - 2026-11-22. Formalized causal witness generation (`OpsCausal`/`GadgetCausal`) and proved
   `Compiled.witgen` produces `Honest` assignments (I14; closed TODO B4 / PoC gap 1).
+- 2026-11-22. Verified `Lin.compact`, `Lin.toRow`, `compileOps`, and end-to-end `R1CS.isSat`
+  soundness/completeness (closed TODO B5 / PoC gap 2).
