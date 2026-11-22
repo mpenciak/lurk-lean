@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-46] Prove CurvePoint homomorphism to Mathlib WeierstrassCurve.Affine.Point (AUD-7) (2026-11-22)
+
+- **Curve embedding & nonsingularity** (`proofs/LurkProofs/Gadgets/CurveGroup.lean`,
+  `shortWeierstrass`, `shortWeierstrass_nonsingular`, `toWeierstrassPoint`, `ofWeierstrassPoint`;
+  `proofs/LurkProofs.lean`; `D20`): Verify `shortWeierstrass b = ⟨0, 0, 0, 0, b⟩`, every `(x, y)`
+  satisfying `y * y = x * x * x + b` is nonsingular under `h3 : 3 < FieldModel.modulus F` and
+  `hb : b ≠ 0`, `toWeierstrassPoint` / `ofWeierstrassPoint` form round-trip inverses on canonical
+  `onCurve b` points (`ofWeierstrassPoint_toWeierstrassPoint`,
+  `toWeierstrassPoint_ofWeierstrassPoint`), and `LurkProofs.Gadgets.CurveGroup` is exported from
+  `proofs/LurkProofs.lean`.
+- **Group homomorphism & scalar multiplication** (`proofs/LurkProofs/Gadgets/CurveGroup.lean`,
+  `toWeierstrassPoint_inf`, `toWeierstrassPoint_neg`, `toWeierstrassPoint_double`,
+  `toWeierstrassPoint_add`, `pointAdd_assoc`, `toWeierstrassPoint_scalarMulBits`): Verify
+  `pointAdd ↦ +`, `pointAdd_assoc` follows from Mathlib's `AddCommGroup`, and
+  `toWeierstrassPoint (scalarMulBits p bits) = bitsToNat bits • toWeierstrassPoint p` holds when
+  every entry in `bits` is boolean (`0 ∨ 1`).
+
 ## [RG-45] Enforce canonical infinity and AssertSpec for assertOnCurve (AUD-6, AUD-12) (2026-11-22)
 
 - **Canonical infinity & runtime check** (`Lurk/Gadgets/Curve.lean`, `onCurve`, `isOnCurve`,

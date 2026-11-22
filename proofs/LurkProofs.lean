@@ -16,6 +16,7 @@ public import LurkProofs.Gadgets.Cons
 public import LurkProofs.Gadgets.Poseidon
 public import LurkProofs.Gadgets.Merkle
 public import LurkProofs.Gadgets.Curve
+public import LurkProofs.Gadgets.CurveGroup
 public import LurkProofs.Gadgets.NonNative
 public import LurkProofs.Gadgets.NovaFold
 public import LurkProofs.Gadgets.Transcript
