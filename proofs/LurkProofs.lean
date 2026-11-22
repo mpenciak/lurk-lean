@@ -3,6 +3,7 @@ module
 public import LurkProofs.Field
 public import LurkProofs.ReferenceField
 public import LurkProofs.PastaPrime
+public import LurkProofs.PastaField
 public import LurkProofs.Tactics
 public import LurkProofs.Witness
 public import LurkProofs.Compiler

@@ -29,6 +29,18 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-69] Add FieldModel instances and Poseidon bijectivity for fast PallasFp/VestaFp (D4, D41) (2026-11-22)
+
+- **Montgomery-to-`ZMod` bridge & `FieldModel` instances** (`proofs/LurkProofs/PastaField.lean`,
+  wired into `proofs/LurkProofs.lean`): Verify `montMul_toZMod`, `montReduce_toZMod`,
+  `montPow_toZMod`, `PallasFp.instFieldModel`, and `VestaFp.instFieldModel` (standard Lean axioms
+  `[propext, Classical.choice, Quot.sound]` only, zero `sorry`), and verify
+  `{PallasFp,VestaFp}.primeField_from_fieldModel_eq_runtime : ... := rfl` guarantees zero typeclass
+  diamond with runtime `PrimeField` (`D16`, `D32`).
+- **Fast-field Neptune Poseidon validity & bijectivity** (`proofs/LurkProofs/PastaField.lean`,
+  `neptune{PallasFp,VestaFp}{T3,T5}_{valid,bijective}`): Verify all four Neptune Pasta parameter sets
+  are proved `Valid` and `Function.Bijective` directly on the fast 4-limb fields.
+
 ## [RG-68] Add CompPoly 8-limb differential oracle and native field benchmarks (D3, D5) (2026-11-22)
 
 - **CompPoly 8-limb oracle & benchmark harness** (`Tests/FieldBench.lean`, `Tests/BenchMain.lean`,
