@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-27] Migrate Basic/Bool assertions to AssertSpec and add assertNotEqual, safeDiv, divChecked (2026-11-22)
+
+- **`AssertSpec` migration** (`proofs/LurkProofs/Gadgets/Basic.lean`,
+  `proofs/LurkProofs/Gadgets/Bool.lean`, `assertEqSpec`, `assertBoolSpec`, `assertNotZeroSpec`,
+  `assertNotEqualSpec`): Removes the temporary `UnitOut`/`BasicUnit` shim and migrates all basic and
+  boolean assertions to core `AssertSpec`, keeping soundness strictly non-vacuous against a
+  malicious prover.
+- **Division & inequality gadgets** (`Lurk/Gadgets/Bool.lean`, `proofs/LurkProofs/Gadgets/Bool.lean`,
+  `Tests/GadgetsBits.lean`, `assertNotEqual`, `safeDiv`, `divChecked`): Verify `safeDivSpec`
+  requires `y ≠ 0` in `pre` (1c/1a, total `x * y⁻¹` witness closure), whereas `divCheckedSpec`
+  keeps `y ≠ 0` in completeness-only `advice` and proves `y ≠ 0 ∧ q = x / y` unconditionally via
+  `assertNotZero` + `safeDiv` (2c/2a).
+
 ## [RG-26] Add and verify non-native multi-limb arithmetic and modular multiplication (2026-11-22)
 
 - **Native-modulus no-wrap soundness boundaries** (`Lurk/Gadgets/NonNative.lean`,

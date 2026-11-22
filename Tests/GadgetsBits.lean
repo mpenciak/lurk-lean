@@ -90,6 +90,36 @@ def run : IO Nat := do
   expect "assertNotZero: forged inverse for 0 rejected"
     (!nzAssertC.shape.isSat (R1CS.assemble #[f 42] #[0]))
 
+  -- assertNotEqual (1 constraint, 1 alloc)
+  let neqC ← compile! 2 (assertNotEqual (H := Unit) (F := F) (pubInput 0) (pubInput 1))
+  expect "assertNotEqual: 1 constraint, 1 alloc"
+    (neqC.shape.numConstraints == 1 && neqC.shape.numAux == 1)
+  expect "assertNotEqual: accepts 5 ≠ 7" (neqC.check () #[f 5, f 7]).isEmpty
+  expect "assertNotEqual: rejects 5 = 5" ((neqC.check () #[f 5, f 5]).size == 1)
+  expect "assertNotEqual: forged inverse for 5 = 5 rejected"
+    (!neqC.shape.isSat (R1CS.assemble #[f 1] #[f 5, f 5]))
+
+  -- safeDiv (1 constraint, 1 alloc) and divChecked (2 constraints, 2 allocs)
+  let sdivC ← compile! 3 (do
+    let q ← safeDiv (H := Unit) (F := F) (pubInput 0) (pubInput 1)
+    assertEq q (pubInput 2))
+  expect "safeDiv: 1 gadget constraint + 1 assertEq, 1 alloc"
+    (sdivC.shape.numConstraints == 2 && sdivC.shape.numAux == 1)
+  expect "safeDiv: 42 / 7 = 6" (sdivC.check () #[f 42, f 7, f 6]).isEmpty
+  expect "safeDiv: 1 / 3 = 3⁻¹" (sdivC.check () #[1, f 3, (f 3)⁻¹]).isEmpty
+  expect "safeDiv: forged 42 / 7 = 5 rejected"
+    (!sdivC.shape.isSat (R1CS.assemble #[f 5] #[f 42, f 7, f 5]))
+
+  let cdivC ← compile! 3 (do
+    let q ← divChecked (H := Unit) (F := F) (pubInput 0) (pubInput 1)
+    assertEq q (pubInput 2))
+  expect "divChecked: 2 gadget constraints + 1 assertEq, 2 allocs"
+    (cdivC.shape.numConstraints == 3 && cdivC.shape.numAux == 2)
+  expect "divChecked: 42 / 7 = 6" (cdivC.check () #[f 42, f 7, f 6]).isEmpty
+  expect "divChecked: rejects division by 0" (!(cdivC.check () #[f 5, 0, 0]).isEmpty)
+  expect "divChecked: forged 0 / 0 = 5 rejected"
+    (!cdivC.shape.isSat (R1CS.assemble #[0, f 5] #[0, 0, f 5]))
+
   -- isNonZero (2 constraints, 2 allocs)
   let nzC ← compile! 2 (do
     let r ← isNonZero (H := Unit) (F := F) (pubInput 0)

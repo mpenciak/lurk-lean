@@ -56,6 +56,26 @@ def assertNotZero (x : Lin F) (label : String := "x * inv = 1") : Circuit F H Un
     let inv ← alloc fun _ env => (x.eval env)⁻¹
     enforce x inv 1 label
 
+/-- Constrain two wires `x` and `y` to be unequal by asserting `x - y ≠ 0`. One constraint, one
+allocation. -/
+def assertNotEqual (x y : Lin F) (label : String := "(x - y) * inv = 1") : Circuit F H Unit :=
+  scope "assertNotEqual" (assertNotZero (x - y) label)
+
+/-- Field division `x / y` assuming `y` is already known to be non-zero. One constraint, one
+allocation.
+
+Allocates `q = x * y⁻¹` (total under the `0⁻¹ = 0` convention) and enforces `q * y = x`. -/
+def safeDiv (x y : Lin F) : Circuit F H (Lin F) := scope "safeDiv" do
+  let q ← alloc fun _ env => x.eval env * (y.eval env)⁻¹
+  enforce q y x "q * y = x"
+  pure q
+
+/-- Checked field division `x / y` that unconditionally enforces `y ≠ 0` before dividing.
+Two constraints, two allocations. -/
+def divChecked (x y : Lin F) : Circuit F H (Lin F) := scope "divChecked" do
+  assertNotZero y "divisor is non-zero"
+  safeDiv x y
+
 /-- `1` if `x` is non-zero and `0` if `x` is zero, given any implementation `isZero'` of the zero
 test. Composes with `isZero'` using zero extra constraints. -/
 def isNonZeroWith (isZero' : Lin F → Circuit F H (Lin F)) (x : Lin F) : Circuit F H (Lin F) :=

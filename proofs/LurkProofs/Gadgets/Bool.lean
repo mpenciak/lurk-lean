@@ -3,15 +3,14 @@ import LurkProofs.Gadgets.IsZero
 import Lurk.Gadgets.Bool
 
 /-!
-# Verification of boolean and comparison gadgets
+# Verification of boolean, comparison, division, and swap gadgets
 
 Specifies and proves soundness and completeness for `boolNot`, `boolAnd`, `boolOr`, `boolXor`,
-`assertNotZero`, `isNonZeroWith`, `isNonZero`, and `condSwap` from `Lurk/Gadgets/Bool.lean`.
+`assertNotZero`, `assertNotEqual`, `safeDiv`, `divChecked`, `isNonZeroWith`, `isNonZero`, and
+`condSwap` from `Lurk/Gadgets/Bool.lean`.
 -/
 
 namespace Lurk
-
-open scoped BasicUnit
 
 variable {F H : Type} [FieldModel F]
 
@@ -22,151 +21,195 @@ def boolNotSpec : Spec F H Single Single where
   pre b := IsBool b
   post b r := r = if b = 1 then 0 else 1
 
-theorem boolNot_sound : Sound (boolNot (F := F) (H := H)) boolNotSpec := by
-  intro n env b hpre _
-  simp [boolNotSpec, IsBool] at hpre
-  simp [boolNotSpec, boolNot]
-  rcases hpre with h | h <;> simp [h]
+theorem boolNot_sound : (boolNotSpec (F := F) (H := H)).Sound (boolNot (F := F) (H := H)) := by
+  circuit_sound! [boolNotSpec, boolNot, IsBool]
 
-theorem boolNot_complete : Complete (boolNot (F := F) (H := H)) boolNotSpec := by
-  intro n h env b _ _ _
-  simp [boolNot]
+theorem boolNot_complete :
+    (boolNotSpec (F := F) (H := H)).Complete (boolNot (F := F) (H := H)) := by
+  circuit_complete [boolNot]
 
-theorem boolNot_implements : Implements (boolNot (F := F) (H := H)) boolNotSpec :=
+theorem boolNot_implements :
+    (boolNotSpec (F := F) (H := H)).Implements (boolNot (F := F) (H := H)) :=
   ⟨boolNot_sound, boolNot_complete⟩
 
 /-! ## `boolAnd` -/
 
 /-- Logical conjunction of two boolean wires. -/
-def boolAndSpec : Spec F H (Both Single Single) Single where
+def boolAndSpec : Spec F H Pair Single where
   pre ab := IsBool ab.1 ∧ IsBool ab.2
   post ab r := r = if ab.1 = 1 ∧ ab.2 = 1 then 1 else 0
 
 theorem boolAnd_sound :
-    Sound (fun (ab : Both Single Single (Lin F)) => boolAnd (H := H) ab.1 ab.2) boolAndSpec := by
+    (boolAndSpec (F := F) (H := H)).Sound (fun ab => boolAnd (H := H) ab.1 ab.2) := by
   intro n env ab hpre hc
   simp [boolAndSpec, IsBool] at hpre
-  simp [boolAnd] at hc
+  circuit_simp [boolAnd] at hc
   have hmul := mul_sound (H := H) n env ab trivial hc
   simp [mulSpec] at hmul
-  simp [boolAndSpec, boolAnd]
+  circuit_simp [boolAndSpec, boolAnd]
   rw [hmul]
   rcases hpre with ⟨ha | ha, hb | hb⟩ <;> simp [ha, hb]
 
 theorem boolAnd_complete :
-    Complete (fun (ab : Both Single Single (Lin F)) => boolAnd (H := H) ab.1 ab.2) boolAndSpec := by
+    (boolAndSpec (F := F) (H := H)).Complete (fun ab => boolAnd (H := H) ab.1 ab.2) := by
   intro n h env ab _ _ hh
-  simp [boolAnd] at hh ⊢
+  circuit_simp [boolAnd] at hh ⊢
   exact mul_complete (H := H) n h env ab trivial trivial hh
 
 theorem boolAnd_implements :
-    Implements (fun (ab : Both Single Single (Lin F)) => boolAnd (H := H) ab.1 ab.2) boolAndSpec :=
+    (boolAndSpec (F := F) (H := H)).Implements (fun ab => boolAnd (H := H) ab.1 ab.2) :=
   ⟨boolAnd_sound, boolAnd_complete⟩
 
 /-! ## `boolOr` -/
 
 /-- Logical disjunction of two boolean wires. -/
-def boolOrSpec : Spec F H (Both Single Single) Single where
+def boolOrSpec : Spec F H Pair Single where
   pre ab := IsBool ab.1 ∧ IsBool ab.2
   post ab r := r = if ab.1 = 1 ∨ ab.2 = 1 then 1 else 0
 
 theorem boolOr_sound :
-    Sound (fun (ab : Both Single Single (Lin F)) => boolOr (H := H) ab.1 ab.2) boolOrSpec := by
-  intro n env ab hpre hc
-  simp [boolOrSpec, IsBool] at hpre
-  simp [boolOr] at hc
-  simp [boolOrSpec, boolOr]
-  rcases hpre with ⟨ha0 | ha1, hb0 | hb1⟩
-  · rw [ha0, hb0] at hc
-    simp only [ha0, hb0, zero_ne_one, or_self, ↓reduceIte]
-    linear_combination hc
-  · rw [ha0, hb1] at hc
-    simp only [ha0, hb1, or_true, ↓reduceIte]
-    linear_combination hc
-  · rw [ha1, hb0] at hc
-    simp only [ha1, hb0, true_or, ↓reduceIte]
-    linear_combination hc
-  · rw [ha1, hb1] at hc
-    simp only [ha1, hb1, or_self, ↓reduceIte]
-    linear_combination hc
+    (boolOrSpec (F := F) (H := H)).Sound (fun ab => boolOr (H := H) ab.1 ab.2) := by
+  circuit_sound! [boolOrSpec, boolOr, IsBool]
 
 theorem boolOr_complete :
-    Complete (fun (ab : Both Single Single (Lin F)) => boolOr (H := H) ab.1 ab.2) boolOrSpec := by
-  intro n h env ab _ _ hh
-  simp [boolOr] at hh ⊢
-  rw [hh]
-  ring
+    (boolOrSpec (F := F) (H := H)).Complete (fun ab => boolOr (H := H) ab.1 ab.2) := by
+  circuit_complete! [boolOr]
 
 theorem boolOr_implements :
-    Implements (fun (ab : Both Single Single (Lin F)) => boolOr (H := H) ab.1 ab.2) boolOrSpec :=
+    (boolOrSpec (F := F) (H := H)).Implements (fun ab => boolOr (H := H) ab.1 ab.2) :=
   ⟨boolOr_sound, boolOr_complete⟩
 
 /-! ## `boolXor` -/
 
 /-- Logical exclusive-or of two boolean wires. -/
-def boolXorSpec : Spec F H (Both Single Single) Single where
+def boolXorSpec : Spec F H Pair Single where
   pre ab := IsBool ab.1 ∧ IsBool ab.2
   post ab r := r = if ab.1 ≠ ab.2 then 1 else 0
 
 theorem boolXor_sound :
-    Sound (fun (ab : Both Single Single (Lin F)) => boolXor (H := H) ab.1 ab.2) boolXorSpec := by
-  intro n env ab hpre hc
-  simp [boolXorSpec, IsBool] at hpre
-  simp [boolXor] at hc
-  simp [boolXorSpec, boolXor]
-  rcases hpre with ⟨ha0 | ha1, hb0 | hb1⟩
-  · rw [ha0, hb0] at hc
-    simp only [ha0, hb0, ↓reduceIte]
-    linear_combination hc
-  · rw [ha0, hb1] at hc
-    simp only [ha0, hb1, zero_ne_one, ↓reduceIte]
-    linear_combination hc
-  · rw [ha1, hb0] at hc
-    simp only [ha1, hb0, one_ne_zero, ↓reduceIte]
-    linear_combination hc
-  · rw [ha1, hb1] at hc
-    simp only [ha1, hb1, ↓reduceIte]
-    linear_combination hc
+    (boolXorSpec (F := F) (H := H)).Sound (fun ab => boolXor (H := H) ab.1 ab.2) := by
+  circuit_sound! [boolXorSpec, boolXor, IsBool]
 
 theorem boolXor_complete :
-    Complete (fun (ab : Both Single Single (Lin F)) => boolXor (H := H) ab.1 ab.2) boolXorSpec := by
-  intro n h env ab _ _ hh
-  simp [boolXor] at hh ⊢
-  rw [hh]
-  ring
+    (boolXorSpec (F := F) (H := H)).Complete (fun ab => boolXor (H := H) ab.1 ab.2) := by
+  circuit_complete! [boolXor]
 
 theorem boolXor_implements :
-    Implements (fun (ab : Both Single Single (Lin F)) => boolXor (H := H) ab.1 ab.2) boolXorSpec :=
+    (boolXorSpec (F := F) (H := H)).Implements (fun ab => boolXor (H := H) ab.1 ab.2) :=
   ⟨boolXor_sound, boolXor_complete⟩
 
-/-! ## `assertNotZero` -/
+/-! ## `assertNotZero` and `assertNotEqual` -/
 
 /-- Enforces that a wire is non-zero. Soundness assumes nothing on the input; completeness
-requires the input to be non-zero. -/
-def assertNotZeroSpec : Spec F H Single UnitOut where
-  advice _ x := x ≠ 0
-  post x _ := x ≠ 0
+assumes the input is non-zero. -/
+def assertNotZeroSpec : AssertSpec F H Single where
+  prop x := x ≠ 0
 
 theorem assertNotZero_sound (label : String := "x * inv = 1") :
-    Sound (fun (x : Single (Lin F)) => assertNotZero (H := H) x label) assertNotZeroSpec := by
+    (assertNotZeroSpec (F := F) (H := H)).Sound (fun x => assertNotZero (H := H) x label) := by
   intro n env x _ hc
-  simp [assertNotZero] at hc
+  circuit_simp [assertNotZero] at hc
   simp only [assertNotZeroSpec, evalShape_single]
   intro hx
   rw [hx, zero_mul] at hc
   exact zero_ne_one hc
 
 theorem assertNotZero_complete (label : String := "x * inv = 1") :
-    Complete (fun (x : Single (Lin F)) => assertNotZero (H := H) x label) assertNotZeroSpec := by
-  intro n h env x _ ha hh
-  simp [assertNotZeroSpec] at ha
-  simp [assertNotZero] at hh ⊢
+    (assertNotZeroSpec (F := F) (H := H)).Complete (fun x => assertNotZero (H := H) x label) := by
+  intro n h env x _ hprop _ hh
+  simp only [assertNotZeroSpec, evalShape_single] at hprop
+  circuit_simp [assertNotZero] at hh ⊢
   rw [hh]
-  exact mul_inv_cancel₀ ha
+  exact mul_inv_cancel₀ hprop
 
 theorem assertNotZero_implements (label : String := "x * inv = 1") :
-    Implements (fun (x : Single (Lin F)) => assertNotZero (H := H) x label) assertNotZeroSpec :=
+    (assertNotZeroSpec (F := F) (H := H)).Implements (fun x => assertNotZero (H := H) x label) :=
   ⟨assertNotZero_sound label, assertNotZero_complete label⟩
+
+/-- Enforces that two wires are unequal (`x ≠ y`). Soundness assumes nothing; completeness assumes
+`x ≠ y`. -/
+def assertNotEqualSpec : AssertSpec F H Pair where
+  prop xy := xy.1 ≠ xy.2
+
+theorem assertNotEqual_sound (label : String := "(x - y) * inv = 1") :
+    (assertNotEqualSpec (F := F) (H := H)).Sound
+      (fun xy => assertNotEqual (H := H) xy.1 xy.2 label) := by
+  intro n env xy _ hc
+  circuit_simp [assertNotEqual] at hc
+  have hnz := assertNotZero_sound (H := H) label n env (xy.1 - xy.2) trivial hc
+  simp only [assertNotZeroSpec, evalShape_single, Lin.eval_sub] at hnz
+  simp only [assertNotEqualSpec, evalShape_both, evalShape_single]
+  exact sub_ne_zero.mp hnz
+
+theorem assertNotEqual_complete (label : String := "(x - y) * inv = 1") :
+    (assertNotEqualSpec (F := F) (H := H)).Complete
+      (fun xy => assertNotEqual (H := H) xy.1 xy.2 label) := by
+  intro n h env xy _ hprop _ hh
+  simp only [assertNotEqualSpec, evalShape_both, evalShape_single] at hprop
+  circuit_simp [assertNotEqual] at hh ⊢
+  exact assertNotZero_complete (H := H) label n h env (xy.1 - xy.2) trivial
+    (by simpa [assertNotZeroSpec] using sub_ne_zero.mpr hprop) trivial hh
+
+theorem assertNotEqual_implements (label : String := "(x - y) * inv = 1") :
+    (assertNotEqualSpec (F := F) (H := H)).Implements
+      (fun xy => assertNotEqual (H := H) xy.1 xy.2 label) :=
+  ⟨assertNotEqual_sound label, assertNotEqual_complete label⟩
+
+/-! ## `safeDiv` and `divChecked` -/
+
+/-- Field division `x / y` under precondition `y ≠ 0`. -/
+def safeDivSpec : Spec F H Pair Single where
+  pre xy := xy.2 ≠ 0
+  post xy q := q = xy.1 / xy.2
+
+theorem safeDiv_sound :
+    (safeDivSpec (F := F) (H := H)).Sound (fun xy => safeDiv (H := H) xy.1 xy.2) := by
+  intro n env xy hpre hc
+  simp only [safeDivSpec, evalShape_both, evalShape_single] at hpre
+  circuit_simp [safeDivSpec, safeDiv] at hc ⊢
+  exact eq_div_of_mul_eq hpre hc
+
+theorem safeDiv_complete :
+    (safeDivSpec (F := F) (H := H)).Complete (fun xy => safeDiv (H := H) xy.1 xy.2) := by
+  intro n h env xy hpre _ hh
+  simp only [safeDivSpec, evalShape_both, evalShape_single] at hpre
+  circuit_simp [safeDiv] at hh ⊢
+  rw [hh, mul_assoc, inv_mul_cancel₀ hpre, mul_one]
+
+theorem safeDiv_implements :
+    (safeDivSpec (F := F) (H := H)).Implements (fun xy => safeDiv (H := H) xy.1 xy.2) :=
+  ⟨safeDiv_sound, safeDiv_complete⟩
+
+/-- Checked field division: unconditionally enforces `y ≠ 0` and outputs `x / y`.
+Completeness assumes `y ≠ 0` in `advice` (excluded from `Sound`). -/
+def divCheckedSpec : Spec F H Pair Single where
+  advice _ xy := xy.2 ≠ 0
+  post xy q := xy.2 ≠ 0 ∧ q = xy.1 / xy.2
+
+theorem divChecked_sound :
+    (divCheckedSpec (F := F) (H := H)).Sound (fun xy => divChecked (H := H) xy.1 xy.2) := by
+  intro n env xy _ hc
+  circuit_simp [divChecked] at hc
+  rcases hc with ⟨hc_nz, hc_div⟩
+  have hnz := assertNotZero_sound (H := H) "divisor is non-zero" n env xy.2 trivial hc_nz
+  simp only [assertNotZeroSpec, evalShape_single] at hnz
+  have hq := safeDiv_sound (H := H) _ env xy hnz hc_div
+  simp only [safeDivSpec, evalShape_both, evalShape_single] at hq
+  circuit_simp [divCheckedSpec, divChecked]
+  exact ⟨hnz, hq⟩
+
+theorem divChecked_complete :
+    (divCheckedSpec (F := F) (H := H)).Complete (fun xy => divChecked (H := H) xy.1 xy.2) := by
+  intro n h env xy _ hadv hh
+  simp only [divCheckedSpec, evalShape_both, evalShape_single] at hadv
+  circuit_simp [divChecked] at hh ⊢
+  rcases hh with ⟨hh_nz, hh_div⟩
+  exact ⟨assertNotZero_complete (H := H) "divisor is non-zero" n h env xy.2 trivial hadv trivial hh_nz,
+    safeDiv_complete (H := H) _ h env xy hadv trivial hh_div⟩
+
+theorem divChecked_implements :
+    (divCheckedSpec (F := F) (H := H)).Implements (fun xy => divChecked (H := H) xy.1 xy.2) :=
+  ⟨divChecked_sound, divChecked_complete⟩
 
 /-! ## `isNonZeroWith` and `isNonZero` -/
 
@@ -177,17 +220,17 @@ def isNonZeroSpec : Spec F H Single Single where
 theorem isNonZeroWith_sound {isZero' : Lin F → Circuit F H (Lin F)}
     (hz : Sound isZero' isZeroSpec) : Sound (isNonZeroWith isZero') isNonZeroSpec := by
   intro n env x _ hc
-  simp [isNonZeroWith] at hc
+  circuit_simp [isNonZeroWith] at hc
   have hspec := hz n env x trivial hc
   simp [isZeroSpec] at hspec
-  simp [isNonZeroSpec, isNonZeroWith]
+  circuit_simp [isNonZeroSpec, isNonZeroWith]
   rw [hspec]
   by_cases hx : x.eval env = 0 <;> simp [hx]
 
 theorem isNonZeroWith_complete {isZero' : Lin F → Circuit F H (Lin F)}
     (hz : Complete isZero' isZeroSpec) : Complete (isNonZeroWith isZero') isNonZeroSpec := by
   intro n h env x _ _ hh
-  simp [isNonZeroWith] at hh ⊢
+  circuit_simp [isNonZeroWith] at hh ⊢
   exact hz n h env x trivial trivial hh
 
 theorem isNonZeroWith_implements {isZero' : Lin F → Circuit F H (Lin F)}
@@ -201,38 +244,23 @@ theorem isNonZero_implements : Implements (isNonZero (F := F) (H := H)) isNonZer
 
 /-- Under a boolean selector `cond`, swaps `(a, b)` to `(b, a)` when `cond = 1` and keeps `(a, b)`
 when `cond = 0`. -/
-def condSwapSpec : Spec F H (Both Single (Both Single Single)) (Both Single Single) where
+def condSwapSpec : Spec F H (Triple Single Single Single) Pair where
   pre cab := IsBool cab.1
   post cab out := out = if cab.1 = 1 then (cab.2.2, cab.2.1) else (cab.2.1, cab.2.2)
 
 theorem condSwap_sound :
-    Sound (Out := Both Single Single)
-      (fun (cab : Both Single (Both Single Single) (Lin F)) =>
-        condSwap (H := H) cab.1 cab.2.1 cab.2.2) condSwapSpec := by
-  intro n env cab hpre hc
-  simp [condSwapSpec, IsBool] at hpre
-  simp [condSwap] at hc
-  simp [condSwapSpec, condSwap, evalShape, Shape.map]
-  rcases hpre with h0 | h1
-  · rw [h0, zero_mul] at hc
-    simp only [h0, zero_ne_one, ↓reduceIte, Prod.mk.injEq]
-    constructor <;> (rw [← hc]; ring)
-  · rw [h1, one_mul] at hc
-    simp only [h1, ↓reduceIte, Prod.mk.injEq]
-    constructor <;> (rw [← hc]; ring)
+    (condSwapSpec (F := F) (H := H)).Sound
+      (fun cab => condSwap (H := H) cab.1 cab.2.1 cab.2.2) := by
+  circuit_sound! [condSwapSpec, condSwap, IsBool, evalShape, Shape.map]
 
 theorem condSwap_complete :
-    Complete (Out := Both Single Single)
-      (fun (cab : Both Single (Both Single Single) (Lin F)) =>
-        condSwap (H := H) cab.1 cab.2.1 cab.2.2) condSwapSpec := by
-  intro n h env cab _ _ hh
-  simp [condSwap] at hh ⊢
-  rw [hh]
+    (condSwapSpec (F := F) (H := H)).Complete
+      (fun cab => condSwap (H := H) cab.1 cab.2.1 cab.2.2) := by
+  circuit_complete! [condSwap]
 
 theorem condSwap_implements :
-    Implements (Out := Both Single Single)
-      (fun (cab : Both Single (Both Single Single) (Lin F)) =>
-        condSwap (H := H) cab.1 cab.2.1 cab.2.2) condSwapSpec :=
+    (condSwapSpec (F := F) (H := H)).Implements
+      (fun cab => condSwap (H := H) cab.1 cab.2.1 cab.2.2) :=
   ⟨condSwap_sound, condSwap_complete⟩
 
 end Lurk
