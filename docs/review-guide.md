@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-77] Add curve/MSM benchmarks and close out E2–E3 design docs (2026-11-22)
+
+- **Native curve & MSM benchmarks** (`Tests/CurveBench.lean`, `Tests/BenchMain.lean`,
+  `docs/poc-results.md`): Verify benchmark methodology (anti-DCE checksum, 10× batch averaging for
+  `batchToAffine`, sequential vs. `Task.spawn` parallel MSM equivalence assertion at `2^10`, `2^14`,
+  `2^16`) and recorded baseline numbers (168 ns `double`, 255 ns `addMixed`, 337 ns `add`, 71 µs
+  `scalarMul`, 144 ns/pt `batchToAffine`, 70.35 ms parallel `2^16` MSM at 8.19× speedup).
+- **Unreviewed implementation choices** (`docs/open-questions.md` `I19`–`I21`): Review `I19`
+  (even-representative `sqrtCanonical`), `I20` (prefix-stable `customTag 2..5` Pedersen generator
+  tags and `#v[tag, idx, attempt]` Poseidon layout), and `I21` (O(1)-amortized `carryIntoWindow`,
+  `optimalWindowBits`, and `n < 64` sequential threshold).
+- **Roadmap & status closeout** (`docs/TODO.md`, `docs/README.md`, `docs/log.md`): Verify `E2` and
+  `E3` are removed from `docs/TODO.md` (`E6`/`E7` retained per D42/D45), `docs/README.md` reflects
+  `781/781` passing checks and `Lurk/Curve/`, and `docs/log.md` summarizes `RG-73`–`RG-77`.
+
 ## [RG-76] Add Pedersen commitments and Poseidon generator derivation (E3, D44) (2026-11-22)
 
 - **Domain tags** (`Lurk/Gadgets/DomainTag.lean`, `Tests/GadgetsPoseidon.lean`): Verify the four new

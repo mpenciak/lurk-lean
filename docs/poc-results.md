@@ -74,3 +74,28 @@ CompPoly's 8-limb 32-in-64 Montgomery field (`CompPoly8`), and native `Nat` refe
 
 Per D5, we adopt the 4-limb `PallasFp`/`VestaFp` implementation and retain `CompPoly8` in
 `Tests/FieldBench.lean` as a 3-way differential test oracle in `lake test`.
+
+## Native Pasta curve & parallel Pippenger MSM benchmarks (`lake exe bench`, 2026-11-22, `RG-73`–`RG-77`)
+
+Native compiled benchmarks on Pallas (`y² = x³ + 5` over `PallasFp`, scalars in `VestaFp`, 32-core
+Linux host):
+
+### Curve primitives & Pedersen setup
+
+| Operation | Iterations | Time |
+| :--- | ---: | ---: |
+| `Pallas.Jacobian.double` (`dbl-2009-l`, 2M+5S) | 100k | 168.4 ns/op |
+| `Pallas.Jacobian.addMixed` (`madd-2007-bl`, 7M+4S) | 100k | 254.8 ns/op |
+| `Pallas.Jacobian.add` (`add-2007-bl`, 11M+5S) | 100k | 336.5 ns/op |
+| `Pallas.Affine.scalarMul` (255-bit) | 200 | 71.3 µs/op |
+| `PallasFp.sqrt` (Tonelli-Shanks, `S = 32`) | 2k | 10.9 µs/op |
+| `Pallas.batchToAffine` (Montgomery batch inv) | 10×1,024 | 144.2 ns/pt (0.15 ms/batch) |
+| `Pallas.GeneratorParams.generate` (Neptune Poseidon `t=3`, parallel) | 1,024 | 8.29 ms (8.1 µs/pt) |
+
+### Signed-bucket Pippenger MSM (`Pallas`, `Task.spawn` window parallelism)
+
+| Size (`n`) | Window (`c`) | Sequential | Parallel (`Task.spawn`) | Amortized (par) | Speedup |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `2^10` (1,024) | 10 | 15.85 ms | 2.51 ms | 2,454.1 ns/pt | 6.31× |
+| `2^14` (16,384) | 13 | 164.01 ms | 18.57 ms | 1,133.5 ns/pt | 8.83× |
+| `2^16` (65,536) | 14 | 575.96 ms | 70.35 ms | 1,073.4 ns/pt | 8.19× |

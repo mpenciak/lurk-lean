@@ -15,17 +15,28 @@ Every entry carries a status:
 
 ## Where things stand
 
-The circuit DSL, fast 4-limb Pasta fields, proof automation, end-to-end compiler/witness
-verification, and a full verified gadget library are implemented and passing `lake build --wfail`,
-`lake test` (756/756 checks), `lake exe bench`, and `cd proofs && lake build --wfail` (zero `sorry`,
-standard Lean axioms only, Lean `module` system enabled across both packages):
+The circuit DSL, fast 4-limb Pasta fields, native Pasta curves, parallel Pippenger MSM, Pedersen
+commitments, proof automation, end-to-end compiler/witness verification, and a full verified gadget
+library are implemented and passing `lake build --wfail`, `lake test` (781/781 checks),
+`lake exe bench`, and `cd proofs && lake build --wfail` (zero `sorry`, standard Lean axioms only,
+Lean `module` system enabled across both packages):
 
 - **Fast Pasta fields (`Lurk/Field/`)**: `PrimeField` (`Basic.lean`), slow `Nat` reference oracle
   `Fp p` (`Reference.lean`), and verified 4-limb `UInt64` CIOS Montgomery arithmetic (`Limbs4.lean`,
   `Pasta.lean`: `PallasFp` for `Pasta.p` and `VestaFp` for `Pasta.q`) with a single `@[extern]`
-  `mulHi` primitive (D2, D40), zero runtime dependencies (D4), 3-way differential testing against
-  CompPoly's 8-limb implementation and `Fp` (`Tests/FieldPasta.lean`, `Tests/FieldBench.lean`), and
-  1.9–4.1× speedups over CompPoly8 / 6.6–77× over `Nat` `Fp` (D5; [poc-results.md](poc-results.md)).
+  `mulHi` primitive (D2, D40), zero runtime dependencies (D4), Tonelli-Shanks `sqrt` /
+  `sqrtCanonical` (I19), 3-way differential testing against CompPoly's 8-limb implementation and
+  `Fp` (`Tests/FieldPasta.lean`, `Tests/FieldBench.lean`), and 1.9–4.1× speedups over CompPoly8 /
+  6.6–77× over `Nat` `Fp` (D5; [poc-results.md](poc-results.md)).
+- **Native Pasta curves, parallel Pippenger MSM & Pedersen commitments (`Lurk/Curve/`)**:
+  `Pasta.lean` (native Pallas & Vesta affine and Jacobian `a = 0` arithmetic: `dbl-2009-l`,
+  `madd-2007-bl`, `add-2007-bl`, Montgomery `batchToAffine`, zero-GMP `scalarMul`, and lossless
+  `CurvePoint` conversions; D42, D45), `MSM.lean` (signed-bucket Pippenger MSM with O(1)-amortized
+  `carryIntoWindow` and `Task.spawn` window parallelism: 70.35 ms for `2^16` points, 8.19×
+  parallel speedup; D43, I21), and `Pedersen.lean` (pure-Lean Neptune Poseidon try-and-increment
+  generator derivation with domain tags in `DomainTag.lean` and `GeneratorParams` / `commit` /
+  `commitBlinded`; D44, I20), differential-tested in `Tests/CurvePasta.lean` and `Tests/CurveMSM.lean`
+  and benchmarked in `Tests/CurveBench.lean`.
 
 - **Circuit DSL (`Lurk/Circuit/`)**: O(N) well-formed `Array`-accumulator builder monad (`Op.fail`
   / `guard` for build-time parameter checks; D22, D16), `Lin` combinators and zero-constraint
@@ -62,19 +73,21 @@ standard Lean axioms only, Lean `module` system enabled across both packages):
   `AssertSpec.Verified` bundles + complete causality coverage (`Causality/*.lean`) with end-to-end
   runtime `Fp p` `R1CS.isSat` soundness and completeness theorems for core gadgets and both
   single-field and cycle-aware `NovaFold` (`Causality/NovaFold.lean`, AUD-8).
-- **Not yet built**: native Pasta curve arithmetic / parallel Pippenger MSM / full Nova prover
-  (E2–E4), and the Lurk language/VM step circuit (E5, resolving D36 / former `I15`).
+- **Not yet built**: full Nova prover (E4), the Lurk language/VM step circuit (E5, resolving D36 /
+  former `I15`), and deferred native curve/MSM optimization & verification (E6–E7 per D42/D45).
 
 Code layout:
 
 - The repository root is the runtime Lake package `lurk`, with no dependencies (D4).
   `Lurk/Field` is the field interface, slow reference field, and fast 4-limb Montgomery Pasta fields
-  (`Basic`, `Reference`, `Limbs4`, `Pasta`). `Lurk/Circuit` is the DSL.
+  (`Basic`, `Reference`, `Limbs4`, `Pasta`). `Lurk/Curve` is native Pasta curves, parallel
+  signed-bucket Pippenger MSM, and Pedersen commitments (`Pasta`, `MSM`, `Pedersen`).
+  `Lurk/Circuit` is the DSL.
   `Lurk/Gadgets` is the gadget library (`Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `DomainTag`,
   `Poseidon`, `Merkle`, `Transcript`, `Curve`, `NonNative`, `NovaFold`). `Tests/` is the modular
   test library (`CircuitPolish`, `GadgetsBits`, `GadgetsNonNative`, `GadgetsNova`, `GadgetsPoseidon`,
-  `FieldPasta`, `FieldBench`) with `Tests/Main.lean` as the test executable and `Tests/BenchMain.lean`
-  as the `bench` executable.
+  `FieldPasta`, `FieldBench`, `CurvePasta`, `CurveMSM`, `CurveBench`) with `Tests/Main.lean` as the
+  test executable and `Tests/BenchMain.lean` as the `bench` executable.
 - `proofs/` is a second Lake package, `lurkProofs`, that depends on the runtime and on Mathlib:
   `PastaPrime.lean` and `PastaField.lean` prove Pasta primality and fast-field `FieldModel`s;
   `Gadgets/` holds `Spec`/`AssertSpec` correctness proofs plus `CurveGroup.lean` and

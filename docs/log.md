@@ -70,3 +70,10 @@ Chronological log of sessions that changed the design.
   $a = 0$ PoC with deeper curve/MSM optimization deferred to TODO E6), D43 (signed-bucket Pippenger
   with `Task.spawn` window parallelism), D44 (pure-Lean Neptune Poseidon try-and-increment Pedersen
   generators), and D45 (differential-test `E2`/`E3` first; defer formal proofs to TODO E7 after E4).
+- 2026-11-22. Implemented native Pasta curves, parallel signed-bucket Pippenger MSM, and Pedersen
+  commitments (`RG-73`–`RG-77`, closing TODO E2–E3): added Tonelli-Shanks `sqrt`/`sqrtCanonical`
+  (I19) to `PallasFp`/`VestaFp`, native Jacobian `a = 0` curves (`Lurk/Curve/Pasta.lean`),
+  `Task.spawn` parallel signed-bucket Pippenger MSM (`Lurk/Curve/MSM.lean`, I21; 70.35 ms for `2^16`
+  points, 8.19× parallel speedup), and Neptune Poseidon try-and-increment Pedersen generators/commits
+  (`Lurk/Curve/Pedersen.lean`, domain tags in `DomainTag.lean`, I20), with differential tests
+  (`781/781` checks) and baseline benchmarks recorded in `docs/poc-results.md`.

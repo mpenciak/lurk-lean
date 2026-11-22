@@ -12,10 +12,10 @@ When an item is finished, delete it here and record any decision it produced in 
 
 ## Suggested order
 
-This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, and D1–D4 are complete.)
+This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and E1–E3 are complete.)
 
-1. Continue the proving stack with native Pasta curves & parallel Pippenger MSM (E2–E3), full Nova
-   prover (E4), and the Lurk VM (E5).
+1. Continue the proving stack with the full Nova prover (E4) and the Lurk VM (E5), followed by
+   deferred native curve/MSM optimization (E6) and verification (E7).
 
 ## C. Audit follow-ups
 
@@ -27,16 +27,8 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, and D1–D4 a
 
 ## E. The rest of the proving stack
 
-In rough dependency order. None of this is designed yet; each needs its own discussion first.
+In rough dependency order. Items E4–E5 still need design discussion before implementation.
 
-- **E2. The Pallas and Vesta curves (designed: D42, D45)**: fast Jacobian PoC over `PallasFp` and
-  `VestaFp` ($a = 0, b = 5$: `dbl-2009-l`, `madd-2007-bl`, `add-2007-bl`, Montgomery batch
-  inversion, conversion to/from `CurvePoint`), differential-tested against verified `CurvePoint`
-  `pointAdd`/`scalarMulBits`.
-- **E3. Multi-scalar multiplication & Pedersen commitments (designed: D43, D44, D45)**: signed-bucket
-  Pippenger parallelized across windows via `Task.spawn`, pure-Lean Poseidon try-and-increment
-  generator derivation (domain-tagged in `DomainTag.lean`), Pedersen commitment API, benchmarks, and
-  differential tests against naive $\sum s_i \cdot P_i$.
 - **E4. Nova**: relaxed R1CS, the folding scheme, and the verifier circuit. The verifier circuit
   needs in-circuit curve arithmetic and non-native field arithmetic as gadgets.
 - **E5. The Lurk language and its reduction step**: decide the language subset, write the evaluator,
