@@ -29,6 +29,22 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-49] Prove PoseidonParams.Valid and poseidonPerm bijectivity (AUD-9) (2026-11-22)
+
+- **Parameter validity predicates** (`proofs/LurkProofs/Gadgets/Poseidon.lean`,
+  `PoseidonParams.Valid`, `PoseidonParams.SecureRounds`; `D21`): Verify `Valid` is exactly
+  `0 < halfFullRounds ∧ Nat.Coprime sboxExp.exponent (FieldModel.modulus F - 1) ∧
+  Function.Bijective (mdsMul mds)` and that `SecureRounds` (`4 ≤ halfFullRounds ∧
+  55 ≤ partialRounds`) is a separate predicate that `Valid` does **not** require, so `Valid` rules
+  out degenerate parameters but does not itself certify 128-bit security.
+- **Bijectivity theorems** (`sbox_bijective`, `poseidonPerm_bijective (h : params.Valid)`): Verify
+  the statements (`x ↦ x^α` bijective when `α` is coprime to `modulus F - 1`; the full permutation
+  is `Function.Bijective`) and that `#print axioms` shows only `[propext, Classical.choice,
+  Quot.sound]`. These are statements about the abstract `poseidonPerm` over any `FieldModel F`;
+  they do not by themselves show that `neptunePallasT3`/`T5`/`neptuneVestaT3`/`T5` are `Valid`
+  (the MDS bijectivity for the concrete Cauchy matrix is not yet discharged; tracked as
+  `docs/TODO.md` C5).
+
 ## [RG-48] Add Neptune Grain-LFSR Pasta Poseidon parameters and BLS12-381/Pasta KATs (AUD-9) (2026-11-22)
 
 - **Neptune Grain LFSR & Cauchy MDS** (`Lurk/Gadgets/Poseidon.lean`, `grainGenerateConstants`,

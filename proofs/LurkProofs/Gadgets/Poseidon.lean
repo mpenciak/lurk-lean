@@ -5,6 +5,7 @@ public import LurkProofs.Tactics
 public import LurkProofs.Compiler
 public import LurkProofs.Gadgets.Cons
 public import Lurk.Gadgets.Poseidon
+import Mathlib.FieldTheory.Finite.Basic
 
 /-!
 # Verification of Poseidon Hash and Poseidon-backed Lurk Cons Gadgets
@@ -949,5 +950,192 @@ theorem unconsCheckedPoseidonCompact_implements [HasConsPreimage H F]
       (unconsCheckedPoseidonCompact (F := F) (H := H) params)
       (unconsCheckedSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
   unconsCheckedWith_implements (poseidonHashPtrsCompactGadget_implements params)
+
+/-! ## Parameter validity and permutation bijectivity (AUD-9, D21) -/
+
+namespace PoseidonParams
+
+/-- Validity predicate for width-`t` Poseidon parameters over a `FieldModel F`:
+1. Positive half full rounds (`0 < params.halfFullRounds`).
+2. S-box exponent coprime to `modulus F - 1` (ensuring `x ↦ x^α` is bijective on `F`).
+3. MDS matrix multiplication `mdsMul params.mds` is bijective on `Vector F t`. -/
+structure Valid {F : Type} [FieldModel F] {t : Nat} (params : PoseidonParams F t) : Prop where
+  halfFullRounds_pos : 0 < params.halfFullRounds
+  sbox_coprime : Nat.Coprime params.sboxExp.exponent (FieldModel.modulus F - 1)
+  mds_bijective : Function.Bijective (mdsMul params.mds)
+
+/-- Minimum 128-bit security round-count floor (`R_F ≥ 8`, `R_P ≥ 55`), matching Neptune's
+minimum Pasta `Strength::Standard` parameters (`t = 3`: `R_F = 8, R_P = 55`). -/
+def SecureRounds {F : Type} {t : Nat} (params : PoseidonParams F t) : Prop :=
+  4 ≤ params.halfFullRounds ∧ 55 ≤ params.partialRounds
+
+theorem SecureRounds.halfFullRounds_pos {F : Type} {t : Nat} {params : PoseidonParams F t}
+    (hs : params.SecureRounds) : 0 < params.halfFullRounds :=
+  Nat.lt_of_lt_of_le (by decide) hs.1
+
+end PoseidonParams
+
+section Bijectivity
+
+private theorem fieldModel_pow_modulus_sub_one {x : F} (hx : x ≠ 0) :
+    x ^ (FieldModel.modulus F - 1) = 1 := by
+  have hp : Nat.Prime (FieldModel.modulus F) := FieldModel.modulus_prime (F := F)
+  have : Fact (FieldModel.modulus F).Prime := ⟨hp⟩
+  let toZMod : F → ZMod (FieldModel.modulus F) := fun a => (FieldModel.toNat a : ZMod (FieldModel.modulus F))
+  have hInj : Function.Injective toZMod := by
+    intro a b hab
+    have hval := congrArg ZMod.val hab
+    simp only [toZMod, ZMod.val_natCast] at hval
+    rw [Nat.mod_eq_of_lt (FieldModel.toNat_lt a), Nat.mod_eq_of_lt (FieldModel.toNat_lt b)] at hval
+    exact FieldModel.toNat_injective hval
+  have hZero : toZMod 0 = 0 := by simp [toZMod]
+  have hOne : toZMod 1 = 1 := by simp [toZMod]
+  have hMul : ∀ a b : F, toZMod (a * b) = toZMod a * toZMod b := by
+    intro a b
+    simp only [toZMod, FieldModel.toNat_mul, ZMod.natCast_mod, Nat.cast_mul]
+  have hPow : ∀ (a : F) (k : Nat), toZMod (a ^ k) = (toZMod a) ^ k := by
+    intro a k
+    induction k with
+    | zero => simp [hOne]
+    | succ k ih => rw [pow_succ, pow_succ, hMul, ih]
+  have hxZ : toZMod x ≠ 0 := fun h => hx (hInj (h.trans hZero.symm))
+  have hfermat : (toZMod x) ^ (FieldModel.modulus F - 1) = 1 :=
+    ZMod.pow_card_sub_one_eq_one hxZ
+  exact hInj (by rw [hPow, hfermat, hOne])
+
+private theorem exists_mul_mod_eq_one {e m : Nat} (he : 0 < e) (hm : 0 < m)
+    (hcop : Nat.Coprime e m) : ∃ d k : Nat, 0 < d ∧ e * d = 1 + k * m := by
+  by_cases hm1 : m = 1
+  · subst hm1
+    exact ⟨1, e - 1, Nat.one_pos, by omega⟩
+  · have hm_gt : 1 < m := by omega
+    have : NeZero m := ⟨Nat.ne_of_gt hm⟩
+    have : Fact (1 < m) := ⟨hm_gt⟩
+    let u : (ZMod m)ˣ := ZMod.unitOfCoprime e hcop
+    let d : Nat := (u⁻¹ : (ZMod m)ˣ).val.val
+    have hud : ((e * d : Nat) : ZMod m) = 1 := by
+      have hu : (u : ZMod m) = (e : ZMod m) := by simp [u]
+      have huinv : ((u⁻¹ : (ZMod m)ˣ) : ZMod m) = (d : ZMod m) := by
+        simp [d]
+      rw [Nat.cast_mul, ← hu, ← huinv]
+      exact_mod_cast Units.mul_inv u
+    have hmod : (e * d) % m = 1 := by
+      have hval := congrArg ZMod.val hud
+      rw [ZMod.val_natCast, ZMod.val_one] at hval
+      exact hval
+    have hd_pos : 0 < d := by
+      by_contra hd0
+      have hd_eq : d = 0 := by omega
+      rw [hd_eq, Nat.mul_zero, Nat.zero_mod] at hmod
+      omega
+    refine ⟨d, (e * d) / m, hd_pos, ?_⟩
+    have hdiv := Nat.div_add_mod (e * d) m
+    rw [hmod, add_comm, mul_comm m] at hdiv
+    exact hdiv.symm
+
+/-- An S-box `x ↦ x^α` is a bijection on `F` whenever `Nat.Coprime α (modulus F - 1)`. -/
+theorem sbox_bijective {exp : SboxExp}
+    (hcop : Nat.Coprime exp.exponent (FieldModel.modulus F - 1)) :
+    Function.Bijective (sbox (F := F) exp) := by
+  have he_pos : 0 < exp.exponent := by cases exp <;> decide
+  have hm_pos : 0 < FieldModel.modulus F - 1 :=
+    Nat.sub_pos_of_lt (FieldModel.one_lt_modulus (F := F))
+  obtain ⟨d, k, hd_pos, hed⟩ := exists_mul_mod_eq_one he_pos hm_pos hcop
+  have hpow_id : ∀ x : F, x ^ (exp.exponent * d) = x := by
+    intro x
+    rw [hed]
+    by_cases hx : x = 0
+    · subst hx
+      rw [zero_pow (by omega)]
+    · rw [pow_add, pow_one, mul_comm k (FieldModel.modulus F - 1), pow_mul,
+        fieldModel_pow_modulus_sub_one hx, one_pow, mul_one]
+  refine Function.bijective_iff_has_inverse.mpr ⟨fun y => y ^ d, ?_, ?_⟩
+  · intro x
+    dsimp only
+    rw [sbox_eq_pow, ← pow_mul, hpow_id]
+  · intro y
+    dsimp only
+    rw [sbox_eq_pow, ← pow_mul, mul_comm d exp.exponent, hpow_id]
+
+private theorem addRoundConstants_bijective {t : Nat} (rc : Vector F t) :
+    Function.Bijective (addRoundConstants rc) := by
+  refine Function.bijective_iff_has_inverse.mpr
+    ⟨fun s => Vector.ofFn fun i : Fin t => s[i] - rc[i], ?_, ?_⟩
+  · intro s
+    ext i hi
+    simp [addRoundConstants]
+  · intro s
+    ext i hi
+    simp [addRoundConstants]
+
+private theorem fullRound_bijective {t : Nat} {exp : SboxExp}
+    {mds : Vector (Vector F t) t} (rc : Vector F t)
+    (hsbox : Function.Bijective (sbox (F := F) exp))
+    (hmds : Function.Bijective (mdsMul mds)) :
+    Function.Bijective (fullRound exp mds rc) := by
+  obtain ⟨g, hgl, hgr⟩ := Function.bijective_iff_has_inverse.mp hsbox
+  have hlayer : Function.Bijective (fun s : Vector F t => Vector.ofFn fun i : Fin t => sbox exp s[i]) := by
+    refine Function.bijective_iff_has_inverse.mpr
+      ⟨fun s => Vector.ofFn fun i : Fin t => g s[i], ?_, ?_⟩
+    · intro s; ext i hi; simp [hgl _]
+    · intro s; ext i hi; simp [hgr _]
+  exact hmds.comp (hlayer.comp (addRoundConstants_bijective rc))
+
+private theorem partialRound_bijective {t : Nat} {exp : SboxExp}
+    {mds : Vector (Vector F t) t} (rc : Vector F t)
+    (hsbox : Function.Bijective (sbox (F := F) exp))
+    (hmds : Function.Bijective (mdsMul mds)) :
+    Function.Bijective (partialRound exp mds rc) := by
+  obtain ⟨g, hgl, hgr⟩ := Function.bijective_iff_has_inverse.mp hsbox
+  have hlayer : Function.Bijective (fun s : Vector F t =>
+      Vector.ofFn fun i : Fin t => if i.val = 0 then sbox exp s[i] else s[i]) := by
+    refine Function.bijective_iff_has_inverse.mpr
+      ⟨fun s => Vector.ofFn fun i : Fin t => if i.val = 0 then g s[i] else s[i], ?_, ?_⟩
+    · intro s; ext i hi; by_cases hi0 : i = 0 <;> simp [hi0, hgl _]
+    · intro s; ext i hi; by_cases hi0 : i = 0 <;> simp [hi0, hgr _]
+  exact hmds.comp (hlayer.comp (addRoundConstants_bijective rc))
+
+private theorem fullRoundsLoop_bijective {t : Nat} (params : PoseidonParams F t)
+    (hsbox : Function.Bijective (sbox (F := F) params.sboxExp))
+    (hmds : Function.Bijective (mdsMul params.mds)) :
+    ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds),
+      Function.Bijective (fullRoundsLoop params offset k hk)
+  | 0, _, _ => by
+      exact (Function.bijective_id : Function.Bijective (fullRoundsLoop params _ 0 _))
+  | k + 1, offset, hk => by
+      have hrest := fullRoundsLoop_bijective params hsbox hmds k (offset + 1) (by omega)
+      have hround := fullRound_bijective params.roundConstants[offset] hsbox hmds
+      exact (hrest.comp hround : Function.Bijective (fun s =>
+        fullRoundsLoop params (offset + 1) k (by omega)
+          (fullRound params.sboxExp params.mds params.roundConstants[offset] s)))
+
+private theorem partialRoundsLoop_bijective {t : Nat} (params : PoseidonParams F t)
+    (hsbox : Function.Bijective (sbox (F := F) params.sboxExp))
+    (hmds : Function.Bijective (mdsMul params.mds)) :
+    ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds),
+      Function.Bijective (partialRoundsLoop params offset k hk)
+  | 0, _, _ => by
+      exact (Function.bijective_id : Function.Bijective (partialRoundsLoop params _ 0 _))
+  | k + 1, offset, hk => by
+      have hrest := partialRoundsLoop_bijective params hsbox hmds k (offset + 1) (by omega)
+      have hround := partialRound_bijective params.roundConstants[offset] hsbox hmds
+      exact (hrest.comp hround : Function.Bijective (fun s =>
+        partialRoundsLoop params (offset + 1) k (by omega)
+          (partialRound params.sboxExp params.mds params.roundConstants[offset] s)))
+
+/-- Every valid Poseidon parameter set (`PoseidonParams.Valid`) induces a bijective permutation
+`poseidonPerm params : Vector F t → Vector F t`. -/
+theorem poseidonPerm_bijective {t : Nat} {params : PoseidonParams F t}
+    (h : params.Valid) :
+    Function.Bijective (poseidonPerm params) := by
+  have hsbox := sbox_bijective (F := F) h.sbox_coprime
+  have h1 := fullRoundsLoop_bijective params hsbox h.mds_bijective params.halfFullRounds 0 (by omega)
+  have h2 := partialRoundsLoop_bijective params hsbox h.mds_bijective
+    params.partialRounds params.halfFullRounds (by omega)
+  have h3 := fullRoundsLoop_bijective params hsbox h.mds_bijective
+    params.halfFullRounds (params.halfFullRounds + params.partialRounds) (by omega)
+  exact (h3.comp (h2.comp h1) : Function.Bijective (poseidonPerm params))
+
+end Bijectivity
 
 end Lurk

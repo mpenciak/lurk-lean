@@ -31,6 +31,11 @@ This is a proposal, not an agreement. (Items B2–B8 and C1–C3 are complete.)
   are in progress, and `AUD-17` (constraint-count optimization targets) is deferred to the R4
   optimization workflow. Delete each finding's entry from the audit's summary table (or mark it done
   there) as it lands, and delete this item when none remain.
+- **C5. Discharge `PoseidonParams.Valid` for the concrete Neptune Pasta parameter sets.**
+  `poseidonPerm_bijective` (RG-49) is proved for any `Valid` parameters, but `neptunePallasT3`/
+  `T5` and `neptuneVestaT3`/`T5` are not yet shown `Valid` (the S-box exponent coprimality with
+  `modulus - 1` and bijectivity of the Cauchy MDS matrix are unproved for the concrete moduli, which
+  also needs primality of `Pasta.p`/`Pasta.q`; see D4). Delete when done.
 
 ## D. Fields
 
