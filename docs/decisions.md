@@ -316,3 +316,149 @@ Alternatives rejected:
 
 - Targeting Halo2's Pasta Poseidon instantiation or defining a custom parameter set (incompatible with
   Neptune/`lurk-beta`).
+
+### D22. The builder is a well-formed `Array` accumulator (Decided, 2026-11-22; was I1)
+
+`Circuit F H α` is a structure carrying
+`run : Nat → Array (Op F H) → α × Array (Op F H) × Nat` together with a proved well-formedness
+invariant (`wf`) ensuring the accumulator is strictly append-only, the result and emitted
+operations depend only on the starting index `n`, and the returned counter equals `n + allocCount`.
+Threading the `Array` accumulator and counter through `bind` and `scope` eliminates the quadratic
+`allocCount` + `List.append` cost of left-nested loops (`O(N)` build time) while keeping the pure
+`output`/`ops`/`size` interface (`run n #[]`) so no counter can disagree with the operations.
+`Circuit`, `output`, `ops`, `pure`, `bind`, `Monad`, `mapVec`, and the primitive ops (`alloc`,
+`allocN`, `enforce`, `fail`, `scope`) sit in non-exposed `public section`s so importing modules
+rewrite through the `public theorem` equational API instead of unfolding `run` or `Array.push` in
+`whnf`.
+
+### D23. Scopes are `enter` and `exit` markers in a flat list (Decided, 2026-11-22; was I2)
+
+Scopes are represented as flat `enter` and `exit` markers in the operation list rather than a
+nested tree. The semantics ignore the markers, so every definition and lemma is plain recursion on
+a list, and the compiler rebuilds the scope tree for reporting and debugging.
+
+### D24. Two allocation operations: single and batched (Decided, 2026-11-22; was I3)
+
+The builder provides two allocation primitives: one variable (`alloc`), or `n` variables computed
+together (`allocN`). The batched form lets a hint do one lookup or computation and return several
+values at once.
+
+### D25. Assignments (`Env`) are pairs of functions from indices to values (Decided, 2026-11-22; was I4)
+
+An assignment (`Env F`) is a pair of total functions from indices to field values (`pub` and `aux`).
+At run time the functions read from arrays. Specifications quantify over all such functions, which
+keeps array-bounds bookkeeping out of proofs.
+
+### D26. The runtime field class is `PrimeField` (Decided, 2026-11-22; was I5, revised by D16)
+
+`PrimeField` carries zero, one, the four arithmetic operations, negation, casts from `Nat`, a
+canonical `toNat`, `modulus : Nat` (D16), and decidable equality. It carries no algebraic laws;
+proof laws live on `FieldModel` (D27/D32) to keep the runtime free of Mathlib (D4).
+
+### D27. Proofs are stated over `FieldModel` (Decided, 2026-11-22; was I6)
+
+Verification theorems are stated over `FieldModel`, a Mathlib `Field` carrying the same extra
+operations as `PrimeField`. Every `FieldModel` induces a `PrimeField` whose arithmetic is the
+field's own, so Mathlib's lemmas and tactics apply directly to a gadget's constraints.
+
+### D28. A `Spec` has three parts: `pre`, `advice`, and `post` (Decided, 2026-11-22; was I7)
+
+A gadget specification (`Spec`) separates `pre` (input preconditions), `advice` (assumptions on the
+prover's advice, used only for completeness since a malicious prover is not bound by them), and
+`post` (the input-output relation).
+
+### D29. A `Shape` class describes containers of wires (Decided, 2026-11-22; was I8)
+
+A `Shape` typeclass describes wire containers (`Single`, `Both`, `Ptr`, and combinators in D33) so
+that soundness and completeness can be stated uniformly once for all gadgets.
+
+### D30. Sibling scopes with the same name are renamed apart (Decided, 2026-11-22; was I9)
+
+Sibling scopes sharing a name are automatically disambiguated (`isZero`, `isZero[1]`, …) instead of
+panicking as bellpepper does.
+
+### D31. Both packages use Lean's `module` system (Decided, 2026-11-22; supersedes I10)
+
+Both `lurk` and `lurkProofs` use Lean's `module` system (`module`, `public import`,
+`@[expose] public section`, plain `public section` for encapsulated proof-carrying structures, and
+`public meta section` for tactics and simp attributes), eliminating Mathlib import warnings and
+allowing `--wfail` on both packages.
+
+### D32. `modulus` and `toNat` laws live directly on `FieldModel` (Decided, 2026-11-22; was I11, revised by D16)
+
+Rather than adding a separate prime-field subclass above `FieldModel`, `FieldModel` directly
+requires `modulus : ℕ`, `toNat_lt`, `cast_toNat`, and `toNat_natCast`, from which `CharP F modulus`
+and `Nat.Prime modulus` are derived (with a `ZMod p` reference instance). Per D16,
+`FieldModel.modulus` feeds `PrimeField.modulus` definitionally so runtime parameter guards and
+proof-side hypotheses share the exact same modulus without an extra typeclass layer.
+
+### D33. Spec-first dot notation and `AssertSpec` for assertion gadgets (Decided, 2026-11-22; was I12)
+
+To avoid `Shape` unification failures on curried multi-argument gadgets, `Spec` provides spec-first
+dot-notation `abbrev`s (`Spec.Sound`, `Spec.Complete`, `Spec.Implements`) that fix `In`/`Out`
+before elaborating `main`, along with `Spec.ofFun` and standard `Shape` combinators
+(`Const`/`UnitShape`, `Pair`/`Triple`/`Quad`, `VecOf`/`Vec`, `ListOf`/`ArrayOf`). For
+`Unit`-returning assertion gadgets (`assertEq`, `assertBool`, `assertOnCurve`), a dedicated
+`AssertSpec` separates input preconditions (`pre`) from the enforced property (`prop`): `Sound`
+concludes `prop` from `pre` and `ConstraintsHold` alone (excluding `advice`), while `Complete`
+assumes `pre ∧ prop ∧ advice`.
+
+### D34. Dual-tool `Lin` blow-up mitigation and `Compiled.blowupWarnings` (Decided, 2026-11-22; was I13)
+
+To manage linear-combination tree blow-up (D9) without sacrificing constraint count or sparse-row
+density, the DSL provides zero-constraint `Lin.compact`/`compactIfLarge` (flattening and merging
+terms via `List.mergeSort`), optional `materialize`/`materializeIfLarge` (1 constraint `x * 1 = v`
+to reduce `nnz`), and automatic per-scope `Compiled.blowupWarnings` (default `ratio := 4`,
+`minNodes := 64`, surfaced by `Compiled.report`).
+
+### D35. Compositional per-gadget causality (`GadgetCausal`) rather than a witness IR (Decided, 2026-11-22; was I14)
+
+To bridge executable `Compiled.witgen` to `Honest` without restricting witness generators to an
+interpreted IR (rejected in D7) or adding array-bounds bookkeeping to `Env` (D25), causal ordering
+(`GenCausal`, `OpsCausal`, `GadgetCausal`) is proved compositionally per gadget over `Lin.auxBelow`
+and `AllWires`, with `Compiled.witgen_honest_of_extract` and `compileOps_witgen_honest` proving
+that causal circuits yield honest witness assignments.
+
+### D36. Raw public-input indices for now; replace before the Lurk VM step circuit (Decided, 2026-11-22; was I15, AUD-16)
+
+Public inputs are currently referenced by raw indices (`pubInput (i : Nat)` in
+`Lurk/Gadgets/Basic.lean`) with `numPub` passed separately to `compile`. This is accepted as a
+temporary state for the gadget library, with the requirement to replace it (for example, via
+tracked public-input allocation or a structured public-input layout) before building the Lurk VM
+step circuit (TODO E5).
+
+### D37. `ppDigest` is a caller-supplied field element absorbed first (Decided, 2026-11-22; was I16, AUD-3, D18)
+
+`NovaNIFSInput` carries `ppDigest : α`, absorbed before everything else by the SAFE transcript
+(`DomainTag.novaNIFSIOPattern = [.absorb 16, .squeeze 1]`). The library neither computes it nor
+constrains it to be a hash of the R1CS shape or public parameters: that is the surrounding
+circuit's responsibility (as a public input or fixed constant).
+
+Rejected: hashing the shape inside the verifier (the shape is not available as data to a circuit).
+
+### D38. The checked NIFS verifier asserts only the prover-supplied points (Decided, 2026-11-22; was I17, AUD-6)
+
+`novaNIFSVerifyCheckedWith` runs `assertOnCurve'` on `fresh.commW` and `commT` only. The running
+commitments are an invariant carried from the previous verified fold (`onCurve_novaNIFSVerifyWith`),
+so the specification takes `onCurve b` of them as `pre` and the surrounding circuit establishes it
+in the base case. `assertOnCurve'` is a parameter so the proof depends only on `assertOnCurveSpec`
+(D12).
+
+Rejected: asserting all four points (2 × 7 extra constraints per fold for an invariant already
+guaranteed by induction).
+
+### D39. Cycle-aware NIFS verifier instance layout, transcript order, and caller-owned `u'` no-wrap invariant (Decided, 2026-11-22; was I18, AUD-1, D17)
+
+`CycleRelaxedR1CSInstance arity k` and `CycleR1CSInstance arity k` store `arity` public inputs as
+`Vector (Limbs k α) arity`, and `limbsVecFlat` absorbs them in index order (`x[0]`'s little-endian
+limbs first) into a SAFE transcript with pattern
+`DomainTag.novaCycleNIFSIOPattern (14 + 2 * arity * k)` and separator
+`DomainTag.novaCycleNIFSDomainSep` (`ppDigest` first, then `running`, `fresh`, `commT`).
+`cycleNovaNIFSVerifyCheckedWith` enforces `assertOnCurve'` on `fresh.commW` / `commT` and
+`assertLimbsCanonical w mLimbs` on every prover-supplied `fresh.x[j]`, while leaving
+`running.{commW, commE}` on-curve, `running.x` `limbsBounded w` (and `< m` for completeness), and
+the `u' = u₁ + r` no-wrap bound (`toNat running.u + 2 ^ challBits < min(modulus F, m)`) as
+caller-owned invariants / explicit specification hypotheses.
+
+Rejected: hard-coding `arity = 2`, adding an in-circuit range check on `u'`, or re-checking
+`running` on every fold.

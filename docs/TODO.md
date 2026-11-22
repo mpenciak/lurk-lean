@@ -12,16 +12,10 @@ When an item is finished, delete it here and record any decision it produced in 
 
 ## Suggested order
 
-This is a proposal, not an agreement. (Items B2–B8 and C1–C3 are complete.)
+This is a proposal, not an agreement. (Items B1–B8 and C1–C3 are complete.)
 
-1. Matej reviews the unreviewed implementation choices I1–I18 (B1).
-2. Start the proving stack with the fast field (D1 to D4), concrete `Valid` / primality proofs
+1. Start the proving stack with the fast field (D1 to D4), concrete `Valid` / primality proofs
    (C5), native Pasta curves & MSM (E2–E3), full Nova prover (E4), and the Lurk VM (E5).
-
-## B. From proof of concept to library
-
-- **B1. Review the implementation choices. (Matej)** Entries I1 to I18 in `docs/open-questions.md`
-  were made while writing code and have not been reviewed. Each one becomes a decision or gets changed.
 
 ## C. Audit follow-ups
 
@@ -66,7 +60,7 @@ In rough dependency order. None of this is designed yet; each needs its own disc
 - **E4. Nova**: relaxed R1CS, the folding scheme, and the verifier circuit. The verifier circuit
   needs in-circuit curve arithmetic and non-native field arithmetic as gadgets.
 - **E5. The Lurk language and its reduction step**: decide the language subset, write the evaluator,
-  and write the step circuit. Before building the step circuit, resolve `I15` (replace raw
-  `pubInput i` / separate `numPub` with tracked public-input allocation or layout). This is where
-  the top-level correctness statement lives, including how hash collision resistance is modelled (Q5
-  in `docs/open-questions.md`).
+  and write the step circuit. Before building the step circuit, resolve D36 (former `I15`: replace
+  raw `pubInput i` / separate `numPub` with tracked public-input allocation or layout). This is
+  where the top-level correctness statement lives, including how hash collision resistance is
+  modelled (Q5 in `docs/open-questions.md`).

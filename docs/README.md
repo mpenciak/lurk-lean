@@ -21,7 +21,7 @@ gadget library are implemented and passing `lake build --wfail`, `lake test` (73
 enabled across both packages):
 
 - **Circuit DSL (`Lurk/Circuit/`)**: O(N) well-formed `Array`-accumulator builder monad (`Op.fail`
-  / `guard` for build-time parameter checks; `I1`, D16), `Lin` combinators and zero-constraint
+  / `guard` for build-time parameter checks; D22, D16), `Lin` combinators and zero-constraint
   `Lin.compact`, `materialize`, collection combinators (`forList`/`forVec`/`forFin`,
   `mapList`/`mapVec`, `foldList`/`foldVec`/`foldFin`), `Shape` library, `Spec` / `AssertSpec`,
   O(n log n) `List.mergeSort` R1CS compiler (with `R1CS.isSat` size checks and scope-name
@@ -54,7 +54,7 @@ enabled across both packages):
 - **Not yet built**: fast four-limb Pasta field (D1–D3), concrete `PoseidonParams.Valid` discharge
   for `neptune*` and `FieldModel` for Pasta fields (C5, D4), native Pasta curve arithmetic /
   parallel Pippenger MSM / full Nova prover (E2–E4), and the Lurk language/VM step circuit (E5,
-  resolving `I15`).
+  resolving D36 / former `I15`).
 
 Code layout:
 

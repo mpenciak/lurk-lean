@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-64] Confirm implementation choices I1–I18 as decisions D22–D39 (close TODO B1) (2026-11-22)
+
+- **Promoted decisions & cleared unreviewed choices** (`docs/decisions.md`, `docs/open-questions.md`):
+  Verify `I1`–`I18` are accurately promoted to `D22`–`D39` (including `D31` superseding `I10` for
+  Lean's `module` system and `D36` preserving the `E5` requirement to replace raw `pubInput`
+  indices before the Lurk VM step circuit) and that `docs/open-questions.md` now lists no pending
+  unreviewed choices.
+- **TODO, status, and log updates** (`docs/TODO.md`, `docs/README.md`, `docs/log.md`): Verify `B1`
+  is removed from `docs/TODO.md`, `E5` / `docs/README.md` reference `D36`, and `docs/log.md`
+  records the review completion.
+
 ## [RG-63] Close out audit documentation, README, PoC results, TODO, log, and gadget guide (2026-11-22)
 
 - **Audit & roadmap closeout** (`docs/audit-2026-11-22.md`, `docs/TODO.md`, `docs/log.md`): Verify

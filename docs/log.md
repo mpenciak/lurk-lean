@@ -53,3 +53,5 @@ Chronological log of sessions that changed the design.
   (`D17`, `I18`), deduplicated combinators & unambiguous gadget names (`AUD-13`, `AUD-15`), `Verified`
   bundles + split `Causality/*` coverage with end-to-end `Fp p` `R1CS.isSat` theorems (`AUD-8`),
   and updated design documentation (`RG-63`, `AUD-17` deferred to R4).
+- 2026-11-22. Matej completed review of implementation choices I1 to I18 (closed TODO B1);
+  confirmed as decisions D22 to D39.
