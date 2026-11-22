@@ -552,11 +552,13 @@ theorem R1CS.holdsAt_eq_true_iff (s : R1CS F) (z : Array F) (i : Nat) :
       (s.a.getD i #[]).eval z * (s.b.getD i #[]).eval z = (s.c.getD i #[]).eval z := by
   simp [R1CS.holdsAt]
 
-/-- `R1CS.isSat s z = true` iff every constraint `i < s.numConstraints` holds at `z`. -/
+/-- `R1CS.isSat s z = true` iff `z.size = s.numVars` and every constraint `i < s.numConstraints`
+holds at `z`. -/
 theorem R1CS.isSat_eq_true_iff (s : R1CS F) (z : Array F) :
     s.isSat z = true ↔
-      ∀ i, i < s.numConstraints →
-        (s.a.getD i #[]).eval z * (s.b.getD i #[]).eval z = (s.c.getD i #[]).eval z := by
+      z.size = s.numVars ∧
+        ∀ i, i < s.numConstraints →
+          (s.a.getD i #[]).eval z * (s.b.getD i #[]).eval z = (s.c.getD i #[]).eval z := by
   simp [R1CS.isSat, List.all_eq_true, List.mem_range, R1CS.holdsAt_eq_true_iff]
 
 /-- Structural invariant of `compileOpsLoop`: succeeding on `ops` appends `extractWitness ops` to
@@ -628,12 +630,15 @@ theorem compileOpsLoop_spec (numPub numAux : Nat) (st st' : CompileState F H)
                   Bool.eq_false_iff.mpr hok
                 simp [hfalse] at hstep
           | enter name =>
-              simp only [compileStep, Except.ok.injEq] at hstep
-              subst hstep
-              refine ⟨by simpa [extractWitness] using hwit,
-                by simpa [extractConstraints] using ha,
-                by simpa [extractConstraints] using hb,
-                by simpa [extractConstraints] using hc, hrange, hnf⟩
+              simp only [compileStep] at hstep
+              split at hstep
+              · cases hstep
+              · simp only [Except.ok.injEq] at hstep
+                subst hstep
+                refine ⟨by simpa [extractWitness] using hwit,
+                  by simpa [extractConstraints] using ha,
+                  by simpa [extractConstraints] using hb,
+                  by simpa [extractConstraints] using hc, hrange, hnf⟩
           | exit =>
               simp only [compileStep] at hstep
               cases hback : st.outer.back? with
@@ -725,14 +730,16 @@ theorem compileOps_isSat_iff_constraintsHold {numPub : Nat} {ops : List (Op F H)
     {aux pub : Array F} (haux : aux.size = c.shape.numAux) (hpub : pub.size = numPub) :
     c.shape.isSat (R1CS.assemble aux pub) = true ↔
       ConstraintsHold (Env.ofArrays pub aux) ops := by
-  obtain ⟨_, hnumAux, _, ha, hb, hc, hrange, hnf⟩ := compileOps_spec hcomp
+  obtain ⟨hnumPub, hnumAux, _, ha, hb, hc, hrange, hnf⟩ := compileOps_spec hcomp
   have haux' : aux.size = allocCount ops := haux.trans hnumAux
+  have hz : (R1CS.assemble aux pub).size = c.shape.numVars := by
+    rw [R1CS.assemble_size, R1CS.numVars, haux, hpub, hnumPub]
   have hlen : c.shape.numConstraints = (extractConstraints ops).length := by
     unfold R1CS.numConstraints
     rw [← Array.length_toList, ha, List.length_map]
   rw [R1CS.isSat_eq_true_iff, constraintsHold_iff_extractConstraints (Env.ofArrays pub aux) hnf, hlen]
   constructor
-  · intro hsat t ht
+  · rintro ⟨_, hsat⟩ t ht
     obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp ht
     have hsat_i := hsat i hi
     have hr := hrange _ (List.getElem_mem hi)
@@ -747,7 +754,8 @@ theorem compileOps_isSat_iff_constraintsHold {numPub : Nat} {ops : List (Op F H)
       Row.eval_toRow aux pub _ (hpub ▸ haux' ▸ hr.2.1),
       Row.eval_toRow aux pub _ (hpub ▸ haux' ▸ hr.2.2)] at hsat_i
     exact hsat_i
-  · intro hhold i hi
+  · intro hhold
+    refine ⟨hz, fun i hi => ?_⟩
     have hr := hrange _ (List.getElem_mem hi)
     have hga := array_getD_eq_of_toList_map c.shape.a (extractConstraints ops)
       (fun t => t.1.toRow (allocCount ops)) #[] ha hi

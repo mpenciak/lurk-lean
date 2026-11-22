@@ -117,9 +117,9 @@ def assemble [PrimeField F] (aux pub : Array F) : Array F := (aux.push 1) ++ pub
 def holdsAt [PrimeField F] (s : R1CS F) (z : Array F) (i : Nat) : Bool :=
   (s.a.getD i #[]).eval z * (s.b.getD i #[]).eval z = (s.c.getD i #[]).eval z
 
-/-- Whether the variable vector `z` satisfies every constraint. -/
+/-- Whether the variable vector `z` has length `s.numVars` and satisfies every constraint. -/
 def isSat [PrimeField F] (s : R1CS F) (z : Array F) : Bool :=
-  (List.range s.numConstraints).all (s.holdsAt z)
+  z.size == s.numVars && (List.range s.numConstraints).all (s.holdsAt z)
 
 end R1CS
 
@@ -253,11 +253,14 @@ def compileStep [PrimeField F] (numPub numAux : Nat) (st : CompileState F H) (op
           nnzC := st.top.own.nnzC + rc.size
           linNodes := st.top.own.linNodes + la.size + lb.size + lc.size } } }
   | .enter name =>
-    let earlier := (st.top.requested.filter (· == name)).size
-    let unique := if earlier = 0 then name else s!"{name}[{earlier}]"
-    .ok { st with
-      outer := st.outer.push { st.top with requested := st.top.requested.push name }
-      top := { name := unique } }
+    if name.contains '[' || name.contains ']' || name.contains '/' then
+      .error s!"scope name '{name}' must not contain '[', ']', or '/'"
+    else
+      let earlier := (st.top.requested.filter (· == name)).size
+      let unique := if earlier = 0 then name else s!"{name}[{earlier}]"
+      .ok { st with
+        outer := st.outer.push { st.top with requested := st.top.requested.push name }
+        top := { name := unique } }
   | .exit =>
     match st.outer.back? with
     | none => .error "a scope was closed that was never opened"
@@ -277,9 +280,9 @@ def compileOpsLoop [PrimeField F] (numPub numAux : Nat) :
 
 /-- Compile the operations of a circuit with `numPub` public inputs.
 
-Fails if a scope is closed without being opened or left open, if a constraint mentions a variable
-that does not exist, or if a compile-time parameter guard fails (`Op.fail`). The builder's own
-combinators cannot produce the first two. -/
+Fails if a scope is closed without being opened or left open, if a scope name contains `[`, `]`,
+or `/`, if a constraint mentions a variable that does not exist, or if a compile-time parameter
+guard fails (`Op.fail`). The builder's own combinators cannot produce unbalanced scopes. -/
 def compileOps [PrimeField F] (numPub : Nat) (ops : List (Op F H)) :
     Except String (Compiled F H) := do
   let numAux := allocCount ops

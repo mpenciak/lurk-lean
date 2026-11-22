@@ -29,6 +29,22 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-41] Harden R1CS.isSat variable length check and scope-name validation (AUD-16) (2026-11-22)
+
+- **Compiler & R1CS checks** (`Lurk/Circuit/Compile.lean`, `R1CS.isSat`, `compileStep`,
+  `compileOps`): Verify `R1CS.isSat` enforces `z.size == s.numVars` before checking constraints
+  (so short/long witness vectors cannot silently rely on out-of-bounds `0` reads), and `compileStep`
+  rejects `.enter name` when `name` contains `[`, `]`, or `/` (preventing sibling disambiguation
+  collisions like `"isZero[1]"` and path delimiter ambiguity).
+- **Compiler equivalence proof** (`proofs/LurkProofs/Compiler.lean`, `R1CS.isSat_eq_true_iff`,
+  `compileOpsLoop_spec`, `compileOps_isSat_iff_constraintsHold`): Verify `R1CS.isSat_eq_true_iff`
+  now includes `z.size = s.numVars` in the `↔` characterization and `compileOps_isSat_iff_constraintsHold`
+  derives `(R1CS.assemble aux pub).size = c.shape.numVars` from `R1CS.assemble_size`, `haux`, and
+  `hpub`.
+- **Regression tests & status tracking** (`Tests/CircuitPolish.lean`, `docs/audit-2026-11-22.md`):
+  Verify tests cover short/long `z` vectors, mismatched `pub` lengths, short `z` on zero-wire
+  constraints, and scope names containing `[`, `]`, and `/`.
+
 ## [RG-40] Make Circuit builder O(N) via well-formed Array accumulator (AUD-14) (2026-11-22)
 
 - **Well-formed `Array` builder & module encapsulation** (`Lurk/Circuit/Basic.lean`, `Circuit`,

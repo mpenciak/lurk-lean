@@ -281,6 +281,31 @@ def run : IO Nat := do
       ({opsLen} ops, {comp.shape.numConstraints}c)"
     expect s!"AUD-14: left-nested ops length == {k}" (opsLen == k && comp.shape.numConstraints == k)
 
+  -- 8. AUD-16: R1CS.isSat variable-vector length check and scope-name validation.
+  let lenCheckC ← compile! 2 (assertEq (pubInput 0) (pubInput 1))
+  let validZ := R1CS.assemble #[] #[f 7, f 7]
+  expect "AUD-16: R1CS.isSat accepts matching length z (numVars = 3)"
+    (lenCheckC.shape.isSat validZ)
+  expect "AUD-16: R1CS.isSat rejects short z vector"
+    (!lenCheckC.shape.isSat validZ.pop)
+  expect "AUD-16: R1CS.isSat rejects long z vector"
+    (!lenCheckC.shape.isSat (validZ.push 0))
+  expect "AUD-16: Compiled.isSat rejects wrong pub length (0 vs 2)"
+    (!lenCheckC.isSat () #[])
+  let zeroC ← compile! (H := Unit) 1 (assertEq (pubInput 0) 0)
+  expect "AUD-16: R1CS.isSat rejects short z even when missing entry reads 0"
+    (!zeroC.shape.isSat (R1CS.assemble #[] #[]))
+  let rejectsScope (name : String) : Bool :=
+    match (scope name (pure () : Circuit F Unit Unit)).compile 0 with
+    | .error _ => true
+    | .ok _ => false
+  expect "AUD-16: compile rejects scope name containing '[' (\"isZero[1]\")"
+    (rejectsScope "isZero[1]")
+  expect "AUD-16: compile rejects scope name containing ']'"
+    (rejectsScope "foo]bar")
+  expect "AUD-16: compile rejects scope name containing '/'"
+    (rejectsScope "a/b")
+
   failed.get
 
 end Tests.CircuitPolish
