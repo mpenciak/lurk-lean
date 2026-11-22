@@ -69,6 +69,63 @@ instance : Monad (Circuit F H) where
   pure := Circuit.pure
   bind := Circuit.bind
 
+/-! ## Collection combinators -/
+
+/-- Run a `Unit`-returning circuit `f` on each element of `xs`, in order. -/
+def forList : List α → (α → Circuit F H Unit) → Circuit F H Unit
+  | [], _ => pure ()
+  | x :: xs, f => do
+    f x
+    forList xs f
+
+/-- Run a `Unit`-returning circuit `f` on each element of a fixed-length vector, in order. -/
+def forVec {k : Nat} (xs : Vector α k) (f : α → Circuit F H Unit) : Circuit F H Unit :=
+  forList xs.toList f
+
+/-- Run a `Unit`-returning circuit `f` for each index `0, …, k - 1`. -/
+def forFin (k : Nat) (f : Fin k → Circuit F H Unit) : Circuit F H Unit :=
+  forList (List.finRange k) f
+
+/-- Map a circuit `f` over a list, returning the outputs in order. -/
+def mapList : List α → (α → Circuit F H β) → Circuit F H (List β)
+  | [], _ => pure []
+  | x :: xs, f => do
+    let y ← f x
+    let ys ← mapList xs f
+    pure (y :: ys)
+
+theorem length_output_mapList (xs : List α) (f : α → Circuit F H β) (n : Nat) :
+    ((mapList xs f).output n).length = xs.length := by
+  induction xs generalizing n with
+  | nil => rfl
+  | cons x xs ih =>
+    show ((mapList xs f).output (n + (f x).size n)).length + 1 = xs.length + 1
+    rw [ih]
+
+/-- Map a circuit `f` over a fixed-length vector, preserving its length. -/
+def mapVec {k : Nat} (xs : Vector α k) (f : α → Circuit F H β) : Circuit F H (Vector β k) :=
+  fun n =>
+    let r := mapList xs.toList f n
+    (⟨r.1.toArray, by
+      have h := length_output_mapList xs.toList f n
+      simpa [Circuit.output, r] using h⟩, r.2)
+
+/-- Left-fold a circuit `f` over a list, threading an accumulator across steps. -/
+def foldList (init : β) : List α → (β → α → Circuit F H β) → Circuit F H β
+  | [], _ => pure init
+  | x :: xs, f => do
+    let acc ← f init x
+    foldList acc xs f
+
+/-- Left-fold a circuit `f` over a fixed-length vector, threading an accumulator across steps. -/
+def foldVec {k : Nat} (init : β) (xs : Vector α k) (f : β → α → Circuit F H β) :
+    Circuit F H β :=
+  foldList init xs.toList f
+
+/-- Left-fold a circuit `f` over indices `0, …, k - 1`, threading an accumulator. -/
+def foldFin (k : Nat) (init : β) (f : β → Fin k → Circuit F H β) : Circuit F H β :=
+  foldList init (List.finRange k) f
+
 end Circuit
 
 /-! ## Primitive operations -/
@@ -90,5 +147,22 @@ def enforce (a b c : Lin F) (label : String := "") : Circuit F H Unit := fun _ =
 def scope (name : String) (c : Circuit F H α) : Circuit F H α := fun n =>
   let r := c n
   (r.1, .enter name :: (r.2 ++ [.exit]))
+
+/-- Allocate a fresh auxiliary wire constrained to equal `x` (`x * 1 = v`). One constraint.
+
+Use this when a dense linear combination is reused across many constraints and you want to reduce
+total `nnz` at the cost of one constraint, or use `Lin.compact` for zero-constraint tree
+normalization (docs/decisions.md, D9; docs/TODO.md, B8). -/
+def materialize [PrimeField F] (x : Lin F) (label : String := "materialize") :
+    Circuit F H (Lin F) := do
+  let v ← alloc fun _ env => x.eval env
+  enforce x 1 v label
+  pure v
+
+/-- Materialize `x` only when its `Lin` tree size exceeds `threshold`.
+When `x.size ≤ threshold`, returns `x` unchanged with zero constraints and zero allocations. -/
+def materializeIfLarge [PrimeField F] (threshold : Nat) (x : Lin F)
+    (label : String := "materialize") : Circuit F H (Lin F) :=
+  if x.size ≤ threshold then pure x else materialize x label
 
 end Lurk

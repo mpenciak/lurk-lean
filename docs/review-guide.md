@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-12] Add materialize, collection combinators, LawfulMonad, and lifting lemmas (2026-11-22)
+
+- **Materialization, collection combinators & lifting lemmas** (`Lurk/Circuit/Basic.lean`,
+  `materialize`, `materializeIfLarge`, `forList`/`forVec`/`forFin`/`mapList`/`mapVec`/`foldList`/
+  `foldVec`/`foldFin`; `Lurk/Circuit/Semantics.lean`, `LawfulMonad`, `constraintsHold_bind`,
+  `honest_bind`, `allocCount_ops`, `eval_allocN_get_of_honest`, `foldList_sound`/`complete`):
+  Verify that `materialize` enforces `x * 1 = v` (1c/1a), `allocCount_ops` resolves
+  `allocCount (c.ops n) = c.size n`, and `foldList_complete` threads step invariants via
+  `hstep_sound` without index arithmetic.
+
 ## [RG-11] Add Lin combinators, NatCast, and zero-constraint Lin.compact (2026-11-22)
 
 - **Zero-constraint `Lin.compact` & combinators** (`Lurk/Circuit/Lin.lean`, `Var.lt`, `termKeyLe`,
