@@ -26,9 +26,11 @@ This is a proposal, not an agreement. (Items B2–B8 and C1–C3 are complete.)
 ## C. Audit follow-ups
 
 - **C4. Work through the circuit audit of 2026-11-22.** `docs/audit-2026-11-22.md` lists findings
-  `AUD-1` to `AUD-17` with a dispatch table. Matej first decides AUD-1, AUD-3, AUD-4, AUD-5, AUD-7
-  and AUD-9; the rest can start at once. Delete each finding's entry from the audit's summary table
-  (or mark it done there) as it lands, and delete this item when none remain.
+  `AUD-1` to `AUD-17` with a dispatch table. Decisions `D16`–`D21` (covering `AUD-1`, `AUD-3`,
+  `AUD-4`, `AUD-5`, `AUD-7`, `AUD-9`) were confirmed on 2026-11-22; fixes `AUD-1` through `AUD-16`
+  are in progress, and `AUD-17` (constraint-count optimization targets) is deferred to the R4
+  optimization workflow. Delete each finding's entry from the audit's summary table (or mark it done
+  there) as it lands, and delete this item when none remain.
 
 ## D. Fields
 
@@ -56,5 +58,7 @@ In rough dependency order. None of this is designed yet; each needs its own disc
 - **E4. Nova**: relaxed R1CS, the folding scheme, and the verifier circuit. The verifier circuit
   needs in-circuit curve arithmetic and non-native field arithmetic as gadgets.
 - **E5. The Lurk language and its reduction step**: decide the language subset, write the evaluator,
-  and write the step circuit. This is where the top-level correctness statement lives, including how
-  hash collision resistance is modelled (Q5 in `docs/open-questions.md`).
+  and write the step circuit. Before building the step circuit, resolve `I15` (replace raw
+  `pubInput i` / separate `numPub` with tracked public-input allocation or layout). This is where
+  the top-level correctness statement lives, including how hash collision resistance is modelled (Q5
+  in `docs/open-questions.md`).

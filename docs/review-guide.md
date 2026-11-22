@@ -29,6 +29,22 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-38] Record confirmed audit decisions D16–D21 and I15 (2026-11-22)
+
+- **Confirmed audit decisions (`D16`–`D21`)** (`docs/decisions.md`, `docs/open-questions.md`,
+  `docs/audit-2026-11-22.md`): Verify the settled design boundaries and rejected alternatives for
+  `D16` (AUD-4: `PrimeField.modulus`, `Op.fail`, canonical parameterless gadgets; revises `I5`/`I11`),
+  `D17` (AUD-1: cycle-aware Nova fold over `arity` non-native `Limbs k` inputs modulo explicit
+  second modulus `m` + no-wrap on `u`), `D18` (AUD-3: SAFE `Transcript.initPattern`,
+  `Lurk/Gadgets/DomainTag.lean`, non-empty `poseidonSponge`, `ppDigest`), `D19` (AUD-5: `*Toy` /
+  `*Unchecked` naming invariant and unqualified hash-parameterized `uncons`), `D20` (AUD-7:
+  proofs-only homomorphism to Mathlib `WeierstrassCurve.Affine.Point`), and `D21` (AUD-9:
+  `lurk-lab/neptune` Pasta Poseidon parameters, BLS12-381 & Pasta KATs, `PoseidonParams.Valid`, and
+  `Function.Bijective`).
+- **Unreviewed choice & roadmap tracking** (`docs/open-questions.md`, `I15`; `docs/TODO.md`, `C4`,
+  `E5`; `docs/README.md`; `docs/log.md`): Verify `I15` tracking raw `pubInput i` / `numPub`
+  ownership ahead of E5, and `C4` tracking `AUD-1`–`AUD-16` in progress with `AUD-17` deferred.
+
 ## [RG-37] Update docs/README.md and docs/TODO.md to reflect current state (2026-11-22)
 
 - **Top-level status & roadmap sync** (`docs/README.md`, "Where things stand"; `docs/TODO.md`,

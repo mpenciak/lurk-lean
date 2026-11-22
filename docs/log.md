@@ -34,3 +34,6 @@ Chronological log of sessions that changed the design.
   soundness/completeness (closed TODO B5 / PoC gap 2).
 - 2026-11-22. Migrated both `lurk` and `lurkProofs` (all 48 `.lean` files) to Lean's `module`
   system and enabled `--wfail` on `proofs/` in CI (superseded I10; closed TODO B3).
+- 2026-11-22. Confirmed circuit audit decisions D16–D21 (covering AUD-4, AUD-1, AUD-3, AUD-5, AUD-7,
+  and AUD-9; revising I5 and I11), recorded I15 (raw `pubInput i` / separate `numPub` from AUD-16
+  for E5), and deferred AUD-17 to the R4 optimization workflow.

@@ -28,8 +28,9 @@ and Matej has not yet seen them.
 - **I4. An assignment (`Env`) is a pair of functions from indices to values.** At run time the
   functions read from arrays. Statements quantify over all such functions, which keeps array bounds
   out of proofs.
-- **I5. The runtime field class is `PrimeField`**: zero, one, the four operations, negation,
-  casts from `Nat`, a canonical `toNat`, and decidable equality. It has no laws.
+- **I5. The runtime field class is `PrimeField` (revised 2026-11-22 by D16)**: zero, one, the four
+  operations, negation, casts from `Nat`, a canonical `toNat`, `modulus : Nat`, and decidable
+  equality. It still carries no laws (proof laws live on `FieldModel`, I6/I11).
 - **I6. Proofs are stated over `FieldModel`**, a Mathlib `Field` with the same extra operations.
   Every `FieldModel` is a `PrimeField` whose arithmetic is the field's own, so Mathlib's lemmas and
   tactics apply directly to a gadget's constraints.
@@ -44,12 +45,12 @@ and Matej has not yet seen them.
   `lurkProofs` (all 48 `.lean` files) now use Lean's `module` system (`module`, `public import`,
   `@[expose] public section`, and `public meta section` for tactics/simp attrs), eliminating all
   Mathlib import warnings and enabling `build-args: "--wfail"` on `proofs/` in CI (TODO B3).
-- **I11. `modulus` and `toNat` laws live directly on `FieldModel` (2026-11-22).** Rather than
-  introducing a separate prime-field subclass on top of `FieldModel` (I6), `FieldModel` directly
-  requires `modulus : ℕ`, `toNat_lt`, `cast_toNat`, and `toNat_natCast`, from which `CharP F modulus`
-  and `Nat.Prime modulus` are derived (with a `ZMod p` reference instance). Every runtime field in
-  Lurk is a prime field matching `PrimeField`, so putting these laws on `FieldModel` avoids an extra
-  typeclass layer in bit-decomposition, range-check, and non-native arithmetic proofs.
+- **I11. `modulus` and `toNat` laws live directly on `FieldModel` (2026-11-22; revised 2026-11-22 by
+  D16).** Rather than introducing a separate prime-field subclass on top of `FieldModel` (I6),
+  `FieldModel` directly requires `modulus : ℕ`, `toNat_lt`, `cast_toNat`, and `toNat_natCast`, from
+  which `CharP F modulus` and `Nat.Prime modulus` are derived (with a `ZMod p` reference instance).
+  Per D16, `FieldModel.modulus` now feeds `PrimeField.modulus` definitionally so runtime parameter
+  guards and proof-side hypotheses share the exact same modulus without an extra typeclass layer.
 - **I12. Spec-first dot notation and `AssertSpec` for assertion gadgets (2026-11-22).** To avoid
   `Shape` unification failures on curried multi-argument gadgets (TODO C3), `Spec` provides
   spec-first dot-notation `abbrev`s (`Spec.Sound`, `Spec.Complete`, `Spec.Implements`) that fix
@@ -71,6 +72,13 @@ and Matej has not yet seen them.
   causal ordering (`GenCausal`, `OpsCausal`, `GadgetCausal`) is proved compositionally per gadget
   over `Lin.auxBelow` and `AllWires`, with `Compiled.witgen_honest_of_extract` and
   `compileOps_witgen_honest` proving that causal circuits yield honest witness assignments.
+- **I15. Raw public input indices (`pubInput i`) and separate `numPub` parameter (2026-11-22;
+  AUD-16).** Public inputs are referenced by raw indices (`pubInput (i : Nat)` in
+  `Lurk/Gadgets/Basic.lean`), and `numPub` is passed separately to `compile`. Nothing allocates
+  public inputs or prevents different parts of a circuit from reusing the same index, and a
+  top-level circuit specification has no standard way to state which wires are public. Address this
+  (for example, via tracked public-input allocation or a structured public-input layout) before
+  building the Lurk VM step circuit (TODO E5).
 
 ## Open questions
 

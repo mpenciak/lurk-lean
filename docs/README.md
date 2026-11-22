@@ -61,6 +61,6 @@ Code layout:
 | [prior-art.md](prior-art.md) | Surveyed external projects. |
 | [review-guide.md](review-guide.md) | Per-commit human review guides (`RG` entries). |
 | [gadget-guide.md](gadget-guide.md) | Practical developer guide to writing and verifying gadgets. |
-| [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: findings `AUD-1` to `AUD-17` (**Proposed**, not reviewed). |
+| [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed (`AUD-1`–`AUD-16` in progress, `AUD-17` deferred). |
 | [log.md](log.md) | Chronological log of sessions that changed the design. |
 | [TODO.md](TODO.md) | Planned work and items under consideration. |

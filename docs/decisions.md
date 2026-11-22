@@ -204,3 +204,115 @@ Alternatives rejected:
   commit history.
 - Reviewing raw git diffs without a guide. Does not scale when agents produce large implementations
   and proofs.
+
+### D16. `PrimeField` carries `modulus`, `Op.fail` rejects invalid parameters, and canonical gadgets avoid free bounds (Decided, 2026-11-22; AUD-4, revises I5 and I11)
+
+`PrimeField` carries `modulus : Nat` (matching `FieldModel.modulus` definitionally with zero
+typeclass diamond). `Op F H` gains `Op.fail (msg : String)` so gadgets can reject invalid
+compile-time parameters via `guard` — compiling `.fail msg` returns `.error msg`, and its
+`ConstraintsHold` semantics is `False`. Affected gadgets enforce their parameter preconditions at
+circuit build time, and canonical parameterless forms (`toBitsCanonical`, and removing the free
+`bound` argument from `novaNIFSVerifyCompact`) eliminate caller-supplied moduli in the Nova
+verifier path.
+
+Reason: soundness preconditions such as `2 ^ k ≤ modulus`, `bound ≤ modulus`, `mLimbs ≠ 0`, and
+canonical challenge bit-width were previously only hypotheses on theorems in `proofs/`. A runtime
+caller could supply `bound = 2 ^ fullBits` or an out-of-range bit width, compile without error, and
+pass honest-witness tests while permitting forged witnesses.
+
+Alternatives rejected:
+
+- Keeping `PrimeField` without `modulus` and adding top-level checked wrappers (leaves the
+  underlying gadgets unguarded when called directly).
+- Documenting parameter preconditions in prose and relying only on Pasta unit tests (does not
+  prevent misparameterized circuits from compiling).
+
+### D17. Cycle-aware Nova folding verifier folds `arity` public inputs via non-native `Limbs k` modulo a second modulus (Decided, 2026-11-22; AUD-1)
+
+Add a cycle-aware Nova folding verifier folding `arity` public inputs (default `2`, matching Nova's
+`(z_0, z_i)` state hashes) via non-native `Limbs k` modulo an explicit second modulus `m` (the other
+Pasta curve's scalar field order), with an explicit no-wrap condition for the native scalar fold
+`u' = u₁ + r`. Existing single-field fold theorems (`novaFoldSpec`, `novaNIFSVerifySpec`, etc.)
+remain intact until replaced and are documented as the abstract single-field NIFS verifier.
+
+Reason: on the Pallas/Vesta cycle (`PROJECT.md`), commitment coordinates live in the circuit's base
+field `F`, whereas scalar `u` and public inputs `x` belong to the other curve's scalar field with
+modulus `m ≠ modulus F`. Reducing `x₁ + r · x₂` modulo `modulus F` instead of `m` computes the
+wrong folded instance on the cycle.
+
+Alternatives rejected:
+
+- Keeping only the single-field fold (unsound on the Pallas/Vesta cycle).
+- Immediately replacing or deleting the single-field theorems before the non-native cycle gadgets
+  are ready (needlessly breaks intermediate builds).
+
+### D18. SAFE-style transcript pattern binding, central domain-tag registry, non-empty sponge permutation, and `ppDigest` binding (Decided, 2026-11-22; AUD-3)
+
+Adopt SAFE-style static I/O-pattern binding in `Transcript.initPattern` (matching
+`lurk-lab/neptune/src/sponge/api.rs` by encoding the static absorb/squeeze sequence into the
+initial capacity lane), centralize all domain tags in a single `Lurk/Gadgets/DomainTag.lean`
+registry with distinctness tests, force `poseidonSponge` to permute at least once even on `[]`, and
+bind NIFS challenge transcripts to an explicit public-parameter digest `ppDigest`.
+
+Reason: ad-hoc caller tags, unpadded absorb trails (`[a]` vs. `[a, 0]`), a no-op `poseidonSponge []`,
+and unbound NIFS challenge transcripts permitted cross-protocol domain collisions when fixed-arity
+hashes, sponges, and transcripts share one Poseidon permutation.
+
+Alternatives rejected:
+
+- Per-call padding with domain-separation constraints (adds constraint overhead at every call).
+- Caller-supplied tags documented by convention without static I/O-pattern binding (easy to collide
+  across protocols).
+
+### D19. Rename toy-hash and unchecked cons helpers; unqualified `uncons` requires a hash gadget and checks `consTag` (Decided, 2026-11-22; AUD-5)
+
+Rename toy-hash helpers to explicit `*Toy` (`unconsUncheckedToy`, `unconsCheckedToy`,
+`carUncheckedToy`, `cdrUncheckedToy`), make unqualified `uncons` take a hash gadget parameter and
+enforce `p.tag = consTag`, name unchecked variants `*Unchecked`, and document/remove unchecked
+standalone `car`/`cdr` (recommending single-opening `uncons` so two halves cannot be opened with
+inconsistent preimages). Enforce the rule that no definition in `Lurk/Gadgets/` whose name lacks
+`Toy` or `Unchecked` may use `toyHash` or skip the tag check.
+
+Reason: the shortest, default-looking names (`uncons`, `car`, `cdr`) previously defaulted to the
+non-collision-resistant `toyHash` and omitted the `consTag` check, inviting accidental misuse.
+
+Alternatives rejected:
+
+- Deleting `toyHash` completely (unnecessarily breaks small self-contained DSL tests).
+- Keeping the insecure defaults under short names and documenting the safe variants separately.
+
+### D20. Curve group-law soundness via homomorphism to Mathlib's `WeierstrassCurve.Affine.Point` (Decided, 2026-11-22; AUD-7)
+
+Prove a homomorphism in `proofs/LurkProofs/Gadgets/CurveGroup.lean` from valid canonical
+`CurvePoint F` (`3 < modulus F`, `b ≠ 0`) to Mathlib's `WeierstrassCurve.Affine.Point` sending
+`pointAdd ↦ +`, and derive associativity of `pointAdd` and
+`toWeierstrassPoint (scalarMulBits p bits) = bitsToNat bits • toWeierstrassPoint p`. This work lives
+entirely in `proofs/`; the runtime package is untouched.
+
+Reason: prior curve specifications only proved equivalence to the hand-written native functions
+`pointAdd` and `scalarMulBits`, without tying those functions to the actual elliptic-curve group
+law required by Nova (`commW' = commW₁ + [r] · commW₂`).
+
+Alternatives rejected:
+
+- Leaving the elliptic-curve group law as an unproved trusted assumption tested only against
+  external vectors.
+
+### D21. Target `lurk-lab/neptune` Pasta Poseidon instantiation with validated parameters and bijectivity proof (Decided, 2026-11-22; AUD-9)
+
+Target `lurk-lab/neptune`'s Pasta Poseidon instantiation: `Strength::Standard`, `SboxExp.pow5`,
+Grain LFSR round constants (`FIELD = 1`, `SBOX = 1`, `field_size = 255`, `RF = 8` i.e.
+`halfFullRounds = 4`, `RP = 55` for `t = 3` and `RP = 56` for `t = 5`), Cauchy MDS matrix
+`M[i][j] = (i + j + t)⁻¹`, and Neptune `HashType::MerkleTree` domain-separation tags `2^arity - 1`
+(`3` for `t = 3`, `15` for `t = 5`). Add known-answer tests validating against Neptune's published
+BLS12-381 `Fr` vectors AND Pasta Pallas/Vesta vectors, define `PoseidonParams.Valid`, prove
+`Function.Bijective (poseidonPerm params)`, and rename `mkBenchParams` to `mkTestBenchParams`.
+
+Reason: `lurk-beta` uses Neptune, so matching Neptune's exact Pasta parameters ensures hash
+compatibility and provides independent test vectors, while `PoseidonParams.Valid` and bijectivity
+rule out degenerate parameter sets (such as zero rounds or non-invertible S-box/MDS matrices).
+
+Alternatives rejected:
+
+- Targeting Halo2's Pasta Poseidon instantiation or defining a custom parameter set (incompatible with
+  Neptune/`lurk-beta`).
