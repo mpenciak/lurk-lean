@@ -18,7 +18,10 @@ Provides:
   `bound ≤ modulus`.
 - `toBitsCanonical`: canonical full-width decomposition modulo `PrimeField.modulus F`, guarded by
   `modulus ≤ 2 ^ k` (D16).
-- `lessThan`: compares two `k`-bit field elements in `k + 2` constraints, guarded by `2 ^ (k + 1) ≤ modulus`.
+- `lessThanUnchecked`: compares two pre-range-checked `k`-bit field elements in `k + 2`
+  constraints, guarded by `2 ^ (k + 1) ≤ modulus` (caller must enforce `toNat < 2 ^ k`).
+- `lessThanChecked`: range-checked `k`-bit comparison (`toBits k x`, `toBits k y`, then
+  `lessThanUnchecked k x y`) in `3 * k + 4` constraints (`3 * k + 1` allocations).
 -/
 
 @[expose] public section
@@ -150,16 +153,32 @@ def toBitsCanonical (k : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) := do
     s!"toBitsCanonical: field modulus {PrimeField.modulus F} exceeds 2^{k}"
   toBitsStrict k (PrimeField.modulus F) x
 
-/-- Compare two `k`-bit field elements: returns `1` if `toNat x < toNat y` and `0` otherwise.
+/-- Unchecked `k`-bit comparison returning `1` if `toNat x < toNat y` and `0` otherwise.
 `k + 2` constraints, `k + 1` allocations.
 
-Guards `2 ^ (k + 1) ≤ PrimeField.modulus F` and requires both `x` and `y` to satisfy `toNat < 2 ^ k`.
-Computes `x + 2^k - y` (which lies in `[1, 2^(k+1) - 1]` without wrapping modulo `p`) and returns
-`1 - bit_k`. -/
-def lessThan (k : Nat) (x y : Lin F) : Circuit F H (Lin F) := scope "lessThan" do
+WARNING: Requires the caller to independently constrain both `toNat x < 2 ^ k` and
+`toNat y < 2 ^ k` (for example via `toBits` or `lessThanChecked`). Without those range checks,
+an out-of-range witness such as `(x, y) = (10, 2^k)` can satisfy `x + 2^k - y < 2^(k+1)` even
+though `y ≥ 2^k`.
+
+Guards `2 ^ (k + 1) ≤ PrimeField.modulus F`. Computes `x + 2^k - y` (which lies in
+`[1, 2^(k+1) - 1]` without wrapping modulo `p`) and returns `1 - bit_k`. -/
+def lessThanUnchecked (k : Nat) (x y : Lin F) : Circuit F H (Lin F) := scope "lessThanUnchecked" do
   guard (2 ^ (k + 1) ≤ PrimeField.modulus F)
-    s!"lessThan: 2^{k + 1} exceeds field modulus {PrimeField.modulus F}"
+    s!"lessThanUnchecked: 2^{k + 1} exceeds field modulus {PrimeField.modulus F}"
   let bits ← toBits (k + 1) (x + .const (pow2 k) - y)
   pure (1 - bits[k])
+
+/-- Range-checked `k`-bit unsigned comparison returning `1` if `toNat x < toNat y` and `0`
+otherwise. Enforces `toNat x < 2 ^ k` and `toNat y < 2 ^ k` via `toBits k x` and `toBits k y`
+before calling `lessThanUnchecked k x y`, so soundness holds unconditionally without trusting
+caller range bounds (AUD-15). Guards `2 ^ (k + 1) ≤ PrimeField.modulus F`.
+`3 * k + 4` constraints, `3 * k + 1` allocations. -/
+def lessThanChecked (k : Nat) (x y : Lin F) : Circuit F H (Lin F) := scope "lessThanChecked" do
+  guard (2 ^ (k + 1) ≤ PrimeField.modulus F)
+    s!"lessThanChecked: 2^{k + 1} exceeds field modulus {PrimeField.modulus F}"
+  let _ ← toBits k x
+  let _ ← toBits k y
+  lessThanUnchecked k x y
 
 end Lurk

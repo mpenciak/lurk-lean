@@ -8,7 +8,7 @@ public import Lurk.Gadgets.Bool
 # Verification of boolean, comparison, division, and swap gadgets
 
 Specifies and proves soundness and completeness for `boolNot`, `boolAnd`, `boolOr`, `boolXor`,
-`assertNotZero`, `assertNotEqual`, `safeDiv`, `divChecked`, `isNonZeroWith`, `isNonZero`, and
+`assertNotZero`, `assertNotEqual`, `divUnchecked`, `divChecked`, `isNonZeroWith`, `isNonZero`, and
 `condSwap` from `Lurk/Gadgets/Bool.lean`.
 -/
 
@@ -159,30 +159,30 @@ theorem assertNotEqual_implements (label : String := "(x - y) * inv = 1") :
       (fun xy => assertNotEqual (H := H) xy.1 xy.2 label) :=
   ⟨assertNotEqual_sound label, assertNotEqual_complete label⟩
 
-/-! ## `safeDiv` and `divChecked` -/
+/-! ## `divUnchecked` and `divChecked` -/
 
-/-- Field division `x / y` under precondition `y ≠ 0`. -/
-def safeDivSpec : Spec F H Pair Single where
+/-- Field division `x / y` under precondition `y ≠ 0` (no zero-check constraints emitted). -/
+def divUncheckedSpec : Spec F H Pair Single where
   pre xy := xy.2 ≠ 0
   post xy q := q = xy.1 / xy.2
 
-theorem safeDiv_sound :
-    (safeDivSpec (F := F) (H := H)).Sound (fun xy => safeDiv (H := H) xy.1 xy.2) := by
+theorem divUnchecked_sound :
+    (divUncheckedSpec (F := F) (H := H)).Sound (fun xy => divUnchecked (H := H) xy.1 xy.2) := by
   intro n env xy hpre hc
-  simp only [safeDivSpec, evalShape_both, evalShape_single] at hpre
-  circuit_simp [safeDivSpec, safeDiv] at hc ⊢
+  simp only [divUncheckedSpec, evalShape_both, evalShape_single] at hpre
+  circuit_simp [divUncheckedSpec, divUnchecked] at hc ⊢
   exact eq_div_of_mul_eq hpre hc
 
-theorem safeDiv_complete :
-    (safeDivSpec (F := F) (H := H)).Complete (fun xy => safeDiv (H := H) xy.1 xy.2) := by
+theorem divUnchecked_complete :
+    (divUncheckedSpec (F := F) (H := H)).Complete (fun xy => divUnchecked (H := H) xy.1 xy.2) := by
   intro n h env xy hpre _ hh
-  simp only [safeDivSpec, evalShape_both, evalShape_single] at hpre
-  circuit_simp [safeDiv] at hh ⊢
+  simp only [divUncheckedSpec, evalShape_both, evalShape_single] at hpre
+  circuit_simp [divUnchecked] at hh ⊢
   rw [hh, mul_assoc, inv_mul_cancel₀ hpre, mul_one]
 
-theorem safeDiv_implements :
-    (safeDivSpec (F := F) (H := H)).Implements (fun xy => safeDiv (H := H) xy.1 xy.2) :=
-  ⟨safeDiv_sound, safeDiv_complete⟩
+theorem divUnchecked_implements :
+    (divUncheckedSpec (F := F) (H := H)).Implements (fun xy => divUnchecked (H := H) xy.1 xy.2) :=
+  ⟨divUnchecked_sound, divUnchecked_complete⟩
 
 /-- Checked field division: unconditionally enforces `y ≠ 0` and outputs `x / y`.
 Completeness assumes `y ≠ 0` in `advice` (excluded from `Sound`). -/
@@ -197,8 +197,8 @@ theorem divChecked_sound :
   rcases hc with ⟨hc_nz, hc_div⟩
   have hnz := assertNotZero_sound (H := H) "divisor is non-zero" n env xy.2 trivial hc_nz
   simp only [assertNotZeroSpec, evalShape_single] at hnz
-  have hq := safeDiv_sound (H := H) _ env xy hnz hc_div
-  simp only [safeDivSpec, evalShape_both, evalShape_single] at hq
+  have hq := divUnchecked_sound (H := H) _ env xy hnz hc_div
+  simp only [divUncheckedSpec, evalShape_both, evalShape_single] at hq
   circuit_simp [divCheckedSpec, divChecked]
   exact ⟨hnz, hq⟩
 
@@ -209,7 +209,7 @@ theorem divChecked_complete :
   circuit_simp [divChecked] at hh ⊢
   rcases hh with ⟨hh_nz, hh_div⟩
   exact ⟨assertNotZero_complete (H := H) "divisor is non-zero" n h env xy.2 trivial hadv trivial hh_nz,
-    safeDiv_complete (H := H) _ h env xy hadv trivial hh_div⟩
+    divUnchecked_complete (H := H) _ h env xy hadv trivial hh_div⟩
 
 theorem divChecked_implements :
     (divCheckedSpec (F := F) (H := H)).Implements (fun xy => divChecked (H := H) xy.1 xy.2) :=

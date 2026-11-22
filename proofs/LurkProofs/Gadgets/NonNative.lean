@@ -799,7 +799,7 @@ def limbsAddSpec (w : Nat) {k : Nat} :
   pre ab := limbsBounded w ab.1 ∧ limbsBounded w ab.2
   post ab out :=
     limbsBounded w out.sum ∧
-    (out.carry = 0 ∨ out.carry = 1) ∧
+    IsBool out.carry ∧
     limbsToNat w out.sum + FieldModel.toNat out.carry * (2 ^ w) ^ k =
       limbsToNat w ab.1 + limbsToNat w ab.2
 
@@ -811,13 +811,13 @@ private theorem limbsAddAux_sound {w k : Nat} (hw : 2 ^ (w + 1) ≤ FieldModel.m
       ConstraintsHold env ((limbsAddAux (H := H) w a b m hm).ops n) →
       let out := (limbsAddAux (H := H) w a b m hm).output n
       (∀ i (hi : i < m), FieldModel.toNat (out.1[i].eval env) < 2 ^ w) ∧
-      (out.2.eval env = 0 ∨ out.2.eval env = 1) ∧
+      IsBool (out.2.eval env) ∧
       limbsToNatAux w (out.1.map (Lin.eval env)) m (Nat.le_refl m) +
         FieldModel.toNat (out.2.eval env) * (2 ^ w) ^ m =
         limbsToNatAux w (a.limbs.map (Lin.eval env)) m hm +
           limbsToNatAux w (b.limbs.map (Lin.eval env)) m hm
   | 0, _, _, _ => by
-    simp [limbsAddAux, limbsToNatAux]
+    simp [limbsAddAux, limbsToNatAux, IsBool]
   | m + 1, hm, n, hc => by
     have hw_le : 2 ^ w ≤ FieldModel.modulus F := by
       have : 2 ^ w ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (Nat.le_succ w)
@@ -831,7 +831,7 @@ private theorem limbsAddAux_sound {w k : Nat} (hw : 2 ^ (w + 1) ≤ FieldModel.m
     have hsLt : FieldModel.toNat (env.aux n1) < 2 ^ w := by
       simpa [assertRangeBitsSpec] using
         assertRangeBits_sound hw_le (n1 + 1 + 1) env (.var (.aux n1)) trivial hcRange
-    have hcBool : env.aux (n1 + 1) = 0 ∨ env.aux (n1 + 1) = 1 :=
+    have hcBool : IsBool (env.aux (n1 + 1)) :=
       bool_constraint_iff.mp hCarryBool
     have haLt : FieldModel.toNat (a.limbs[m].eval env) < 2 ^ w := by
       simpa [limbsBounded, evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using
@@ -2212,7 +2212,7 @@ theorem limbsAddModSpec_advice_of_lt {w k : Nat} {mLimbs a b : Limbs k F} (h : H
 
 private theorem qmLimbs_eval_prop {w k : Nat} (env : Env F) (qBit : Lin F)
     (mLimbs : Limbs k F) (hmBd : limbsBounded w mLimbs)
-    (hqBool : qBit.eval env = 0 ∨ qBit.eval env = 1) :
+    (hqBool : IsBool (qBit.eval env)) :
     let qm : Limbs k (Lin F) := ⟨mLimbs.limbs.map fun l => .scale l qBit⟩
     limbsBounded w (evalShape (In := Limbs k) env qm) ∧
     limbsToNat w (evalShape (In := Limbs k) env qm) =
@@ -2271,8 +2271,8 @@ theorem limbsAddModWith_sound {w k : Nat} {mLimbs : Limbs k F}
     set lhs := (add' (ab.1, ab.2)).output n3
     set n4 := n3 + (add' (ab.1, ab.2)).size n3
     set rhs := (add' (qmLimbs, r)).output n4
-    have hqBool : qBit.eval env = 0 ∨ qBit.eval env = 1 := by
-      simpa [qBit] using bool_constraint_iff.mp hcQBool
+    have hqBool : IsBool (qBit.eval env) := by
+      simpa [qBit, IsBool] using bool_constraint_iff.mp hcQBool
     have hrBd : limbsBounded w (evalShape (In := Limbs k) env r) :=
       assertLimbsRange_sound hw n1 env r trivial hcRr
     have hrLt : limbsToNat w (evalShape (In := Limbs k) env r) < limbsToNat w mLimbs :=
@@ -2327,8 +2327,8 @@ theorem limbsAddModWith_complete {w k : Nat} {mLimbs : Limbs k F}
   have hmNe' : mVal ≠ 0 := Nat.ne_of_gt hmPos
   have hqEval : qBit.eval env = if aVal + bVal < mVal then 0 else 1 := by
     simpa [qBit, aVal, bVal, mVal] using hhQ
-  have hqBool : qBit.eval env = 0 ∨ qBit.eval env = 1 := by
-    rw [hqEval]; split_ifs <;> simp
+  have hqBool : IsBool (qBit.eval env) := by
+    rw [hqEval]; split_ifs <;> simp [IsBool]
   have hrEval : evalShape (In := Limbs k) env r = natToLimbs k w ((aVal + bVal) % mVal) := by
     simp only [evalShape_limbs, r]
     congr 1; apply Vector.ext; intro i hi
@@ -2378,8 +2378,8 @@ theorem limbsAddModWith_complete {w k : Nat} {mLimbs : Limbs k F}
     limbsToNat_lt hLhsSpec.1
   have hRhsSumLt : limbsToNat w (evalShape (In := Limbs k) env rhs.sum) < (2 ^ w) ^ k :=
     limbsToNat_lt hRhsSpec.1
-  have hLhsCarry : lhs.carry.eval env = 0 ∨ lhs.carry.eval env = 1 := hLhsSpec.2.1
-  have hRhsCarry : rhs.carry.eval env = 0 ∨ rhs.carry.eval env = 1 := hRhsSpec.2.1
+  have hLhsCarry : IsBool (lhs.carry.eval env) := hLhsSpec.2.1
+  have hRhsCarry : IsBool (rhs.carry.eval env) := hRhsSpec.2.1
   have hCarryNatEq : FieldModel.toNat (lhs.carry.eval env) = FieldModel.toNat (rhs.carry.eval env) := by
     rcases hLhsCarry with h1 | h1 <;> rcases hRhsCarry with h2 | h2
     · simp [h1, h2]

@@ -42,7 +42,7 @@ private example : Prop := (mulSpecEx G H).Implements fun (x, y) => mul x y
 private def selectSpecEx (G H : Type) [PrimeField G] :
     Spec G H (Triple Single Single Single) Single where
   pre := fun (c, _, _) => c = 0 ∨ c = 1
-  post := fun (c, a, b) r => r = if c = 0 then b else a
+  post := fun (c, a, b) r => r = if c = 1 then a else b
 private example : Prop := (selectSpecEx G H).Implements fun (c, a, b) => select c a b
 
 -- Curried assertion gadgets with `AssertSpec.Implements` (no vacuous soundness).

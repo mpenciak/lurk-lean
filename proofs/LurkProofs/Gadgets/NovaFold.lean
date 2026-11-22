@@ -74,14 +74,14 @@ variable {F H : Type} [FieldModel F]
 
 /-- Booleanity precondition on the four commitment curve points in a `NovaFoldInput`. -/
 def novaFoldPointsValid {k : Nat} (inp : NovaFoldInput k F) : Prop :=
-  (inp.running.commW.isInf = 0 ∨ inp.running.commW.isInf = 1) ∧
-  (inp.running.commE.isInf = 0 ∨ inp.running.commE.isInf = 1) ∧
-  (inp.fresh.commW.isInf = 0 ∨ inp.fresh.commW.isInf = 1) ∧
-  (inp.commT.isInf = 0 ∨ inp.commT.isInf = 1)
+  IsBool inp.running.commW.isInf ∧
+  IsBool inp.running.commE.isInf ∧
+  IsBool inp.fresh.commW.isInf ∧
+  IsBool inp.commT.isInf
 
 /-- Challenge validity: `rBits` are boolean and recompose to `r`. -/
 def novaFoldChallengeValid {k : Nat} (inp : NovaFoldInput k F) : Prop :=
-  (∀ i (hi : i < k), inp.rBits[i] = 0 ∨ inp.rBits[i] = 1) ∧
+  (∀ i (hi : i < k), IsBool inp.rBits[i]) ∧
   inp.r = ((bitsToNat inp.rBits : Nat) : F)
 
 /-! ## `novaFoldWith` -/
@@ -114,7 +114,7 @@ theorem novaFoldWith_sound {k : Nat}
   set n4 := n3 + (add' (inp.running.commE, rT)).size n3
   have hSmW := hsm n env ⟨inp.fresh.commW, inp.rBits⟩ ⟨hW2, hBits⟩ hcSmW
   simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmW
-  have hRW2Inf : rW2.isInf.eval env = 0 ∨ rW2.isInf.eval env = 1 := by
+  have hRW2Inf : IsBool (rW2.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmW
     simp only at hEq
     rw [hEq]
@@ -123,7 +123,7 @@ theorem novaFoldWith_sound {k : Nat}
   simp only [pointAddSpec, evalShape_both, evalShape_curvePoint] at hAddW
   have hSmE := hsm n2 env ⟨inp.commT, inp.rBits⟩ ⟨hT, hBits⟩ hcSmE
   simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmE
-  have hRTInf : rT.isInf.eval env = 0 ∨ rT.isInf.eval env = 1 := by
+  have hRTInf : IsBool (rT.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmE
     simp only at hEq
     rw [hEq]
@@ -158,7 +158,7 @@ theorem novaFoldWith_complete {k : Nat}
     hsm.complete n h env ⟨inp.fresh.commW, inp.rBits⟩ ⟨hW2, hBits⟩ trivial hhSmW
   have hSmW := hsm.sound n env ⟨inp.fresh.commW, inp.rBits⟩ ⟨hW2, hBits⟩ hcSmW
   simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmW
-  have hRW2Inf : rW2.isInf.eval env = 0 ∨ rW2.isInf.eval env = 1 := by
+  have hRW2Inf : IsBool (rW2.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmW
     simp only at hEq
     rw [hEq]
@@ -169,7 +169,7 @@ theorem novaFoldWith_complete {k : Nat}
     hsm.complete n2 h env ⟨inp.commT, inp.rBits⟩ ⟨hT, hBits⟩ trivial hhSmE
   have hSmE := hsm.sound n2 env ⟨inp.commT, inp.rBits⟩ ⟨hT, hBits⟩ hcSmE
   simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmE
-  have hRTInf : rT.isInf.eval env = 0 ∨ rT.isInf.eval env = 1 := by
+  have hRTInf : IsBool (rT.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmE
     simp only at hEq
     rw [hEq]
@@ -352,10 +352,10 @@ theorem novaNIFSChallengeGadgetWith_implements {rate : Nat} (hr : 0 < rate)
 
 /-- Booleanity precondition on the four commitment curve points in a `NovaNIFSInput`. -/
 def novaNIFSPointsValid (inp : NovaNIFSInput F) : Prop :=
-  (inp.running.commW.isInf = 0 ∨ inp.running.commW.isInf = 1) ∧
-  (inp.running.commE.isInf = 0 ∨ inp.running.commE.isInf = 1) ∧
-  (inp.fresh.commW.isInf = 0 ∨ inp.fresh.commW.isInf = 1) ∧
-  (inp.commT.isInf = 0 ∨ inp.commT.isInf = 1)
+  IsBool inp.running.commW.isInf ∧
+  IsBool inp.running.commE.isInf ∧
+  IsBool inp.fresh.commW.isInf ∧
+  IsBool inp.commT.isInf
 
 /-- End-to-end specification of `novaNIFSVerifyGadgetWith`: under boolean `isInf` flags on the
 four commitment curve points, outputs exact `novaNIFSVerifyWith`. -/
@@ -398,10 +398,10 @@ theorem novaNIFSVerifyGadgetWith_sound {rate : Nat} (hr : 0 < rate)
     evalShape_single, evalShape_vec] at hCh hBits hMat
   obtain ⟨hAllBool, _, _, hAllTestBit⟩ := hBits
   have hrBitsBool : ∀ i (hi : i < challBits),
-      (rBits.map (Lin.eval env))[i] = 0 ∨ (rBits.map (Lin.eval env))[i] = 1 := by
+      IsBool (rBits.map (Lin.eval env))[i] := by
     intro i hi
     have hbi := hAllBool ⟨i, Nat.lt_of_lt_of_le hi hle⟩
-    simpa [rBits, IsBool, Vector.getElem_map, Vector.getElem_ofFn] using hbi
+    simpa [rBits, Vector.getElem_map, Vector.getElem_ofFn] using hbi
   have hrBitsVec : rBits.map (Lin.eval env) =
       Vector.ofFn fun i : Fin challBits =>
         if (PrimeField.toNat (novaNIFSChallengeWith hr nativePerm
@@ -453,10 +453,10 @@ theorem novaNIFSVerifyGadgetWith_complete {rate : Nat} (hr : 0 < rate)
   refine bind_complete_step hiMat hh trivial trivial fun rLo n3 hMat hhFold => ?_
   simp only [toBitsStrictModulusSpec, materializeSpec, evalShape_single, evalShape_vec] at hBits hMat
   have hrBitsBool : ∀ i (hi : i < challBits),
-      (rBits.map (Lin.eval env))[i] = 0 ∨ (rBits.map (Lin.eval env))[i] = 1 := by
+      IsBool (rBits.map (Lin.eval env))[i] := by
     intro i hi
     have hbi := hBits.1 ⟨i, Nat.lt_of_lt_of_le hi hle⟩
-    simpa [rBits, IsBool, Vector.getElem_map, Vector.getElem_ofFn] using hbi
+    simpa [rBits, Vector.getElem_map, Vector.getElem_ofFn] using hbi
   have hrLoEq : rLo.eval env = ((bitsToNat (rBits.map (Lin.eval env)) : Nat) : F) := by
     rw [hMat, fromBitsLin_eval env rBits (fun i => by simpa [rBits] using hBits.1 ⟨i.val, Nat.lt_of_lt_of_le i.isLt hle⟩)]
   set foldInp : NovaFoldInput challBits (Lin F) :=
@@ -658,15 +658,15 @@ theorem toNat_cast_bitsToNat {k : Nat} (bits : Vector F k)
 /-- Booleanity precondition on the four commitment curve points in a `CycleNovaFoldInput`. -/
 def cycleNovaFoldPointsValid {arity k chBits : Nat} (inp : CycleNovaFoldInput arity k chBits F) :
     Prop :=
-  (inp.running.commW.isInf = 0 ∨ inp.running.commW.isInf = 1) ∧
-  (inp.running.commE.isInf = 0 ∨ inp.running.commE.isInf = 1) ∧
-  (inp.fresh.commW.isInf = 0 ∨ inp.fresh.commW.isInf = 1) ∧
-  (inp.commT.isInf = 0 ∨ inp.commT.isInf = 1)
+  IsBool inp.running.commW.isInf ∧
+  IsBool inp.running.commE.isInf ∧
+  IsBool inp.fresh.commW.isInf ∧
+  IsBool inp.commT.isInf
 
 /-- Challenge validity: `rBits` are boolean and `r = ((bitsToNat rBits : Nat) : F)`. -/
 def cycleNovaFoldChallengeValid {arity k chBits : Nat} (inp : CycleNovaFoldInput arity k chBits F) :
     Prop :=
-  (∀ i (hi : i < chBits), inp.rBits[i] = 0 ∨ inp.rBits[i] = 1) ∧
+  (∀ i (hi : i < chBits), IsBool inp.rBits[i]) ∧
   inp.r = ((bitsToNat inp.rBits : Nat) : F)
 
 /-- Under challenge validity and `cycleNovaFoldNoWrap`, the native `u' = u₁ + r` is the integer sum
@@ -813,7 +813,7 @@ theorem cycleNovaFoldWith_sound {arity k chBits w : Nat} {mLimbs : Limbs k F}
   refine bind_sound_step (P := P) (x := ⟨inp.fresh.commW, inp.rBits⟩) hsm hc ⟨hW2, hchal.1⟩
     fun rW2 n1 hSmW hc => ?_
   simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmW
-  have hRW2Inf : rW2.isInf.eval env = 0 ∨ rW2.isInf.eval env = 1 := by
+  have hRW2Inf : IsBool (rW2.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmW
     simp only at hEq
     rw [hEq]
@@ -824,7 +824,7 @@ theorem cycleNovaFoldWith_sound {arity k chBits w : Nat} {mLimbs : Limbs k F}
   refine bind_sound_step (P := P) (x := ⟨inp.commT, inp.rBits⟩) hsm hc ⟨hT, hchal.1⟩
     fun rT n3 hSmE hc => ?_
   simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmE
-  have hRTInf : rT.isInf.eval env = 0 ∨ rT.isInf.eval env = 1 := by
+  have hRTInf : IsBool (rT.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmE
     simp only at hEq
     rw [hEq]
@@ -873,7 +873,7 @@ theorem cycleNovaFoldWith_complete {arity k chBits w : Nat} {mLimbs : Limbs k F}
   simp only [honest_scope, constraintsHold_scope] at hh ⊢
   refine bind_complete_step hsm hh ⟨hW2, hchal.1⟩ trivial fun rW2 n1 hSmW hh => ?_
   simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmW
-  have hRW2Inf : rW2.isInf.eval env = 0 ∨ rW2.isInf.eval env = 1 := by
+  have hRW2Inf : IsBool (rW2.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmW
     simp only at hEq
     rw [hEq]
@@ -881,7 +881,7 @@ theorem cycleNovaFoldWith_complete {arity k chBits w : Nat} {mLimbs : Limbs k F}
   refine bind_complete_step hadd hh ⟨hW1, hRW2Inf⟩ trivial fun commW' n2 hAddW hh => ?_
   refine bind_complete_step hsm hh ⟨hT, hchal.1⟩ trivial fun rT n3 hSmE hh => ?_
   simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmE
-  have hRTInf : rT.isInf.eval env = 0 ∨ rT.isInf.eval env = 1 := by
+  have hRTInf : IsBool (rT.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmE
     simp only at hEq
     rw [hEq]
@@ -1053,9 +1053,9 @@ theorem cycleNovaNIFSVerifyWith_u_noWrap {arity k rate : Nat} (hr : 0 < rate)
   set rNat := FieldModel.toNat (cycleNovaNIFSChallengeWith hr perm inp) with hrNat
   set rBits : Vector F challBits :=
     Vector.ofFn fun i : Fin challBits => if rNat.testBit i.val then 1 else 0 with hrBits
-  have hbool : ∀ i (hi : i < challBits), rBits[i] = 0 ∨ rBits[i] = 1 := by
+  have hbool : ∀ i (hi : i < challBits), IsBool rBits[i] := by
     intro i hi
-    simp only [hrBits, Vector.getElem_ofFn]
+    simp only [hrBits, IsBool, Vector.getElem_ofFn]
     split_ifs <;> simp
   have hbits : ∀ i (hi : i < challBits), rBits[i] = if rNat.testBit i then 1 else 0 := by
     intro i hi
@@ -1075,10 +1075,10 @@ theorem cycleNovaNIFSVerifyWith_u_noWrap {arity k rate : Nat} (hr : 0 < rate)
 
 /-- Booleanity precondition on the four commitment curve points in a `CycleNovaNIFSInput`. -/
 def cycleNovaNIFSPointsValid {arity k : Nat} (inp : CycleNovaNIFSInput arity k F) : Prop :=
-  (inp.running.commW.isInf = 0 ∨ inp.running.commW.isInf = 1) ∧
-  (inp.running.commE.isInf = 0 ∨ inp.running.commE.isInf = 1) ∧
-  (inp.fresh.commW.isInf = 0 ∨ inp.fresh.commW.isInf = 1) ∧
-  (inp.commT.isInf = 0 ∨ inp.commT.isInf = 1)
+  IsBool inp.running.commW.isInf ∧
+  IsBool inp.running.commE.isInf ∧
+  IsBool inp.fresh.commW.isInf ∧
+  IsBool inp.commT.isInf
 
 /-- End-to-end specification of `cycleNovaNIFSVerifyGadgetWith` (unchecked):
 - `pre`: boolean `isInf` flags, and `w`-bounded limbs for every public input of `running` and
@@ -1172,10 +1172,10 @@ theorem cycleNovaNIFSVerifyGadgetWith_sound {arity k rate : Nat} (hr : 0 < rate)
       evalShape_single, evalShape_vec] at hCh hBits hMat
     obtain ⟨hAllBool, _, _, hAllTestBit⟩ := hBits
     have hrBitsBool : ∀ i (hi : i < challBits),
-        (rBits.map (Lin.eval env))[i] = 0 ∨ (rBits.map (Lin.eval env))[i] = 1 := by
+        IsBool (rBits.map (Lin.eval env))[i] := by
       intro i hi
       have hbi := hAllBool ⟨i, Nat.lt_of_lt_of_le hi hle⟩
-      simpa [rBits, IsBool, Vector.getElem_map, Vector.getElem_ofFn] using hbi
+      simpa [rBits, Vector.getElem_map, Vector.getElem_ofFn] using hbi
     have hrBitsTest : ∀ i (hi : i < challBits), (rBits.map (Lin.eval env))[i] =
         if (PrimeField.toNat (cycleNovaNIFSChallengeWith hr nativePerm
           (evalShape (In := CycleNovaNIFSInput arity k) env inp))).testBit i then 1 else 0 := by
@@ -1297,10 +1297,10 @@ theorem cycleNovaNIFSVerifyGadgetWith_complete {arity k rate : Nat} (hr : 0 < ra
     evalShape_single, evalShape_vec] at hCh hBits hMat
   obtain ⟨hAllBool, _, _, hAllTestBit⟩ := hBits
   have hrBitsBool : ∀ i (hi : i < challBits),
-      (rBits.map (Lin.eval env))[i] = 0 ∨ (rBits.map (Lin.eval env))[i] = 1 := by
+      IsBool (rBits.map (Lin.eval env))[i] := by
     intro i hi
     have hbi := hAllBool ⟨i, Nat.lt_of_lt_of_le hi hle⟩
-    simpa [rBits, IsBool, Vector.getElem_map, Vector.getElem_ofFn] using hbi
+    simpa [rBits, Vector.getElem_map, Vector.getElem_ofFn] using hbi
   have hrBitsTest : ∀ i (hi : i < challBits), (rBits.map (Lin.eval env))[i] =
       if (PrimeField.toNat (cycleNovaNIFSChallengeWith hr nativePerm
         (evalShape (In := CycleNovaNIFSInput arity k) env inp))).testBit i then 1 else 0 := by

@@ -414,16 +414,29 @@ theorem toBitsCanonical_causal (k : Nat) :
   simp only [toBitsCanonical, opsCausal_bind_guard, output_bind_guard, size_bind_guard]
   exact toBitsStrict_causal k (PrimeField.modulus F) n x hx
 
-theorem lessThan_causal (k : Nat) :
+theorem lessThanUnchecked_causal (k : Nat) :
     GadgetCausal (F := F) (H := H) (In := Pair) (Out := Single)
-      (fun xy => lessThan k xy.1 xy.2) := by
+      (fun xy => lessThanUnchecked k xy.1 xy.2) := by
   intro n xy hxy
-  simp only [lessThan, allWires_both, allWires_single, opsCausal_scope, output_scope,
+  simp only [lessThanUnchecked, allWires_both, allWires_single, opsCausal_scope, output_scope,
     size_scope, opsCausal_bind_guard, output_bind_guard, size_bind_guard] at hxy ⊢
   have harg : (xy.1 + Lin.const (pow2 k) - xy.2).auxBelow n := ⟨⟨hxy.1, trivial⟩, hxy.2⟩
   have htb := toBits_causal (F := F) (H := H) (k + 1) n _ harg
   refine causal_bind_vec (Q := fun m (w : Lin F) => w.auxBelow m) htb fun m bits _ hbits => ?_
   simpa using hbits k (by omega)
+
+theorem lessThanChecked_causal (k : Nat) :
+    GadgetCausal (F := F) (H := H) (In := Pair) (Out := Single)
+      (fun xy => lessThanChecked k xy.1 xy.2) := by
+  intro n xy hxy
+  simp only [lessThanChecked, allWires_both, allWires_single, opsCausal_scope, output_scope,
+    size_scope, opsCausal_bind_guard, output_bind_guard, size_bind_guard] at hxy ⊢
+  refine causal_bind_vec (Q := fun m (w : Lin F) => w.auxBelow m)
+    (toBits_causal (F := F) (H := H) k n xy.1 hxy.1) fun m1 _ hm1 _ => ?_
+  refine causal_bind_vec (Q := fun m (w : Lin F) => w.auxBelow m)
+    (toBits_causal (F := F) (H := H) k m1 xy.2 (hxy.2.mono hm1)) fun m2 _ hm2 _ => ?_
+  exact lessThanUnchecked_causal (F := F) (H := H) k m2 (xy.1, xy.2)
+    ⟨(hxy.1.mono hm1).mono hm2, hxy.2.mono (Nat.le_trans hm1 hm2)⟩
 
 end BitsCausality
 

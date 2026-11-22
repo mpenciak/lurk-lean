@@ -158,10 +158,10 @@ theorem isPtrEqual_implements :
 /-! ## Conditional pointer selection -/
 
 /-- Specification for `selectPtr`: given a boolean `cond` and pointers `(a, b)`,
-returns `b` when `cond = 0` and `a` when `cond = 1`. -/
+returns `a` when `cond = 1` and `b` when `cond = 0`. -/
 def selectPtrSpec : Spec F H (Both Single (Both Ptr Ptr)) Ptr where
-  pre x := x.1 = 0 ∨ x.1 = 1
-  post x r := r = if x.1 = 0 then x.2.2 else x.2.1
+  pre x := IsBool x.1
+  post x r := r = if x.1 = 1 then x.2.1 else x.2.2
 
 theorem selectPtr_sound :
     Sound (In := Both Single (Both Ptr Ptr)) (Out := Ptr)
@@ -172,13 +172,12 @@ theorem selectPtr_sound :
   simp [selectPtrSpec, selectPtr, select]
   obtain ⟨htag, hhash⟩ := hc
   rcases hpre with h0 | h1
-  · simp only [h0, ↓reduceIte]
+  · simp only [h0, zero_ne_one, ↓reduceIte]
     rw [h0, zero_mul] at htag hhash
     ext
     · exact sub_eq_zero.mp htag.symm
     · exact sub_eq_zero.mp hhash.symm
-  · have hne : cond.eval env ≠ 0 := by rw [h1]; exact one_ne_zero
-    simp only [hne, ↓reduceIte]
+  · simp only [h1, ↓reduceIte]
     rw [h1, one_mul] at htag hhash
     ext
     · linear_combination -htag

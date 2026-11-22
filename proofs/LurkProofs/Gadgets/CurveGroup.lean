@@ -241,7 +241,7 @@ theorem pointAdd_assoc (h3 : 3 < FieldModel.modulus F) (hb : b ≠ 0)
 
 theorem toWeierstrassPoint_scalarMulBitsAux (h3 : 3 < FieldModel.modulus F) (hb : b ≠ 0)
     {k : Nat} (p : CurvePoint F) (hp : onCurve b p) (bits : Vector F k)
-    (hbits : ∀ i (hi : i < k), bits[i] = 0 ∨ bits[i] = 1) :
+    (hbits : ∀ i (hi : i < k), IsBool bits[i]) :
     ∀ (m : Nat) (hm : m ≤ k) (acc : CurvePoint F) (hacc : onCurve b acc),
       toWeierstrassPoint h3 hb (scalarMulBitsAux p bits m hm acc)
           (onCurve_scalarMulBitsAux p bits hp m hm acc hacc) =
@@ -294,7 +294,7 @@ theorem toWeierstrassPoint_scalarMulBitsAux (h3 : 3 < FieldModel.modulus F) (hb 
 in Mathlib's elliptic curve group when every bit in `bits` is boolean (`0` or `1`). -/
 theorem toWeierstrassPoint_scalarMulBits (h3 : 3 < FieldModel.modulus F) (hb : b ≠ 0)
     {k : Nat} (p : CurvePoint F) (hp : onCurve b p) (bits : Vector F k)
-    (hbits : ∀ i (hi : i < k), bits[i] = 0 ∨ bits[i] = 1) :
+    (hbits : ∀ i (hi : i < k), IsBool bits[i]) :
     toWeierstrassPoint h3 hb (scalarMulBits p bits) (onCurve_scalarMulBits hp) =
       bitsToNat bits • toWeierstrassPoint h3 hb p hp := by
   unfold scalarMulBits bitsToNat

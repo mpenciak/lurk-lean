@@ -1,6 +1,7 @@
 module
 
 public import LurkProofs.Field
+public import LurkProofs.Gadgets.Basic
 public import LurkProofs.Gadgets.IsZero
 public import LurkProofs.Gadgets.IsEqual
 public import Lurk.Gadgets.Curve
@@ -69,14 +70,14 @@ theorem onCurve_pointNeg {b : F} {p : CurvePoint F} (hp : onCurve b p) :
     simp [pointNeg, hx, hy]
 
 theorem isInf_bool_pointDouble (p : CurvePoint F) :
-    (pointDouble p).isInf = 0 ∨ (pointDouble p).isInf = 1 := by
-  unfold pointDouble
+    IsBool (pointDouble p).isInf := by
+  unfold pointDouble IsBool
   split_ifs <;> simp [CurvePoint.inf]
 
 theorem isInf_bool_pointAdd {p1 p2 : CurvePoint F}
-    (h1 : p1.isInf = 0 ∨ p1.isInf = 1) (h2 : p2.isInf = 0 ∨ p2.isInf = 1) :
-    (pointAdd p1 p2).isInf = 0 ∨ (pointAdd p1 p2).isInf = 1 := by
-  unfold pointAdd
+    (h1 : IsBool p1.isInf) (h2 : IsBool p2.isInf) :
+    IsBool (pointAdd p1 p2).isInf := by
+  unfold pointAdd IsBool
   split_ifs
   · exact h2
   · exact h1
@@ -229,11 +230,10 @@ theorem pointAdd_comm {b : F} {p1 p2 : CurvePoint F}
       · rfl
 
 theorem isInf_bool_scalarMulBitsAux {k : Nat} (p : CurvePoint F) (bits : Vector F k)
-    (hp : p.isInf = 0 ∨ p.isInf = 1) :
+    (hp : IsBool p.isInf) :
     ∀ (m : Nat) (hm : m ≤ k) (acc : CurvePoint F),
-      (acc.isInf = 0 ∨ acc.isInf = 1) →
-      ((scalarMulBitsAux p bits m hm acc).isInf = 0 ∨
-        (scalarMulBitsAux p bits m hm acc).isInf = 1)
+      IsBool acc.isInf →
+      IsBool (scalarMulBitsAux p bits m hm acc).isInf
   | 0, _, _, hacc => hacc
   | m + 1, hm, acc, _ => by
     simp only [scalarMulBitsAux]
@@ -243,8 +243,8 @@ theorem isInf_bool_scalarMulBitsAux {k : Nat} (p : CurvePoint F) (bits : Vector 
     · exact isInf_bool_pointAdd (isInf_bool_pointDouble acc) hp
 
 theorem isInf_bool_scalarMulBits {k : Nat} {p : CurvePoint F} {bits : Vector F k}
-    (hp : p.isInf = 0 ∨ p.isInf = 1) :
-    (scalarMulBits p bits).isInf = 0 ∨ (scalarMulBits p bits).isInf = 1 :=
+    (hp : IsBool p.isInf) :
+    IsBool (scalarMulBits p bits).isInf :=
   isInf_bool_scalarMulBitsAux p bits hp k (Nat.le_refl k) CurvePoint.inf (Or.inr rfl)
 
 theorem onCurve_scalarMulBitsAux {b : F} {k : Nat} (p : CurvePoint F) (bits : Vector F k)
@@ -329,11 +329,11 @@ theorem assertOnCurve_implements (b : F) :
 
 /-! ## `selectPoint` -/
 
-/-- Specification of `selectPointIn`: when `cond ∈ {0, 1}`, selects `p1` for `1` and `p2` for `0`. -/
+/-- Specification of `selectPointIn`: when `IsBool cond`, selects `p1` for `1` and `p2` for `0`. -/
 def selectPointSpec :
     Spec F H (Both Single (Both CurvePoint CurvePoint)) CurvePoint where
-  pre inp := inp.1 = 0 ∨ inp.1 = 1
-  post inp out := out = if inp.1 = 0 then inp.2.2 else inp.2.1
+  pre inp := IsBool inp.1
+  post inp out := out = if inp.1 = 1 then inp.2.1 else inp.2.2
 
 theorem selectPointIn_sound :
     Sound (selectPointIn (F := F) (H := H)) selectPointSpec := by
@@ -343,13 +343,13 @@ theorem selectPointIn_sound :
   simp only [selectPointSpec, evalShape_both, evalShape_single, evalShape_curvePoint] at hpre ⊢
   simp [selectPointIn, selectPoint, select]
   rcases hpre with h0 | h1
-  · simp only [h0, ↓reduceIte]
+  · simp only [h0, zero_ne_one, ↓reduceIte]
     rw [h0, zero_mul] at hx hy hinf
     ext
     · linear_combination -hx
     · linear_combination -hy
     · linear_combination -hinf
-  · simp only [h1, one_ne_zero, ↓reduceIte]
+  · simp only [h1, ↓reduceIte]
     rw [h1, one_mul] at hx hy hinf
     ext
     · linear_combination -hx
@@ -375,7 +375,7 @@ theorem selectPointIn_implements :
 
 /-- Specification of `pointDoubleWith`: for boolean `isInf`, outputs `pointDouble p`. -/
 def pointDoubleSpec : Spec F H CurvePoint CurvePoint where
-  pre p := p.isInf = 0 ∨ p.isInf = 1
+  pre p := IsBool p.isInf
   post p out := out = pointDouble p
 
 theorem pointDoubleWith_sound {isZero' : Lin F → Circuit F H (Lin F)}
@@ -481,7 +481,7 @@ theorem pointDoubleGadget_implements :
 
 /-- Specification of `pointAddWith`: for boolean `isInf` flags, outputs `pointAdd p1 p2`. -/
 def pointAddSpec : Spec F H (Both CurvePoint CurvePoint) CurvePoint where
-  pre pq := (pq.1.isInf = 0 ∨ pq.1.isInf = 1) ∧ (pq.2.isInf = 0 ∨ pq.2.isInf = 1)
+  pre pq := IsBool pq.1.isInf ∧ IsBool pq.2.isInf
   post pq out := out = pointAdd pq.1 pq.2
 
 theorem pointAddWith_sound {isZero' : Lin F → Circuit F H (Lin F)}
@@ -523,14 +523,16 @@ theorem pointAddWith_sound {isZero' : Lin F → Circuit F H (Lin F)}
   rw [hOut, hSelR]
   unfold pointAdd
   by_cases h1 : pq.1.isInf.eval env ≠ 0
-  · simp [h1]
+  · have h1_1 : pq.1.isInf.eval env = 1 := hp1Inf.resolve_left h1
+    simp [h1_1]
   · have h1_0 : pq.1.isInf.eval env = 0 := Classical.not_not.mp h1
-    simp only [h1_0, ne_eq, not_true_eq_false, ↓reduceIte]
+    simp only [h1_0, ne_eq, not_true_eq_false, zero_ne_one, ↓reduceIte]
     rw [hSelT]
     by_cases h2 : pq.2.isInf.eval env ≠ 0
-    · simp [h2, h1_0]
+    · have h2_1 : pq.2.isInf.eval env = 1 := hp2Inf.resolve_left h2
+      simp [h1_0, h2_1]
     · have h2_0 : pq.2.isInf.eval env = 0 := Classical.not_not.mp h2
-      simp only [h2_0, not_true_eq_false, ↓reduceIte, affPt, Lin.eval_var, Env.get_aux]
+      simp only [h2_0, zero_ne_one, not_true_eq_false, ↓reduceIte, affPt, Lin.eval_var, Env.get_aux]
       by_cases hx : pq.1.x.eval env = pq.2.x.eval env
       · have hxEq1 : xEq.eval env = 1 := by rw [hXeq]; simp [hx]
         simp only [hx, ↓reduceIte]
@@ -618,9 +620,8 @@ theorem pointAddWith_complete {isZero' : Lin F → Circuit F H (Lin F)}
   simp only [isZeroSpec, evalShape_single, Lin.eval_add] at hY0
   set m2 := allocCount ((isZero' (pq.1.y + pq.2.y)).ops (n + m1))
   set base := n + m1 + m2
-  have hxEqBool : ((isEqualWith isZero' (pq.1.x, pq.2.x)).output n).eval env = 0 ∨
-      ((isEqualWith isZero' (pq.1.x, pq.2.x)).output n).eval env = 1 := by
-    rw [hXeq]; split_ifs <;> simp
+  have hxEqBool : IsBool (((isEqualWith isZero' (pq.1.x, pq.2.x)).output n).eval env) := by
+    rw [hXeq]; split_ifs <;> simp [IsBool]
   set affPt : CurvePoint (Lin F) :=
     ⟨.var (.aux (base + 1 + 1 + 1 + 1 + 1 + 1 + 1)),
      .var (.aux (base + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)),
@@ -659,8 +660,8 @@ theorem pointAddGadget_implements :
 `scalarMulBits point bits`. -/
 def scalarMulBitsSpec {k : Nat} : Spec F H (ScalarMulInput k) CurvePoint where
   pre inp :=
-    (inp.point.isInf = 0 ∨ inp.point.isInf = 1) ∧
-    ∀ i (hi : i < k), inp.bits[i] = 0 ∨ inp.bits[i] = 1
+    IsBool inp.point.isInf ∧
+    ∀ i (hi : i < k), IsBool inp.bits[i]
   post inp out := out = scalarMulBits inp.point inp.bits
 
 theorem scalarMulBitsAuxWith_sound {k : Nat}
@@ -671,10 +672,10 @@ theorem scalarMulBitsAuxWith_sound {k : Nat}
     (ha : Sound add' pointAddSpec)
     (hs : Sound selectPt' selectPointSpec)
     (env : Env F) (p : CurvePoint (Lin F)) (bits : Vector (Lin F) k)
-    (hp : p.isInf.eval env = 0 ∨ p.isInf.eval env = 1)
-    (hbits : ∀ i (hi : i < k), bits[i].eval env = 0 ∨ bits[i].eval env = 1) :
+    (hp : IsBool (p.isInf.eval env))
+    (hbits : ∀ i (hi : i < k), IsBool (bits[i].eval env)) :
     ∀ (m : Nat) (hm : m ≤ k) (n : Nat) (acc : CurvePoint (Lin F)),
-      (acc.isInf.eval env = 0 ∨ acc.isInf.eval env = 1) →
+      IsBool (acc.isInf.eval env) →
       ConstraintsHold env ((scalarMulBitsAuxWith double' add' selectPt' p bits m hm acc).ops n) →
       evalShape (In := CurvePoint) env
           ((scalarMulBitsAuxWith double' add' selectPt' p bits m hm acc).output n) =
@@ -694,7 +695,7 @@ theorem scalarMulBitsAuxWith_sound {k : Nat}
     have hDblEq : evalShape (In := CurvePoint) env dbl =
         pointDouble (evalShape (In := CurvePoint) env acc) :=
       hd n env acc hacc hcDbl
-    have hDblInf : dbl.isInf.eval env = 0 ∨ dbl.isInf.eval env = 1 := by
+    have hDblInf : IsBool (dbl.isInf.eval env) := by
       have hEq := congrArg CurvePoint.isInf hDblEq
       simp only [evalShape_curvePoint] at hEq
       rw [hEq]
@@ -702,26 +703,32 @@ theorem scalarMulBitsAuxWith_sound {k : Nat}
     have hAddEq : evalShape (In := CurvePoint) env added =
         pointAdd (evalShape (In := CurvePoint) env dbl) (evalShape (In := CurvePoint) env p) :=
       ha n1 env (dbl, p) ⟨hDblInf, hp⟩ hcAdd
-    have hBitM : bits[m].eval env = 0 ∨ bits[m].eval env = 1 := hbits m hm
+    have hBitM : IsBool (bits[m].eval env) := hbits m hm
     have hSelEq : evalShape (In := CurvePoint) env next =
-        if bits[m].eval env = 0 then evalShape (In := CurvePoint) env dbl
-        else evalShape (In := CurvePoint) env added :=
+        if bits[m].eval env = 1 then evalShape (In := CurvePoint) env added
+        else evalShape (In := CurvePoint) env dbl :=
       hs n2 env (bits[m], (added, dbl)) hBitM hcSel
-    have hNextInf : next.isInf.eval env = 0 ∨ next.isInf.eval env = 1 := by
+    have hNextInf : IsBool (next.isInf.eval env) := by
       have hEq := congrArg CurvePoint.isInf hSelEq
       simp only [evalShape_curvePoint] at hEq
       rw [hEq]
       split_ifs
-      · exact hDblInf
       · have hAddInf := congrArg CurvePoint.isInf hAddEq
         simp only [evalShape_curvePoint] at hAddInf
         rw [hAddInf]
         exact isInf_bool_pointAdd hDblInf hp
+      · exact hDblInf
     have ih := scalarMulBitsAuxWith_sound hd ha hs env p bits hp hbits m
       (Nat.le_of_succ_le hm) n3 next hNextInf hcRec
     rw [ih]
     simp only [scalarMulBitsAux, Vector.getElem_map]
-    rw [hSelEq, hAddEq, hDblEq]
+    have hIf :
+        (if bits[m].eval env = 1 then evalShape (In := CurvePoint) env added
+         else evalShape (In := CurvePoint) env dbl) =
+        if bits[m].eval env = 0 then evalShape (In := CurvePoint) env dbl
+        else evalShape (In := CurvePoint) env added := by
+      rcases hBitM with h0 | h0 <;> simp [h0]
+    rw [hSelEq, hIf, hAddEq, hDblEq]
 
 theorem scalarMulBitsAuxWith_complete {k : Nat}
     {double' : CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
@@ -731,10 +738,10 @@ theorem scalarMulBitsAuxWith_complete {k : Nat}
     (ha : Implements add' pointAddSpec)
     (hs : Implements selectPt' selectPointSpec)
     (h : H) (env : Env F) (p : CurvePoint (Lin F)) (bits : Vector (Lin F) k)
-    (hp : p.isInf.eval env = 0 ∨ p.isInf.eval env = 1)
-    (hbits : ∀ i (hi : i < k), bits[i].eval env = 0 ∨ bits[i].eval env = 1) :
+    (hp : IsBool (p.isInf.eval env))
+    (hbits : ∀ i (hi : i < k), IsBool (bits[i].eval env)) :
     ∀ (m : Nat) (hm : m ≤ k) (n : Nat) (acc : CurvePoint (Lin F)),
-      (acc.isInf.eval env = 0 ∨ acc.isInf.eval env = 1) →
+      IsBool (acc.isInf.eval env) →
       Honest h env n ((scalarMulBitsAuxWith double' add' selectPt' p bits m hm acc).ops n) →
       ConstraintsHold env ((scalarMulBitsAuxWith double' add' selectPt' p bits m hm acc).ops n)
   | 0, _, _, _, _, _ => by simp [scalarMulBitsAuxWith]
@@ -753,7 +760,7 @@ theorem scalarMulBitsAuxWith_complete {k : Nat}
     have hDblEq : evalShape (In := CurvePoint) env dbl =
         pointDouble (evalShape (In := CurvePoint) env acc) :=
       hd.sound n env acc hacc hcDbl
-    have hDblInf : dbl.isInf.eval env = 0 ∨ dbl.isInf.eval env = 1 := by
+    have hDblInf : IsBool (dbl.isInf.eval env) := by
       have hEq := congrArg CurvePoint.isInf hDblEq
       simp only [evalShape_curvePoint] at hEq
       rw [hEq]
@@ -763,23 +770,23 @@ theorem scalarMulBitsAuxWith_complete {k : Nat}
     have hAddEq : evalShape (In := CurvePoint) env added =
         pointAdd (evalShape (In := CurvePoint) env dbl) (evalShape (In := CurvePoint) env p) :=
       ha.sound n1 env (dbl, p) ⟨hDblInf, hp⟩ hcAdd
-    have hBitM : bits[m].eval env = 0 ∨ bits[m].eval env = 1 := hbits m hm
+    have hBitM : IsBool (bits[m].eval env) := hbits m hm
     have hcSel : ConstraintsHold env ((selectPt' (bits[m], (added, dbl))).ops n2) :=
       hs.complete n2 h env (bits[m], (added, dbl)) hBitM trivial hhSel
     have hSelEq : evalShape (In := CurvePoint) env next =
-        if bits[m].eval env = 0 then evalShape (In := CurvePoint) env dbl
-        else evalShape (In := CurvePoint) env added :=
+        if bits[m].eval env = 1 then evalShape (In := CurvePoint) env added
+        else evalShape (In := CurvePoint) env dbl :=
       hs.sound n2 env (bits[m], (added, dbl)) hBitM hcSel
-    have hNextInf : next.isInf.eval env = 0 ∨ next.isInf.eval env = 1 := by
+    have hNextInf : IsBool (next.isInf.eval env) := by
       have hEq := congrArg CurvePoint.isInf hSelEq
       simp only [evalShape_curvePoint] at hEq
       rw [hEq]
       split_ifs
-      · exact hDblInf
       · have hAddInf := congrArg CurvePoint.isInf hAddEq
         simp only [evalShape_curvePoint] at hAddInf
         rw [hAddInf]
         exact isInf_bool_pointAdd hDblInf hp
+      · exact hDblInf
     have hcRec := scalarMulBitsAuxWith_complete hd ha hs h env p bits hp hbits m
       (Nat.le_of_succ_le hm) n3 next hNextInf hhRec
     exact ⟨hcDbl, hcAdd, hcSel, hcRec⟩

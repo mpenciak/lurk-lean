@@ -108,15 +108,15 @@ def run : IO Nat := do
   expect "assertNotEqual: forged inverse for 5 = 5 rejected"
     (!neqC.shape.isSat (R1CS.assemble #[f 1] #[f 5, f 5]))
 
-  -- safeDiv (1 constraint, 1 alloc) and divChecked (2 constraints, 2 allocs)
+  -- divUnchecked (1 constraint, 1 alloc) and divChecked (2 constraints, 2 allocs)
   let sdivC ← compile! 3 (do
-    let q ← safeDiv (H := Unit) (F := F) (pubInput 0) (pubInput 1)
+    let q ← divUnchecked (H := Unit) (F := F) (pubInput 0) (pubInput 1)
     assertEq q (pubInput 2))
-  expect "safeDiv: 1 gadget constraint + 1 assertEq, 1 alloc"
+  expect "divUnchecked: 1 gadget constraint + 1 assertEq, 1 alloc"
     (sdivC.shape.numConstraints == 2 && sdivC.shape.numAux == 1)
-  expect "safeDiv: 42 / 7 = 6" (sdivC.check () #[f 42, f 7, f 6]).isEmpty
-  expect "safeDiv: 1 / 3 = 3⁻¹" (sdivC.check () #[1, f 3, (f 3)⁻¹]).isEmpty
-  expect "safeDiv: forged 42 / 7 = 5 rejected"
+  expect "divUnchecked: 42 / 7 = 6" (sdivC.check () #[f 42, f 7, f 6]).isEmpty
+  expect "divUnchecked: 1 / 3 = 3⁻¹" (sdivC.check () #[1, f 3, (f 3)⁻¹]).isEmpty
+  expect "divUnchecked: forged 42 / 7 = 5 rejected"
     (!sdivC.shape.isSat (R1CS.assemble #[f 5] #[f 42, f 7, f 5]))
 
   let cdivC ← compile! 3 (do
@@ -270,45 +270,66 @@ def run : IO Nat := do
     (!canon255C.shape.isSat
       (R1CS.assemble (forgedOverflowBits ++ strictForgedCheck.witgen () forgedOverflowBits) #[1]))
 
-  -- lessThan (k-bit comparison, k + 2 constraints)
+  -- lessThanUnchecked (k-bit comparison, k + 2 constraints)
   let lt8C ← compile! (H := Unit) 3 (do
-    let r ← lessThan 8 (pubInput 0) (pubInput 1)
+    let r ← lessThanUnchecked 8 (pubInput 0) (pubInput 1)
     assertEq r (pubInput 2))
-  expect "lessThan(8): 10 gadget constraints + 1 assertEq, 9 allocs"
+  expect "lessThanUnchecked(8): 10 gadget constraints + 1 assertEq, 9 allocs"
     (lt8C.shape.numConstraints == 11 && lt8C.shape.numAux == 9)
   for (x, y, expected) in
       [(0, 0, 0), (0, 1, 1), (1, 0, 0), (42, 42, 0), (42, 43, 1),
        (43, 42, 0), (0, 255, 1), (255, 0, 0), (255, 255, 0)] do
-    expect s!"lessThan(8): {x} < {y} is {expected}"
+    expect s!"lessThanUnchecked(8): {x} < {y} is {expected}"
       (lt8C.check () #[f x, f y, f expected]).isEmpty
   let lt8Wit := lt8C.witgen () #[f 50, f 40, 0]
-  expect "lessThan(8): forged 50 < 40 = 1 rejected"
+  expect "lessThanUnchecked(8): forged 50 < 40 = 1 rejected"
     (!lt8C.shape.isSat (R1CS.assemble lt8Wit #[f 50, f 40, 1]))
 
-  let lt64C ← compile! (H := Unit) 3 (do
-    let r ← lessThan 64 (pubInput 0) (pubInput 1)
+  -- lessThanChecked (range-checked k-bit comparison, 3k + 4 constraints, 3k + 1 allocs)
+  let ltc8C ← compile! (H := Unit) 3 (do
+    let r ← lessThanChecked 8 (pubInput 0) (pubInput 1)
     assertEq r (pubInput 2))
-  expect "lessThan(64): 66 gadget constraints + 1 assertEq, 65 allocs"
+  expect "lessThanChecked(8): 28 gadget constraints + 1 assertEq, 25 allocs"
+    (ltc8C.shape.numConstraints == 29 && ltc8C.shape.numAux == 25)
+  for (x, y, expected) in
+      [(0, 0, 0), (0, 1, 1), (1, 0, 0), (42, 43, 1), (43, 42, 0),
+       (254, 255, 1), (255, 254, 0), (255, 255, 0)] do
+    expect s!"lessThanChecked(8): {x} < {y} is {expected}"
+      (ltc8C.check () #[f x, f y, f expected]).isEmpty
+  let ltc8Wit := ltc8C.witgen () #[f 50, f 40, 0]
+  expect "lessThanChecked(8): forged 50 < 40 = 1 rejected"
+    (!ltc8C.shape.isSat (R1CS.assemble ltc8Wit #[f 50, f 40, 1]))
+  expect "lessThanChecked(8): out-of-range y = 256 rejected (even for (10, 256) where unchecked accepts)"
+    (!(ltc8C.check () #[f 10, f 256, 1]).isEmpty && !(ltc8C.check () #[f 10, f 256, 0]).isEmpty)
+  expect "lessThanChecked(8): out-of-range x = 257 rejected"
+    (!(ltc8C.check () #[f 257, f 1, 0]).isEmpty && !(ltc8C.check () #[f 257, f 1, 1]).isEmpty)
+  expect "lessThanChecked(8): both out-of-range (256, 300) rejected"
+    (!(ltc8C.check () #[f 256, f 300, 1]).isEmpty && !(ltc8C.check () #[f 256, f 300, 0]).isEmpty)
+
+  let lt64C ← compile! (H := Unit) 3 (do
+    let r ← lessThanUnchecked 64 (pubInput 0) (pubInput 1)
+    assertEq r (pubInput 2))
+  expect "lessThanUnchecked(64): 66 gadget constraints + 1 assertEq, 65 allocs"
     (lt64C.shape.numConstraints == 67 && lt64C.shape.numAux == 65)
   let u64Max := 2 ^ 64 - 1
-  expect "lessThan(64): (2^64 - 2) < (2^64 - 1) is 1"
+  expect "lessThanUnchecked(64): (2^64 - 2) < (2^64 - 1) is 1"
     (lt64C.check () #[f (u64Max - 1), f u64Max, 1]).isEmpty
-  expect "lessThan(64): (2^64 - 1) < (2^64 - 2) is 0"
+  expect "lessThanUnchecked(64): (2^64 - 1) < (2^64 - 2) is 0"
     (lt64C.check () #[f u64Max, f (u64Max - 1), 0]).isEmpty
-  expect "lessThan(64): (2^64 - 1) < (2^64 - 1) is 0"
+  expect "lessThanUnchecked(64): (2^64 - 1) < (2^64 - 1) is 0"
     (lt64C.check () #[f u64Max, f u64Max, 0]).isEmpty
 
-  -- Check zero blow-up warnings on full-width 255-bit strict decomposition and 64-bit lessThan
+  -- Check zero blow-up warnings on full-width 255-bit strict decomposition and 64-bit lessThanUnchecked
   let s255 := strict255C.scopes.total
   IO.println s!"toBitsStrict(255, q): constraints={s255.constraints}, allocs={s255.allocs}, \
     nnz=({s255.nnzA}, {s255.nnzB}, {s255.nnzC}) [total {s255.nnz}], linNodes={s255.linNodes}"
   expect "toBitsStrict(255, q): zero blowupWarnings" (strict255C.blowupWarnings.isEmpty)
-  expect "lessThan(64): zero blowupWarnings" (lt64C.blowupWarnings.isEmpty)
+  expect "lessThanUnchecked(64): zero blowupWarnings" (lt64C.blowupWarnings.isEmpty)
 
   -- Compact Compiled.report for Bits suite
   let bitsBenchC ← compile! (H := Unit) 3 (scope "bitsSuite" do
     let _ ← toBitsStrict 8 173 (pubInput 0)
-    let _ ← lessThan 8 (pubInput 1) (pubInput 2)
+    let _ ← lessThanUnchecked 8 (pubInput 1) (pubInput 2)
     pure ())
   IO.println bitsBenchC.report
   IO.println ""
@@ -339,7 +360,7 @@ def run : IO Nat := do
   expect "mux2Const: forged output rejected"
     (!mux2ConstC.shape.isSat (R1CS.assemble #[1] #[0, 1, f 400]))
 
-  -- assertOneHot and assertOneHotStrict
+  -- assertSumOne and assertOneHotStrict
   let ohStrictC ← compile! (H := Unit) 4 (do
     assertOneHotStrict [pubInput 0, pubInput 1, pubInput 2, pubInput 3])
   expect "assertOneHotStrict(4): 5 constraints, 0 allocs"
@@ -360,8 +381,10 @@ def run : IO Nat := do
     (isCompileError ((toBits (F := Fp 13) (H := Unit) 4 (pubInput 0)).compile 1))
   expect "AUD-4 (Fp 13): toBitsCanonical 3 fails compilation (13 > 2^3 = 8)"
     (isCompileError ((toBitsCanonical (F := Fp 13) (H := Unit) 3 (pubInput 0)).compile 1))
-  expect "AUD-4 (Fp 13): lessThan 3 fails compilation (2^4 = 16 > 13)"
-    (isCompileError ((lessThan (F := Fp 13) (H := Unit) 3 (pubInput 0) (pubInput 1)).compile 2))
+  expect "AUD-4 (Fp 13): lessThanUnchecked 3 fails compilation (2^4 = 16 > 13)"
+    (isCompileError ((lessThanUnchecked (F := Fp 13) (H := Unit) 3 (pubInput 0) (pubInput 1)).compile 2))
+  expect "AUD-4 (Fp 13): lessThanChecked 3 fails compilation (2^4 = 16 > 13)"
+    (isCompileError ((lessThanChecked (F := Fp 13) (H := Unit) 3 (pubInput 0) (pubInput 1)).compile 2))
   expect "AUD-4 (Fp 5): assertOneHotStrict with 6 selectors fails compilation (6 > 5)"
     (isCompileError ((assertOneHotStrict (F := Fp 5) (H := Unit)
       (List.replicate 6 (pubInput 0))).compile 1))
@@ -426,7 +449,7 @@ def run : IO Nat := do
     let _ ← mux2Const (pubInput 0) (pubInput 1) (f 1) (f 2) (f 3) (f 4)
     let conds := (List.range 16).map fun i => pubInput i
     let pairs := (List.range 16).map fun i => (pubInput i, pubInput (16 + i))
-    assertOneHot conds
+    assertSumOne conds
     let _ ← caseSelect pairs
     let _ ← caseSelectOneHot pairs
     pure ())

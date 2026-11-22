@@ -29,6 +29,38 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-55] Rename misleading gadgets and standardize spec conventions (AUD-15) (2026-11-22)
+
+- **Misleading gadget renames & checked `lessThanChecked`** (`Lurk/Gadgets/Bool.lean`,
+  `divUnchecked`; `Lurk/Gadgets/Bits.lean`, `lessThanUnchecked` / `lessThanChecked`;
+  `Lurk/Gadgets/Mux.lean`, `assertSumOne`):
+  Verify `divUnchecked` (formerly `safeDiv`) retains `divChecked` as the zero-checking wrapper;
+  verify `assertSumOne` (formerly `assertOneHot`) only checks `conds.sum = 1` while
+  `assertOneHotStrict` remains the full one-hot check; verify `lessThanChecked k x y` enforces
+  `toNat x < 2 ^ k` and `toNat y < 2 ^ k` via `toBits k x` and `toBits k y` before delegating to
+  `lessThanUnchecked k x y` (`3 * k + 4` constraints, `3 * k + 1` allocations).
+- **`lessThanCheckedSpec` & causality** (`proofs/LurkProofs/Gadgets/Bits.lean`,
+  `lessThanUncheckedSpec`, `lessThanCheckedSpec`, `lessThanChecked_sound`,
+  `lessThanChecked_implements`; `proofs/LurkProofs/Causality.lean`, `lessThanUnchecked_causal`,
+  `lessThanChecked_causal`):
+  Verify `lessThanChecked_sound` holds unconditionally for all `k` with no caller range
+  precondition (`pre _ := True`, putting `toNat x < 2 ^ k ∧ toNat y < 2 ^ k` into `advice` for
+  completeness and proving both bounds in `post`).
+- **Selector convention & `IsBool` standardization across specs**
+  (`proofs/LurkProofs/Gadgets/Cons.lean`, `selectPtrSpec`; `proofs/LurkProofs/Gadgets/Curve.lean`,
+  `selectPointSpec`, `pointDoubleSpec`, `pointAddSpec`, `scalarMulBitsSpec`;
+  `proofs/LurkProofs/Gadgets/NonNative.lean`, `limbsAddSpec`;
+  `proofs/LurkProofs/Gadgets/NovaFold.lean`, `novaFoldPointsValid`, `novaFoldChallengeValid`,
+  `novaNIFSPointsValid`, `cycleNovaFoldPointsValid`, `cycleNovaFoldChallengeValid`,
+  `cycleNovaNIFSPointsValid`; `Tests/CircuitPolish.lean`, `selectSpecEx`):
+  Verify all selector specifications now consistently use `if c = 1 then a else b` (matching
+  `selectSpec` in `proofs/LurkProofs/Gadgets/Basic.lean`) and all spec booleanity assumptions
+  use `IsBool` instead of raw `_ = 0 ∨ _ = 1`.
+- **Tests** (`Tests/GadgetsBits.lean`):
+  Check out-of-range witness rejection tests on `lessThanChecked 8` (`(10, 256)`, `(257, 1)`,
+  `(256, 300)`) and updated shape/unit tests for `divUnchecked`, `lessThanUnchecked`, and
+  `assertSumOne`.
+
 ## [RG-54] Deduplicate helpers/specs, port loops to collection combinators, and finish Wave 1 cleanup (AUD-13, AUD-5, AUD-9, AUD-3) (2026-11-22)
 
 - **Canonical bit/boolean/materialization primitives** (`Lurk/Gadgets/Bits.lean`, `fromBitsLin`,

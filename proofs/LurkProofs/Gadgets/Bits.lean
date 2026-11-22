@@ -16,7 +16,9 @@ Verifies all gadgets in `Lurk/Gadgets/Bits.lean`:
   compile-time constant `bound : Nat`.
 - `toBitsStrict`: full-width bit decomposition with `< bound` range check (B6), including the
   total-completeness modulus specialization when `bound = FieldModel.modulus F ≤ 2 ^ k`.
-- `lessThan`: comparing two `k`-bit field elements when `2 ^ (k + 1) ≤ FieldModel.modulus F`.
+- `lessThanUnchecked` & `lessThanChecked`: comparing two `k`-bit field elements when
+  `2 ^ (k + 1) ≤ FieldModel.modulus F` (`lessThanUnchecked` assumes caller range bounds;
+  `lessThanChecked` enforces them via `toBits`).
 -/
 
 @[expose] public section
@@ -632,15 +634,15 @@ theorem toBitsCanonical_implements (k : Nat) (hk : FieldModel.modulus F ≤ 2 ^ 
     Implements (Out := Vec k) (toBitsCanonical (F := F) (H := H) k) (toBitsStrictModulusSpec k) :=
   ⟨toBitsCanonical_sound k hk, toBitsCanonical_complete k hk⟩
 
-/-! ## `lessThan` (comparing two `k`-bit field elements) -/
+/-! ## `lessThanUnchecked` and `lessThanChecked` (comparing two `k`-bit field elements) -/
 
-/-- Spec of `lessThan k`: on two `k`-bit field elements (`toNat x < 2 ^ k` and `toNat y < 2 ^ k`),
-returns `1` if `toNat x < toNat y` and `0` otherwise. -/
-def lessThanSpec (k : Nat) : Spec F H (Both Single Single) Single where
+/-- Spec of `lessThanUnchecked k`: on two `k`-bit field elements (`toNat x < 2 ^ k` and
+`toNat y < 2 ^ k`), returns `1` if `toNat x < toNat y` and `0` otherwise. -/
+def lessThanUncheckedSpec (k : Nat) : Spec F H (Both Single Single) Single where
   pre xy := FieldModel.toNat xy.1 < 2 ^ k ∧ FieldModel.toNat xy.2 < 2 ^ k
   post xy out := out = if FieldModel.toNat xy.1 < FieldModel.toNat xy.2 then 1 else 0
 
-private theorem lessThan_diff_toNat (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F)
+private theorem lessThanUnchecked_diff_toNat (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F)
     {x y : F} (hx : FieldModel.toNat x < 2 ^ k) (hy : FieldModel.toNat y < 2 ^ k) :
     FieldModel.toNat (x + pow2 k - y) = FieldModel.toNat x + 2 ^ k - FieldModel.toNat y ∧
     FieldModel.toNat x + 2 ^ k - FieldModel.toNat y < 2 ^ (k + 1) := by
@@ -659,17 +661,17 @@ private theorem lessThan_diff_toNat (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.m
     rw [← hcast, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hD_lt hk)]
   exact ⟨htoNat, hD_lt⟩
 
-theorem lessThan_sound (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
-    Sound (fun (xy : Both Single Single (Lin F)) => lessThan (H := H) k xy.1 xy.2)
-      (lessThanSpec k) := by
+theorem lessThanUnchecked_sound (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
+    Sound (fun (xy : Both Single Single (Lin F)) => lessThanUnchecked (H := H) k xy.1 xy.2)
+      (lessThanUncheckedSpec k) := by
   intro n env xy hpre hc
-  simp only [lessThanSpec, evalShape_both, evalShape_single] at hpre
+  simp only [lessThanUncheckedSpec, evalShape_both, evalShape_single] at hpre
   set d : Lin F := xy.1 + .const (pow2 k) - xy.2
   have hc' : ConstraintsHold env ((toBits (H := H) (k + 1) d).ops n) := by
-    simpa [lessThan, d, decide_eq_true hk, lurk_circuit] using hc
+    simpa [lessThanUnchecked, d, decide_eq_true hk, lurk_circuit] using hc
   have hbits := toBits_sound_canonical (H := H) (k + 1) hk n env d trivial hc'
   simp only [toBitsCanonicalSpec, evalShape_single, evalShape_vec] at hbits
-  have ⟨hD_toNat, hD_lt⟩ := lessThan_diff_toNat k hk hpre.1 hpre.2
+  have ⟨hD_toNat, hD_lt⟩ := lessThanUnchecked_diff_toNat k hk hpre.1 hpre.2
   have hd_toNat : FieldModel.toNat (d.eval env) =
       FieldModel.toNat (xy.1.eval env) + 2 ^ k - FieldModel.toNat (xy.2.eval env) := by
     simp only [d, Lin.eval_sub, Lin.eval_add, Lin.eval_const]
@@ -692,33 +694,82 @@ theorem lessThan_sound (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
         have h2 : D / 2 ^ k < 2 := (Nat.div_lt_iff_lt_mul hpos).mpr (by omega)
         omega
       simp [hlt, hdiv1]
-  have hout : ((lessThan (H := H) k xy.1 xy.2).output n).eval env =
+  have hout : ((lessThanUnchecked (H := H) k xy.1 xy.2).output n).eval env =
       1 - ((toBits (H := H) (k + 1) d).output n)[k].eval env := by
-    simp [lessThan, d, decide_eq_true hk, lurk_circuit]
-  simp only [lessThanSpec, evalShape_both, evalShape_single]
+    simp [lessThanUnchecked, d, decide_eq_true hk, lurk_circuit]
+  simp only [lessThanUncheckedSpec, evalShape_both, evalShape_single]
   rw [hout, hbitk, htb]
   by_cases hlt : FieldModel.toNat (xy.1.eval env) < FieldModel.toNat (xy.2.eval env) <;>
     simp [hlt]
 
-theorem lessThan_complete (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
-    Complete (fun (xy : Both Single Single (Lin F)) => lessThan (H := H) k xy.1 xy.2)
-      (lessThanSpec k) := by
+theorem lessThanUnchecked_complete (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
+    Complete (fun (xy : Both Single Single (Lin F)) => lessThanUnchecked (H := H) k xy.1 xy.2)
+      (lessThanUncheckedSpec k) := by
   intro n h env xy hpre _ hh
-  simp only [lessThanSpec, evalShape_both, evalShape_single] at hpre
+  simp only [lessThanUncheckedSpec, evalShape_both, evalShape_single] at hpre
   set d : Lin F := xy.1 + .const (pow2 k) - xy.2
   have hh' : Honest h env n ((toBits (H := H) (k + 1) d).ops n) := by
-    simpa [lessThan, d, decide_eq_true hk, lurk_circuit] using hh
-  have ⟨hD_toNat, hD_lt⟩ := lessThan_diff_toNat k hk hpre.1 hpre.2
+    simpa [lessThanUnchecked, d, decide_eq_true hk, lurk_circuit] using hh
+  have ⟨hD_toNat, hD_lt⟩ := lessThanUnchecked_diff_toNat k hk hpre.1 hpre.2
   have hadv : FieldModel.toNat (d.eval env) < 2 ^ (k + 1) := by
     simp only [d, Lin.eval_sub, Lin.eval_add, Lin.eval_const]
     rw [hD_toNat]
     exact hD_lt
   have hc' := toBits_complete (H := H) (k + 1) hk n h env d trivial hadv hh'
-  simpa [lessThan, d, decide_eq_true hk, lurk_circuit] using hc'
+  simpa [lessThanUnchecked, d, decide_eq_true hk, lurk_circuit] using hc'
 
-theorem lessThan_implements (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
-    Implements (fun (xy : Both Single Single (Lin F)) => lessThan (H := H) k xy.1 xy.2)
-      (lessThanSpec k) :=
-  ⟨lessThan_sound k hk, lessThan_complete k hk⟩
+theorem lessThanUnchecked_implements (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
+    Implements (fun (xy : Both Single Single (Lin F)) => lessThanUnchecked (H := H) k xy.1 xy.2)
+      (lessThanUncheckedSpec k) :=
+  ⟨lessThanUnchecked_sound k hk, lessThanUnchecked_complete k hk⟩
+
+/-- Spec of `lessThanChecked k`: unconditionally enforces `toNat x < 2 ^ k` and
+`toNat y < 2 ^ k`, returning `1` if `toNat x < toNat y` and `0` otherwise. Completeness uses
+the same range bounds via `advice` (excluded from `Sound`). -/
+def lessThanCheckedSpec (k : Nat) : Spec F H (Both Single Single) Single where
+  pre _ := True
+  advice _ xy := FieldModel.toNat xy.1 < 2 ^ k ∧ FieldModel.toNat xy.2 < 2 ^ k
+  post xy out :=
+    FieldModel.toNat xy.1 < 2 ^ k ∧ FieldModel.toNat xy.2 < 2 ^ k ∧
+    out = if FieldModel.toNat xy.1 < FieldModel.toNat xy.2 then 1 else 0
+
+theorem lessThanChecked_sound (k : Nat) :
+    Sound (fun (xy : Both Single Single (Lin F)) => lessThanChecked (H := H) k xy.1 xy.2)
+      (lessThanCheckedSpec k) := by
+  intro n env xy _ hc
+  by_cases hk : 2 ^ (k + 1) ≤ FieldModel.modulus F
+  · have hk_le : 2 ^ k ≤ FieldModel.modulus F :=
+      Nat.le_trans (Nat.pow_le_pow_right (by omega) (Nat.le_succ k)) hk
+    circuit_simp [lessThanChecked, decide_eq_true hk] at hc ⊢
+    rcases hc with ⟨hc_x, hc_y, hc_lt⟩
+    have hx := toBits_sound_canonical (H := H) k hk_le n env xy.1 trivial hc_x
+    have hy := toBits_sound_canonical (H := H) k hk_le
+      (n + (toBits (H := H) k xy.1).size n) env xy.2 trivial hc_y
+    simp only [toBitsCanonicalSpec, evalShape_single, evalShape_vec] at hx hy
+    have hlt := lessThanUnchecked_sound k hk
+      (n + (toBits (H := H) k xy.1).size n +
+        (toBits (H := H) k xy.2).size (n + (toBits (H := H) k xy.1).size n))
+      env xy ⟨hx.2.1, hy.2.1⟩ hc_lt
+    simp only [lessThanUncheckedSpec, evalShape_both, evalShape_single] at hlt
+    exact ⟨hx.2.1, hy.2.1, hlt⟩
+  · circuit_simp [lessThanChecked, decide_eq_false hk] at hc
+
+theorem lessThanChecked_complete (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
+    Complete (fun (xy : Both Single Single (Lin F)) => lessThanChecked (H := H) k xy.1 xy.2)
+      (lessThanCheckedSpec k) := by
+  intro n h env xy _ hadv hh
+  have hk_le : 2 ^ k ≤ FieldModel.modulus F :=
+    Nat.le_trans (Nat.pow_le_pow_right (by omega) (Nat.le_succ k)) hk
+  simp only [lessThanCheckedSpec, evalShape_both, evalShape_single] at hadv
+  circuit_simp [lessThanChecked, decide_eq_true hk] at hh ⊢
+  rcases hh with ⟨hh_x, hh_y, hh_lt⟩
+  exact ⟨toBits_complete (H := H) k hk_le n h env xy.1 trivial hadv.1 hh_x,
+    toBits_complete (H := H) k hk_le _ h env xy.2 trivial hadv.2 hh_y,
+    lessThanUnchecked_complete k hk _ h env xy hadv trivial hh_lt⟩
+
+theorem lessThanChecked_implements (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
+    Implements (fun (xy : Both Single Single (Lin F)) => lessThanChecked (H := H) k xy.1 xy.2)
+      (lessThanCheckedSpec k) :=
+  ⟨lessThanChecked_sound k, lessThanChecked_complete k hk⟩
 
 end Lurk

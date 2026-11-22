@@ -8,8 +8,8 @@ public import Lurk.Gadgets.Bool
 Provides standard R1CS multi-way selectors for Lurk evaluation step dispatch and lookup tables:
 - `select2` / `mux2`: 2-bit 4-way selector over four arbitrary wires (3 constraints, 3 allocs).
 - `mux2Const`: 2-bit 4-way selector over four field constants (1 constraint, 1 alloc).
-- `assertOneHot` / `assertOneHotStrict`: constrain a list of selector wires to sum to `1`
-  (1 constraint assuming booleanity, or `k + 1` constraints enforcing booleanity unconditionally).
+- `assertSumOne` / `assertOneHotStrict`: constrain a list of selector wires to sum to `1`
+  (1 constraint assuming booleanity, or `k + 1` constraints enforcing booleanity + `k ≤ p`).
 - `caseSelect`: weighted sum `Σ cᵢ · vᵢ` over `(cond, val)` pairs (`k` constraints, `k` allocs,
   fresh single-variable output when `k ≥ 1`). Selects `vⱼ` on one-hot `c` and `0` on all-zero `c`.
 - `caseSelectOneHot`: one-hot selector saving 1 constraint via `v₀ + Σᵢ≥₁ cᵢ · (vᵢ - v₀)`
@@ -44,8 +44,9 @@ def mux2Const (s0 s1 : Lin F) (c0 c1 c2 c3 : F) : Circuit F H (Lin F) := scope "
     + .scale (c3 - c2 - c1 + c0) s01)
 
 /-- Constrain the sum of `conds` to equal `1`. 1 constraint, 0 allocations.
-Assumes each wire in `conds` is already boolean (and `conds.length ≤ p` for exact one-hotness). -/
-def assertOneHot (conds : List (Lin F)) : Circuit F H Unit := scope "assertOneHot" do
+Assumes each wire in `conds` is already boolean (and `conds.length ≤ p`) if full one-hotness is
+intended; use `assertOneHotStrict` to enforce booleanity and `conds.length ≤ p` unconditionally. -/
+def assertSumOne (conds : List (Lin F)) : Circuit F H Unit := scope "assertSumOne" do
   assertEq (Lin.sum conds) 1 "sum of one-hot selectors = 1"
 
 /-- Assert that every wire in `xs` is boolean, using `Circuit.forList`.

@@ -11,7 +11,7 @@ public import Lurk.Gadgets.Mux
 Verifies all gadgets in `Lurk/Gadgets/Mux.lean`:
 - `select2` / `mux2`: 2-bit 4-way selector (3 constraints, compositional over `select`).
 - `mux2Const`: 2-bit 4-way constant table lookup (1 constraint, compositional over `mul`).
-- `assertOneHot` & `assertOneHotStrict`: sum-to-one / booleanity assertions, plus the exact
+- `assertSumOne` & `assertOneHotStrict`: sum-to-one / booleanity assertions, plus the exact
   one-hotness characterization `isOneHot_iff_bool_sum_one` requiring `conds.length ≤ modulus F`
   (preventing `p + 1` ones from wrapping modulo `p`).
 - `caseSelect`: general weighted sum `Σ cᵢ · vᵢ` (`k` constraints), with corollaries for one-hot
@@ -119,7 +119,7 @@ theorem mux2Const_implements (c0 c1 c2 c3 : F) :
     circuit_simp [mux2Const] at hh ⊢
     exact mul_complete (H := H) n h env s trivial trivial hh
 
-/-! ## One-hotness and `assertOneHot` / `assertOneHotStrict` -/
+/-! ## One-hotness and `assertSumOne` / `assertOneHotStrict` -/
 
 /-- A list of field elements is one-hot if there is a unique index `j` with `l[j] = 1` and all
 other entries are `0`. -/
@@ -236,21 +236,21 @@ theorem isOneHot_iff_bool_sum_one (l : List F) (hlen : l.length ≤ FieldModel.m
     refine ⟨hbool, ?_⟩
     rw [list_sum_eq_countOnes l hbool, hcnt, Nat.cast_one]
 
-/-- Spec of `assertOneHot`: enforces `conds.sum = 1`. -/
-def assertOneHotSpec : AssertSpec F H (ListOf Single) where
+/-- Spec of `assertSumOne`: enforces `conds.sum = 1` (without checking booleanity of each condition). -/
+def assertSumOneSpec : AssertSpec F H (ListOf Single) where
   prop conds := conds.sum = 1
 
-theorem assertOneHot_implements :
-    (assertOneHotSpec (F := F) (H := H)).Implements (assertOneHot (F := F) (H := H)) where
+theorem assertSumOne_implements :
+    (assertSumOneSpec (F := F) (H := H)).Implements (assertSumOne (F := F) (H := H)) where
   sound := by
     intro n env conds _ hc
-    circuit_simp [assertOneHot, assertEq, eq_constraint_iff] at hc
+    circuit_simp [assertSumOne, assertEq, eq_constraint_iff] at hc
     rw [lin_sum_eval] at hc
-    simpa [assertOneHotSpec, evalShape_listOf, map_evalShape_single] using hc
+    simpa [assertSumOneSpec, evalShape_listOf, map_evalShape_single] using hc
   complete := by
     intro n h env conds _ hprop _ _
-    simp only [assertOneHotSpec, evalShape_listOf, map_evalShape_single] at hprop
-    circuit_simp [assertOneHot, assertEq, eq_constraint_iff]
+    simp only [assertSumOneSpec, evalShape_listOf, map_evalShape_single] at hprop
+    circuit_simp [assertSumOne, assertEq, eq_constraint_iff]
     rw [lin_sum_eval]
     exact hprop
 

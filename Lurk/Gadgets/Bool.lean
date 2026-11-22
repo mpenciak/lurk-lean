@@ -65,11 +65,14 @@ allocation. -/
 def assertNotEqual (x y : Lin F) (label : String := "(x - y) * inv = 1") : Circuit F H Unit :=
   scope "assertNotEqual" (assertNotZero (x - y) label)
 
-/-- Field division `x / y` assuming `y` is already known to be non-zero. One constraint, one
-allocation.
+/-- Unchecked field division `x / y` assuming `y` is already known to be non-zero. One constraint,
+one allocation.
+
+WARNING: Does **not** enforce `y ≠ 0`; when `y = 0` any `q` satisfies `0 * y = 0` when `x = 0`.
+Prefer `divChecked` unless `y ≠ 0` has already been established.
 
 Allocates `q = x * y⁻¹` (total under the `0⁻¹ = 0` convention) and enforces `q * y = x`. -/
-def safeDiv (x y : Lin F) : Circuit F H (Lin F) := scope "safeDiv" do
+def divUnchecked (x y : Lin F) : Circuit F H (Lin F) := scope "divUnchecked" do
   let q ← alloc fun _ env => x.eval env * (y.eval env)⁻¹
   enforce q y x "q * y = x"
   pure q
@@ -78,7 +81,7 @@ def safeDiv (x y : Lin F) : Circuit F H (Lin F) := scope "safeDiv" do
 Two constraints, two allocations. -/
 def divChecked (x y : Lin F) : Circuit F H (Lin F) := scope "divChecked" do
   assertNotZero y "divisor is non-zero"
-  safeDiv x y
+  divUnchecked x y
 
 /-- `1` if `x` is non-zero and `0` if `x` is zero, given any implementation `isZero'` of the zero
 test. Composes with `isZero'` using zero extra constraints. -/
