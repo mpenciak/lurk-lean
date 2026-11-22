@@ -29,6 +29,26 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-62] Add NovaFold causality, Verified bundles, and end-to-end Fp p NIFS theorems (AUD-8 Wave 4C) (2026-11-22)
+
+- **NovaFold causality & `Verified` bundles** (`proofs/LurkProofs/Causality/NovaFold.lean`, wired
+  into `proofs/LurkProofs/Causality.lean` and `proofs/LurkProofs.lean`): Verify `GadgetCausal`
+  (`_causal`) and `Verified` (`_verified`) parity across all 16 verified NovaFold gadgets:
+  single-field (`novaFoldWith`, `novaFoldGadget`, `novaFoldStrictWith`, `novaFoldStrictGadget`,
+  `novaNIFSChallengeGadgetWith`, `novaNIFSVerifyGadgetWith`, `novaNIFSVerifyCompact`,
+  `novaNIFSVerifyCheckedWith`, `novaNIFSVerifyCheckedCompact`) and cycle-aware (`cycleFoldXWith`,
+  `cycleNovaFoldWith`, `cycleNovaNIFSChallengeGadgetWith`, `cycleNovaNIFSVerifyGadgetWith`,
+  `cycleNovaNIFSVerifyCompact`, `cycleNovaNIFSVerifyCheckedWith`,
+  `cycleNovaNIFSVerifyCheckedCompact`), using private `mapList_causal_limbs` /
+  `limbsVecFlat_auxBelow` helpers and `opsCausal_forVec`.
+- **End-to-end `Fp p` `R1CS.isSat` NIFS theorems** (`proofs/LurkProofs/Causality/NovaFold.lean`,
+  `novaNIFSVerifyCheckedCompact_fp_endToEnd_sound` / `_complete`,
+  `cycleNovaNIFSVerifyCheckedCompact_fp_endToEnd_sound` / `_complete`): Verify assumptions,
+  postconditions, and that completeness uses `AllWires.all (Lin.auxBelow 0) inp` (so `pre` and
+  `advice` are stated on `Env.ofArrays pub #[]` without referencing `c.witgen`) and lifts cleanly
+  via `Verified.compile_sound_isSat` / `Verified.compile_complete_isSat` (`#print axioms` =
+  `[propext, Classical.choice, Quot.sound]`).
+
 ## [RG-61] Add NonNative causality and Verified bundles (AUD-8 Wave 4B) (2026-11-22)
 
 - **Non-native causality & `Verified` bundles** (`proofs/LurkProofs/Causality/NonNative.lean`,
