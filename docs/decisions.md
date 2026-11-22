@@ -462,3 +462,33 @@ caller-owned invariants / explicit specification hypotheses.
 
 Rejected: hard-coding `arity = 2`, adding an in-circuit range check on `u'`, or re-checking
 `running` on every fold.
+
+### D40. Plain 4-`UInt64` struct and single `@[extern]` `mulHi` for Pasta fields; reject `lean4-scalar-arrays` for single elements (Decided, 2026-11-22; closes TODO D2)
+
+Individual 255-bit Pasta field elements are represented as a plain 4-limb little-endian structure
+`Limbs4` (`l0 l1 l2 l3 : UInt64`) wrapped in a canonical `< p` Montgomery carrier (`PallasFp`,
+`VestaFp`, where the `Prop` invariant erases at runtime), with **only one** `@[extern]` C primitive:
+`mulHi (a b : UInt64) : UInt64` computing `(uint64_t)(((__uint128_t)#1 * (__uint128_t)#2) >> 64)`
+with the exact Lean reference body `UInt64.ofNat ((a.toNat * b.toNat) >>> 64)` (D2). Add-with-carry,
+subtract-with-borrow, and multiply-accumulate are written in pure Lean on top of `UInt64` and
+`mulHi`.
+
+`fgdorais/lean4-scalar-arrays` was evaluated and rejected for individual field elements: a 4-`UInt64`
+`structure` compiles to a 40-byte 0-object-field constructor (`lean_alloc_ctor(0, 0, 32)`) whose
+limbs unbox into registers across `@[inline]` calls, whereas a 4-element `UInt64Array` still
+allocates a 56-byte `lean_sarray_object` with memory loads/stores and capacity bookkeeping, and
+would add an external runtime dependency against D4/D13. `lean4-scalar-arrays` (or a flat `UInt64`
+buffer) remains a candidate only for bulk arrays (witness vectors, MSM buckets/scalars in E2–E4) if
+profiling later shows pointer-chasing overhead.
+
+### D41. Prove fast field correctness and Pasta primality directly against `ZMod p` (Decided, 2026-11-22; was Q4)
+
+Field-model proofs for our runtime Pasta fields (`Fp`, `PallasFp`, `VestaFp`) go directly to
+Mathlib's `ZMod p` in `proofs/LurkProofs/` rather than depending on CompPoly's `proofs` package,
+with self-contained kernel-checked primality certificates for `Pasta.p` and `Pasta.q` (no
+`native_decide`, standard Lean axioms only).
+
+Reason: CompPoly's proofs target its 8-limb `Limbs8` representation rather than our 4-limb `Limbs4`
+representation, and keeping `proofs/lakefile.toml` dependent only on `lurk` and `mathlib` avoids
+external toolchain/API churn (see `b-mehta/PrimeCert` in [prior-art.md](prior-art.md) for
+Pocklington/cube-root primality certificates if larger primes are needed later).

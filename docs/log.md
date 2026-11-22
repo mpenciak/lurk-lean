@@ -55,3 +55,7 @@ Chronological log of sessions that changed the design.
   and updated design documentation (`RG-63`, `AUD-17` deferred to R4).
 - 2026-11-22. Matej completed review of implementation choices I1 to I18 (closed TODO B1);
   confirmed as decisions D22 to D39.
+- 2026-11-22. Evaluated `fgdorais/lean4-scalar-arrays` (closed TODO D2) and confirmed D40 (4-limb
+  `Limbs4` struct + single `@[extern]` `mulHi`, rejecting `lean4-scalar-arrays` for single field
+  elements) and D41 (resolving Q4: direct `ZMod p` field proofs and self-contained primality
+  certificates; surveyed `b-mehta/PrimeCert`).

@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-65] Record D40 (Limbs4 + mulHi, close D2) and D41 (direct ZMod p proofs, resolve Q4) (2026-11-22)
+
+- **Field representation & `@[extern]` boundary** (`docs/decisions.md` D40, `docs/prior-art.md`):
+  Verify the `fgdorais/lean4-scalar-arrays` evaluation (40B `Limbs4` struct vs. 56B `UInt64Array`
+  per element, zero-dependency runtime rule D4/D13) and the single-primitive `@[extern]` `mulHi`
+  surface with exact Lean reference body.
+- **Proof strategy & primality** (`docs/decisions.md` D41, `docs/open-questions.md`,
+  `docs/prior-art.md`): Verify `Q4` is resolved in favor of direct `ZMod p` proofs and
+  self-contained kernel-checked primality certificates (referencing `b-mehta/PrimeCert` in prior
+  art), and `docs/TODO.md` / `docs/log.md` are updated accordingly.
+
 ## [RG-64] Confirm implementation choices I1–I18 as decisions D22–D39 (close TODO B1) (2026-11-22)
 
 - **Promoted decisions & cleared unreviewed choices** (`docs/decisions.md`, `docs/open-questions.md`):

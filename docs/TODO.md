@@ -32,18 +32,15 @@ This is a proposal, not an agreement. (Items B1–B8 and C1–C3 are complete.)
 
 ## D. Fields
 
-- **D1. The fast field (decision D5).** Montgomery arithmetic for the Pasta fields over four 64-bit
-  limbs, with `@[extern]` only for the word primitives Lean lacks (decision D2), each with a Lean
+- **D1. The fast field (decisions D5, D40).** Montgomery arithmetic for the Pasta fields over four
+  64-bit limbs (`Limbs4`), with `@[extern]` only for `mulHi` (decision D2, D40) with a Lean
   reference body.
-- **D2. Evaluate `lean4-scalar-arrays`. (Matej)** github.com/fgdorais/lean4-scalar-arrays, as a
-  possible way to make field arithmetic faster. Not yet looked at. Questions to answer: what it
-  provides beyond `ByteArray` and structures of `UInt64`, whether it avoids an allocation per field
-  element, what it depends on, and whether it fits the no-dependency rule for the runtime (D4).
-- **D3. Benchmark against CompPoly (decision D5).** Compare our field with CompPoly's verified
-  eight-limb implementation, use the faster one, and keep the other as a test oracle.
-- **D4. Give a concrete field a `FieldModel` instance.** Needed before any gadget theorem applies to
-  a field we actually run on (gap 3). Depends on Q4 in `docs/open-questions.md`: prove against
-  `ZMod p` directly or reuse CompPoly's proofs, including primality of the Pasta moduli.
+- **D3. Benchmark against CompPoly and native `Nat` (decision D5).** Compare our 4-limb field with
+  CompPoly's verified eight-limb implementation and reference `Fp p` (`Nat`), use the faster one,
+  and keep the other as a test oracle.
+- **D4. Give a concrete field a `FieldModel` instance (decision D41).** Prove `Nat.Prime Pasta.p`/
+  `Pasta.q` and construct `FieldModel` instances directly against `ZMod p` for `Fp`/fast Pasta
+  fields (gap 3).
 
 ## E. The rest of the proving stack
 
