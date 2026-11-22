@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-76] Add Pedersen commitments and Poseidon generator derivation (E3, D44) (2026-11-22)
+
+- **Domain tags** (`Lurk/Gadgets/DomainTag.lean`, `Tests/GadgetsPoseidon.lean`): Verify the four new
+  dedicated custom domain tags (`pedersenGenPallasTag = customTag 2`,
+  `pedersenGenPallasBlindingTag = customTag 3`, `pedersenGenVestaTag = customTag 4`,
+  `pedersenGenVestaBlindingTag = customTag 5`) and their inclusion in the central distinctness test.
+- **Poseidon try-and-increment & Pedersen API** (`Lurk/Curve/Pedersen.lean`, wired into `Lurk.lean`):
+  Verify `hashToCurveWithParams` (Neptune Poseidon `t = 3`, `(tag, idx, attempt) ↦ x`, canonical
+  even `y` via `sqrtCanonical`), prefix-stable `GeneratorParams.generate` (parallelized via
+  `Task.spawn` for `n ≥ 64`), and `commit` / `commitBlinded` / `commitAffine` /
+  `commitBlindedAffine` for both `Pallas` and `Vesta`.
+- **Tests** (`Tests/CurveMSM.lean`): Verify generator validity (`isOnCurve`, `!isInf`, `y.isEven`,
+  pairwise distinctness, `G_i ≠ H`, parallel vs. sequential prefix stability) and Pedersen additive
+  homomorphism / zero / blinding identities on both curves.
+
 ## [RG-75] Add parallel signed-bucket Pippenger MSM for Pallas and Vesta (E3, D43, D45) (2026-11-22)
 
 - **Signed-bucket Pippenger MSM** (`Lurk/Curve/MSM.lean`, wired into `Lurk.lean`): Verify:

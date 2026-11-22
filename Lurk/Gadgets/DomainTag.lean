@@ -144,6 +144,18 @@ def poseidonSpongeDomainSep : UInt32 := 0x53504e47
 /-- Custom domain tag reserved for generic non-SAFE `poseidonSponge` invocations (`id = 1`). -/
 def poseidonSpongeDefaultTag : Nat := customTag 1
 
+/-- Custom domain tag for Pallas Pedersen message generator derivation `G_i` (`id = 2`, D44). -/
+def pedersenGenPallasTag : Nat := customTag 2
+
+/-- Custom domain tag for Pallas Pedersen blinding generator derivation `H` (`id = 3`, D44). -/
+def pedersenGenPallasBlindingTag : Nat := customTag 3
+
+/-- Custom domain tag for Vesta Pedersen message generator derivation `G_i` (`id = 4`, D44). -/
+def pedersenGenVestaTag : Nat := customTag 4
+
+/-- Custom domain tag for Vesta Pedersen blinding generator derivation `H` (`id = 5`, D44). -/
+def pedersenGenVestaBlindingTag : Nat := customTag 5
+
 /-- Standard SAFE I/O pattern for single-field Nova NIFS: `ppDigest` (1 field element), `running`
 (`commW` and `commE` as 3 elements each, plus `u` and `x`: 8), `fresh` (`commW` as 3 elements plus
 `x`: 4) and `commT` (3 elements) are absorbed (16 elements in total), followed by 1 squeezed

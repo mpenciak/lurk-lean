@@ -276,7 +276,10 @@ def runTests : IO Nat := do
     , DomainTag.constLenTag 2
     , DomainTag.constLenTag 4
     , DomainTag.poseidonSpongeDefaultTag
-    , DomainTag.customTag 2
+    , DomainTag.pedersenGenPallasTag
+    , DomainTag.pedersenGenPallasBlindingTag
+    , DomainTag.pedersenGenVestaTag
+    , DomainTag.pedersenGenVestaBlindingTag
     , DomainTag.encryptionTag
     , DomainTag.novaNIFSDomainSep.toNat
     , DomainTag.novaCycleNIFSDomainSep.toNat

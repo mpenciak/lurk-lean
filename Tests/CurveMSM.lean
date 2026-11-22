@@ -1,6 +1,7 @@
 module
 
 public import Lurk.Curve.MSM
+public import Lurk.Curve.Pedersen
 
 /-!
 # Differential Tests for Parallel Signed-Bucket Pippenger MSM (`Pallas` and `Vesta`)
@@ -178,6 +179,74 @@ def run : IO Nat := do
       (gV.scalarMul (PallasFp.ofNat 56)) &&
     (Vesta.msm #[gV, gV.neg, gV, gV.neg] (Array.replicate 4 pMax)).isInf
   expect "Vesta  MSM: edge cases (∞ bases, 0/1/max scalars, duplicate & opposite bases)" vEdgeOk
+
+  -- 6. Pedersen generator derivation (D44): on-curve, non-infinity, canonical even y, distinctness,
+  --    prefix stability, and commitment homomorphism
+  let pParams70 := Pallas.GeneratorParams.generate 70  -- exercises Task.spawn parallel path (n ≥ 64)
+  let pParams16 := Pallas.GeneratorParams.generate 16  -- exercises sequential path (n < 64)
+  let mut pGenOk := pParams70.gens.size == 70 && pParams16.gens.size == 16 &&
+    pParams70.h.isOnCurve && !pParams70.h.isInf && pParams70.h.y.isEven &&
+    pParams70.h == pParams16.h && pParams70.h == Pallas.deriveBlindingGenerator
+  for i in [:70] do
+    let g := pParams70.gens[i]!
+    if !g.isOnCurve || g.isInf || !g.y.isEven || g == pParams70.h then
+      pGenOk := false
+    if i < 16 && g != pParams16.gens[i]! then
+      pGenOk := false
+  -- Pairwise distinctness on first 32 generators + H
+  for i in [:32] do
+    for j in [i + 1 : 32] do
+      if pParams70.gens[i]! == pParams70.gens[j]! then pGenOk := false
+  expect "Pallas Pedersen: Poseidon generators valid (on-curve, non-∞, even y, distinct, prefix-stable)" pGenOk
+
+  let vParams70 := Vesta.GeneratorParams.generate 70
+  let vParams16 := Vesta.GeneratorParams.generate 16
+  let mut vGenOk := vParams70.gens.size == 70 && vParams16.gens.size == 16 &&
+    vParams70.h.isOnCurve && !vParams70.h.isInf && vParams70.h.y.isEven &&
+    vParams70.h == vParams16.h && vParams70.h == Vesta.deriveBlindingGenerator
+  for i in [:70] do
+    let g := vParams70.gens[i]!
+    if !g.isOnCurve || g.isInf || !g.y.isEven || g == vParams70.h then
+      vGenOk := false
+    if i < 16 && g != vParams16.gens[i]! then
+      vGenOk := false
+  for i in [:32] do
+    for j in [i + 1 : 32] do
+      if vParams70.gens[i]! == vParams70.gens[j]! then vGenOk := false
+  expect "Vesta  Pedersen: Poseidon generators valid (on-curve, non-∞, even y, distinct, prefix-stable)" vGenOk
+
+  -- Pedersen additive homomorphism (unblinded and blinded)
+  let aP := pScalars.extract 0 16
+  let bP := pScalars.extract 16 32
+  let abP := Array.ofFn fun i : Fin 16 => aP[i.val]! + bP[i.val]!
+  let r1P := pScalars[32]!
+  let r2P := pScalars[33]!
+  let pPedOk :=
+    (Pallas.commit pParams16 aP |>.add (Pallas.commit pParams16 bP)).eq
+      (Pallas.commit pParams16 abP) &&
+    (Pallas.commitBlinded pParams16 aP r1P |>.add (Pallas.commitBlinded pParams16 bP r2P)).eq
+      (Pallas.commitBlinded pParams16 abP (r1P + r2P)) &&
+    (Pallas.commitBlindedAffine pParams16 aP 0 == Pallas.commitAffine pParams16 aP) &&
+    (Pallas.commit pParams16 (Array.replicate 16 (0 : VestaFp))).isInf &&
+    (Pallas.commitBlinded pParams16 (Array.replicate 16 (0 : VestaFp)) r1P).eq
+      (pParams16.h.scalarMul r1P)
+  expect "Pallas Pedersen: commit & commitBlinded satisfy additive homomorphism & zero/blinding laws" pPedOk
+
+  let aV := vScalars.extract 0 16
+  let bV := vScalars.extract 16 32
+  let abV := Array.ofFn fun i : Fin 16 => aV[i.val]! + bV[i.val]!
+  let r1V := vScalars[32]!
+  let r2V := vScalars[33]!
+  let vPedOk :=
+    (Vesta.commit vParams16 aV |>.add (Vesta.commit vParams16 bV)).eq
+      (Vesta.commit vParams16 abV) &&
+    (Vesta.commitBlinded vParams16 aV r1V |>.add (Vesta.commitBlinded vParams16 bV r2V)).eq
+      (Vesta.commitBlinded vParams16 abV (r1V + r2V)) &&
+    (Vesta.commitBlindedAffine vParams16 aV 0 == Vesta.commitAffine vParams16 aV) &&
+    (Vesta.commit vParams16 (Array.replicate 16 (0 : PallasFp))).isInf &&
+    (Vesta.commitBlinded vParams16 (Array.replicate 16 (0 : PallasFp)) r1V).eq
+      (vParams16.h.scalarMul r1V)
+  expect "Vesta  Pedersen: commit & commitBlinded satisfy additive homomorphism & zero/blinding laws" vPedOk
 
   failed.get
 
