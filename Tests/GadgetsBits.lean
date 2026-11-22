@@ -4,6 +4,7 @@ import Lurk.Gadgets.Basic
 import Lurk.Gadgets.Bool
 import Lurk.Gadgets.Bits
 import Lurk.Gadgets.Mux
+import Lurk.Gadgets.Merkle
 
 /-!
 # Runtime tests for Basic, Bool, Bits, and Mux gadgets
@@ -387,6 +388,63 @@ def run : IO Nat := do
     (dispatch16C.blowupWarnings.isEmpty)
   IO.println dispatch16C.report
   IO.println ""
+
+  -- Compositional Merkle inclusion (depth-3 Poseidon tree, materialized vs Lin.compact)
+  let p3 : PoseidonParams F 3 := PoseidonParams.mkBenchParams 3 .pow5 4 56
+  let h2 (a b : F) : F := poseidonHash2 p3 a b
+  -- 8 leaves at level 0
+  let l0 := f 100; let l1 := f 101; let l2 := f 102; let l3 := f 103
+  let l4 := f 104; let l5 := f 105; let l6 := f 106; let l7 := f 107
+  let n01 := h2 l0 l1; let n23 := h2 l2 l3; let n45 := h2 l4 l5; let n67 := h2 l6 l7
+  let n03 := h2 n01 n23; let n47 := h2 n45 n67
+  let treeRoot := h2 n03 n47
+
+  -- Public layout for depth-3 MerkleVerifyInput: [leaf, sib0, sib1, sib2, bit0, bit1, bit2, root]
+  let mkVerifyIn : MerkleVerifyInput 3 (Lin F) :=
+    { path := { leaf := pubInput 0
+                siblings := #v[pubInput 1, pubInput 2, pubInput 3]
+                isRight := #v[pubInput 4, pubInput 5, pubInput 6] }
+      root := pubInput 7 }
+  let merkleMatC ← compile! (H := Unit) 8 (assertMerkleVerifyCheckedPoseidon p3 mkVerifyIn)
+  let merkleCmpC ← compile! (H := Unit) 8 (assertMerkleVerifyCheckedPoseidonCompact p3 mkVerifyIn)
+  -- Depth-3 materialized: 3 * (352 + 1) + 3 bool + 1 eq = 1063 constraints
+  -- Depth-3 compact:      3 * (240 + 1) + 3 bool + 1 eq =  727 constraints (saves 336c!)
+  expect "merkle(d=3, Poseidon mat=1): 1063 constraints, 1059 allocs"
+    (merkleMatC.numConstraints == 1063 && merkleMatC.numAux == 1059)
+  expect "merkle(d=3, Poseidon compact): 727 constraints, 723 allocs (saves 336c)"
+    (merkleCmpC.numConstraints == 727 && merkleCmpC.numAux == 723)
+  expect "merkle(d=3, Poseidon mat=1): zero blowupWarnings" (merkleMatC.blowupWarnings.isEmpty)
+  expect "merkle(d=3, Poseidon compact): zero blowupWarnings" (merkleCmpC.blowupWarnings.isEmpty)
+  let mMat := merkleMatC.scopes.total
+  let mCmp := merkleCmpC.scopes.total
+  IO.println s!"merkle(d=3, mat=1):   constraints={mMat.constraints}, allocs={mMat.allocs}, \
+    nnz={mMat.nnz}, linNodes={mMat.linNodes}"
+  IO.println s!"merkle(d=3, compact): constraints={mCmp.constraints}, allocs={mCmp.allocs}, \
+    nnz={mCmp.nnz}, linNodes={mCmp.linNodes}"
+
+  -- Leaf 0 (index 000): siblings [l1, n23, n47], isRight [0, 0, 0]
+  let pubLeaf0 := #[l0, l1, n23, n47, 0, 0, 0, treeRoot]
+  -- Leaf 5 (index 101 -> LSB-first [1, 0, 1]): siblings [l4, n67, n03], isRight [1, 0, 1]
+  let pubLeaf5 := #[l5, l4, n67, n03, 1, 0, 1, treeRoot]
+  -- Leaf 7 (index 111): siblings [l6, n45, n03], isRight [1, 1, 1]
+  let pubLeaf7 := #[l7, l6, n45, n03, 1, 1, 1, treeRoot]
+  expect "merkle(d=3): native merkleRoot agrees with treeRoot on leaf 5"
+    (merkleRoot h2 ⟨l5, #v[l4, n67, n03], #v[1, 0, 1]⟩ == treeRoot)
+  expect "merkle(d=3, mat=1): accepts leaf 0" (merkleMatC.check () pubLeaf0).isEmpty
+  expect "merkle(d=3, mat=1): accepts leaf 5" (merkleMatC.check () pubLeaf5).isEmpty
+  expect "merkle(d=3, mat=1): accepts leaf 7" (merkleMatC.check () pubLeaf7).isEmpty
+  expect "merkle(d=3, compact): accepts leaf 0" (merkleCmpC.check () pubLeaf0).isEmpty
+  expect "merkle(d=3, compact): accepts leaf 5" (merkleCmpC.check () pubLeaf5).isEmpty
+  expect "merkle(d=3, compact): accepts leaf 7" (merkleCmpC.check () pubLeaf7).isEmpty
+  -- Forged leaf, sibling, root, and non-boolean direction bit
+  expect "merkle(d=3, compact): rejects forged leaf"
+    ((merkleCmpC.check () #[f 999, l4, n67, n03, 1, 0, 1, treeRoot]).size == 1)
+  expect "merkle(d=3, compact): rejects forged sibling"
+    ((merkleCmpC.check () #[l5, f 999, n67, n03, 1, 0, 1, treeRoot]).size == 1)
+  expect "merkle(d=3, compact): rejects wrong root"
+    ((merkleCmpC.check () #[l5, l4, n67, n03, 1, 0, 1, f 999]).size == 1)
+  expect "merkle(d=3, checked): rejects non-boolean isRight = 2"
+    (!(merkleCmpC.check () #[l5, l4, n67, n03, f 2, 0, 1, treeRoot]).isEmpty)
 
   failed.get
 

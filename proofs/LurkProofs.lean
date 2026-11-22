@@ -10,6 +10,7 @@ import LurkProofs.Gadgets.IsZero
 import LurkProofs.Gadgets.IsEqual
 import LurkProofs.Gadgets.Cons
 import LurkProofs.Gadgets.Poseidon
+import LurkProofs.Gadgets.Merkle
 import LurkProofs.Gadgets.Curve
 import LurkProofs.Gadgets.NonNative
 import LurkProofs.Gadgets.NovaFold

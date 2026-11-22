@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-28] Add and verify compositional Merkle inclusion gadgets (generic + Poseidon) (2026-11-22)
+
+- **Compositional Merkle inclusion & direction-bit soundness** (`Lurk/Gadgets/Merkle.lean`,
+  `proofs/LurkProofs/Gadgets/Merkle.lean`, `merkleRootSpec`, `assertMerkleVerifySpec`,
+  `assertMerkleVerifyCheckedSpec`; D12): Verify `merkleRootWith`/`assertMerkleVerifyWith` require
+  `∀ i : Fin d, IsBool isRight[i]` in `pre` (for `condSwap`), while
+  `assertMerkleVerifyCheckedWith` enforces booleanity of every direction bit + root equality
+  unconditionally (`pre := True`, blocking non-boolean `isRight = 2` witness forgery).
+- **Concrete D12/R4 Poseidon corollaries & wiring** (`Lurk/Gadgets/Merkle.lean`,
+  `proofs/LurkProofs/Gadgets/Merkle.lean`, `Tests/GadgetsBits.lean`, `Lurk.lean`,
+  `proofs/LurkProofs.lean`): 1-line instantiations over `poseidonHash2Gadget` and
+  zero-extra-constraint `poseidonHash2CompactGadget` (depth-3 checked tree: 1063c materialized vs
+  727c compact, -31.6%, 0 blow-up warnings; 15 new tests), wired into `Lurk.lean` and
+  `proofs/LurkProofs.lean`.
+
 ## [RG-27] Migrate Basic/Bool assertions to AssertSpec and add assertNotEqual, safeDiv, divChecked (2026-11-22)
 
 - **`AssertSpec` migration** (`proofs/LurkProofs/Gadgets/Basic.lean`,
