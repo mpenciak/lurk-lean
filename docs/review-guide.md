@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-29] Add compositional circuit_use/circuit_step/circuit_split/circuit_implements tactics (2026-11-22)
+
+- **Offset-free `bind`/`seqRight` stepping lemmas** (`proofs/LurkProofs/Tactics.lean`,
+  `Implements.ofHonest`, `bind_{sound,complete}_step`, `seqRight_{sound,complete}_step`,
+  `bind_assert_{sound,complete}_step`, `seqRight_assert_{sound,complete}_step`, `bind_alloc_*`,
+  `seqRight_enforce_*`): Verify soundness boundaries — `*sound_step` lemmas never assume
+  `Spec.advice` or `AssertSpec.prop`, and `*complete_step` lemmas soundly generalize child output
+  wire and next allocation offset `m := n + size`.
+- **Meta tactics & `@[lurk_circuit]` simp set** (`proofs/LurkProofs/Tactics.lean`,
+  `@[lurk_circuit]` additions, `evalShape_vecOf` low priority, `circuit_complete` `AssertSpec`
+  auto-detection, `circuit_implements`/`!`, `circuit_split`, `circuit_use`, `circuit_step`):
+  Kernel-checked meta tactics automating `Spec`/`AssertSpec` proofs and composite `do`-blocks with
+  zero regressions across all proof modules and resolving the 2 prior `unusedSimpArgs` warnings.
+
 ## [RG-28] Add and verify compositional Merkle inclusion gadgets (generic + Poseidon) (2026-11-22)
 
 - **Compositional Merkle inclusion & direction-bit soundness** (`Lurk/Gadgets/Merkle.lean`,
