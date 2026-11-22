@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-61] Add NonNative causality and Verified bundles (AUD-8 Wave 4B) (2026-11-22)
+
+- **Non-native causality & `Verified` bundles** (`proofs/LurkProofs/Causality/NonNative.lean`,
+  wired into `proofs/LurkProofs/Causality.lean` and `proofs/LurkProofs.lean`): Verify
+  `GadgetCausal` (`_causal`) and `Verified` / `AssertSpec.Verified` (`_verified`) parity across
+  all 20 non-native gadgets (15 families: `assertRangeBits`, `assertLimbsRange`, `assertLimbsEq`,
+  `assertLimbsLessThanConst`, `assertLimbsCanonical`, `limbsOfBits`, `limbsToFieldGadget`,
+  `fieldToLimbs`, `limbsAdd`, `limbsMul` + `schoolbookColGadget_causal`, `limbsReduceWith` /
+  `limbsReduce`, `limbsAddModWith` / `limbsAddMod`, `limbsMulModLazyWith` / `limbsMulModLazy`,
+  `limbsMulModWith` / `limbsMulMod`, `limbsMulAddModWith` / `limbsMulAddMod`).
+- **Witness-generator causality & `[PrimeField F]` compaction** (`evalShape_limbs_eq_of_agreeBelow`,
+  `genCausal_of_limbs`, `genCausal_of_limbs₂`, private `[PrimeField F]` `lin_auxBelow_compact`):
+  Verify `toNat` witness generators (`limbsAddAux`, `limbsMulCarryAux`, `limbsReduceWith`,
+  `limbsAddModWith`, `limbsMulModLazyWith`, `limbsMulModWith`) only read input or previously
+  allocated wires `< cur`, and `lin_auxBelow_compact` keeps `limbsOfBits_causal` /
+  `fieldToLimbs_causal` generic over `[PrimeField F]`.
+
 ## [RG-60] Add Merkle causality and Verified bundles, and specialize Transcript wrappers (AUD-8 Wave 4B) (2026-11-22)
 
 - **Merkle causality & `Verified` bundles** (`proofs/LurkProofs/Causality/Merkle.lean`, wired into
