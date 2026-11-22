@@ -5,15 +5,19 @@ public import Lurk.Gadgets.Bool
 public import Lurk.Circuit.Spec
 
 /-!
-# Tagged pointers and `car`
+# Tagged pointers and cons-cell gadgets
 
-This is the gadget that needs advice (docs/decisions.md, D6). A Lurk pointer is a tag and a hash. To take
-a cons cell apart, the circuit allocates the two component pointers and constrains their hash to
-equal the cell's hash. The witness generator cannot compute the components from the hash. It gets
-them from the prover's store, through the `HasConsPreimage` capability.
+This is the gadget that needs advice (docs/decisions.md, D6). A Lurk pointer is a tag and a hash.
+To take a cons cell apart, the circuit allocates the two component pointers, checks `p.tag = consTag`,
+and constrains their hash to equal the cell's hash. The witness generator cannot compute the
+components from the hash. It gets them from the prover's store, through the `HasConsPreimage`
+capability.
 
-The hash here is a stand-in, not Poseidon. It is not collision resistant and must not be used for
-anything but exercising the DSL.
+By default (`uncons`, `carChecked`), cons openings require a hash gadget parameter and enforce
+`p.tag = consTag` (docs/decisions.md, D19). Single-opening `uncons` is strongly preferred over
+standalone `car` / `cdr`, which open the cell twice and relate the halves only via hash collision
+resistance. Variants that skip the tag check carry `Unchecked`, and test-only `toyHash` helpers
+carry `Toy`; `toyHash` is not collision resistant and must not be used outside DSL tests.
 -/
 
 @[expose] public section
@@ -77,14 +81,16 @@ def selectPtr (cond : Lin F) (a b : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
     let hash ← select cond a.hash b.hash
     pure ⟨tag, hash⟩
 
-/-- The stand-in hash of two pointers, computed directly on values. -/
+/-- Test-only stand-in hash of two pointers, computed directly on values.
+Not collision resistant; do not use outside DSL tests. -/
 def toyHash (car cdr : Ptr F) : F :=
   let s := car.tag + ((2 : Nat) : F) * car.hash + ((3 : Nat) : F) * cdr.tag +
     ((5 : Nat) : F) * cdr.hash + ((7 : Nat) : F)
   let s2 := s * s
   s2 * s2 * s
 
-/-- The stand-in hash of two pointers, in a circuit. Three constraints. -/
+/-- Test-only stand-in hash of two pointers, in a circuit. Three constraints.
+Not collision resistant; do not use outside DSL tests. -/
 def toyHashGadget (car cdr : Ptr (Lin F)) : Circuit F H (Lin F) := scope "toyHash" do
   let s : Lin F := car.tag + .scale ((2 : Nat) : F) car.hash + .scale ((3 : Nat) : F) cdr.tag +
     .scale ((5 : Nat) : F) cdr.hash + .const ((7 : Nat) : F)
@@ -100,16 +106,15 @@ def consWith (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
     let hash ← hashPair cd
     pure ⟨.const consTag, hash⟩
 
-/-- Take a cons cell apart using any hash gadget `hashPair`: return pointers `car` and `cdr`
-whose hash under `hashPair` equals `p.hash`.
+/-- Unchecked cons opening parameterized by `hashPair`: allocates `(car, cdr)` from advice and
+constrains `hashPair (car, cdr) = p.hash`, **without** checking `p.tag = consTag`.
 
-The components come from the advice. If the advice has no entry for the hash, the generator returns
-zeros and the hash constraint fails. This gadget does not check `p.tag`; use `unconsCheckedWith`
-when tag enforcement is required. -/
-def unconsWith [HasConsPreimage H F]
+If the advice has no entry for the hash, the generator returns zeros and the hash constraint fails.
+Prefer `uncons` unless the caller independently constrains `p.tag = consTag`. -/
+def unconsUnchecked [HasConsPreimage H F]
     (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
     (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
-  scope "uncons" do
+  scope "unconsUnchecked" do
     let w ← allocN 4 fun h env =>
       match HasConsPreimage.consPreimage h (p.hash.eval env) with
       | some (car, cdr) => #v[car.tag, car.hash, cdr.tag, cdr.hash]
@@ -120,41 +125,60 @@ def unconsWith [HasConsPreimage H F]
     assertEq hash p.hash "hash of components = hash of cell"
     pure (car, cdr)
 
-/-- Tag-checked `uncons`: enforces `p.tag = consTag` and opens the cons cell with `hashPair`. -/
-def unconsCheckedWith [HasConsPreimage H F]
+/-- Take a cons cell apart safely using hash gadget `hashPair`: enforces `p.tag = consTag` and
+opens `(car, cdr)` in one call so both halves share the same preimage. -/
+def uncons [HasConsPreimage H F]
     (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
     (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
-  scope "unconsChecked" do
+  scope "uncons" do
     assertEq p.tag (.const consTag) "pointer tag = consTag"
-    unconsWith hashPair p
+    unconsUnchecked hashPair p
 
-/-- Take a cons cell apart using `toyHashGadget`. Does not check `p.tag`. -/
-def uncons [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
-  unconsWith (fun cd => toyHashGadget cd.1 cd.2) p
+/-- Temporary Wave 1 compatibility alias for `Lurk/Gadgets/Poseidon.lean` (removed in Wave 3). -/
+abbrev unconsWith := @unconsUnchecked
 
-/-- Tag-checked `uncons` using `toyHashGadget`: enforces `p.tag = consTag`. -/
-def unconsChecked [HasConsPreimage H F] (p : Ptr (Lin F)) :
+/-- Temporary Wave 1 compatibility alias for `Lurk/Gadgets/Poseidon.lean` (removed in Wave 3). -/
+abbrev unconsCheckedWith := @uncons
+
+/-- Unchecked first component of a cons cell, parameterized by `hashPair`.
+
+WARNING: Does **not** check `p.tag = consTag`. Moreover, standalone `car`/`cdr` open the cell twice
+and relate the two halves only through hash collision resistance; prefer single-opening `uncons`
+whenever both components are needed, or `carChecked` when only `car` is needed. -/
+def carUnchecked [HasConsPreimage H F]
+    (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
+    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+  return (← unconsUnchecked hashPair p).1
+
+/-- First component of a tag-checked cons cell, parameterized by `hashPair`.
+
+Prefer single-opening `uncons` whenever both `car` and `cdr` are needed, since calling standalone
+`car` and `cdr` separately opens the cell twice. -/
+def carChecked [HasConsPreimage H F]
+    (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
+    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+  return (← uncons hashPair p).1
+
+/-- Test-only unchecked `uncons` using `toyHashGadget`. Does **not** check `p.tag`.
+For real circuits, use `uncons` with a collision-resistant hash gadget (e.g. Poseidon). -/
+def unconsUncheckedToy [HasConsPreimage H F] (p : Ptr (Lin F)) :
     Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
-  unconsCheckedWith (fun cd => toyHashGadget cd.1 cd.2) p
+  unconsUnchecked (fun cd => toyHashGadget cd.1 cd.2) p
 
-/-- The first component of a cons cell, parameterized by `hashPair`. -/
-def carWith [HasConsPreimage H F]
-    (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
-    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
-  return (← unconsWith hashPair p).1
+/-- Test-only tag-checked `uncons` using `toyHashGadget`: enforces `p.tag = consTag`.
+For real circuits, use `uncons` with a collision-resistant hash gadget (e.g. Poseidon). -/
+def unconsCheckedToy [HasConsPreimage H F] (p : Ptr (Lin F)) :
+    Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+  uncons (fun cd => toyHashGadget cd.1 cd.2) p
 
-/-- The first component of a tag-checked cons cell, parameterized by `hashPair`. -/
-def carCheckedWith [HasConsPreimage H F]
-    (hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F))
-    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
-  return (← unconsCheckedWith hashPair p).1
+/-- Test-only unchecked first component of a cons cell using `toyHashGadget`.
+Prefer `uncons` over standalone `car`/`cdr` (which open the cell twice and skip `p.tag`). -/
+def carUncheckedToy [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+  return (← unconsUncheckedToy p).1
 
-/-- The first component of a cons cell (using `toyHashGadget`). -/
-def car [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
-  return (← uncons p).1
-
-/-- The second component of a cons cell (using `toyHashGadget`). -/
-def cdr [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
-  return (← uncons p).2
+/-- Test-only unchecked second component of a cons cell using `toyHashGadget`.
+Prefer `uncons` over standalone `car`/`cdr` (which open the cell twice and skip `p.tag`). -/
+def cdrUncheckedToy [HasConsPreimage H F] (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+  return (← unconsUncheckedToy p).2
 
 end Lurk

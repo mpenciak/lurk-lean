@@ -40,8 +40,7 @@ def Store.cons (store : Store) (car cdr : Ptr F) : Ptr F × Store :=
 range-checks it to eight bits and exposes it as public input 2. -/
 def demo : Circuit F Store (Lin F) := scope "demo" do
   let p : Ptr (Lin F) := ⟨pubInput 0, pubInput 1⟩
-  assertEq p.tag (.const consTag) "pointer is a cons"
-  let (a, d) ← uncons p
+  let (a, d) ← unconsCheckedToy p
   let same ← isEqual a.tag d.tag
   let r ← select same a.hash d.hash
   let _ ← toBits 8 r
@@ -157,14 +156,27 @@ def main : IO UInt32 := do
   expect "demo: satisfied, tags equal" (demoC.check store #[twin.tag, twin.hash, f 17]).isEmpty
   expect "demo: wrong public output is rejected"
     ((demoC.check store #[cell.tag, cell.hash, f 17]).map (·.info.toString) ==
-      #["circuit/demo#1 (result is the public output)"])
+      #["circuit/demo#0 (result is the public output)"])
   -- Without the store entry the hint fails and the hash constraint names the problem.
   let missing := demoC.check (∅ : Store) #[cell.tag, cell.hash, f 200]
   expect "demo: missing advice fails at the hash check"
     ((missing.map (·.info.toString)).contains
-      "circuit/demo/uncons#0 (hash of components = hash of cell)")
+      "circuit/demo/uncons/unconsUnchecked#0 (hash of components = hash of cell)")
   -- The shape does not depend on the advice or the inputs: it was compiled once, above.
   expect "demo: shape" (demoC.shape.numConstraints == 18 && demoC.shape.numAux == 18)
+
+  -- AUD-5: unqualified `uncons` is tag-checked and rejects a wrong tag even when the hash
+  -- preimage matches in the store.
+  let unconsC ← compile! 6 (do
+    let (a, d) ← uncons (H := Store) (fun cd => toyHashGadget cd.1 cd.2) ⟨pubInput 0, pubInput 1⟩
+    assertPtrEq a ⟨pubInput 2, pubInput 3⟩ "car"
+    assertPtrEq d ⟨pubInput 4, pubInput 5⟩ "cdr")
+  expect "uncons: valid cons cell accepted"
+    (unconsC.check store #[cell.tag, cell.hash, f 2, f 17, f 3, f 200]).isEmpty
+  let wrongTag := unconsC.check store #[f 99, cell.hash, f 2, f 17, f 3, f 200]
+  expect "uncons: wrong tag rejected even with valid hash in store"
+    (wrongTag.map (·.info.toString) == #["circuit/uncons#0 (pointer tag = consTag)"])
+  expect "uncons: no blowup warnings" unconsC.blowupWarnings.isEmpty
 
   let polishFailed ← Tests.CircuitPolish.run
   failed.modify (· + polishFailed)

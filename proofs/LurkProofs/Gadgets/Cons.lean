@@ -14,11 +14,12 @@ Proves soundness and completeness for:
 * `assertTag` and `assertPtrEq` (via non-vacuous `AssertSpec`s);
 * `isPtrEqual` / `isPtrEqualWith` and `selectPtr` (boolean pointer equality and selection);
 * `toyHashGadget` (exact agreement with `toyHash`);
-* `consWith`, `unconsWith`, `unconsCheckedWith`, `carWith`, `carCheckedWith` — parameterized
+* `consWith`, `uncons`, `unconsUnchecked`, `carChecked`, `carUnchecked` — parameterized
   compositionally (docs/decisions.md, D12) over any hash gadget implementing `ptrHashSpec`;
-* Concrete `toyHash`-backed corollaries for `uncons`, `unconsChecked`, `car`, and `cdr`.
+* Concrete `toyHash`-backed corollaries for `unconsUncheckedToy`, `unconsCheckedToy`,
+  `carUncheckedToy`, and `cdrUncheckedToy`.
 
-For tag-checked gadgets (`unconsCheckedWith`, `carCheckedWith`, `unconsChecked`), `p.tag = consTag`
+For tag-checked gadgets (`uncons`, `carChecked`, `unconsCheckedToy`), `p.tag = consTag`
 lives in `advice` (completeness-only) and `post` rather than `pre`, so `Implements.sound` itself
 requires NO precondition on `p.tag` against any prover (AUD-11).
 -/
@@ -265,11 +266,12 @@ theorem consWith_implements {nativeHash : Ptr F × Ptr F → F}
     Implements (In := Both Ptr Ptr) (Out := Ptr) (consWith hashPair) (consSpec nativeHash) :=
   ⟨consWith_sound hi.sound, consWith_complete hi.complete⟩
 
-/-! ## Compositional verification of `unconsWith` and `unconsCheckedWith` -/
+/-! ## Compositional verification of `unconsUnchecked` and `uncons` -/
 
-/-- Specification for `unconsWith`: returns `(car, cdr)` whose `nativeHash` equals `p.hash`.
-Advice guarantees that `HasConsPreimage.consPreimage h p.hash` returns a valid preimage;
-note that `advice` is used ONLY for completeness, never for soundness. -/
+/-- Specification for `unconsUnchecked` (kept under `unconsSpec` in Wave 1 for `Poseidon.lean`
+compatibility): returns `(car, cdr)` whose `nativeHash` equals `p.hash`. Advice guarantees that
+`HasConsPreimage.consPreimage h p.hash` returns a valid preimage; note that `advice` is used ONLY
+for completeness, never for soundness. -/
 def unconsSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) :
     Spec F H Ptr (Both Ptr Ptr) where
   advice h p :=
@@ -277,12 +279,13 @@ def unconsSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) :
       nativeHash (car, cdr) = p.hash
   post p cd := nativeHash cd = p.hash
 
-theorem unconsWith_sound [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+theorem unconsUnchecked_sound [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hs : Sound (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Sound (In := Ptr) (Out := Both Ptr Ptr) (unconsWith hashPair) (unconsSpec nativeHash) := by
+    Sound (In := Ptr) (Out := Both Ptr Ptr)
+      (unconsUnchecked hashPair) (unconsSpec nativeHash) := by
   intro n env p _ hc
-  simp [unconsWith, assertEq] at hc
+  simp [unconsUnchecked, assertEq] at hc
   obtain ⟨hhashC, heq⟩ := hc
   let carW : Ptr (Lin F) := ⟨.var (.aux n), .var (.aux (n + 1))⟩
   let cdrW : Ptr (Lin F) := ⟨.var (.aux (n + 2)), .var (.aux (n + 3))⟩
@@ -290,17 +293,18 @@ theorem unconsWith_sound [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → 
   simp [ptrHashSpec, carW, cdrW] at hhash
   have heq' : ((hashPair (carW, cdrW)).output (n + 4)).eval env = p.hash.eval env :=
     sub_eq_zero.mp heq
-  simp [unconsSpec, unconsWith]
+  simp [unconsSpec, unconsUnchecked]
   rw [← hhash, heq']
 
-theorem unconsWith_complete [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+theorem unconsUnchecked_complete [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Complete (In := Ptr) (Out := Both Ptr Ptr) (unconsWith hashPair) (unconsSpec nativeHash) := by
+    Complete (In := Ptr) (Out := Both Ptr Ptr)
+      (unconsUnchecked hashPair) (unconsSpec nativeHash) := by
   intro n h env p _ hadv hh
   simp [unconsSpec] at hadv
   obtain ⟨carV, cdrV, hlookup, hvalid⟩ := hadv
-  simp [unconsWith, assertEq] at hh ⊢
+  simp [unconsUnchecked, assertEq] at hh ⊢
   obtain ⟨halloc, hhashH⟩ := hh
   let carW : Ptr (Lin F) := ⟨.var (.aux n), .var (.aux (n + 1))⟩
   let cdrW : Ptr (Lin F) := ⟨.var (.aux (n + 2)), .var (.aux (n + 3))⟩
@@ -323,14 +327,23 @@ theorem unconsWith_complete [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F �
   refine ⟨hhashC, ?_⟩
   rw [hhashOut, h0, h1, h2, h3, hvalid, sub_self]
 
+theorem unconsUnchecked_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+    {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
+    (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
+    Implements (In := Ptr) (Out := Both Ptr Ptr)
+      (unconsUnchecked hashPair) (unconsSpec nativeHash) :=
+  ⟨unconsUnchecked_sound hi.sound, unconsUnchecked_complete hi⟩
+
+/-- Temporary Wave 1 compatibility alias for `Poseidon.lean` (removed in Wave 3). -/
 theorem unconsWith_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
     Implements (In := Ptr) (Out := Both Ptr Ptr) (unconsWith hashPair) (unconsSpec nativeHash) :=
-  ⟨unconsWith_sound hi.sound, unconsWith_complete hi⟩
+  unconsUnchecked_implements hi
 
-/-- Specification for `unconsCheckedWith`: `advice` requires `p.tag = consTag` and a valid
-preimage (completeness only), while `Sound` holds unconditionally (`pre := True`) and guarantees
+/-- Specification for tag-checked `uncons` (kept under `unconsCheckedSpec` in Wave 1 for
+`Poseidon.lean` compatibility): `advice` requires `p.tag = consTag` and a valid preimage
+(completeness only), while `Sound` holds unconditionally (`pre := True`) and guarantees
 `p.tag = consTag ∧ nativeHash (car, cdr) = p.hash` (AUD-11). -/
 def unconsCheckedSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) :
     Spec F H Ptr (Both Ptr Ptr) where
@@ -340,21 +353,38 @@ def unconsCheckedSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) 
       nativeHash (car, cdr) = p.hash
   post p cd := p.tag = consTag ∧ nativeHash cd = p.hash
 
-theorem unconsCheckedWith_sound [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+theorem uncons_sound [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hs : Sound (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Sound (In := Ptr) (Out := Both Ptr Ptr)
-      (unconsCheckedWith hashPair) (unconsCheckedSpec nativeHash) := by
+    Sound (In := Ptr) (Out := Both Ptr Ptr) (uncons hashPair) (unconsCheckedSpec nativeHash) := by
   intro n env p _ hc
-  simp [unconsCheckedWith, assertEq] at hc
+  simp [uncons, assertEq] at hc
   obtain ⟨htag, huncons⟩ := hc
-  have hpost := unconsWith_sound hs n env p trivial huncons
+  have hpost := unconsUnchecked_sound hs n env p trivial huncons
   simp [unconsSpec] at hpost
   refine ⟨sub_eq_zero.mp htag, ?_⟩
-  simpa [unconsCheckedWith, assertEq] using hpost
+  simpa [uncons, assertEq] using hpost
+
+theorem uncons_complete [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+    {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
+    (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
+    Complete (In := Ptr) (Out := Both Ptr Ptr) (uncons hashPair) (unconsCheckedSpec nativeHash) := by
+  intro n h env p _ hadv hh
+  simp [unconsCheckedSpec] at hadv
+  obtain ⟨htag, hadv'⟩ := hadv
+  simp [uncons, assertEq] at hh ⊢
+  refine ⟨sub_eq_zero.mpr htag, ?_⟩
+  exact unconsUnchecked_complete hi n h env p trivial hadv' hh
+
+theorem uncons_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+    {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
+    (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
+    Implements (In := Ptr) (Out := Both Ptr Ptr)
+      (uncons hashPair) (unconsCheckedSpec nativeHash) :=
+  ⟨uncons_sound hi.sound, uncons_complete hi⟩
 
 /-- Temporary Wave 1 compatibility corollary for `Poseidon.lean`: 1-line specialization of
-`unconsCheckedWith_sound` (whose spec now has `pre := True`, AUD-11). -/
+`uncons_sound` (removed in Wave 3). -/
 theorem unconsCheckedWith_sound_uncond [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hs : Sound (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash))
@@ -363,30 +393,19 @@ theorem unconsCheckedWith_sound_uncond [HasConsPreimage H F] {nativeHash : Ptr F
     (evalShape (In := Ptr) env p).tag = consTag ∧
       nativeHash (evalShape (In := Both Ptr Ptr) env ((unconsCheckedWith hashPair p).output n)) =
         (evalShape (In := Ptr) env p).hash :=
-  unconsCheckedWith_sound hs n env p trivial hc
+  uncons_sound hs n env p trivial hc
 
-theorem unconsCheckedWith_complete [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
-    {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
-    (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Complete (In := Ptr) (Out := Both Ptr Ptr)
-      (unconsCheckedWith hashPair) (unconsCheckedSpec nativeHash) := by
-  intro n h env p _ hadv hh
-  simp [unconsCheckedSpec] at hadv
-  obtain ⟨htag, hadv'⟩ := hadv
-  simp [unconsCheckedWith, assertEq] at hh ⊢
-  refine ⟨sub_eq_zero.mpr htag, ?_⟩
-  exact unconsWith_complete hi n h env p trivial hadv' hh
-
+/-- Temporary Wave 1 compatibility alias for `Poseidon.lean` (removed in Wave 3). -/
 theorem unconsCheckedWith_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
     Implements (In := Ptr) (Out := Both Ptr Ptr)
       (unconsCheckedWith hashPair) (unconsCheckedSpec nativeHash) :=
-  ⟨unconsCheckedWith_sound hi.sound, unconsCheckedWith_complete hi⟩
+  uncons_implements hi
 
-/-! ## Compositional verification of `carWith` and `carCheckedWith` -/
+/-! ## Compositional verification of `carUnchecked` and `carChecked` -/
 
-/-- Specification for `carWith`: returns a pointer `a` such that some `d` hashes with `a` to
+/-- Specification for `carUnchecked`: returns a pointer `a` such that some `d` hashes with `a` to
 `p.hash`. -/
 def carSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) : Spec F H Ptr Ptr where
   advice h p :=
@@ -394,32 +413,32 @@ def carSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) : Spec F H
       nativeHash (car, cdr) = p.hash
   post p a := ∃ d, nativeHash (a, d) = p.hash
 
-theorem carWith_sound [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+theorem carUnchecked_sound [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hs : Sound (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Sound (In := Ptr) (Out := Ptr) (carWith hashPair) (carSpec nativeHash) := by
+    Sound (In := Ptr) (Out := Ptr) (carUnchecked hashPair) (carSpec nativeHash) := by
   intro n env p _ hc
-  simp [carWith] at hc
-  have hpost := unconsWith_sound hs n env p trivial hc
+  simp [carUnchecked] at hc
+  have hpost := unconsUnchecked_sound hs n env p trivial hc
   simp [unconsSpec] at hpost
-  refine ⟨evalShape (In := Ptr) env ((unconsWith hashPair p).output n).2, ?_⟩
-  simpa [carWith] using hpost
+  refine ⟨evalShape (In := Ptr) env ((unconsUnchecked hashPair p).output n).2, ?_⟩
+  simpa [carUnchecked] using hpost
 
-theorem carWith_complete [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+theorem carUnchecked_complete [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Complete (In := Ptr) (Out := Ptr) (carWith hashPair) (carSpec nativeHash) := by
+    Complete (In := Ptr) (Out := Ptr) (carUnchecked hashPair) (carSpec nativeHash) := by
   intro n h env p _ hadv hh
-  simp [carWith] at hh ⊢
-  exact unconsWith_complete hi n h env p trivial hadv hh
+  simp [carUnchecked] at hh ⊢
+  exact unconsUnchecked_complete hi n h env p trivial hadv hh
 
-theorem carWith_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+theorem carUnchecked_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Implements (In := Ptr) (Out := Ptr) (carWith hashPair) (carSpec nativeHash) :=
-  ⟨carWith_sound hi.sound, carWith_complete hi⟩
+    Implements (In := Ptr) (Out := Ptr) (carUnchecked hashPair) (carSpec nativeHash) :=
+  ⟨carUnchecked_sound hi.sound, carUnchecked_complete hi⟩
 
-/-- Specification for `carCheckedWith`: `advice` requires `p.tag = consTag` and a valid preimage
+/-- Specification for `carChecked`: `advice` requires `p.tag = consTag` and a valid preimage
 (completeness only), while `Sound` holds unconditionally (`pre := True`) and guarantees
 `p.tag = consTag` and a valid `car` (AUD-11). -/
 def carCheckedSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) : Spec F H Ptr Ptr where
@@ -429,73 +448,74 @@ def carCheckedSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) : S
       nativeHash (car, cdr) = p.hash
   post p a := p.tag = consTag ∧ ∃ d, nativeHash (a, d) = p.hash
 
-theorem carCheckedWith_sound [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+theorem carChecked_sound [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hs : Sound (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Sound (In := Ptr) (Out := Ptr) (carCheckedWith hashPair) (carCheckedSpec nativeHash) := by
+    Sound (In := Ptr) (Out := Ptr) (carChecked hashPair) (carCheckedSpec nativeHash) := by
   intro n env p _ hc
-  simp [carCheckedWith] at hc
-  have hpost := unconsCheckedWith_sound hs n env p trivial hc
+  simp [carChecked] at hc
+  have hpost := uncons_sound hs n env p trivial hc
   simp [unconsCheckedSpec] at hpost
-  refine ⟨hpost.1, evalShape (In := Ptr) env ((unconsCheckedWith hashPair p).output n).2, ?_⟩
-  simpa [carCheckedWith] using hpost.2
+  refine ⟨hpost.1, evalShape (In := Ptr) env ((uncons hashPair p).output n).2, ?_⟩
+  simpa [carChecked] using hpost.2
 
-theorem carCheckedWith_complete [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+theorem carChecked_complete [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Complete (In := Ptr) (Out := Ptr) (carCheckedWith hashPair) (carCheckedSpec nativeHash) := by
+    Complete (In := Ptr) (Out := Ptr) (carChecked hashPair) (carCheckedSpec nativeHash) := by
   intro n h env p _ hadv hh
   simp [carCheckedSpec] at hadv
-  simp [carCheckedWith] at hh ⊢
-  exact unconsCheckedWith_complete hi n h env p trivial hadv hh
+  simp [carChecked] at hh ⊢
+  exact uncons_complete hi n h env p trivial hadv hh
 
-theorem carCheckedWith_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
+theorem carChecked_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Implements (In := Ptr) (Out := Ptr) (carCheckedWith hashPair) (carCheckedSpec nativeHash) :=
-  ⟨carCheckedWith_sound hi.sound, carCheckedWith_complete hi⟩
+    Implements (In := Ptr) (Out := Ptr) (carChecked hashPair) (carCheckedSpec nativeHash) :=
+  ⟨carChecked_sound hi.sound, carChecked_complete hi⟩
 
-/-! ## Concrete `toyHash`-backed corollaries (`uncons`, `unconsChecked`, `car`, `cdr`) -/
+/-! ## Concrete test-only `toyHash`-backed corollaries -/
 
-theorem uncons_implements [HasConsPreimage H F] :
+theorem unconsUncheckedToy_implements [HasConsPreimage H F] :
     Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (uncons (F := F) (H := H)) (unconsSpec (H := H) (fun cd => toyHash cd.1 cd.2)) := by
-  have hi := unconsWith_implements (F := F) (H := H) toyHashGadget_implements
+      (unconsUncheckedToy (F := F) (H := H))
+      (unconsSpec (H := H) (fun cd => toyHash cd.1 cd.2)) := by
+  have hi := unconsUnchecked_implements (F := F) (H := H) toyHashGadget_implements
   exact ⟨fun n env p => hi.sound n env p, fun n h env p => hi.complete n h env p⟩
 
-theorem unconsChecked_implements [HasConsPreimage H F] :
+theorem unconsCheckedToy_implements [HasConsPreimage H F] :
     Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (unconsChecked (F := F) (H := H))
+      (unconsCheckedToy (F := F) (H := H))
       (unconsCheckedSpec (H := H) (fun cd => toyHash cd.1 cd.2)) := by
-  have hi := unconsCheckedWith_implements (F := F) (H := H) toyHashGadget_implements
+  have hi := uncons_implements (F := F) (H := H) toyHashGadget_implements
   exact ⟨fun n env p => hi.sound n env p, fun n h env p => hi.complete n h env p⟩
 
-theorem car_implements [HasConsPreimage H F] :
+theorem carUncheckedToy_implements [HasConsPreimage H F] :
     Implements (In := Ptr) (Out := Ptr)
-      (car (F := F) (H := H)) (carSpec (H := H) (fun cd => toyHash cd.1 cd.2)) := by
-  have hi := carWith_implements (F := F) (H := H) toyHashGadget_implements
+      (carUncheckedToy (F := F) (H := H)) (carSpec (H := H) (fun cd => toyHash cd.1 cd.2)) := by
+  have hi := carUnchecked_implements (F := F) (H := H) toyHashGadget_implements
   exact ⟨fun n env p => hi.sound n env p, fun n h env p => hi.complete n h env p⟩
 
-/-- Specification for `cdr`: returns a pointer `d` such that some `a` hashes with `d` to
-`p.hash`. -/
+/-- Specification for `cdrUncheckedToy`: returns a pointer `d` such that some `a` hashes with
+`d` to `p.hash`. -/
 def cdrSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) : Spec F H Ptr Ptr where
   advice h p :=
     ∃ car cdr, HasConsPreimage.consPreimage h p.hash = some (car, cdr) ∧
       nativeHash (car, cdr) = p.hash
   post p d := ∃ a, nativeHash (a, d) = p.hash
 
-theorem cdr_implements [HasConsPreimage H F] :
+theorem cdrUncheckedToy_implements [HasConsPreimage H F] :
     Implements (In := Ptr) (Out := Ptr)
-      (cdr (F := F) (H := H)) (cdrSpec (H := H) (fun cd => toyHash cd.1 cd.2)) := by
+      (cdrUncheckedToy (F := F) (H := H)) (cdrSpec (H := H) (fun cd => toyHash cd.1 cd.2)) := by
   refine ⟨?_, ?_⟩
   · intro n env p _ hc
-    simp [cdr] at hc
-    have hpost := (uncons_implements (F := F) (H := H)).sound n env p trivial hc
+    simp [cdrUncheckedToy] at hc
+    have hpost := (unconsUncheckedToy_implements (F := F) (H := H)).sound n env p trivial hc
     simp [unconsSpec] at hpost
-    refine ⟨evalShape (In := Ptr) env ((uncons (F := F) (H := H) p).output n).1, ?_⟩
-    simpa [cdr] using hpost
+    refine ⟨evalShape (In := Ptr) env ((unconsUncheckedToy (F := F) (H := H) p).output n).1, ?_⟩
+    simpa [cdrUncheckedToy] using hpost
   · intro n h env p _ hadv hh
-    simp [cdr] at hh ⊢
-    exact (uncons_implements (F := F) (H := H)).complete n h env p trivial hadv hh
+    simp [cdrUncheckedToy] at hh ⊢
+    exact (unconsUncheckedToy_implements (F := F) (H := H)).complete n h env p trivial hadv hh
 
 end Lurk

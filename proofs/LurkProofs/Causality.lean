@@ -502,12 +502,12 @@ theorem consWith_causal {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (
     h1 fun m hash _ hhash => ?_
   simpa using hhash
 
-theorem unconsWith_causal [HasConsPreimage H F]
+theorem unconsUnchecked_causal [HasConsPreimage H F]
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hh : GadgetCausal (In := Both Ptr Ptr) (Out := Single) hashPair) :
-    GadgetCausal (In := Ptr) (Out := Both Ptr Ptr) (unconsWith hashPair) := by
+    GadgetCausal (In := Ptr) (Out := Both Ptr Ptr) (unconsUnchecked hashPair) := by
   intro n p hp
-  simp only [unconsWith, allWires_ptr, allWires_both, opsCausal_scope, output_scope,
+  simp only [unconsUnchecked, allWires_ptr, allWires_both, opsCausal_scope, output_scope,
     size_scope] at hp ⊢
   have hgen : GenCausal n (fun h env =>
       match HasConsPreimage.consPreimage (H := H) (F := F) h (p.hash.eval env) with
@@ -548,23 +548,70 @@ theorem unconsWith_causal [HasConsPreimage H F]
     ⟨(hw' 0 (by omega)).mono hm13, (hw' 1 (by omega)).mono hm13⟩
     ⟨(hw' 2 (by omega)).mono hm13, (hw' 3 (by omega)).mono hm13⟩
 
-theorem unconsCheckedWith_causal [HasConsPreimage H F]
+theorem uncons_causal [HasConsPreimage H F]
     {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
     (hh : GadgetCausal (In := Both Ptr Ptr) (Out := Single) hashPair) :
-    GadgetCausal (In := Ptr) (Out := Both Ptr Ptr) (unconsCheckedWith hashPair) := by
+    GadgetCausal (In := Ptr) (Out := Both Ptr Ptr) (uncons hashPair) := by
   intro n p hp
-  simp only [unconsCheckedWith, opsCausal_scope, output_scope, size_scope,
+  simp only [uncons, opsCausal_scope, output_scope, size_scope,
     opsCausal_bind, Circuit.output_bind, Circuit.size_bind, assertEq,
     opsCausal_enforce_circuit, size_enforce, true_and, Nat.add_zero, Nat.zero_add]
-  exact unconsWith_causal hh n p hp
+  exact unconsUnchecked_causal hh n p hp
 
-theorem uncons_causal [HasConsPreimage H F] :
-    GadgetCausal (F := F) (H := H) (In := Ptr) (Out := Both Ptr Ptr) uncons :=
-  fun n p hp => unconsWith_causal toyHashGadget_causal n p hp
+theorem carUnchecked_causal [HasConsPreimage H F]
+    {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
+    (hh : GadgetCausal (In := Both Ptr Ptr) (Out := Single) hashPair) :
+    GadgetCausal (In := Ptr) (Out := Ptr) (carUnchecked hashPair) := by
+  intro n p hp
+  simp only [carUnchecked, allWires_ptr] at hp ⊢
+  have hu := unconsUnchecked_causal hh n p hp
+  refine causal_bind
+    (P := fun m (cd : Ptr (Lin F) × Ptr (Lin F)) =>
+      (cd.1.tag.auxBelow m ∧ cd.1.hash.auxBelow m) ∧
+        (cd.2.tag.auxBelow m ∧ cd.2.hash.auxBelow m))
+    (Q := fun m (out : Ptr (Lin F)) => out.tag.auxBelow m ∧ out.hash.auxBelow m)
+    hu fun m cd _ hcd => ?_
+  simpa using hcd.1
 
-theorem unconsChecked_causal [HasConsPreimage H F] :
-    GadgetCausal (F := F) (H := H) (In := Ptr) (Out := Both Ptr Ptr) unconsChecked :=
-  fun n p hp => unconsCheckedWith_causal toyHashGadget_causal n p hp
+theorem carChecked_causal [HasConsPreimage H F]
+    {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
+    (hh : GadgetCausal (In := Both Ptr Ptr) (Out := Single) hashPair) :
+    GadgetCausal (In := Ptr) (Out := Ptr) (carChecked hashPair) := by
+  intro n p hp
+  simp only [carChecked, allWires_ptr] at hp ⊢
+  have hu := uncons_causal hh n p hp
+  refine causal_bind
+    (P := fun m (cd : Ptr (Lin F) × Ptr (Lin F)) =>
+      (cd.1.tag.auxBelow m ∧ cd.1.hash.auxBelow m) ∧
+        (cd.2.tag.auxBelow m ∧ cd.2.hash.auxBelow m))
+    (Q := fun m (out : Ptr (Lin F)) => out.tag.auxBelow m ∧ out.hash.auxBelow m)
+    hu fun m cd _ hcd => ?_
+  simpa using hcd.1
+
+theorem unconsUncheckedToy_causal [HasConsPreimage H F] :
+    GadgetCausal (F := F) (H := H) (In := Ptr) (Out := Both Ptr Ptr) unconsUncheckedToy :=
+  fun n p hp => unconsUnchecked_causal toyHashGadget_causal n p hp
+
+theorem unconsCheckedToy_causal [HasConsPreimage H F] :
+    GadgetCausal (F := F) (H := H) (In := Ptr) (Out := Both Ptr Ptr) unconsCheckedToy :=
+  fun n p hp => uncons_causal toyHashGadget_causal n p hp
+
+theorem carUncheckedToy_causal [HasConsPreimage H F] :
+    GadgetCausal (F := F) (H := H) (In := Ptr) (Out := Ptr) carUncheckedToy :=
+  fun n p hp => carUnchecked_causal toyHashGadget_causal n p hp
+
+theorem cdrUncheckedToy_causal [HasConsPreimage H F] :
+    GadgetCausal (F := F) (H := H) (In := Ptr) (Out := Ptr) cdrUncheckedToy := by
+  intro n p hp
+  simp only [cdrUncheckedToy, allWires_ptr] at hp ⊢
+  have hu := unconsUncheckedToy_causal (F := F) (H := H) n p hp
+  refine causal_bind
+    (P := fun m (cd : Ptr (Lin F) × Ptr (Lin F)) =>
+      (cd.1.tag.auxBelow m ∧ cd.1.hash.auxBelow m) ∧
+        (cd.2.tag.auxBelow m ∧ cd.2.hash.auxBelow m))
+    (Q := fun m (out : Ptr (Lin F)) => out.tag.auxBelow m ∧ out.hash.auxBelow m)
+    hu fun m cd _ hcd => ?_
+  simpa using hcd.2
 
 end ConsCausality
 

@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-44] Make unqualified uncons safe and hash-parameterized; mark toy/unchecked variants (AUD-5) (2026-11-22)
+
+- **Safe `Cons` defaults & naming** (`Lurk/Gadgets/Cons.lean`, `uncons`, `unconsUnchecked`,
+  `carChecked`, `carUnchecked`, `unconsUncheckedToy`, `unconsCheckedToy`, `carUncheckedToy`,
+  `cdrUncheckedToy`, `unconsWith`, `unconsCheckedWith`; `D19`): Verify unqualified `uncons`
+  requires a `hashPair` gadget and enforces `p.tag = consTag`, unchecked/toy variants carry
+  `Unchecked`/`Toy`, docstrings warn that standalone `car`/`cdr` open the cell twice and recommend
+  single-opening `uncons`, and temporary Wave 1 aliases (`unconsWith`, `unconsCheckedWith`)
+  preserve `Lurk/Gadgets/Poseidon.lean` until Wave 3.
+- **Proofs, causality & tests** (`proofs/LurkProofs/Gadgets/Cons.lean`, `uncons_implements`,
+  `unconsUnchecked_implements`, `carChecked_implements`, `carUnchecked_implements`,
+  `unconsWith_implements`, `unconsCheckedWith_implements`, `unconsCheckedWith_sound_uncond`,
+  `*Toy_implements`; `proofs/LurkProofs/Causality.lean`, `ConsCausality`; `Tests/Main.lean`):
+  Verify specs/proofs and causality match the renamed gadgets, and verify `Tests/Main.lean` tests
+  `demo` via `unconsCheckedToy` plus a wrong-tag rejection test for unqualified `uncons` even when
+  the hash preimage matches in the store.
+
 ## [RG-43] Add Cons AssertSpecs and make unconsCheckedSpec non-vacuous (AUD-11, AUD-12) (2026-11-22)
 
 - **Non-vacuous `Cons` specifications** (`proofs/LurkProofs/Gadgets/Cons.lean`, `unconsCheckedSpec`,
