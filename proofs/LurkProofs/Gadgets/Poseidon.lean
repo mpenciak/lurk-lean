@@ -415,7 +415,8 @@ private theorem partialRoundsLoopGadget_sound {t : Nat} (params : PoseidonParams
   | k + 1, offset, hk, n, env, state, hc => by
       circuit_simp [partialRoundsLoopGadget] at hc
       obtain ⟨hroundC, hrestC⟩ := hc
-      let doMat := decide (materializePeriod > 0) && ((offset + 1) % materializePeriod == 0)
+      let doMat := decide (materializePeriod > 0) &&
+        ((offset - params.halfFullRounds + 1) % materializePeriod == 0)
       have hround := partialRoundGadget_sound (F := F) (H := H)
         params.sboxExp params.mds params.roundConstants[offset] doMat n env state trivial hroundC
       simp only [partialRoundSpec, evalShape_vec] at hround
@@ -439,7 +440,8 @@ private theorem partialRoundsLoopGadget_complete {t : Nat} (params : PoseidonPar
   | k + 1, offset, hk, n, h, env, state, hh => by
       circuit_simp [partialRoundsLoopGadget] at hh ⊢
       obtain ⟨hroundH, hrestH⟩ := hh
-      let doMat := decide (materializePeriod > 0) && ((offset + 1) % materializePeriod == 0)
+      let doMat := decide (materializePeriod > 0) &&
+        ((offset - params.halfFullRounds + 1) % materializePeriod == 0)
       exact ⟨partialRoundGadget_complete (F := F) (H := H)
           params.sboxExp params.mds params.roundConstants[offset] doMat
           n h env state trivial trivial hroundH,
@@ -506,7 +508,7 @@ theorem poseidonHash2Gadget_sound (params : PoseidonParams F 3)
   intro n env ⟨x, y⟩ _ hc
   circuit_simp [poseidonHash2Gadget] at hc
   have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
-    n env #v[.const ((2 : Nat) : F), x, y] trivial hc
+    n env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial hc
   simp only [poseidonPermSpec, evalShape_vec] at hperm
   simp only [poseidonHash2Spec, evalShape_both, evalShape_single, poseidonHash2Gadget,
     poseidonHash2]
@@ -522,7 +524,7 @@ theorem poseidonHash2Gadget_complete (params : PoseidonParams F 3)
   intro n h env ⟨x, y⟩ _ _ hh
   circuit_simp [poseidonHash2Gadget] at hh ⊢
   exact poseidonPermGadget_complete (F := F) (H := H) params materializePeriod
-    n h env #v[.const ((2 : Nat) : F), x, y] trivial trivial hh
+    n h env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial trivial hh
 
 theorem poseidonHash2Gadget_implements (params : PoseidonParams F 3)
     (materializePeriod : Nat := 1) :
@@ -546,7 +548,7 @@ theorem poseidonHash4Gadget_sound (params : PoseidonParams F 5)
   intro n env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ hc
   circuit_simp [poseidonHash4Gadget] at hc
   have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
-    n env #v[.const ((4 : Nat) : F), a, b, c, d] trivial hc
+    n env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial hc
   simp only [poseidonPermSpec, evalShape_vec] at hperm
   simp only [poseidonHash4Spec, evalShape_both, evalShape_single, poseidonHash4Gadget,
     poseidonHash4]
@@ -563,7 +565,7 @@ theorem poseidonHash4Gadget_complete (params : PoseidonParams F 5)
   intro n h env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ _ hh
   circuit_simp [poseidonHash4Gadget] at hh ⊢
   exact poseidonPermGadget_complete (F := F) (H := H) params materializePeriod
-    n h env #v[.const ((4 : Nat) : F), a, b, c, d] trivial trivial hh
+    n h env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial trivial hh
 
 theorem poseidonHash4Gadget_implements (params : PoseidonParams F 5)
     (materializePeriod : Nat := 1) :
@@ -630,20 +632,31 @@ theorem poseidonSpongeGadget_sound {r : Nat} (hr : 0 < r) (params : PoseidonPara
       ((poseidonSpongeGadget (H := H) hr params domainTag blocks materializePeriod).ops n)) :
     ((poseidonSpongeGadget (H := H) hr params domainTag blocks materializePeriod).output n).eval env =
       poseidonSponge hr params domainTag (blocks.map fun blk => blk.map (Lin.eval env)) := by
-  circuit_simp [poseidonSpongeGadget] at hc
   let init : Vector (Lin F) (r + 1) := Vector.ofFn fun i : Fin (r + 1) =>
     if i.val = 0 then .const domainTag else 0
-  have habs := poseidonSpongeAbsorbGadget_sound (H := H) params materializePeriod
-    blocks init n env hc
   have hinit : init.map (Lin.eval env) =
       Vector.ofFn (fun i : Fin (r + 1) => if i.val = 0 then domainTag else 0) := by
     ext i hi
     by_cases hi0 : i = 0 <;> simp [init, hi0]
-  rw [hinit] at habs
-  simp only [poseidonSpongeGadget, poseidonSponge]
-  circuit_simp
-  have h1 := congrArg (fun v : Vector F (r + 1) => v[1]'(by omega)) habs
-  simpa [init] using h1
+  cases blocks with
+  | nil =>
+      circuit_simp [poseidonSpongeGadget] at hc
+      have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
+        n env init trivial hc
+      simp only [poseidonPermSpec, evalShape_vec, hinit] at hperm
+      simp only [poseidonSpongeGadget, poseidonSponge, List.map_nil]
+      circuit_simp
+      have h1 := congrArg (fun v : Vector F (r + 1) => v[1]'(by omega)) hperm
+      simpa [init] using h1
+  | cons blk rest =>
+      circuit_simp [poseidonSpongeGadget] at hc
+      have habs := poseidonSpongeAbsorbGadget_sound (H := H) params materializePeriod
+        (blk :: rest) init n env hc
+      rw [hinit] at habs
+      simp only [poseidonSpongeGadget, poseidonSponge, List.map_cons]
+      circuit_simp
+      have h1 := congrArg (fun v : Vector F (r + 1) => v[1]'(by omega)) habs
+      simpa [init] using h1
 
 theorem poseidonSpongeGadget_complete {r : Nat} (hr : 0 < r) (params : PoseidonParams F (r + 1))
     (domainTag : F) (blocks : List (Vector (Lin F) r)) (materializePeriod : Nat := 1)
@@ -652,8 +665,14 @@ theorem poseidonSpongeGadget_complete {r : Nat} (hr : 0 < r) (params : PoseidonP
       ((poseidonSpongeGadget (H := H) hr params domainTag blocks materializePeriod).ops n)) :
     ConstraintsHold env
       ((poseidonSpongeGadget (H := H) hr params domainTag blocks materializePeriod).ops n) := by
-  circuit_simp [poseidonSpongeGadget] at hh ⊢
-  exact poseidonSpongeAbsorbGadget_complete (H := H) params materializePeriod blocks _ n h env hh
+  cases blocks with
+  | nil =>
+      circuit_simp [poseidonSpongeGadget] at hh ⊢
+      exact poseidonPermGadget_complete (H := H) params materializePeriod n h env _ trivial trivial hh
+  | cons blk rest =>
+      circuit_simp [poseidonSpongeGadget] at hh ⊢
+      exact poseidonSpongeAbsorbGadget_complete (H := H) params materializePeriod
+        (blk :: rest) _ n h env hh
 
 /-! ## D12 Compositional Verification: Poseidon-backed Lurk Cons Gadgets -/
 
@@ -851,7 +870,7 @@ theorem poseidonHash2CompactGadget_implements (params : PoseidonParams F 3) :
     intro n env ⟨x, y⟩ _ hc
     circuit_simp [poseidonHash2CompactGadget] at hc
     have hperm := poseidonPermCompactGadget_sound (F := F) (H := H) params
-      n env #v[.const ((2 : Nat) : F), x, y] trivial hc
+      n env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial hc
     simp only [poseidonPermSpec, evalShape_vec] at hperm
     simp only [poseidonHash2Spec, evalShape_both, evalShape_single, poseidonHash2CompactGadget,
       poseidonHash2]
@@ -862,7 +881,7 @@ theorem poseidonHash2CompactGadget_implements (params : PoseidonParams F 3) :
     intro n h env ⟨x, y⟩ _ _ hh
     circuit_simp [poseidonHash2CompactGadget] at hh ⊢
     exact poseidonPermCompactGadget_complete (F := F) (H := H) params
-      n h env #v[.const ((2 : Nat) : F), x, y] trivial trivial hh
+      n h env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial trivial hh
 
 theorem poseidonHash4CompactGadget_implements (params : PoseidonParams F 5) :
     Implements (In := Both (Both Single Single) (Both Single Single)) (Out := Single)
@@ -873,7 +892,7 @@ theorem poseidonHash4CompactGadget_implements (params : PoseidonParams F 5) :
     intro n env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ hc
     circuit_simp [poseidonHash4CompactGadget] at hc
     have hperm := poseidonPermCompactGadget_sound (F := F) (H := H) params
-      n env #v[.const ((4 : Nat) : F), a, b, c, d] trivial hc
+      n env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial hc
     simp only [poseidonPermSpec, evalShape_vec] at hperm
     simp only [poseidonHash4Spec, evalShape_both, evalShape_single, poseidonHash4CompactGadget,
       poseidonHash4]
@@ -884,7 +903,7 @@ theorem poseidonHash4CompactGadget_implements (params : PoseidonParams F 5) :
     intro n h env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ _ hh
     circuit_simp [poseidonHash4CompactGadget] at hh ⊢
     exact poseidonPermCompactGadget_complete (F := F) (H := H) params
-      n h env #v[.const ((4 : Nat) : F), a, b, c, d] trivial trivial hh
+      n h env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial trivial hh
 
 theorem poseidonHashPtrsCompactGadget_implements (params : PoseidonParams F 5) :
     Implements (In := Both Ptr Ptr) (Out := Single)

@@ -225,6 +225,134 @@ def runTests : IO Nat := do
   expect "poseidonSponge: wrong digest rejected"
     (!(spC.check () #[f 10, f 20, f 30, f 40, spVal + 1]).isEmpty)
 
+  -- 5b. AUD-16: partialRoundsLoopGadget uses relative partial-round index (0 .. rp - 1).
+  -- With t=3, pow5, rp=6, materializePeriod=4, only relative step 3 materializes (+2c = 20c partial):
+  -- rf=3 (6 full * 9c = 54c) => 74c; rf=4 (8 full * 9c = 72c) => 92c.
+  let p_rf3 := PoseidonParams.mkBenchParams (F := F) 3 .pow5 3 6
+  let p_rf4 := PoseidonParams.mkBenchParams (F := F) 3 .pow5 4 6
+  let c_rf3 ← compile! 6 (do
+    let state : Vector (Lin F) 3 := Vector.ofFn fun i : Fin 3 => pubInput i.val
+    let out ← poseidonPermGadget (H := Unit) p_rf3 state 4
+    for h : i in [0:3] do assertEq out[i] (pubInput (3 + i)) "lane")
+  let c_rf4 ← compile! 6 (do
+    let state : Vector (Lin F) 3 := Vector.ofFn fun i : Fin 3 => pubInput i.val
+    let out ← poseidonPermGadget (H := Unit) p_rf4 state 4
+    for h : i in [0:3] do assertEq out[i] (pubInput (3 + i)) "lane")
+  let in_phase : Vector F 3 := #v[f 7, f 8, f 9]
+  let out_rf3 := poseidonPerm p_rf3 in_phase
+  let out_rf4 := poseidonPerm p_rf4 in_phase
+  expect "AUD-16: partialRoundsLoopGadget rf=3 mat=4 materializes once (74 perm + 3 eq = 77c)"
+    (c_rf3.shape.numConstraints == 77 &&
+     (c_rf3.check () (in_phase.toArray ++ out_rf3.toArray)).isEmpty)
+  expect "AUD-16: partialRoundsLoopGadget rf=4 mat=4 materializes once (92 perm + 3 eq = 95c)"
+    (c_rf4.shape.numConstraints == 95 &&
+     (c_rf4.check () (in_phase.toArray ++ out_rf4.toArray)).isEmpty)
+
+  -- 5c. AUD-3: Central DomainTag registry, Neptune SAFE sponge/api.rs vectors, non-empty sponge,
+  -- and non-collision tests.
+  expect "DomainTag: merkleArity2 = 3 and merkleArity4 = 15"
+    (DomainTag.merkleArity2 == 3 && DomainTag.merkleArity4 == 15)
+  expect "DomainTag: Neptune sponge/api.rs test vectors match bit-for-bit"
+    (DomainTag.ioPatternTag [] 0 == 0 &&
+     DomainTag.ioPatternTag [] 123 == 340282366920938463463374607431768191899 &&
+     DomainTag.ioPatternTag [.absorb 2, .squeeze 2] 0 == 340282366920938463463374607090318361668 &&
+     DomainTag.ioPatternTag [.absorb 2, .squeeze 2] 1 == 340282366920938463463374607090314341989 &&
+     DomainTag.ioPatternTag [.absorb 1, .absorb 1, .squeeze 2] 0 ==
+       340282366920938463463374607090318361668 &&
+     DomainTag.ioPatternTag [.absorb 1, .absorb 1, .squeeze 1, .squeeze 1] 0 ==
+       340282366920938463463374607090318361668)
+  let registryTags : List Nat :=
+    [ DomainTag.merkleArity2
+    , DomainTag.merkleArity4
+    , DomainTag.constLenTag 1
+    , DomainTag.constLenTag 2
+    , DomainTag.constLenTag 4
+    , DomainTag.poseidonSpongeDefaultTag
+    , DomainTag.customTag 2
+    , DomainTag.encryptionTag
+    , DomainTag.novaNIFSDomainSep.toNat
+    , DomainTag.novaCycleNIFSDomainSep.toNat
+    , DomainTag.lurkConsDomainSep.toNat
+    , DomainTag.lurkStepDomainSep.toNat
+    , DomainTag.poseidonSpongeDomainSep.toNat
+    , DomainTag.ioPatternTag DomainTag.novaNIFSIOPattern DomainTag.novaNIFSDomainSep
+    , DomainTag.ioPatternTag (DomainTag.novaCycleNIFSIOPattern 14) DomainTag.novaCycleNIFSDomainSep
+    , DomainTag.ioPatternTag [.absorb 1, .squeeze 1] DomainTag.lurkConsDomainSep
+    , DomainTag.ioPatternTag [.absorb 2, .squeeze 1] DomainTag.lurkStepDomainSep
+    , DomainTag.ioPatternTag [] DomainTag.poseidonSpongeDomainSep ]
+  let uniqueNat := registryTags.eraseDups.length == registryTags.length
+  let uniquePallas := (registryTags.map fun t => ((t : Nat) : F)).eraseDups.length ==
+    registryTags.length
+  let uniqueVesta := (registryTags.map fun t => ((t : Nat) : FV)).eraseDups.length ==
+    registryTags.length
+  expect "AUD-3: all DomainTag registry tags are distinct (Nat, PallasScalar, VestaScalar)"
+    (uniqueNat && uniquePallas && uniqueVesta)
+
+  -- SAFE Transcript non-collision: [42] vs [42, 0] under distinct SAFE patterns.
+  let hr2S : 0 < 2 := by omega
+  let pat1 : DomainTag.IOPattern := [.absorb 1, .squeeze 1]
+  let pat2 : DomainTag.IOPattern := [.absorb 2, .squeeze 1]
+  let pat0 : DomainTag.IOPattern := [.squeeze 1]
+  let runSafeNative (pat : DomainTag.IOPattern) (xs : List F) : F :=
+    let st0 := Transcript.initPattern (F := F) (rate := 2) pat DomainTag.lurkStepDomainSep
+    let st1 := Transcript.absorbFields hr2S p3_5 st0 xs
+    (Transcript.squeezeField hr2S p3_5 st1).1
+  let safe42 := runSafeNative pat1 [f 42]
+  let safe42_0 := runSafeNative pat2 [f 42, 0]
+  expect "AUD-3 SAFE Transcript: [42] vs [42, 0] do NOT collide" (safe42 != safe42_0)
+
+  let safe1C ← compile! 2 (do
+    let st0 ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+      pat1 DomainTag.lurkStepDomainSep
+    let st1 ← Transcript.absorbFieldsGadget hr2S p3_5 st0 [pubInput 0]
+    let (c, _) ← Transcript.squeezeFieldGadget hr2S p3_5 st1
+    assertEq c (pubInput 1) "safe [42]")
+  let safe2C ← compile! 3 (do
+    let st0 := Transcript.initPatternLin (F := F) (rate := 2) pat2 DomainTag.lurkStepDomainSep
+    let st1 ← Transcript.absorbFieldsGadget (H := Unit) hr2S p3_5 st0 [pubInput 0, pubInput 1]
+    let (c, _) ← Transcript.squeezeFieldGadget hr2S p3_5 st1
+    assertEq c (pubInput 2) "safe [42, 0]")
+  expect "AUD-3 SAFE Transcript circuits match native and reject cross-pattern collision"
+    ((safe1C.check () #[f 42, safe42]).isEmpty &&
+     !(safe1C.check () #[f 42, safe42_0]).isEmpty &&
+     (safe2C.check () #[f 42, 0, safe42_0]).isEmpty &&
+     !(safe2C.check () #[f 42, 0, safe42]).isEmpty)
+
+  -- SAFE Transcript non-collision: [], [0], [0, 0] under their SAFE patterns.
+  let safeEmpty := runSafeNative pat0 []
+  let safeZero1 := runSafeNative pat1 [0]
+  let safeZero2 := runSafeNative pat2 [0, 0]
+  expect "AUD-3 SAFE Transcript: [], [0], [0, 0] do NOT collide"
+    (safeEmpty != safeZero1 && safeEmpty != safeZero2 && safeZero1 != safeZero2)
+  let safe0C ← compile! 1 (do
+    let st0 := Transcript.initPatternLin (F := F) (rate := 2) pat0 DomainTag.lurkStepDomainSep
+    let (c, _) ← Transcript.squeezeFieldGadget (H := Unit) hr2S p3_5 st0
+    assertEq c (pubInput 0) "safe []")
+  expect "AUD-3 SAFE Transcript: [] circuit matches native and rejects [0]/[0, 0] challenges"
+    ((safe0C.check () #[safeEmpty]).isEmpty &&
+     !(safe0C.check () #[safeZero1]).isEmpty &&
+     !(safe0C.check () #[safeZero2]).isEmpty)
+
+  -- Empty poseidonSponge always permutes at least once and separates tags and poseidonHash2.
+  let emptyTag1 := poseidonSponge (by omega) p3_5 (f 1) []
+  let emptyTag2 := poseidonSponge (by omega) p3_5 (f 2) []
+  let hash2Zero := poseidonHash2 p3_5 0 0
+  expect "AUD-3 poseidonSponge([]): non-zero, distinct tags 1 vs 2, distinct from poseidonHash2"
+    (emptyTag1 != 0 && emptyTag2 != 0 && emptyTag1 != emptyTag2 &&
+     emptyTag1 != hash2Zero && emptyTag2 != hash2Zero)
+  let emptySp1C ← compile! 1 (do
+    let h ← poseidonSpongeGadget (H := Unit) (by omega) p3_5 (f 1) []
+    assertEq h (pubInput 0) "empty sponge tag 1")
+  let emptySp2C ← compile! 1 (do
+    let h ← poseidonSpongeGadget (H := Unit) (by omega) p3_5 (f 2) []
+    assertEq h (pubInput 0) "empty sponge tag 2")
+  expect "AUD-3 poseidonSponge([]) circuits match native and reject 0 / hash2(0,0)"
+    ((emptySp1C.check () #[emptyTag1]).isEmpty &&
+     !(emptySp1C.check () #[0]).isEmpty &&
+     !(emptySp1C.check () #[hash2Zero]).isEmpty &&
+     (emptySp2C.check () #[emptyTag2]).isEmpty &&
+     !(emptySp2C.check () #[emptyTag1]).isEmpty)
+
   -- 6. Ptr helpers (assertPtrEq, selectPtr) and Poseidon-backed cons / unconsChecked.
   let ptrEqC ← compile! 4 (assertPtrEq (H := Unit) (F := F)
     ⟨pubInput 0, pubInput 1⟩ ⟨pubInput 2, pubInput 3⟩ "p = q")

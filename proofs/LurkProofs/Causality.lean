@@ -846,7 +846,8 @@ private theorem partialRoundsLoopGadget_causal {t : Nat} (params : PoseidonParam
         fun m v => ∀ (i : Nat) (hi : i < t), v[i].auxBelow m
       have h1 := partialRoundGadget_causal (F := F) (H := H) params.sboxExp params.mds
         params.roundConstants[offset]
-        (materializePeriod > 0 && (offset + 1) % materializePeriod == 0) n s hs
+        (materializePeriod > 0 &&
+          (offset - params.halfFullRounds + 1) % materializePeriod == 0) n s hs
       refine causal_bind_vec (Q := Qt) h1 fun m v _ hv => ?_
       exact ih (offset + 1) (by omega) m v hv
 
@@ -875,14 +876,15 @@ theorem poseidonHash2Gadget_causal (params : PoseidonParams F 3)
   intro n xy hxy
   simp only [poseidonHash2Gadget, allWires_both, allWires_single, opsCausal_scope,
     output_scope, size_scope] at hxy ⊢
-  have hinit : ∀ (i : Nat) (hi : i < 3), (#v[.const ((2 : Nat) : F), xy.1, xy.2])[i].auxBelow n := by
+  have hinit : ∀ (i : Nat) (hi : i < 3),
+      (#v[.const ((DomainTag.merkleArity2 : Nat) : F), xy.1, xy.2])[i].auxBelow n := by
     intro i hi
     match i with
     | 0 => trivial
     | 1 => exact hxy.1
     | 2 => exact hxy.2
   have hperm := poseidonPermGadget_causal (F := F) (H := H) params materializePeriod n
-    #v[.const ((2 : Nat) : F), xy.1, xy.2] hinit
+    #v[.const ((DomainTag.merkleArity2 : Nat) : F), xy.1, xy.2] hinit
   refine causal_bind_vec (Q := fun m (w : Lin F) => w.auxBelow m) hperm fun m out _ hout => ?_
   simpa using hout 1 (by omega)
 

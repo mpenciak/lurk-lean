@@ -13,6 +13,7 @@ public import Lurk.Gadgets.Bool
 public import Lurk.Gadgets.Bits
 public import Lurk.Gadgets.Mux
 public import Lurk.Gadgets.Cons
+public import Lurk.Gadgets.DomainTag
 public import Lurk.Gadgets.Poseidon
 public import Lurk.Gadgets.Merkle
 public import Lurk.Gadgets.Curve

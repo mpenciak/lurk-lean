@@ -2,6 +2,7 @@ module
 
 public import Lurk.Gadgets.Basic
 public import Lurk.Gadgets.Cons
+public import Lurk.Gadgets.DomainTag
 
 /-!
 # Poseidon hash function and R1CS gadgets
@@ -153,15 +154,15 @@ def poseidonPerm {t : Nat} (params : PoseidonParams F t) (state : Vector F t) : 
   let s2 := partialRoundsLoop params rf rp (by omega) s1
   fullRoundsLoop params (rf + rp) rf (by omega) s2
 
-/-- Fixed-arity 2-to-1 Poseidon hash (width `t = 3`, capacity lane 0 = domain tag `2`,
-rate lanes 1..2 = `(x, y)`, output = lane 1). -/
+/-- Fixed-arity 2-to-1 Poseidon hash (width `t = 3`, capacity lane 0 = `DomainTag.merkleArity2`
+(`3`, Neptune `HashType::MerkleTree`), rate lanes 1..2 = `(x, y)`, output = lane 1). -/
 def poseidonHash2 (params : PoseidonParams F 3) (x y : F) : F :=
-  (poseidonPerm params #v[((2 : Nat) : F), x, y])[1]
+  (poseidonPerm params #v[((DomainTag.merkleArity2 : Nat) : F), x, y])[1]
 
-/-- Fixed-arity 4-to-1 Poseidon hash (width `t = 5`, capacity lane 0 = domain tag `4`,
-rate lanes 1..4 = `(a, b, c, d)`, output = lane 1). -/
+/-- Fixed-arity 4-to-1 Poseidon hash (width `t = 5`, capacity lane 0 = `DomainTag.merkleArity4`
+(`15`, Neptune `HashType::MerkleTree`), rate lanes 1..4 = `(a, b, c, d)`, output = lane 1). -/
 def poseidonHash4 (params : PoseidonParams F 5) (a b c d : F) : F :=
-  (poseidonPerm params #v[((4 : Nat) : F), a, b, c, d])[1]
+  (poseidonPerm params #v[((DomainTag.merkleArity4 : Nat) : F), a, b, c, d])[1]
 
 /-- Absorb a list of rate-`r` blocks into a width-`(r + 1)` Poseidon sponge (capacity in lane 0). -/
 def poseidonSpongeAbsorb {r : Nat} (params : PoseidonParams F (r + 1)) :
@@ -174,12 +175,16 @@ def poseidonSpongeAbsorb {r : Nat} (params : PoseidonParams F (r + 1)) :
       poseidonSpongeAbsorb params (poseidonPerm params absorbed) rest
 
 /-- Sponge hash over a list of rate-`r` blocks with domain separation tag `domainTag` in lane 0,
-squeezing lane 1 (requires `r ≥ 1`, so `r + 1 ≥ 2`). -/
+squeezing lane 1 (requires `r ≥ 1`, so `r + 1 ≥ 2`). Always runs at least one permutation even
+when `blocks = []` (D18). -/
 def poseidonSponge {r : Nat} (hr : 0 < r) (params : PoseidonParams F (r + 1))
     (domainTag : F) (blocks : List (Vector F r)) : F :=
   let init : Vector F (r + 1) := Vector.ofFn fun i : Fin (r + 1) =>
     if i.val = 0 then domainTag else 0
-  (poseidonSpongeAbsorb params init blocks)[1]'(by omega)
+  let finalState := match blocks with
+    | [] => poseidonPerm params init
+    | _ :: _ => poseidonSpongeAbsorb params init blocks
+  finalState[1]'(by omega)
 
 /-- Hash two Lurk pointers `(car, cdr)` using 4-to-1 Poseidon (`t = 5`). -/
 def poseidonHashPtrs (params : PoseidonParams F 5) (car cdr : Ptr F) : F :=
@@ -302,15 +307,17 @@ def fullRoundsLoopGadget {t : Nat} (params : PoseidonParams F t) (offset : Nat) 
 
 /-- Apply `k` consecutive partial round gadgets starting at round index `offset`.
 When `materializePeriod > 0`, materializes lanes `1 .. t-1` every `materializePeriod` partial
-rounds (`(offset + 1) % materializePeriod == 0`). When `materializePeriod = 0`, never
-materializes. -/
+rounds using the relative partial-round index `offset - params.halfFullRounds` (`0 .. rp - 1`),
+so materialization phase does not shift with `halfFullRounds`. When `materializePeriod = 0`,
+never materializes. -/
 def partialRoundsLoopGadget {t : Nat} (params : PoseidonParams F t)
     (materializePeriod : Nat) (offset : Nat) :
     (k : Nat) → (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds) →
     Vector (Lin F) t → Circuit F H (Vector (Lin F) t)
   | 0, _, s => pure s
   | k + 1, hk, s => do
-      let doMat := materializePeriod > 0 && (offset + 1) % materializePeriod == 0
+      let relStep := offset - params.halfFullRounds
+      let doMat := materializePeriod > 0 && (relStep + 1) % materializePeriod == 0
       let s' ← partialRoundGadget params.sboxExp params.mds params.roundConstants[offset] s doMat
       partialRoundsLoopGadget params materializePeriod (offset + 1) k (by omega) s'
 
@@ -328,18 +335,22 @@ def poseidonPermGadget {t : Nat} (params : PoseidonParams F t)
     let s2 ← partialRoundsLoopGadget params materializePeriod rf rp (by omega) s1
     fullRoundsLoopGadget params (rf + rp) rf (by omega) s2
 
-/-- 2-to-1 Poseidon hash gadget (width `t = 3`, capacity = domain tag `2`, output = lane 1). -/
+/-- 2-to-1 Poseidon hash gadget (width `t = 3`, capacity = `DomainTag.merkleArity2`,
+output = lane 1). -/
 def poseidonHash2Gadget (params : PoseidonParams F 3) (x y : Lin F)
     (materializePeriod : Nat := 1) : Circuit F H (Lin F) :=
   scope "poseidonHash2" do
-    let out ← poseidonPermGadget params #v[.const ((2 : Nat) : F), x, y] materializePeriod
+    let out ← poseidonPermGadget params #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y]
+      materializePeriod
     pure out[1]
 
-/-- 4-to-1 Poseidon hash gadget (width `t = 5`, capacity = domain tag `4`, output = lane 1). -/
+/-- 4-to-1 Poseidon hash gadget (width `t = 5`, capacity = `DomainTag.merkleArity4`,
+output = lane 1). -/
 def poseidonHash4Gadget (params : PoseidonParams F 5) (a b c d : Lin F)
     (materializePeriod : Nat := 1) : Circuit F H (Lin F) :=
   scope "poseidonHash4" do
-    let out ← poseidonPermGadget params #v[.const ((4 : Nat) : F), a, b, c, d] materializePeriod
+    let out ← poseidonPermGadget params #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d]
+      materializePeriod
     pure out[1]
 
 /-- Absorb a list of rate-`r` blocks into a width-`(r + 1)` Poseidon sponge gadget. -/
@@ -355,14 +366,16 @@ def poseidonSpongeAbsorbGadget {r : Nat} (params : PoseidonParams F (r + 1))
       poseidonSpongeAbsorbGadget params materializePeriod next rest
 
 /-- Sponge hash gadget over a list of rate-`r` blocks with `domainTag` in lane 0,
-squeezing lane 1. -/
+squeezing lane 1. Always runs at least one permutation even when `blocks = []` (D18). -/
 def poseidonSpongeGadget {r : Nat} (hr : 0 < r) (params : PoseidonParams F (r + 1))
     (domainTag : F) (blocks : List (Vector (Lin F) r)) (materializePeriod : Nat := 1) :
     Circuit F H (Lin F) :=
   scope "poseidonSponge" do
     let init : Vector (Lin F) (r + 1) := Vector.ofFn fun i : Fin (r + 1) =>
       if i.val = 0 then .const domainTag else 0
-    let out ← poseidonSpongeAbsorbGadget params materializePeriod init blocks
+    let out ← match blocks with
+      | [] => poseidonPermGadget params init materializePeriod
+      | _ :: _ => poseidonSpongeAbsorbGadget params materializePeriod init blocks
     pure (out[1]'(by omega))
 
 /-- Hash two Lurk pointers `(car, cdr)` in-circuit using 4-to-1 Poseidon (`t = 5`). -/
@@ -433,14 +446,15 @@ def poseidonPermCompactGadget {t : Nat} (params : PoseidonParams F t)
 /-- Compacted 2-to-1 Poseidon hash gadget (optimal 240c for `R_F = 8, R_P = 56, α = 5`). -/
 def poseidonHash2CompactGadget (params : PoseidonParams F 3) (x y : Lin F) : Circuit F H (Lin F) :=
   scope "poseidonHash2Compact" do
-    let out ← poseidonPermCompactGadget params #v[.const ((2 : Nat) : F), x, y]
+    let out ← poseidonPermCompactGadget params #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y]
     pure out[1]
 
 /-- Compacted 4-to-1 Poseidon hash gadget (optimal 288c for `R_F = 8, R_P = 56, α = 5`). -/
 def poseidonHash4CompactGadget (params : PoseidonParams F 5) (a b c d : Lin F) :
     Circuit F H (Lin F) :=
   scope "poseidonHash4Compact" do
-    let out ← poseidonPermCompactGadget params #v[.const ((4 : Nat) : F), a, b, c, d]
+    let out ← poseidonPermCompactGadget params
+      #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d]
     pure out[1]
 
 /-- Compacted 4-to-1 Poseidon hash gadget on two Lurk pointers `(car, cdr)`. -/

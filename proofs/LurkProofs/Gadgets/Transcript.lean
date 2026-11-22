@@ -44,6 +44,43 @@ theorem eval_initLin {rate : Nat} (env : Env F) (domainTag : F := 0) :
   ext i hi
   by_cases hi0 : i = 0 <;> simp [hi0]
 
+@[simp] theorem eval_initPatternLin {rate : Nat} (env : Env F)
+    (pat : DomainTag.IOPattern) (domainSep : UInt32 := 0) :
+    evalShape (In := TranscriptState rate) env
+        (initPatternLin (F := F) (rate := rate) pat domainSep) =
+      initPattern (rate := rate) pat domainSep :=
+  eval_initLin env ((DomainTag.ioPatternTag pat domainSep : Nat) : F)
+
+/-- Specification for `initPatternGadget`: initializes a SAFE pattern-bound transcript matching
+native `initPattern pat domainSep`. -/
+def initPatternSpec (rate : Nat) (pat : DomainTag.IOPattern) (domainSep : UInt32 := 0) :
+    Spec F H UnitShape (TranscriptState rate) where
+  post _ out := out = initPattern (rate := rate) pat domainSep
+
+theorem initPatternGadget_sound {rate : Nat} (pat : DomainTag.IOPattern)
+    (domainSep : UInt32 := 0) :
+    Sound (In := UnitShape) (Out := TranscriptState rate)
+      (fun _ => initPatternGadget (F := F) (H := H) pat domainSep)
+      (initPatternSpec rate pat domainSep) := by
+  intro n env _ _ _
+  simpa [initPatternSpec, initPatternGadget] using
+    eval_initPatternLin (F := F) (rate := rate) env pat domainSep
+
+theorem initPatternGadget_complete {rate : Nat} (pat : DomainTag.IOPattern)
+    (domainSep : UInt32 := 0) :
+    Complete (In := UnitShape) (Out := TranscriptState rate)
+      (fun _ => initPatternGadget (F := F) (H := H) pat domainSep)
+      (initPatternSpec rate pat domainSep) := by
+  intro n h env _ _ _ _
+  circuit_simp [initPatternGadget]
+
+theorem initPatternGadget_implements {rate : Nat} (pat : DomainTag.IOPattern)
+    (domainSep : UInt32 := 0) :
+    Implements (In := UnitShape) (Out := TranscriptState rate)
+      (fun _ => initPatternGadget (F := F) (H := H) pat domainSep)
+      (initPatternSpec rate pat domainSep) :=
+  ⟨initPatternGadget_sound pat domainSep, initPatternGadget_complete pat domainSep⟩
+
 theorem eval_addLaneLin {rate : Nat} (env : Env F)
     (v : Vector (Lin F) (rate + 1)) (idx : Nat) (x : Lin F) :
     (addLaneLin v idx x).map (Lin.eval env) = addLane (v.map (Lin.eval env)) idx (x.eval env) := by
@@ -153,6 +190,28 @@ theorem absorbFieldsGadgetWith_complete {rate : Nat} (hr : 0 < rate)
       obtain ⟨h1H, hrestH⟩ := hh
       exact ⟨absorbFieldGadgetWith_complete hr hc n h env (st, x) trivial trivial h1H,
         absorbFieldsGadgetWith_complete hr hc xs _ _ h env hrestH⟩
+
+/-- Specification for `absorbFieldsGadgetWith`: exact agreement with native `absorbFieldsWith`. -/
+def absorbFieldsSpec {rate : Nat} (hr : 0 < rate)
+    (nativePerm : Vector F (rate + 1) → Vector F (rate + 1)) :
+    Spec F H (Both (TranscriptState rate) (ListOf Single)) (TranscriptState rate) where
+  post stxs out := out = absorbFieldsWith hr nativePerm stxs.1 stxs.2
+
+theorem absorbFieldsGadgetWith_implements {rate : Nat} (hr : 0 < rate)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hi : Implements (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
+      perm (permSpec nativePerm)) :
+    Implements (In := Both (TranscriptState rate) (ListOf Single)) (Out := TranscriptState rate)
+      (fun stxs => absorbFieldsGadgetWith hr perm stxs.1 stxs.2)
+      (absorbFieldsSpec hr nativePerm) where
+  sound := by
+    intro n env ⟨st, xs⟩ _ hc
+    have h := absorbFieldsGadgetWith_sound hr hi.sound xs st n env hc
+    simpa [absorbFieldsSpec, evalShape, Shape.map] using h
+  complete := by
+    intro n h env ⟨st, xs⟩ _ _ hh
+    exact absorbFieldsGadgetWith_complete hr hi.complete xs st n h env hh
 
 /-! ## Curve-point and pointer absorption (`absorbPointGadgetWith`, `absorbPtrGadgetWith`) -/
 

@@ -1,0 +1,159 @@
+module
+
+/-!
+# Central Domain-Separation Tag Registry and SAFE Sponge IO-Pattern Hasher
+
+Single source of truth for every Poseidon domain-separation tag and protocol separator in the
+library (docs/decisions.md, D18, D21).
+
+Includes:
+- Neptune `HashType` domain tags (`merkleTag`, `constLenTag`, `customTag`) matching
+  `lurk-lab/neptune/src/hash_type.rs`.
+- SAFE sponge API (`SpongeOp`, `IOPattern`, `HASHER_BASE`, `ioPatternTag`) matching
+  `lurk-lab/neptune/src/sponge/api.rs`.
+- Named `UInt32` protocol domain separators (`novaNIFSDomainSep`, `novaCycleNIFSDomainSep`,
+  `lurkConsDomainSep`, `lurkStepDomainSep`, `poseidonSpongeDomainSep`) and registry tag list
+  for distinctness testing.
+-/
+
+@[expose] public section
+
+namespace Lurk
+
+namespace DomainTag
+
+/-! ## Neptune `HashType` domain tags (`lurk-lab/neptune/src/hash_type.rs`) -/
+
+/-- Neptune `HashType::MerkleTree` domain tag for fixed `arity`: `2^arity - 1`. -/
+def merkleTag (arity : Nat) : Nat :=
+  2 ^ arity - 1
+
+/-- Merkle-tree domain tag for 2-to-1 Poseidon (`t = 3`, `2^2 - 1 = 3`). -/
+def merkleArity2 : Nat :=
+  merkleTag 2
+
+/-- Merkle-tree domain tag for 4-to-1 Poseidon (`t = 5`, `2^4 - 1 = 15`). -/
+def merkleArity4 : Nat :=
+  merkleTag 4
+
+/-- Neptune `HashType::ConstantLength n` domain tag: `n * 2^64`. -/
+def constLenTag (n : Nat) : Nat :=
+  n * 2 ^ 64
+
+/-- Neptune `HashType::Custom id` domain tag: `id * 2^40` (for `1 ≤ id ≤ 256`). -/
+def customTag (id : Nat) : Nat :=
+  id * 2 ^ 40
+
+/-- Neptune `HashType::Encryption` domain tag: `2^32`. -/
+def encryptionTag : Nat :=
+  2 ^ 32
+
+/-! ## SAFE Sponge IO-Pattern Tagging (`lurk-lab/neptune/src/sponge/api.rs`) -/
+
+/-- A static sponge I/O operation (count of field elements absorbed or squeezed).
+Counts must fit in 31 bits (`count < 2^31`) to match Neptune's encoding. -/
+inductive SpongeOp where
+  | absorb (count : Nat)
+  | squeeze (count : Nat)
+  deriving DecidableEq, Repr
+
+/-- Static sequence of absorb/squeeze operations bound into a SAFE sponge capacity lane. -/
+abbrev IOPattern := List SpongeOp
+
+/-- Large 128-bit prime base `2^128 - 159` used by Neptune's `sponge::api::Hasher`. -/
+def HASHER_BASE : Nat :=
+  2 ^ 128 - 159
+
+/-- Modulus `2^128` for Neptune's `u128` wrapping polynomial hash. -/
+def u128Mod : Nat :=
+  2 ^ 128
+
+/-- Extract the element count of a `SpongeOp`. -/
+def SpongeOp.count : SpongeOp → Nat
+  | .absorb n => n
+  | .squeeze n => n
+
+/-- Whether two `SpongeOp` values have the same direction (`absorb` vs `squeeze`). -/
+def SpongeOp.matches : SpongeOp → SpongeOp → Bool
+  | .absorb _, .absorb _ => true
+  | .squeeze _, .squeeze _ => true
+  | _, _ => false
+
+/-- Coalesce two matching `SpongeOp` values by summing their counts. -/
+def SpongeOp.combine : SpongeOp → SpongeOp → SpongeOp
+  | .absorb a, .absorb b => .absorb (a + b)
+  | .squeeze a, .squeeze b => .squeeze (a + b)
+  | a, _ => a
+
+/-- Encode a single `SpongeOp` as a 32-bit value: `Absorb n => n + 2^31`, `Squeeze n => n`. -/
+def SpongeOp.encode : SpongeOp → Nat
+  | .absorb n => n + 2 ^ 31
+  | .squeeze n => n
+
+/-- Internal polynomial hasher state matching Neptune's `sponge::api::Hasher`. -/
+structure SafeHasher where
+  xi : Nat
+  state : Nat
+  currentOp : SpongeOp
+
+def SafeHasher.init : SafeHasher where
+  xi := 1
+  state := 0
+  currentOp := .absorb 0
+
+def SafeHasher.update (h : SafeHasher) (a : Nat) : SafeHasher :=
+  let xi' := (h.xi * HASHER_BASE) % u128Mod
+  let st' := (h.state + (xi' * a) % u128Mod) % u128Mod
+  { h with xi := xi', state := st' }
+
+def SafeHasher.finishOp (h : SafeHasher) : SafeHasher :=
+  if h.currentOp.count == 0 then h
+  else h.update h.currentOp.encode
+
+def SafeHasher.updateOp (h : SafeHasher) (op : SpongeOp) : SafeHasher :=
+  if h.currentOp.matches op then
+    { h with currentOp := h.currentOp.combine op }
+  else
+    { h.finishOp with currentOp := op }
+
+/-- Compute the 128-bit SAFE I/O-pattern tag matching `lurk-lab/neptune/src/sponge/api.rs`
+(`IOPattern::value`): coalesces consecutive same-kind operations, skips zero-count operations,
+encodes `Absorb n ↦ n + 2^31` and `Squeeze n ↦ n`, evaluates the polynomial hash at `HASHER_BASE`
+modulo `2^128`, and finalizes with `domainSep.toNat`. -/
+def ioPatternTag (pat : IOPattern) (domainSep : UInt32 := 0) : Nat :=
+  let h := pat.foldl SafeHasher.updateOp SafeHasher.init
+  (h.finishOp.update domainSep.toNat).state
+
+/-! ## Named Protocol Domain Separators -/
+
+/-- SAFE protocol separator for single-field Nova NIFS verifier challenges (`"NIFS"`). -/
+def novaNIFSDomainSep : UInt32 := 0x4e494653
+
+/-- SAFE protocol separator for cycle-aware Nova NIFS verifier challenges (`"NCYC"`). -/
+def novaCycleNIFSDomainSep : UInt32 := 0x4e435943
+
+/-- SAFE protocol separator for Lurk cons-cell / pointer hashing protocols (`"CONS"`). -/
+def lurkConsDomainSep : UInt32 := 0x434f4e53
+
+/-- SAFE protocol separator for Lurk VM step-circuit transcripts (`"STEP"`). -/
+def lurkStepDomainSep : UInt32 := 0x53544550
+
+/-- SAFE protocol separator for generic Poseidon sponge calls (`"SPNG"`). -/
+def poseidonSpongeDomainSep : UInt32 := 0x53504e47
+
+/-- Custom domain tag reserved for generic non-SAFE `poseidonSponge` invocations (`id = 1`). -/
+def poseidonSpongeDefaultTag : Nat := customTag 1
+
+/-- Standard SAFE I/O pattern for single-field Nova NIFS (`absorbPoint` x3, `absorbField` x3,
+`squeezeField` x1 = 12 absorbs, 1 squeeze). -/
+def novaNIFSIOPattern : IOPattern := [.absorb 12, .squeeze 1]
+
+/-- Standard SAFE I/O pattern for cycle-aware Nova NIFS (`ppDigest`, `running`, `fresh`, `commT`,
+followed by 1 squeezed challenge). Parameterized by the number of absorbed field elements
+`absorbedFields`. -/
+def novaCycleNIFSIOPattern (absorbedFields : Nat) : IOPattern :=
+  [.absorb absorbedFields, .squeeze 1]
+
+end DomainTag
+
+end Lurk

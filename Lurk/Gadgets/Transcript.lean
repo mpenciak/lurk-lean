@@ -2,6 +2,7 @@ module
 
 public import Lurk.Gadgets.Poseidon
 public import Lurk.Gadgets.Curve
+public import Lurk.Gadgets.DomainTag
 
 /-!
 # Poseidon-Sponge Fiat-Shamir Transcript (Random Oracle)
@@ -55,11 +56,20 @@ section Native
 variable {F : Type} [PrimeField F]
 
 /-- Initialize a fresh transcript with domain separation tag `domainTag` in capacity lane `0`
-and zeros in all rate lanes. -/
+and zeros in all rate lanes.
+
+Retained temporarily for Wave 1 compatibility (`NovaFold.lean`); prefer `initPattern` (D18). -/
 def init {rate : Nat} (domainTag : F := 0) : TranscriptState rate F where
   state := Vector.ofFn fun i : Fin (rate + 1) => if i.val = 0 then domainTag else 0
   pos := 0
   squeezing := false
+
+/-- Initialize a SAFE pattern-bound transcript (D18, matching Neptune's `sponge/api.rs`).
+Loads `((DomainTag.ioPatternTag pat domainSep : Nat) : F)` into capacity lane `0` and sets all
+rate lanes to `0`. -/
+def initPattern {rate : Nat} (pat : DomainTag.IOPattern) (domainSep : UInt32 := 0) :
+    TranscriptState rate F :=
+  init (rate := rate) ((DomainTag.ioPatternTag pat domainSep : Nat) : F)
 
 /-- Add `x` into lane `idx` (`idx < rate + 1`) of `v`. -/
 def addLane {rate : Nat} (v : Vector F (rate + 1)) (idx : Nat) (x : F) :
@@ -160,11 +170,24 @@ section Gadgets
 
 variable {F H : Type} [PrimeField F]
 
-/-- Initialize an in-circuit transcript with constant `domainTag` in lane `0` (0 constraints). -/
+/-- Initialize an in-circuit transcript with constant `domainTag` in lane `0` (0 constraints).
+
+Retained temporarily for Wave 1 compatibility (`NovaFold.lean`); prefer `initPatternLin` (D18). -/
 def initLin {rate : Nat} (domainTag : F := 0) : TranscriptState rate (Lin F) where
   state := Vector.ofFn fun i : Fin (rate + 1) => if i.val = 0 then .const domainTag else 0
   pos := 0
   squeezing := false
+
+/-- Initialize an in-circuit SAFE pattern-bound transcript (D18, matching Neptune's `sponge/api.rs`)
+loading `((DomainTag.ioPatternTag pat domainSep : Nat) : F)` into capacity lane `0` (0 constraints). -/
+def initPatternLin {rate : Nat} (pat : DomainTag.IOPattern) (domainSep : UInt32 := 0) :
+    TranscriptState rate (Lin F) :=
+  initLin (rate := rate) ((DomainTag.ioPatternTag pat domainSep : Nat) : F)
+
+/-- Monadic circuit wrapper around `initPatternLin` (0 constraints, 0 allocations). -/
+def initPatternGadget {rate : Nat} (pat : DomainTag.IOPattern) (domainSep : UInt32 := 0) :
+    Circuit F H (TranscriptState rate (Lin F)) :=
+  pure (initPatternLin pat domainSep)
 
 /-- Add linear combination `x` into lane `idx` of `v` (0 constraints). -/
 def addLaneLin {rate : Nat} (v : Vector (Lin F) (rate + 1)) (idx : Nat) (x : Lin F) :

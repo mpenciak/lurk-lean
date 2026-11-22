@@ -29,6 +29,31 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-47] Add DomainTag registry, SAFE Transcript, non-empty sponge, and partial-round phase fix (AUD-3, AUD-16) (2026-11-22)
+
+- **Central domain-tag registry** (`Lurk/Gadgets/DomainTag.lean`, wired into `Lurk.lean`; `D18`):
+  Verify Neptune `HashType` tags (`merkleTag`, `merkleArity2 := 3`, `merkleArity4 := 15`,
+  `constLenTag`, `customTag`, `encryptionTag`), the SAFE `SpongeOp`/`IOPattern`/
+  `HASHER_BASE := 2^128 - 159`/`ioPatternTag` (coalescing, `Absorb n ↦ n + 2^31`, polynomial hash
+  mod `2^128`, finalized with `domainSep`) against `neptune/src/sponge/api.rs`, and the named
+  `UInt32` protocol separators (`novaNIFSDomainSep`, `novaCycleNIFSDomainSep`,
+  `lurkConsDomainSep`, `lurkStepDomainSep`, `poseidonSpongeDomainSep`).
+- **Hash / sponge / transcript domain separation** (`Lurk/Gadgets/Poseidon.lean`,
+  `Lurk/Gadgets/Transcript.lean`, `proofs/LurkProofs/Gadgets/{Poseidon,Transcript}.lean`,
+  `proofs/LurkProofs/Causality.lean` `PoseidonCausality`): Verify `poseidonHash2`/`poseidonHash4`
+  use `DomainTag.merkleArity2`/`merkleArity4`, `poseidonSponge` (native, gadget, proof) always
+  permutes at least once even on `blocks = []`, and SAFE `Transcript.initPattern`/`initPatternLin`/
+  `initPatternGadget` have `Implements` proofs (`initPatternSpec`, `absorbFieldsSpec`). Old
+  `Transcript.init`/`initLin` remain temporarily for `NovaFold.lean` (to be removed in a later wave).
+- **Partial-round phase fix (AUD-16)** (`Lurk/Gadgets/Poseidon.lean`, `partialRoundsLoopGadget`):
+  Verify `materializePeriod` now indexes the relative partial-round step
+  `offset - halfFullRounds` (`0 .. rp - 1`) rather than the absolute `offset`, in the gadget and in
+  its Sound/Complete/causal proofs.
+- **Tests** (`Tests/GadgetsPoseidon.lean`): Verify phase independence (`rf=3` vs `rf=4`, `mat=4`),
+  Neptune `sponge/api.rs` tag vectors, registry distinctness (`Nat`/`PallasScalar`/`VestaScalar`),
+  SAFE `[42]` vs `[42, 0]` and `[]`/`[0]`/`[0, 0]` non-collision, and non-zero, non-colliding
+  empty `poseidonSponge`.
+
 ## [RG-46] Prove CurvePoint homomorphism to Mathlib WeierstrassCurve.Affine.Point (AUD-7) (2026-11-22)
 
 - **Curve embedding & nonsingularity** (`proofs/LurkProofs/Gadgets/CurveGroup.lean`,
