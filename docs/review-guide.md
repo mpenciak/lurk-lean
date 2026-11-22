@@ -29,6 +29,14 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-30] Add loop, fold, ForIn, and Lin-sum lemmas in Tactics/Loops.lean (2026-11-22)
+
+- **Loop, fold, `ForIn`, and `Lin`-sum automation lemmas** (`proofs/LurkProofs/Tactics/Loops.lean`,
+  `Lin.eval_foldl_range_add`, `Circuit.ops_forIn_{list,array,vector}_yield`,
+  `Circuit.foldlM_{sound,complete}`): Verify `Lin.eval` fold/sum bridges (`Finset.range`),
+  `ForIn` equivalence to `Circuit.forList`/`forVec`, and `List.foldlM` loop-invariant soundness and
+  completeness.
+
 ## [RG-29] Add compositional circuit_use/circuit_step/circuit_split/circuit_implements tactics (2026-11-22)
 
 - **Offset-free `bind`/`seqRight` stepping lemmas** (`proofs/LurkProofs/Tactics.lean`,
