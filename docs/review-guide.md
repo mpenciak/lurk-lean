@@ -29,6 +29,27 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-9] Add and verify in-circuit Pasta elliptic curve gadgets (2026-11-22)
+
+- **Pasta curve representation & complete native ops** (`Lurk/Gadgets/Curve.lean`, `CurvePoint`,
+  `onCurve`, `pointDouble`, `pointAdd`, `scalarMulBits`; E4): Verify `onCurve b p` requires boolean
+  `isInf` and `y² = x³ + b` when `isInf = 0`, and check all 4 branches of complete addition
+  (infinity, negation/2-torsion, doubling via `3x₁²/(y₁+y₂)`, distinct `x`). Confirm `den` in
+  `pointDoubleWith` (`2y + twoYZero`) and `pointAddWith` (`denRaw + addIsInf`) is unconditionally
+  non-zero in every branch, including non-canonical infinity inputs.
+- **Curve gadget specs, preconditions & algebraic laws** (`proofs/LurkProofs/Gadgets/Curve.lean`,
+  `assertOnCurve_sound`/`complete`, `selectPointSpec`, `pointDoubleSpec`, `pointAddSpec`,
+  `scalarMulBitsSpec`, `onCurve_pointDouble`/`pointAdd`/`scalarMulBits`, `pointAdd_comm`): Verify
+  `assertOnCurve_sound` is unconditional (no `pre`), `selectPoint`/`pointDouble`/`pointAdd`/
+  `scalarMulBits` guard booleanity of `cond`/`isInf`/`bits` in `pre`, and `onCurve` preservation
+  holds over any `[FieldModel F]` without characteristic assumptions.
+- **D12 composition, linear scaling & wiring** (`Lurk/Gadgets/Curve.lean`, `Tests/GadgetsNova.lean`,
+  `Lurk.lean`, `proofs/LurkProofs.lean`, `Tests/Main.lean`): Verify `pointDoubleWith` (9c),
+  `pointAddWith` (19c), and `scalarMulBitsWith` (31k c) compose solely through child specs
+  (`isZeroSpec`, `isEqualSpec`, `selectPointSpec`, `pointDoubleSpec`, `pointAddSpec`), and
+  `scalarMulBits(255)` scales linearly (7905c, `linNodes/nnz = 1.49`, 86 tests across Pallas &
+  Vesta).
+
 ## [RG-8] Add Poseidon hash gadgets and B7/B8 benchmarks (2026-11-22)
 
 - **Poseidon specification & Pasta S-box bijections** (`Lurk/Gadgets/Poseidon.lean`, `SboxExp`,
