@@ -381,6 +381,84 @@ def unconsCheckedPoseidon [HasConsPreimage H F] (params : PoseidonParams F 5) (p
     (materializePeriod : Nat := 1) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
   unconsCheckedWith (fun cd => poseidonHashPtrsGadget params cd materializePeriod) p
 
+/-! ## Zero-extra-constraint `Lin.compact` Poseidon refinement (R4, B8) -/
+
+/-- Apply zero-constraint `Lin.compact` to every lane of a state vector (0 constraints, 0 allocs). -/
+def compactState {t : Nat} (state : Vector (Lin F) t) : Vector (Lin F) t :=
+  state.map Lin.compact
+
+/-- One partial Poseidon round using zero-constraint `Lin.compact` after MDS mixing instead of
+materializing lanes `1 .. t-1`. Costs only the single lane-0 S-box (`3` constraints for `pow5`,
+`4` for `pow7`) while keeping `Lin` trees `O(nnz)` across arbitrary partial round counts (B8). -/
+def partialRoundCompactGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
+    (rc : Vector F t) (state : Vector (Lin F) t) : Circuit F H (Vector (Lin F) t) :=
+  scope "partialRoundCompact" do
+    let s1 := addRoundConstantsLin rc state
+    if h : 0 < t then
+      let y0 ← sboxGadget exp s1[0]
+      let s2 : Vector (Lin F) t := Vector.ofFn fun i : Fin t =>
+        if i.val = 0 then y0 else s1[i]
+      pure (compactState (mdsMulLin mds s2))
+    else
+      pure (compactState (mdsMulLin mds s1))
+
+/-- Apply `k` consecutive compacted partial round gadgets starting at round index `offset`. -/
+def partialRoundsCompactLoopGadget {t : Nat} (params : PoseidonParams F t) (offset : Nat) :
+    (k : Nat) → (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds) →
+    Vector (Lin F) t → Circuit F H (Vector (Lin F) t)
+  | 0, _, s => pure s
+  | k + 1, hk, s => do
+      let s' ← partialRoundCompactGadget params.sboxExp params.mds params.roundConstants[offset] s
+      partialRoundsCompactLoopGadget params (offset + 1) k (by omega) s'
+
+/-- Full Poseidon permutation gadget using zero-constraint `Lin.compact` in partial rounds.
+
+Achieves the optimal R1CS constraint count (`(2 * R_F * t + R_P) * sboxConstraints`, e.g. 240
+constraints for `t = 3, R_F = 8, R_P = 56, α = 5` and 288 constraints for `t = 5, R_F = 8,
+R_P = 56, α = 5`) with zero exponential `Lin` blow-up, and implements the exact same
+`poseidonPermSpec` as `poseidonPermGadget` (R4/D12 refinement). -/
+def poseidonPermCompactGadget {t : Nat} (params : PoseidonParams F t)
+    (state : Vector (Lin F) t) : Circuit F H (Vector (Lin F) t) :=
+  scope "poseidonPermCompact" do
+    let rf := params.halfFullRounds
+    let rp := params.partialRounds
+    let s1 ← fullRoundsLoopGadget params 0 rf (by omega) state
+    let s2 ← partialRoundsCompactLoopGadget params rf rp (by omega) s1
+    fullRoundsLoopGadget params (rf + rp) rf (by omega) s2
+
+/-- Compacted 2-to-1 Poseidon hash gadget (optimal 240c for `R_F = 8, R_P = 56, α = 5`). -/
+def poseidonHash2CompactGadget (params : PoseidonParams F 3) (x y : Lin F) : Circuit F H (Lin F) :=
+  scope "poseidonHash2Compact" do
+    let out ← poseidonPermCompactGadget params #v[.const ((2 : Nat) : F), x, y]
+    pure out[1]
+
+/-- Compacted 4-to-1 Poseidon hash gadget (optimal 288c for `R_F = 8, R_P = 56, α = 5`). -/
+def poseidonHash4CompactGadget (params : PoseidonParams F 5) (a b c d : Lin F) :
+    Circuit F H (Lin F) :=
+  scope "poseidonHash4Compact" do
+    let out ← poseidonPermCompactGadget params #v[.const ((4 : Nat) : F), a, b, c, d]
+    pure out[1]
+
+/-- Compacted 4-to-1 Poseidon hash gadget on two Lurk pointers `(car, cdr)`. -/
+def poseidonHashPtrsCompactGadget (params : PoseidonParams F 5)
+    (cd : Ptr (Lin F) × Ptr (Lin F)) : Circuit F H (Lin F) :=
+  poseidonHash4CompactGadget params cd.1.tag cd.1.hash cd.2.tag cd.2.hash
+
+/-- Construct a cons cell pointer using compacted Poseidon-4 (saves 224 constraints for `R_P = 56`). -/
+def consPoseidonCompact (params : PoseidonParams F 5) (cd : Ptr (Lin F) × Ptr (Lin F)) :
+    Circuit F H (Ptr (Lin F)) :=
+  consWith (poseidonHashPtrsCompactGadget params) cd
+
+/-- Open a cons cell using compacted Poseidon-4 (unchecked tag). -/
+def unconsPoseidonCompact [HasConsPreimage H F] (params : PoseidonParams F 5) (p : Ptr (Lin F)) :
+    Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+  unconsWith (poseidonHashPtrsCompactGadget params) p
+
+/-- Open a cons cell using compacted Poseidon-4 with tag check (`p.tag = consTag`). -/
+def unconsCheckedPoseidonCompact [HasConsPreimage H F] (params : PoseidonParams F 5)
+    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+  unconsCheckedWith (poseidonHashPtrsCompactGadget params) p
+
 end Gadgets
 
 /-! ## Deterministic Cauchy-MDS parameter builder for testing and benchmarking -/

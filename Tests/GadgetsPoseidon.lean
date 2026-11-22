@@ -84,6 +84,33 @@ private def benchPerm {G : Type} [PrimeField G] {t : Nat}
     (lin/nnz={ratio}x), compile={fmtMs (t1 - t0)}, witgen={fmtMs (t2 - t1)}"
   pure failures.isEmpty
 
+/-- Compile and benchmark `poseidonPermCompactGadget` (`Lin.compact`, 0 extra constraints),
+checking exact agreement with native `poseidonPerm` and verifying `blowupWarnings` is empty. -/
+private def benchPermCompact {G : Type} [PrimeField G] {t : Nat}
+    (label : String) (params : PoseidonParams G t) (input : Vector G t) :
+    IO (Bool × Nat × Nat) := do
+  let expected := poseidonPerm params input
+  let pubInputs : Array G := input.toArray ++ expected.toArray
+  let circ : Circuit G Unit Unit := scope label do
+    let state : Vector (Lin G) t := Vector.ofFn fun i : Fin t => pubInput i.val
+    let out ← poseidonPermCompactGadget params state
+    for h : i in [0:t] do
+      assertEq out[i] (pubInput (t + i)) s!"lane {i} matches native"
+  let t0 ← IO.monoNanosNow
+  let compiled ← compile! (2 * t) circ
+  let t1 ← IO.monoNanosNow
+  let z := compiled.assignment () pubInputs
+  let t2 ← IO.monoNanosNow
+  let failures := compiled.failures z
+  let st := compiled.scopes.total
+  let nnz := st.nnzA + st.nnzB + st.nnzC
+  let ratio := if nnz == 0 then 0 else st.linNodes / nnz
+  let warns := compiled.blowupWarnings.size
+  IO.println s!"  [bench] {label}: constraints={st.constraints}, allocs={st.allocs}, \
+    nnz={nnz} (A={st.nnzA}, B={st.nnzB}, C={st.nnzC}), linNodes={st.linNodes} \
+    (lin/nnz={ratio}x, warns={warns}), compile={fmtMs (t1 - t0)}, witgen={fmtMs (t2 - t1)}"
+  pure (failures.isEmpty, st.constraints, warns)
+
 /-- Run all Poseidon and pointer/cons tests and B7/B8 benchmarks. Returns failure count. -/
 def runTests : IO Nat := do
   let failed ← IO.mkRef 0
@@ -142,6 +169,28 @@ def runTests : IO Nat := do
   let p5_5 := PoseidonParams.mkBenchParams (F := F) 5 .pow5 4 56
   let ok5_5_m1 ← benchPerm "Pallas t=5 RF=8 RP=56 a=5 mat=1" p5_5 #v[f 4, f 10, f 20, f 30, f 40] 1
   expect "poseidon Pallas t=5 RF=8 RP=56 a=5 mat=1 matches native" ok5_5_m1
+
+  -- 4b. B7/B8 zero-extra-constraint `Lin.compact` Poseidon comparison (optimal constraint counts).
+  IO.println "\n--- B7/B8 Lin.compact Poseidon benchmarks (0 extra constraints, R4 refinement) ---"
+  let (ok3_5_cmp, c3_5_cmp, w3_5_cmp) ←
+    benchPermCompact "Pallas t=3 RF=8 RP=56 a=5 compact" p3_5 #v[f 1, f 2, f 3]
+  expect "poseidonCompact Pallas t=3 RF=8 RP=56 a=5 matches native (240 perm + 3 eq = 243c)"
+    (ok3_5_cmp && c3_5_cmp == 243 && w3_5_cmp == 0)
+
+  let (ok3_7_cmp, c3_7_cmp, w3_7_cmp) ←
+    benchPermCompact "Pallas t=3 RF=8 RP=56 a=7 compact" p3_7 #v[f 1, f 2, f 3]
+  expect "poseidonCompact Pallas t=3 RF=8 RP=56 a=7 matches native (320 perm + 3 eq = 323c)"
+    (ok3_7_cmp && c3_7_cmp == 323 && w3_7_cmp == 0)
+
+  let (ok3_5_vcmp, c3_5_vcmp, w3_5_vcmp) ←
+    benchPermCompact "Vesta  t=3 RF=8 RP=56 a=5 compact" p3_5_v #v[fv 1, fv 2, fv 3]
+  expect "poseidonCompact Vesta  t=3 RF=8 RP=56 a=5 matches native (243c)"
+    (ok3_5_vcmp && c3_5_vcmp == 243 && w3_5_vcmp == 0)
+
+  let (ok5_5_cmp, c5_5_cmp, w5_5_cmp) ←
+    benchPermCompact "Pallas t=5 RF=8 RP=56 a=5 compact" p5_5 #v[f 4, f 10, f 20, f 30, f 40]
+  expect "poseidonCompact Pallas t=5 RF=8 RP=56 a=5 matches native (288 perm + 5 eq = 293c)"
+    (ok5_5_cmp && c5_5_cmp == 293 && w5_5_cmp == 0)
   IO.println ""
 
   -- 5. Fixed-arity hash2, hash4, and sponge gadgets.
@@ -213,6 +262,20 @@ def runTests : IO Nat := do
   expect "unconsCheckedPoseidon: missing advice rejected"
     (!(unconsChkC.check (∅ : PStore)
       #[cellV.tag, cellV.hash, carV.tag, carV.hash, cdrV.tag, cdrV.hash]).isEmpty)
+
+  -- Compacted cons / unconsCheckedPoseidonCompact (R4 refinement: same digest, fewer constraints).
+  let unconsChkCmpC ← compile! 6 (do
+    let (a, d) ← unconsCheckedPoseidonCompact p5_small ⟨pubInput 0, pubInput 1⟩
+    assertPtrEq a ⟨pubInput 2, pubInput 3⟩ "car"
+    assertPtrEq d ⟨pubInput 4, pubInput 5⟩ "cdr")
+  expect "unconsCheckedPoseidonCompact: valid cons cell accepted"
+    (unconsChkCmpC.check store
+      #[cellV.tag, cellV.hash, carV.tag, carV.hash, cdrV.tag, cdrV.hash]).isEmpty
+  expect "unconsCheckedPoseidonCompact: strictly fewer constraints than materialized"
+    (unconsChkCmpC.shape.numConstraints < unconsChkC.shape.numConstraints)
+  expect "unconsCheckedPoseidonCompact: wrong tag rejected"
+    (!(unconsChkCmpC.check store
+      #[f 99, cellV.hash, carV.tag, carV.hash, cdrV.tag, cdrV.hash]).isEmpty)
 
   -- 7. Pointer tag assertion (`assertTag`) and boolean pointer equality (`isPtrEqual`).
   let tagC ← compile! 2 (assertTag (H := Unit) (F := F) ⟨pubInput 0, pubInput 1⟩ consTag)

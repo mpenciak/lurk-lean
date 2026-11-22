@@ -1,5 +1,6 @@
 import LurkProofs.Field
 import LurkProofs.Tactics
+import LurkProofs.Compiler
 import LurkProofs.Gadgets.Cons
 import Lurk.Gadgets.Poseidon
 
@@ -703,5 +704,227 @@ theorem unconsCheckedPoseidon_implements [HasConsPreimage H F] (params : Poseido
       (fun p => unconsCheckedPoseidon (F := F) (H := H) params p materializePeriod)
       (unconsCheckedSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
   unconsCheckedWith_implements (poseidonHashPtrsGadget_implements params materializePeriod)
+
+/-! ## R4/D12 Refinement: Zero-Extra-Constraint `Lin.compact` Poseidon Verification (B8) -/
+
+/-- `compactState` preserves every lane's field value (uses `Lin.eval_compact` from `Compiler`). -/
+theorem eval_compactState {t : Nat} (env : Env F) (state : Vector (Lin F) t) :
+    (compactState state).map (Lin.eval env) = state.map (Lin.eval env) := by
+  ext i hi
+  simp [compactState, Lin.eval_compact]
+
+/-- `partialRoundCompactGadget` implements the EXACT SAME `partialRoundSpec` as
+`partialRoundGadget`, at zero extra constraints beyond the lane-0 S-box. -/
+theorem partialRoundCompactGadget_sound {t : Nat} (exp : SboxExp)
+    (mds : Vector (Vector F t) t) (rc : Vector F t) :
+    Sound (In := fun α => Vector α t) (Out := fun α => Vector α t)
+      (partialRoundCompactGadget (F := F) (H := H) exp mds rc)
+      (partialRoundSpec exp mds rc) := by
+  intro n env state _ hc
+  by_cases ht : 0 < t
+  · simp only [partialRoundCompactGadget, ht, ↓reduceDIte] at hc
+    circuit_simp at hc
+    have hy0 := sboxGadget_sound (F := F) (H := H) exp n env
+      (addRoundConstantsLin rc state)[0] trivial hc
+    simp only [sboxSpec, evalShape_single] at hy0
+    simp only [partialRoundSpec, evalShape_vec, partialRoundCompactGadget, partialRound,
+      ht, ↓reduceDIte]
+    circuit_simp
+    rw [eval_compactState, eval_mdsMulLin]
+    congr 1
+    ext i hi
+    by_cases hi0 : i = 0
+    · subst hi0
+      simpa [addRoundConstantsLin, addRoundConstants] using hy0
+    · simp [hi0, addRoundConstantsLin, addRoundConstants]
+  · simp only [partialRoundSpec, evalShape_vec, partialRoundCompactGadget, partialRound,
+      ht, ↓reduceDIte]
+    circuit_simp
+    rw [eval_compactState, eval_mdsMulLin]
+    congr 1
+    ext i hi
+    omega
+
+theorem partialRoundCompactGadget_complete {t : Nat} (exp : SboxExp)
+    (mds : Vector (Vector F t) t) (rc : Vector F t) :
+    Complete (In := fun α => Vector α t) (Out := fun α => Vector α t)
+      (partialRoundCompactGadget (F := F) (H := H) exp mds rc)
+      (partialRoundSpec exp mds rc) := by
+  intro n h env state _ _ hh
+  by_cases ht : 0 < t
+  · simp only [partialRoundCompactGadget, ht, ↓reduceDIte] at hh ⊢
+    circuit_simp at hh ⊢
+    exact sboxGadget_complete (F := F) (H := H) exp n h env _ trivial trivial hh
+  · simp only [partialRoundCompactGadget, ht, ↓reduceDIte]
+    circuit_simp
+
+theorem partialRoundCompactGadget_implements {t : Nat} (exp : SboxExp)
+    (mds : Vector (Vector F t) t) (rc : Vector F t) :
+    Implements (In := fun α => Vector α t) (Out := fun α => Vector α t)
+      (partialRoundCompactGadget (F := F) (H := H) exp mds rc)
+      (partialRoundSpec exp mds rc) :=
+  ⟨partialRoundCompactGadget_sound exp mds rc, partialRoundCompactGadget_complete exp mds rc⟩
+
+private theorem partialRoundsCompactLoopGadget_sound {t : Nat} (params : PoseidonParams F t) :
+    ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds)
+      (n : Nat) (env : Env F) (state : Vector (Lin F) t),
+      ConstraintsHold env ((partialRoundsCompactLoopGadget (H := H) params offset k hk state).ops n) →
+      ((partialRoundsCompactLoopGadget (H := H) params offset k hk state).output n).map
+          (Lin.eval env) =
+        partialRoundsLoop params offset k hk (state.map (Lin.eval env))
+  | 0, _, _, _, _, _, _ => by
+      simp [partialRoundsCompactLoopGadget, partialRoundsLoop]
+  | k + 1, offset, hk, n, env, state, hc => by
+      circuit_simp [partialRoundsCompactLoopGadget] at hc
+      obtain ⟨hroundC, hrestC⟩ := hc
+      have hround := partialRoundCompactGadget_sound (F := F) (H := H)
+        params.sboxExp params.mds params.roundConstants[offset] n env state trivial hroundC
+      simp only [partialRoundSpec, evalShape_vec] at hround
+      have hrest := partialRoundsCompactLoopGadget_sound params k (offset + 1) (by omega)
+        (n + (partialRoundCompactGadget (H := H) params.sboxExp params.mds
+          params.roundConstants[offset] state).size n)
+        env _ hrestC
+      simp only [partialRoundsCompactLoopGadget, partialRoundsLoop]
+      circuit_simp
+      rw [hrest, hround]
+
+private theorem partialRoundsCompactLoopGadget_complete {t : Nat} (params : PoseidonParams F t) :
+    ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds)
+      (n : Nat) (h : H) (env : Env F) (state : Vector (Lin F) t),
+      Honest h env n ((partialRoundsCompactLoopGadget (H := H) params offset k hk state).ops n) →
+      ConstraintsHold env ((partialRoundsCompactLoopGadget (H := H) params offset k hk state).ops n)
+  | 0, _, _, _, _, _, _, _ => by circuit_simp [partialRoundsCompactLoopGadget]
+  | k + 1, offset, hk, n, h, env, state, hh => by
+      circuit_simp [partialRoundsCompactLoopGadget] at hh ⊢
+      obtain ⟨hroundH, hrestH⟩ := hh
+      exact ⟨partialRoundCompactGadget_complete (F := F) (H := H)
+          params.sboxExp params.mds params.roundConstants[offset] n h env state trivial trivial hroundH,
+        partialRoundsCompactLoopGadget_complete params k (offset + 1) (by omega) _ h env _ hrestH⟩
+
+/-- R4/D12 refinement: `poseidonPermCompactGadget` implements the EXACT SAME `poseidonPermSpec`
+as `poseidonPermGadget` (240c vs 352c for `t = 3, R_F = 8, R_P = 56, α = 5`; 288c vs 512c for
+`t = 5`), so it can be substituted into `Transcript` or any parent circuit with zero re-proof. -/
+theorem poseidonPermCompactGadget_sound {t : Nat} (params : PoseidonParams F t) :
+    Sound (In := fun α => Vector α t) (Out := fun α => Vector α t)
+      (poseidonPermCompactGadget (F := F) (H := H) params)
+      (poseidonPermSpec params) := by
+  intro n env state _ hc
+  circuit_simp [poseidonPermCompactGadget] at hc
+  obtain ⟨h1C, h2C, h3C⟩ := hc
+  have h1 := fullRoundsLoopGadget_sound (H := H) params params.halfFullRounds 0 _ n env state h1C
+  have h2 := partialRoundsCompactLoopGadget_sound (H := H) params
+    params.partialRounds params.halfFullRounds _ _ env _ h2C
+  have h3 := fullRoundsLoopGadget_sound (H := H) params params.halfFullRounds
+    (params.halfFullRounds + params.partialRounds) _ _ env _ h3C
+  simp only [poseidonPermSpec, evalShape_vec, poseidonPermCompactGadget, poseidonPerm]
+  circuit_simp
+  rw [h3, h2, h1]
+
+theorem poseidonPermCompactGadget_complete {t : Nat} (params : PoseidonParams F t) :
+    Complete (In := fun α => Vector α t) (Out := fun α => Vector α t)
+      (poseidonPermCompactGadget (F := F) (H := H) params)
+      (poseidonPermSpec params) := by
+  intro n h env state _ _ hh
+  circuit_simp [poseidonPermCompactGadget] at hh ⊢
+  obtain ⟨h1H, h2H, h3H⟩ := hh
+  exact ⟨fullRoundsLoopGadget_complete (H := H) params params.halfFullRounds 0 _ n h env state h1H,
+    partialRoundsCompactLoopGadget_complete (H := H) params
+      params.partialRounds params.halfFullRounds _ _ h env _ h2H,
+    fullRoundsLoopGadget_complete (H := H) params params.halfFullRounds
+      (params.halfFullRounds + params.partialRounds) _ _ h env _ h3H⟩
+
+theorem poseidonPermCompactGadget_implements {t : Nat} (params : PoseidonParams F t) :
+    Implements (In := fun α => Vector α t) (Out := fun α => Vector α t)
+      (poseidonPermCompactGadget (F := F) (H := H) params)
+      (poseidonPermSpec params) :=
+  ⟨poseidonPermCompactGadget_sound params, poseidonPermCompactGadget_complete params⟩
+
+theorem poseidonHash2CompactGadget_implements (params : PoseidonParams F 3) :
+    Implements (In := Both Single Single) (Out := Single)
+      (fun xy => poseidonHash2CompactGadget (F := F) (H := H) params xy.1 xy.2)
+      (poseidonHash2Spec params) where
+  sound := by
+    intro n env ⟨x, y⟩ _ hc
+    circuit_simp [poseidonHash2CompactGadget] at hc
+    have hperm := poseidonPermCompactGadget_sound (F := F) (H := H) params
+      n env #v[.const ((2 : Nat) : F), x, y] trivial hc
+    simp only [poseidonPermSpec, evalShape_vec] at hperm
+    simp only [poseidonHash2Spec, evalShape_both, evalShape_single, poseidonHash2CompactGadget,
+      poseidonHash2]
+    circuit_simp
+    have h1 := congrArg (fun v : Vector F 3 => v[1]) hperm
+    simpa using h1
+  complete := by
+    intro n h env ⟨x, y⟩ _ _ hh
+    circuit_simp [poseidonHash2CompactGadget] at hh ⊢
+    exact poseidonPermCompactGadget_complete (F := F) (H := H) params
+      n h env #v[.const ((2 : Nat) : F), x, y] trivial trivial hh
+
+theorem poseidonHash4CompactGadget_implements (params : PoseidonParams F 5) :
+    Implements (In := Both (Both Single Single) (Both Single Single)) (Out := Single)
+      (fun abcd => poseidonHash4CompactGadget (F := F) (H := H) params
+        abcd.1.1 abcd.1.2 abcd.2.1 abcd.2.2)
+      (poseidonHash4Spec params) where
+  sound := by
+    intro n env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ hc
+    circuit_simp [poseidonHash4CompactGadget] at hc
+    have hperm := poseidonPermCompactGadget_sound (F := F) (H := H) params
+      n env #v[.const ((4 : Nat) : F), a, b, c, d] trivial hc
+    simp only [poseidonPermSpec, evalShape_vec] at hperm
+    simp only [poseidonHash4Spec, evalShape_both, evalShape_single, poseidonHash4CompactGadget,
+      poseidonHash4]
+    circuit_simp
+    have h1 := congrArg (fun v : Vector F 5 => v[1]) hperm
+    simpa using h1
+  complete := by
+    intro n h env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ _ hh
+    circuit_simp [poseidonHash4CompactGadget] at hh ⊢
+    exact poseidonPermCompactGadget_complete (F := F) (H := H) params
+      n h env #v[.const ((4 : Nat) : F), a, b, c, d] trivial trivial hh
+
+theorem poseidonHashPtrsCompactGadget_implements (params : PoseidonParams F 5) :
+    Implements (In := Both Ptr Ptr) (Out := Single)
+      (poseidonHashPtrsCompactGadget (F := F) (H := H) params)
+      (ptrHashSpec (fun cd => poseidonHashPtrs params cd.1 cd.2)) where
+  sound := by
+    intro n env ⟨a, d⟩ _ hc
+    have h4 := (poseidonHash4CompactGadget_implements (F := F) (H := H) params).sound
+      n env ((a.tag, a.hash), (d.tag, d.hash)) trivial hc
+    simpa [poseidonHash4Spec, ptrHashSpec, poseidonHashPtrs, poseidonHashPtrsCompactGadget] using h4
+  complete := by
+    intro n h env ⟨a, d⟩ _ _ hh
+    exact (poseidonHash4CompactGadget_implements (F := F) (H := H) params).complete
+      n h env ((a.tag, a.hash), (d.tag, d.hash)) trivial trivial hh
+
+/-- `consPoseidonCompact` implements `consSpec` for Poseidon-4, saving 224 constraints per cons
+cell (`R_P = 56`) with zero new proof beyond `consWith_implements` (R4/D12). -/
+theorem consPoseidonCompact_implements (params : PoseidonParams F 5) :
+    Implements (In := Both Ptr Ptr) (Out := Ptr)
+      (consPoseidonCompact (F := F) (H := H) params)
+      (consSpec (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
+  consWith_implements (poseidonHashPtrsCompactGadget_implements params)
+
+theorem unconsPoseidonCompact_implements [HasConsPreimage H F] (params : PoseidonParams F 5) :
+    Implements (In := Ptr) (Out := Both Ptr Ptr)
+      (unconsPoseidonCompact (F := F) (H := H) params)
+      (unconsSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
+  unconsWith_implements (poseidonHashPtrsCompactGadget_implements params)
+
+theorem unconsCheckedPoseidonCompact_sound_uncond [HasConsPreimage H F]
+    (params : PoseidonParams F 5) (n : Nat) (env : Env F) (p : Ptr (Lin F))
+    (hc : ConstraintsHold env ((unconsCheckedPoseidonCompact (H := H) params p).ops n)) :
+    (evalShape (In := Ptr) env p).tag = consTag ∧
+      let cd := evalShape (In := Both Ptr Ptr) env
+        ((unconsCheckedPoseidonCompact (H := H) params p).output n)
+      poseidonHashPtrs params cd.1 cd.2 = (evalShape (In := Ptr) env p).hash :=
+  unconsCheckedWith_sound_uncond
+    (poseidonHashPtrsCompactGadget_implements (F := F) (H := H) params).sound n env p hc
+
+theorem unconsCheckedPoseidonCompact_implements [HasConsPreimage H F]
+    (params : PoseidonParams F 5) :
+    Implements (In := Ptr) (Out := Both Ptr Ptr)
+      (unconsCheckedPoseidonCompact (F := F) (H := H) params)
+      (unconsCheckedSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
+  unconsCheckedWith_implements (poseidonHashPtrsCompactGadget_implements params)
 
 end Lurk

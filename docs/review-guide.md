@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-25] Add and verify zero-extra-constraint Lin.compact Poseidon refinement (2026-11-22)
+
+- **R4/D12 refinement via zero-constraint `Lin.compact`** (`Lurk/Gadgets/Poseidon.lean`,
+  `compactState`, `partialRoundCompactGadget`, `poseidonPermCompactGadget`, `consPoseidonCompact`,
+  `unconsPoseidonCompact`, `unconsCheckedPoseidonCompact`; `proofs/LurkProofs/Gadgets/Poseidon.lean`,
+  `eval_compactState`, `poseidonPermCompactGadget_implements`, `consPoseidonCompact_implements`,
+  `unconsCheckedPoseidonCompact_sound_uncond`; B8, D12, R4): Verify `poseidonPermCompactGadget`
+  implements the exact same `poseidonPermSpec` using `Lin.eval_compact` with zero extra constraints
+  and zero re-proof of `consWith`/`unconsWith`/`unconsCheckedWith`.
+- **B7/B8 constraint vs `nnz` trade-off & TODO B7 closure** (`Tests/GadgetsPoseidon.lean`,
+  `docs/TODO.md`): Confirms `Lin.compact` hits optimal R1CS constraint counts (240 perm c vs 352c
+  for `t=3 α=5`, 288c vs 512c for `t=5 α=5`, 0 blow-up warnings), while `mat=1` yields ~3× fewer
+  `nnz` (2109 vs 6561 for `t=3`); both satisfy `poseidonPermSpec`. Closes TODO B7.
+
 ## [RG-24] Add practical developer guide to writing and verifying gadgets (2026-11-22)
 
 - **Developer gadget writing & verification guide** (`docs/gadget-guide.md`, `docs/README.md`,
