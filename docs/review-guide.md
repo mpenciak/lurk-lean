@@ -29,6 +29,22 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-66] Add fast 4-limb UInt64 Montgomery Pasta fields (D1, D40) (2026-11-22)
+
+- **Single `@[extern]` primitive boundary** (`Lurk/Field/Limbs4.lean`, `Lurk.Limbs4.mulHi`): Verify
+  the sole `@[extern]` C inline `"(uint64_t)(((__uint128_t)#1 * (__uint128_t)#2) >> 64)"` matches
+  its pure-Lean reference body `UInt64.ofNat ((a.toNat * b.toNat) >>> 64)` (D2, D40), and that
+  `adc`/`sbb`/`mac`, 4-limb CIOS `montMul`, `montReduce`, and `montPow` are pure Lean with proved
+  `< m.toNat` bounds.
+- **Concrete Pasta field carriers & `PrimeField` instances** (`Lurk/Field/Pasta.lean`, `PallasFp`,
+  `VestaFp`): Verify the Montgomery constants (`pLimbs`, `pRMod`, `pR2Mod`, `pNegInv` and `q*`
+  counterparts, kernel-checked by `decide`), the erased `< Pasta.p`/`< Pasta.q` invariants, Fermat
+  inversion (`0⁻¹ = 0`), and `PrimeField` instances wired into `Lurk.lean`.
+- **Differential & Poseidon KAT tests** (`Tests/FieldPasta.lean`, `Tests/Main.lean`): Verify
+  differential agreement against `Fp Pasta.p`/`Fp Pasta.q` (edge cases + 256 random 256-bit pairs +
+  inverses) and all 8 Neptune Pasta Poseidon KATs (`t = 3`, `t = 5`) running directly over
+  `PallasFp` and `VestaFp`.
+
 ## [RG-65] Record D40 (Limbs4 + mulHi, close D2) and D41 (direct ZMod p proofs, resolve Q4) (2026-11-22)
 
 - **Field representation & `@[extern]` boundary** (`docs/decisions.md` D40, `docs/prior-art.md`):
