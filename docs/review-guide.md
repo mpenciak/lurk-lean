@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-13] Expand Shape instances, add spec-first dot notation, and add AssertSpec (2026-11-22)
+
+- **Non-vacuous `AssertSpec`, spec-first dot notation & `Shape` library** (`Lurk/Circuit/Spec.lean`,
+  `AssertSpec`, `AssertSpec.Sound`/`Complete`/`Implements`/`toSpec`, `Spec.Sound`/`Complete`/
+  `Implements`, `Spec.ofFun`, `Sound`/`Complete`/`Implements.comp`, `Const`/`UnitShape`/`Pair`/
+  `Triple`/`Quad`/`VecOf`/`Vec`/`ListOf`/`ArrayOf`; `docs/open-questions.md`, I7, I8, I12; TODO
+  C3): Verify that `AssertSpec.Sound` concludes `prop` under `pre` alone (excluding `advice` and
+  `prop`), `AssertSpec.Complete` assumes `pre ∧ prop ∧ advice`, `AssertSpec.toSpec` embeds cleanly
+  without vacuity, and spec-first dot notation resolves `Shape` inference for curried multi-argument
+  gadgets. Confirm unreviewed implementation choice I12.
+
 ## [RG-12] Add materialize, collection combinators, LawfulMonad, and lifting lemmas (2026-11-22)
 
 - **Materialization, collection combinators & lifting lemmas** (`Lurk/Circuit/Basic.lean`,

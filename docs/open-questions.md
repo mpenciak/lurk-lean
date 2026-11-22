@@ -48,6 +48,15 @@ and Matej has not yet seen them.
   and `Nat.Prime modulus` are derived (with a `ZMod p` reference instance). Every runtime field in
   Lurk is a prime field matching `PrimeField`, so putting these laws on `FieldModel` avoids an extra
   typeclass layer in bit-decomposition, range-check, and non-native arithmetic proofs.
+- **I12. Spec-first dot notation and `AssertSpec` for assertion gadgets (2026-11-22).** To avoid
+  `Shape` unification failures on curried multi-argument gadgets (TODO C3), `Spec` provides
+  spec-first dot-notation `abbrev`s (`Spec.Sound`, `Spec.Complete`, `Spec.Implements`) that fix
+  `In`/`Out` before elaborating `main`, plus `Spec.ofFun` and standard `Shape` combinators
+  (`Const`/`UnitShape`, `Pair`/`Triple`/`Quad`, `VecOf`/`Vec`, `ListOf`/`ArrayOf`). For
+  `Unit`-returning assertion gadgets (`assertEq`, `assertBool`, `assertOnCurve`), a dedicated
+  `AssertSpec` separates input preconditions (`pre`) from the enforced property (`prop`): `Sound`
+  concludes `prop` from `pre` and `ConstraintsHold` alone (never vacuous, excluding `advice`), while
+  `Complete` assumes `pre ∧ prop ∧ advice`.
 
 ## Open questions
 

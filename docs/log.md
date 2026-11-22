@@ -24,3 +24,5 @@ Chronological log of sessions that changed the design.
   and response-blurb instructions, and linked it from `docs/README.md` and `README.md`.
 - 2026-11-22. Extended `FieldModel` directly with prime-field `modulus`/`toNat` laws and a `ZMod p`
   reference instance (I11).
+- 2026-11-22. Added spec-first `Spec.Sound`/`Complete`/`Implements`, expanded `Shape` combinators,
+  and introduced non-vacuous `AssertSpec` for assertion gadgets (I12; completed C3).

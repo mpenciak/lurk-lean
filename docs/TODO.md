@@ -45,12 +45,6 @@ This is a proposal, not an agreement.
   non-zero count (D9). Decide whether to warn, or to normalize eagerly, when a tree grows far beyond
   the row it produces.
 
-## C. Proof automation
-
-- **C3. Make verified gadgets easy to state.** Stating a theorem about a gadget written as a
-  function of two arguments failed to infer its shape. Settle a convention for the signatures of
-  gadgets that are to be verified.
-
 ## D. Fields
 
 - **D1. The fast field (decision D5).** Montgomery arithmetic for the Pasta fields over four 64-bit

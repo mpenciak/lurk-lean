@@ -22,13 +22,6 @@ namespace Lurk
 
 variable {F H : Type} [FieldModel F]
 
-/-- Local `Shape` instance for length-`t` state vectors (`Vector · t`), kept `local` to avoid
-global instance overlap with future core `Shape` instances. -/
-local instance instShapeVec (t : Nat) : Shape (fun α => Vector α t) := ⟨Vector.map⟩
-
-private theorem evalShape_vec {t : Nat} (env : Env F) (v : Vector (Lin F) t) :
-    evalShape (In := fun α => Vector α t) env v = v.map (Lin.eval env) := rfl
-
 /-! ## Algebraic S-box identities -/
 
 theorem sbox_pow5_eq_pow (x : F) : sbox .pow5 x = x ^ 5 := by
