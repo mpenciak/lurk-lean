@@ -15,10 +15,17 @@ Every entry carries a status:
 
 ## Where things stand
 
-The circuit DSL, proof automation, end-to-end compiler/witness verification, and a full verified
-gadget library are implemented and passing `lake build --wfail`, `lake test` (738/738 checks), and
-`cd proofs && lake build --wfail` (zero `sorry`, standard Lean axioms only, Lean `module` system
-enabled across both packages):
+The circuit DSL, fast 4-limb Pasta fields, proof automation, end-to-end compiler/witness
+verification, and a full verified gadget library are implemented and passing `lake build --wfail`,
+`lake test` (756/756 checks), `lake exe bench`, and `cd proofs && lake build --wfail` (zero `sorry`,
+standard Lean axioms only, Lean `module` system enabled across both packages):
+
+- **Fast Pasta fields (`Lurk/Field/`)**: `PrimeField` (`Basic.lean`), slow `Nat` reference oracle
+  `Fp p` (`Reference.lean`), and verified 4-limb `UInt64` CIOS Montgomery arithmetic (`Limbs4.lean`,
+  `Pasta.lean`: `PallasFp` for `Pasta.p` and `VestaFp` for `Pasta.q`) with a single `@[extern]`
+  `mulHi` primitive (D2, D40), zero runtime dependencies (D4), 3-way differential testing against
+  CompPoly's 8-limb implementation and `Fp` (`Tests/FieldPasta.lean`, `Tests/FieldBench.lean`), and
+  1.9–4.1× speedups over CompPoly8 / 6.6–77× over `Nat` `Fp` (D5; [poc-results.md](poc-results.md)).
 
 - **Circuit DSL (`Lurk/Circuit/`)**: O(N) well-formed `Array`-accumulator builder monad (`Op.fail`
   / `guard` for build-time parameter checks; D22, D16), `Lin` combinators and zero-constraint
@@ -42,33 +49,38 @@ enabled across both packages):
   `limbsToField`, `fieldToLimbs`), and `NovaFold` (single-field `ppDigest`-bound NIFS at 10,383c /
   checked 10,397c, and cycle-aware non-native NIFS at 21,450c / checked 22,652c on full Pasta
   parameters).
-- **Verification & automation (`proofs/LurkProofs/`)**: `FieldModel` with prime-field `toNat` laws
-  and concrete runtime `FieldModel (Fp p)` (odd prime `p`), `Tactics` (`@[lurk_circuit]`,
-  `circuit_sound!`/`complete!`/`implements!`/`use`/`step`/`split`/`causal`, `Loops`, `Causality`),
-  verified witness generation (`Witness.lean`, B4) and R1CS compiler (`Compiler.lean`, B5),
-  Mathlib `WeierstrassCurve.Affine.Point` elliptic-curve group homomorphism (`Gadgets/CurveGroup.lean`,
-  D20), `PoseidonParams.Valid` & bijectivity (`Gadgets/Poseidon.lean`, D21), and `Verified` /
+- **Verification & automation (`proofs/LurkProofs/`)**: `FieldModel` with prime-field `toNat` laws,
+  kernel-checked Lucas/Pratt primality for `Pasta.p`/`Pasta.q` (`PastaPrime.lean`), and concrete
+  runtime `FieldModel` instances for `Fp p` (`ReferenceField.lean`), `Pasta.PallasScalar`/
+  `VestaScalar`, and fast `PallasFp`/`VestaFp` (`PastaField.lean`, `rfl` runtime `PrimeField`
+  agreement), `Tactics` (`@[lurk_circuit]`, `circuit_sound!`/`complete!`/`implements!`/`use`/`step`/
+  `split`/`causal`, `Loops`, `Causality`), verified witness generation (`Witness.lean`, B4) and R1CS
+  compiler (`Compiler.lean`, B5), Mathlib `WeierstrassCurve.Affine.Point` elliptic-curve group
+  homomorphism (`Gadgets/CurveGroup.lean`, D20), `PoseidonParams.Valid` & bijectivity
+  (`Gadgets/Poseidon.lean`, D21) discharged for all four concrete Neptune Pasta sets on both `Fp`
+  and `PallasFp`/`VestaFp` (`Gadgets/PoseidonPasta.lean`, `PastaField.lean`), and `Verified` /
   `AssertSpec.Verified` bundles + complete causality coverage (`Causality/*.lean`) with end-to-end
   runtime `Fp p` `R1CS.isSat` soundness and completeness theorems for core gadgets and both
   single-field and cycle-aware `NovaFold` (`Causality/NovaFold.lean`, AUD-8).
-- **Not yet built**: fast four-limb Pasta field (D1–D3), concrete `PoseidonParams.Valid` discharge
-  for `neptune*` and `FieldModel` for Pasta fields (C5, D4), native Pasta curve arithmetic /
-  parallel Pippenger MSM / full Nova prover (E2–E4), and the Lurk language/VM step circuit (E5,
-  resolving D36 / former `I15`).
+- **Not yet built**: native Pasta curve arithmetic / parallel Pippenger MSM / full Nova prover
+  (E2–E4), and the Lurk language/VM step circuit (E5, resolving D36 / former `I15`).
 
 Code layout:
 
 - The repository root is the runtime Lake package `lurk`, with no dependencies (D4).
-  `Lurk/Field` is the field interface and the slow reference field. `Lurk/Circuit` is the DSL.
+  `Lurk/Field` is the field interface, slow reference field, and fast 4-limb Montgomery Pasta fields
+  (`Basic`, `Reference`, `Limbs4`, `Pasta`). `Lurk/Circuit` is the DSL.
   `Lurk/Gadgets` is the gadget library (`Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `DomainTag`,
   `Poseidon`, `Merkle`, `Transcript`, `Curve`, `NonNative`, `NovaFold`). `Tests/` is the modular
-  test library (`CircuitPolish`, `GadgetsBits`, `GadgetsNonNative`, `GadgetsNova`, `GadgetsPoseidon`)
-  with `Tests/Main.lean` as the test executable.
+  test library (`CircuitPolish`, `GadgetsBits`, `GadgetsNonNative`, `GadgetsNova`, `GadgetsPoseidon`,
+  `FieldPasta`, `FieldBench`) with `Tests/Main.lean` as the test executable and `Tests/BenchMain.lean`
+  as the `bench` executable.
 - `proofs/` is a second Lake package, `lurkProofs`, that depends on the runtime and on Mathlib:
-  `Gadgets/` holds `Spec`/`AssertSpec` correctness proofs plus `CurveGroup.lean`; `Causality/`
-  holds per-gadget `GadgetCausal` and `Verified` proofs (`Helpers`, `Basic`, `Bool`, `Bits`, `Mux`,
-  `Cons`, `Curve`, `Transcript`, `Poseidon`, `Merkle`, `NonNative`, `NovaFold`) re-exported by
-  `Causality.lean`.
+  `PastaPrime.lean` and `PastaField.lean` prove Pasta primality and fast-field `FieldModel`s;
+  `Gadgets/` holds `Spec`/`AssertSpec` correctness proofs plus `CurveGroup.lean` and
+  `PoseidonPasta.lean`; `Causality/` holds per-gadget `GadgetCausal` and `Verified` proofs
+  (`Helpers`, `Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `Curve`, `Transcript`, `Poseidon`, `Merkle`,
+  `NonNative`, `NovaFold`) re-exported by `Causality.lean`.
 
 ## Files in this directory
 

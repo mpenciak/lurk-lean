@@ -46,12 +46,31 @@ Finished 2026-11-19.
 2. **The compiler is not verified (closed 2026-11-22).** `proofs/LurkProofs/Compiler.lean` proves
    `Lin.eval_compact`, `Row.eval_toRow`, `compileOps_witgen_honest`,
    `compileOps_isSat_iff_constraintsHold`, and end-to-end `Circuit`/`AssertSpec.compile_{sound,complete}_isSat`.
-3. **No concrete field has a `FieldModel` instance (partially closed 2026-11-22).**
-   `proofs/LurkProofs/ReferenceField.lean` provides `FieldModel (Fp p)` for every odd prime `p`
-   (`[Fact (Nat.Prime p)] [Fact (2 < p)]`) definitionally matching runtime `PrimeField (Fp p)`
-   (note: `Fp.inv (0 : Fp 2) = 1 ≠ 0` excludes `p = 2`). Applying theorems directly to
-   `Pasta.PallasScalar`/`VestaScalar` or the future fast field still needs primality proofs for
-   `Pasta.p`/`Pasta.q` (directly or via CompPoly, Q4).
+3. **No concrete field has a `FieldModel` instance (closed 2026-11-22, `RG-67`, `RG-69`).**
+   `proofs/LurkProofs/PastaPrime.lean` proves `Nat.Prime Pasta.p` and `Nat.Prime Pasta.q` via
+   kernel-checked Lucas/Pratt certificates (standard Lean axioms only), unlocking `FieldModel` for
+   `Pasta.PallasScalar` (`Fp q`) and `Pasta.VestaScalar` (`Fp p`). `proofs/LurkProofs/PastaField.lean`
+   provides `FieldModel PallasFp` and `FieldModel VestaFp` for the fast 4-limb Montgomery Pasta
+   fields, definitionally matching runtime `PrimeField` (`rfl`).
 4. **Only `isZero` and the equality test are verified (closed 2026-11-22).** `assertEq`,
    `assertBool`, `mul`, `square`, `select`, `uncons`/`car`, `toBits`, and full-width `toBitsStrict`
    (with `< modulus` range check) are now all verified in `proofs/LurkProofs/Gadgets/`.
+
+## Fast Pasta field benchmarks (`lake exe bench`, 2026-11-22, `RG-68`/`RG-70`)
+
+Native compiled benchmarks on Pallas (`Pasta.p`) comparing our 4-limb `UInt64` CIOS Montgomery
+field (`PallasFp`, single `@[extern]` `mulHi` + branchless carries + zero-GMP `montPowLimbs4`),
+CompPoly's 8-limb 32-in-64 Montgomery field (`CompPoly8`), and native `Nat` reference (`Fp Pasta.p`):
+
+| Operation | 4-limb `PallasFp` | 8-limb `CompPoly8` | `Nat` `Fp Pasta.p` | 4-limb vs CompPoly8 | 4-limb vs `Nat` Fp |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `add` (1M) | 2.7 ns/op | 8.1 ns/op | 93.7 ns/op | 2.94× | 34.28× |
+| `sub` (1M) | 1.9 ns/op | 4.0 ns/op | 145.5 ns/op | 2.13× | 77.10× |
+| `mul` (1M) | 17.1 ns/op | 42.5 ns/op | 119.8 ns/op | 2.49× | 7.02× |
+| `sqr` (1M) | 16.0 ns/op | 40.4 ns/op | 110.5 ns/op | 2.52× | 6.90× |
+| `inv` (2k) | 6.65 µs/op | 27.0 µs/op | 60.0 µs/op | 4.06× | 9.02× |
+| Poseidon `t=3` (1k) | 25.6 µs/perm | 49.5 µs/perm | 169.7 µs/perm | 1.93× | 6.63× |
+| Poseidon `t=5` (1k) | 54.5 µs/perm | 110.5 µs/perm | 403.3 µs/perm | 2.03× | 7.40× |
+
+Per D5, we adopt the 4-limb `PallasFp`/`VestaFp` implementation and retain `CompPoly8` in
+`Tests/FieldBench.lean` as a 3-way differential test oracle in `lake test`.

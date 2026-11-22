@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-71] Close out fast Pasta field and concrete proof discharge docs (D1–D4, C5, E1) (2026-11-22)
+
+- **Benchmark & decision closeout** (`docs/decisions.md` D5, `docs/poc-results.md`): Verify the
+  final native benchmark table (`PallasFp` vs. `CompPoly8` vs. `Fp Pasta.p`), the D5 verdict
+  adopting 4-limb `PallasFp`/`VestaFp` with `CompPoly8` retained as a differential oracle, and PoC
+  gap 3 marked closed.
+- **Roadmap & status updates** (`docs/TODO.md`, `docs/README.md`, `docs/log.md`): Verify `D1`–`D4`,
+  `C5`, and `E1` are removed from `docs/TODO.md`, `docs/README.md` reflects `756/756` passing checks
+  and the updated module layout, and `docs/log.md` summarizes `RG-66`–`RG-71`.
+
 ## [RG-70] Optimize Limbs4 C codegen (branchless carries, single-alloc condSub, zero-GMP montPowLimbs4) (2026-11-22)
 
 - **Branchless carries & single-allocation `condSub`** (`Lurk/Field/Limbs4.lean`): Verify `adc`/

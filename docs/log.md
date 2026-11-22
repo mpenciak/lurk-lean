@@ -59,3 +59,10 @@ Chronological log of sessions that changed the design.
   `Limbs4` struct + single `@[extern]` `mulHi`, rejecting `lean4-scalar-arrays` for single field
   elements) and D41 (resolving Q4: direct `ZMod p` field proofs and self-contained primality
   certificates; surveyed `b-mehta/PrimeCert`).
+- 2026-11-22. Completed fast Pasta fields & concrete proof discharge (`RG-66`–`RG-71`, closing TODO
+  D1–D4, C5, E1, and PoC gap 3): implemented 4-limb `UInt64` Montgomery `PallasFp`/`VestaFp` with
+  single `@[extern]` `mulHi`, benchmarked 1.9–4.1× faster than CompPoly8 and 6.6–77× faster than
+  `Nat` `Fp` (adopting 4-limb per D5 and keeping CompPoly8 as a 3-way oracle in `lake test`), proved
+  `Nat.Prime Pasta.p`/`Pasta.q` via kernel-checked Lucas/Pratt certificates, constructed `FieldModel`
+  for `PallasFp`/`VestaFp` (`rfl` runtime `PrimeField` agreement), and discharged `PoseidonParams.Valid`
+  and `Function.Bijective` for all four concrete Neptune Pasta sets on both `Fp` and `PallasFp`/`VestaFp`.

@@ -12,10 +12,10 @@ When an item is finished, delete it here and record any decision it produced in 
 
 ## Suggested order
 
-This is a proposal, not an agreement. (Items B1–B8 and C1–C3 are complete.)
+This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, and D1–D4 are complete.)
 
-1. Start the proving stack with the fast field (D1 to D4), concrete `Valid` / primality proofs
-   (C5), native Pasta curves & MSM (E2–E3), full Nova prover (E4), and the Lurk VM (E5).
+1. Continue the proving stack with native Pasta curves & parallel Pippenger MSM (E2–E3), full Nova
+   prover (E4), and the Lurk VM (E5).
 
 ## C. Audit follow-ups
 
@@ -24,34 +24,11 @@ This is a proposal, not an agreement. (Items B1–B8 and C1–C3 are complete.)
   targets for `limbsMulMod`, `scalarMulBits`, and `toBitsStrict`) remains deferred to the R4
   optimization workflow; delete this item once those optimization targets are resolved or folded
   into R4 benchmarks.
-- **C5. Discharge `PoseidonParams.Valid` for the concrete Neptune Pasta parameter sets.**
-  `poseidonPerm_bijective` (RG-49) is proved for any `Valid` parameters, but `neptunePallasT3`/
-  `T5` and `neptuneVestaT3`/`T5` are not yet shown `Valid` (the S-box exponent coprimality with
-  `modulus - 1` and bijectivity of the Cauchy MDS matrix are unproved for the concrete moduli, which
-  also needs primality of `Pasta.p`/`Pasta.q`; see D4). Delete when done.
-
-## D. Fields
-
-- **D1. The fast field (decisions D5, D40).** Montgomery arithmetic for the Pasta fields over four
-  64-bit limbs (`Limbs4`), with `@[extern]` only for `mulHi` (decision D2, D40) with a Lean
-  reference body.
-- **D3. Benchmark against CompPoly and native `Nat` (decision D5).** Compare our 4-limb field with
-  CompPoly's verified eight-limb implementation and reference `Fp p` (`Nat`), use the faster one,
-  and keep the other as a test oracle.
-- **D4. Give a concrete field a `FieldModel` instance (decision D41).** Prove `Nat.Prime Pasta.p`/
-  `Pasta.q` and construct `FieldModel` instances directly against `ZMod p` for `Fp`/fast Pasta
-  fields (gap 3).
 
 ## E. The rest of the proving stack
 
 In rough dependency order. None of this is designed yet; each needs its own discussion first.
 
-- **E1. Poseidon over the Pasta fields (gadgets & Neptune constants done; `RG-47`–`RG-49`).**
-  Neptune Grain-LFSR round constants, Cauchy MDS, native functions, materialized/`Lin.compact`
-  gadgets (`neptunePallasT3`/`T5`, `neptuneVestaT3`/`T5`), BLS12-381 `Fr` bit-for-bit & Pasta KATs,
-  and `PoseidonParams.Valid` / bijectivity are implemented. Remaining proof work is discharging
-  `PoseidonParams.Valid` on the concrete Pasta parameter sets (tracked under `C5` above, depending
-  on `D4`).
 - **E2. The Pallas and Vesta curves**: point arithmetic tuned for these two curves.
 - **E3. Multi-scalar multiplication**: parallel Pippenger, for Pedersen commitments.
 - **E4. Nova**: relaxed R1CS, the folding scheme, and the verifier circuit. The verifier circuit

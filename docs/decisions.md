@@ -52,7 +52,11 @@ into code that must be fast.
 We implement Montgomery arithmetic for the Pasta fields over four 64-bit limbs. This needs a
 high-multiply primitive through `@[extern]`, which D2 allows. We then test and benchmark it against
 CompPoly's verified implementation (eight 32-bit limbs held in `UInt64`, no extern) and use whichever
-is faster. CompPoly's version also serves as a test oracle. Not started.
+is faster. CompPoly's version also serves as a test oracle. **Done (2026-11-22, `RG-66`–`RG-70`)**:
+the 4-limb `UInt64` implementation (`PallasFp`/`VestaFp`) is 1.9–4.1× faster than CompPoly's 8-limb
+implementation and 6.6–77× faster than native `Nat` `Fp` across all operations and Neptune Poseidon
+permutations (see [poc-results.md](poc-results.md)), so we adopt the 4-limb implementation and keep
+CompPoly's 8-limb implementation in `Tests/FieldBench.lean` as a differential test oracle in `lake test`.
 
 ### D6. Advice is a typed parameter of the circuit, requested through capability classes (Decided, 2026-11-19; was Q2)
 
