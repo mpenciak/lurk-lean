@@ -29,6 +29,15 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-11] Add Lin combinators, NatCast, and zero-constraint Lin.compact (2026-11-22)
+
+- **Zero-constraint `Lin.compact` & combinators** (`Lurk/Circuit/Lin.lean`, `Var.lt`, `termKeyLe`,
+  `flattenTerms`, `mergeSortedAux`, `compact`, `compactIfLarge`, `NatCast`, `sum`/`dot`/`comb`/
+  `sumVec`/`dotVec`; D9, B8): Verify that `termKeyLe` is a total preorder putting `none` (constant)
+  before `some v`, `mergeSortedAux` merges duplicates and drops cancelled zero entries (including
+  cancellation followed by another entry for the same key), and `NatCast (Lin F)` introduces no
+  Mathlib diamond. Note `Lin.eval_compact` awaits formal proof in `proofs/LurkProofs/Compiler.lean`.
+
 ## [RG-10] Verify Poseidon permutation, hash, sponge, and Poseidon-backed Cons gadgets (2026-11-22)
 
 - **Poseidon permutation, hash & sponge verification** (`proofs/LurkProofs/Gadgets/Poseidon.lean`,
