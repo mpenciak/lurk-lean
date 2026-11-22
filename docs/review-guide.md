@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-59] Add Poseidon causality and Verified bundles (AUD-8 Wave 4B) (2026-11-22)
+
+- **Poseidon causality & `Verified` bundles** (`proofs/LurkProofs/Causality/Poseidon.lean`, wired
+  into `proofs/LurkProofs/Causality.lean` and `proofs/LurkProofs.lean`, removing the superseded
+  `PoseidonCausality` duplicate section from `Causality.lean`): Verify `GadgetCausal` (over
+  `[PrimeField F]`, using a private `[PrimeField F]` proof of `compact_auxBelow` for
+  `compactState`) and `Verified` coverage across all materialized and `Lin.compact` Poseidon
+  gadgets (`sboxGadget`, `materializeTailAux` / `materializeTail`, `fullRoundGadget`,
+  `partialRoundGadget` / `partialRoundCompactGadget`, `poseidonPerm*`, `poseidonHash2*`,
+  `poseidonHash4*`, `poseidonSpongeAbsorb` / `poseidonSponge`, `poseidonHashPtrs*`,
+  `consPoseidon*`, `unconsPoseidon*` / `*Unchecked`); verify new `materializeTailAuxSpec`,
+  `poseidonSpongeAbsorbSpec`, and `poseidonSpongeSpec` definitions and `Implements` wrappers, and
+  that `EndToEndFp` in `Causality.lean` builds via `LurkProofs.Causality.Poseidon`.
+
 ## [RG-58] Add Transcript causality and Verified proofs (AUD-8 Wave 4B) (2026-11-22)
 
 - **Transcript causality & `Verified` bundles** (`proofs/LurkProofs/Causality/Transcript.lean`,
