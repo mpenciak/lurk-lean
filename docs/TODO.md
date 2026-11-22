@@ -47,14 +47,6 @@ This is a proposal, not an agreement.
 
 ## C. Proof automation
 
-- **C1. Find out how far `grind` gets on circuit proofs. (Matej)** Satisfiability and correctness of
-  a circuit are close to a SAT/SMT problem, so `grind` may suit this domain. Things to try: `grind`
-  directly on the goals the current proofs reach after unfolding; annotations on helper lemmas so
-  that `grind` uses them well; and bespoke automation written with `SymM` tactics if neither is
-  enough. The four existing proofs are the first test cases.
-- **C2. A tactic for the opening of every gadget proof.** Each proof starts the same way: unfold the
-  gadget, simplify to constraint equations, split cases. Whatever C1 finds, this opening should be
-  one tactic, with its own simp set in place of the global one.
 - **C3. Make verified gadgets easy to state.** Stating a theorem about a gadget written as a
   function of two arguments failed to infer its shape. Settle a convention for the signatures of
   gadgets that are to be verified.

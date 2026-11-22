@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-5] Add circuit proof automation and grind helpers in Tactics.lean (2026-11-22)
+
+- **Circuit simp set and opening/closing tactics** (`proofs/LurkProofs/Tactics.lean`,
+  `@[lurk_circuit]`, `circuit_simp`, `circuit_sound`/`!`, `circuit_complete`/`!`, `circuit_grind`;
+  TODO C1, C2): Verify the dedicated `@[lurk_circuit]` simp set (keeping circuit rewrites out of
+  the global simp set), the `@[grind =]` R1CS/field rewrite lemmas (`bool_constraint_iff`,
+  `eq_constraint_iff`, `field_mul_eq_zero`, `field_mul_inv_self`, `field_inv_mul_self`,
+  `field_sub_eq_zero`), and the `Sound.apply`/`Complete.apply` composition helpers.
+- **Root proof wiring and TODO cleanup** (`proofs/LurkProofs.lean`, `docs/TODO.md`): Wires
+  `LurkProofs.Tactics` into `LurkProofs` and removes completed items C1 and C2 from `docs/TODO.md`.
+
 ## [RG-4] Extend FieldModel with modulus/toNat laws and ZMod instance (2026-11-22)
 
 - **Prime-field `FieldModel` laws** (`proofs/LurkProofs/Field.lean`, `FieldModel`, `modulus`,
