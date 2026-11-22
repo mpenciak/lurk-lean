@@ -496,3 +496,57 @@ Reason: CompPoly's proofs target its 8-limb `Limbs8` representation rather than 
 representation, and keeping `proofs/lakefile.toml` dependent only on `lurk` and `mathlib` avoids
 external toolchain/API churn (see `b-mehta/PrimeCert` in [prior-art.md](prior-art.md) for
 Pocklington/cube-root primality certificates if larger primes are needed later).
+
+### D42. Native Pasta curve arithmetic starts with a fast Jacobian PoC, with further tuning deferred (Decided, 2026-11-22)
+
+Native Pallas ($y^2 = x^3 + 5$ over `PallasFp`, scalars in `VestaFp`) and Vesta ($y^2 = x^3 + 5$
+over `VestaFp`, scalars in `PallasFp`) arithmetic uses Jacobian coordinates `(X, Y, Z)` exploiting
+$a = 0$ (`dbl-2009-l` doubling, `madd-2007-bl` mixed Jacobian+Affine addition, `add-2007-bl`
+Jacobian+Jacobian addition) with explicit edge-case handling (infinity $Z = 0$, $P = Q$, $P = -Q$)
+and Montgomery batch inversion for affine conversion. This gives a fast, straightforward initial
+implementation for MSM and Nova; deeper curve/MSM optimizations (such as benchmarking against XYZZ
+or Renes-Costello-Batina complete projective coordinates, GLV endomorphism scalar multiplication,
+and flat-buffer bucket layouts) are tracked as a separate optimization TODO once Nova is running.
+
+Reason: performance is critical for the prover, and Jacobian $a = 0$ mixed addition is the standard
+fast path for Pippenger MSM while keeping the initial implementation compact and easy to test.
+
+### D43. Signed-bucket Pippenger MSM with Lean `Task.spawn` window parallelism (Decided, 2026-11-22)
+
+Multi-scalar multiplication (`E3`) uses signed-bucket Pippenger's algorithm—recoding scalar windows
+into signed digits so point negation (`-y`, one field negation) halves the number of buckets from
+$2^c - 1$ to $2^{c-1}$—parallelized across independent scalar windows using Lean's built-in
+`Task.spawn`.
+
+Reason: signed buckets cut both bucket memory and bucket-reduction cost in half at negligible
+recoding cost, and `Task.spawn` provides multi-core parallelism with zero external runtime
+dependencies (D4).
+
+### D44. Pure-Lean Poseidon try-and-increment for Pedersen commitment generators (Decided, 2026-11-22)
+
+Pedersen commitment generators (`E3`) are derived deterministically via try-and-increment
+hash-to-curve using our existing verified Neptune Poseidon permutation (`Lurk/Gadgets/Poseidon.lean`)
+with a dedicated domain tag registered in `Lurk/Gadgets/DomainTag.lean` (computing candidate
+$x$-coordinates, checking whether $x^3 + 5$ is a quadratic residue via Euler's criterion / Tonelli-Shanks,
+and selecting a canonical square root).
+
+Reason: reuses the audited, Neptune-compatible Poseidon permutation already in the runtime package,
+avoiding adding an unrelated hash function (SHA-256 / Blake2b) or external dependency (D4).
+
+Alternatives rejected:
+- Implementing a separate pure-Lean SHA-256 or Blake2b hash solely for generator derivation.
+- Leaving generator derivation unspecified until `E4`.
+
+### D45. Differential-test native curves and MSM first; defer their formal proofs until after Nova (E4) (Decided, 2026-11-22)
+
+Native Pasta curve operations (`E2`) and parallel Pippenger MSM (`E3`) are validated first by
+extensive differential testing—comparing native curve arithmetic against the already-verified
+`CurvePoint` reference (`pointAdd`/`scalarMulBits`, tied to Mathlib's `WeierstrassCurve.Affine.Point`
+by D20) and comparing parallel Pippenger MSM against naive $\sum s_i \cdot P_i$ across edge cases
+(infinity, zero/negative/max scalars, duplicate bases, `P = Q`, `P = -Q`, multiple window widths).
+Formal proofs of native Jacobian arithmetic and Pippenger MSM equivalence in `proofs/` are deferred
+until after the Nova prover (`E4`) is running end to end (tracked in `docs/TODO.md`).
+
+Reason: gets the full Nova proving stack running and benchmarkable faster while keeping strong
+confidence via differential tests against the already-verified affine curve model; proofs can then
+target the final stabilized curve/MSM representation without reproving throwaway intermediate layouts.

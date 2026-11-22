@@ -29,8 +29,14 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, and D1–D4 a
 
 In rough dependency order. None of this is designed yet; each needs its own discussion first.
 
-- **E2. The Pallas and Vesta curves**: point arithmetic tuned for these two curves.
-- **E3. Multi-scalar multiplication**: parallel Pippenger, for Pedersen commitments.
+- **E2. The Pallas and Vesta curves (designed: D42, D45)**: fast Jacobian PoC over `PallasFp` and
+  `VestaFp` ($a = 0, b = 5$: `dbl-2009-l`, `madd-2007-bl`, `add-2007-bl`, Montgomery batch
+  inversion, conversion to/from `CurvePoint`), differential-tested against verified `CurvePoint`
+  `pointAdd`/`scalarMulBits`.
+- **E3. Multi-scalar multiplication & Pedersen commitments (designed: D43, D44, D45)**: signed-bucket
+  Pippenger parallelized across windows via `Task.spawn`, pure-Lean Poseidon try-and-increment
+  generator derivation (domain-tagged in `DomainTag.lean`), Pedersen commitment API, benchmarks, and
+  differential tests against naive $\sum s_i \cdot P_i$.
 - **E4. Nova**: relaxed R1CS, the folding scheme, and the verifier circuit. The verifier circuit
   needs in-circuit curve arithmetic and non-native field arithmetic as gadgets.
 - **E5. The Lurk language and its reduction step**: decide the language subset, write the evaluator,
@@ -38,3 +44,10 @@ In rough dependency order. None of this is designed yet; each needs its own disc
   raw `pubInput i` / separate `numPub` with tracked public-input allocation or layout). This is
   where the top-level correctness statement lives, including how hash collision resistance is
   modelled (Q5 in `docs/open-questions.md`).
+- **E6. Native curve & MSM optimization pass (deferred per D42)**: once Nova (`E4`) is running,
+  profile and optimize `E2`/`E3` (e.g., XYZZ / RCB projective benchmarks, GLV endomorphism scalar
+  multiplication, flat `UInt64` bucket/scalar buffers as noted in D40, and window-size autotuning).
+- **E7. Formal verification of native Pasta curves & Pippenger MSM (deferred per D45)**: once Nova
+  (`E4`) is running and `E2`/`E3` representations stabilize, prove native Jacobian curve ops against
+  Mathlib's `WeierstrassCurve.Affine.Point` and prove signed-bucket Pippenger MSM equals naive
+  $\sum s_i \cdot P_i$.

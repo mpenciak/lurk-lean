@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-72] Record design decisions D42–D45 for native Pasta curves & MSM (E2–E3) (2026-11-22)
+
+- **Native curve & MSM design decisions** (`docs/decisions.md` D42–D45): Verify D42 (Jacobian $a = 0$
+  fast PoC + deferred optimization), D43 (signed-bucket Pippenger + `Task.spawn` window parallelism),
+  D44 (pure-Lean Neptune Poseidon try-and-increment Pedersen generators), and D45 (differential testing
+  first, formal proofs deferred until after Nova E4) match Matej's decisions.
+- **Roadmap & log updates** (`docs/TODO.md`, `docs/log.md`): Verify `E2`/`E3` reflect D42–D45,
+  deferred optimization (`E6`) and verification (`E7`) follow-up items are tracked in `docs/TODO.md`,
+  and `docs/log.md` records the session.
+
 ## [RG-71] Close out fast Pasta field and concrete proof discharge docs (D1–D4, C5, E1) (2026-11-22)
 
 - **Benchmark & decision closeout** (`docs/decisions.md` D5, `docs/poc-results.md`): Verify the

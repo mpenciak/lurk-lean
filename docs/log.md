@@ -66,3 +66,7 @@ Chronological log of sessions that changed the design.
   `Nat.Prime Pasta.p`/`Pasta.q` via kernel-checked Lucas/Pratt certificates, constructed `FieldModel`
   for `PallasFp`/`VestaFp` (`rfl` runtime `PrimeField` agreement), and discharged `PoseidonParams.Valid`
   and `Function.Bijective` for all four concrete Neptune Pasta sets on both `Fp` and `PallasFp`/`VestaFp`.
+- 2026-11-22. Settled design decisions for native Pasta curves & MSM (`E2`–`E3`): D42 (fast Jacobian
+  $a = 0$ PoC with deeper curve/MSM optimization deferred to TODO E6), D43 (signed-bucket Pippenger
+  with `Task.spawn` window parallelism), D44 (pure-Lean Neptune Poseidon try-and-increment Pedersen
+  generators), and D45 (differential-test `E2`/`E3` first; defer formal proofs to TODO E7 after E4).
