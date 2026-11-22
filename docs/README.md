@@ -15,14 +15,39 @@ Every entry carries a status:
 
 ## Where things stand
 
-The circuit DSL exists as a proof of concept (see [poc-results.md](poc-results.md)). Nothing of the
-proving stack exists yet: no fast field, no curves, no MSM, no Nova, no Poseidon, no Lurk language.
+The circuit DSL, proof automation, end-to-end compiler/witness verification, and a full verified
+gadget library are implemented and passing `lake build --wfail`, `lake test` (400/400 checks), and
+`cd proofs && lake build --wfail` (zero `sorry`, standard Lean axioms only, Lean `module` system
+enabled across both packages):
+
+- **Circuit DSL (`Lurk/Circuit/`)**: builder monad, `Lin` combinators and zero-constraint
+  `Lin.compact`, `materialize`, collection combinators, `Shape` library, `Spec` / `AssertSpec`,
+  O(n log n) `List.mergeSort` R1CS compiler, checker, and per-scope `BlowupWarning` reports (B2,
+  B3, B8, C3; [gadget-guide.md](gadget-guide.md)).
+- **Gadget library (`Lurk/Gadgets/`)**: `Basic`, `Bool` (boolean ops, `assertNotZero`, `condSwap`,
+  `safeDiv`, `divChecked`), `Bits` (`fromBits`, `toBits`, `lessThanConst`, `toBitsStrict`,
+  `lessThan`), `Mux` (`mux2`, `mux2Const`, `assertOneHot*`, `caseSelect*`), `Cons` (tagged pointers,
+  `assertTag`, `isPtrEqual`, `consWith`/`unconsCheckedWith`), `Poseidon` (materialized and
+  zero-extra-constraint `Lin.compact` 240c/288c permutations, hashes, sponge), `Merkle` (generic +
+  Poseidon), `Transcript` (duplex Poseidon Fiat-Shamir), `Curve` (in-circuit Pasta curves),
+  `NonNative` (multi-limb modular arithmetic), and `NovaFold` (end-to-end verified Nova NIFS
+  verifier, 10,407c on full Pasta parameters).
+- **Verification & automation (`proofs/LurkProofs/`)**: `FieldModel` with prime-field `toNat` laws
+  and concrete runtime `FieldModel (Fp p)` (odd prime `p`), `Tactics` (`@[lurk_circuit]`,
+  `circuit_sound!`/`complete!`/`implements!`/`use`/`step`/`split`/`causal`, `Loops`, `Causality`),
+  verified witness generation (`Witness.lean`, B4) and R1CS compiler (`Compiler.lean`, B5),
+  end-to-end runtime `Fp p` `R1CS.isSat` theorems (`Causality.lean`), and full `Sound`/`Complete`/
+  `Implements` proofs for every gadget above.
+- **Not yet built**: fast four-limb Pasta field (D1–D3), native Pasta curve arithmetic / parallel
+  Pippenger MSM / full Nova prover (E2–E4), audited Grain-LFSR Poseidon round constants (E1), and
+  the Lurk language/VM step circuit (E5).
 
 Code layout:
 
 - The repository root is the runtime Lake package `lurk`, with no dependencies (D4).
   `Lurk/Field` is the field interface and the slow reference field. `Lurk/Circuit` is the DSL.
-  `Lurk/Gadgets` is the gadget library. `Tests/Main.lean` is the test executable.
+  `Lurk/Gadgets` is the gadget library. `Tests/` is the modular test library with `Tests/Main.lean`
+  as the test executable.
 - `proofs/` is a second Lake package, `lurkProofs`, that depends on the runtime and on Mathlib.
 
 ## Files in this directory

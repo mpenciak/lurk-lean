@@ -29,6 +29,14 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-37] Update docs/README.md and docs/TODO.md to reflect current state (2026-11-22)
+
+- **Top-level status & roadmap sync** (`docs/README.md`, "Where things stand"; `docs/TODO.md`,
+  "Suggested order"): Summarizes the landed DSL, gadget library, proof automation, and end-to-end
+  verification state (`RG-3`–`RG-36`), clearly separating what is built & verified from remaining
+  proving-stack work (B1 review of I1–I14, fast field D1–D4, audited Poseidon constants, native
+  curves/MSM/Nova prover, Lurk VM).
+
 ## [RG-36] Migrate proofs package to Lean module system and enable CI --wfail (2026-11-22)
 
 - **Proofs Lean `module` migration & `public meta` boundaries** (`proofs/LurkProofs.lean`,

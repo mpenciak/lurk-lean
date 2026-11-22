@@ -12,12 +12,11 @@ When an item is finished, delete it here and record any decision it produced in 
 
 ## Suggested order
 
-This is a proposal, not an agreement.
+This is a proposal, not an agreement. (Items B2–B8 and C1–C3 are complete.)
 
-1. Matej reviews the proof of concept (B1).
-2. Polish the proof of concept into a library (B2 to B6), using what the review decides.
-3. Explore proof automation (C1) before writing many more proofs by hand.
-4. Start the proving stack with the fast field (D1 to D3).
+1. Matej reviews the unreviewed implementation choices I1–I14 (B1).
+2. Start the proving stack with the fast field (D1 to D4), audited Poseidon constants (E1), native
+   Pasta curves & MSM (E2–E3), full Nova prover (E4), and the Lurk VM (E5).
 
 ## B. From proof of concept to library
 
