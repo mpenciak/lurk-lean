@@ -12,8 +12,9 @@ public import Lurk.Gadgets.Merkle
 
 Verifies `merkleRootWith`, `assertMerkleVerifyWith`, and `assertMerkleVerifyCheckedWith` from
 `Lurk/Gadgets/Merkle.lean` compositionally over ANY 2-to-1 hash gadget `hash2'` implementing
-`hash2Spec hash2` (docs/decisions.md, D12), and derives 1-line corollaries for both materialized
-`poseidonHash2Gadget` and zero-extra-constraint `poseidonHash2CompactGadget` (R4 refinement).
+`hash2Spec hash2` (`LurkProofs.Gadgets.Poseidon`, docs/decisions.md D12), and derives 1-line
+corollaries for both materialized `poseidonHash2Gadget` and zero-extra-constraint
+`poseidonHash2CompactGadget` (R4 refinement).
 -/
 
 @[expose] public section
@@ -24,15 +25,32 @@ attribute [lurk_circuit] evalShape_merkleInput evalShape_merkleVerifyInput
 
 variable {F H : Type} [FieldModel F]
 
-/-- Specification of a 2-to-1 hash gadget computing `hash2 : F → F → F`. -/
-def hash2Spec (hash2 : F → F → F) : Spec F H Pair Single where
-  post xy out := out = hash2 xy.1 xy.2
+/-! ## Step & fold lemmas -/
 
-/-! ## Step & loop lemmas -/
-
-private theorem vector_map_getD_merkle {α β : Type} {d : Nat} (f : α → β) (v : Vector α d)
-    (i : Nat) (hi : i < d) (d₁ : α) (d₂ : β) : (v.map f).getD i d₂ = f (v.getD i d₁) := by
+private theorem vector_getD_eq_getElem_merkle {α : Type} {d : Nat} (v : Vector α d)
+    (i : Nat) (hi : i < d) (d₀ : α) : v.getD i d₀ = v[i] := by
   simp [Vector.getD, hi]
+
+private theorem merkleRootPrefix_eq_foldl (hash2 : F → F → F) {d : Nat}
+    (siblings isRight : Vector F d) (leaf : F) :
+    ∀ (m : Nat), m ≤ d →
+      merkleRootPrefix hash2 siblings isRight leaf m =
+        ((Vector.ofFn fun i : Fin d => (siblings[i], isRight[i])).toList.take m).foldl
+          (fun cur sb => merkleStep hash2 cur sb.1 sb.2) leaf
+  | 0, _ => by simp [merkleRootPrefix]
+  | m + 1, hm => by
+    have hmLt : m < d := hm
+    have hmLe : m ≤ d := Nat.le_of_succ_le hm
+    have ih := merkleRootPrefix_eq_foldl hash2 siblings isRight leaf m hmLe
+    let pairs : Vector (F × F) d := Vector.ofFn fun i : Fin d => (siblings[i], isRight[i])
+    have htake : pairs.toList.take (m + 1) =
+        pairs.toList.take m ++ [(siblings[m], isRight[m])] := by
+      have hlen : m < pairs.toList.length := by simp [pairs, hmLt]
+      rw [List.take_add_one, List.getElem?_eq_getElem hlen]
+      simp [pairs]
+    rw [merkleRootPrefix, vector_getD_eq_getElem_merkle siblings m hmLt 0,
+      vector_getD_eq_getElem_merkle isRight m hmLt 0, ih, htake, List.foldl_append]
+    rfl
 
 theorem merkleStepWith_sound {hash2 : F → F → F}
     {hash2' : Lin F × Lin F → Circuit F H (Lin F)}
@@ -68,50 +86,6 @@ theorem merkleStepWith_complete {hash2 : F → F → F}
   exact ⟨condSwap_complete (H := H) n h env (isRight, cur, sib) hbool trivial hh_swap,
     hh2 _ h env ((condSwap (H := H) isRight cur sib).output n) trivial trivial hh_hash⟩
 
-private theorem merkleRootLoopWith_sound {hash2 : F → F → F}
-    {hash2' : Lin F × Lin F → Circuit F H (Lin F)}
-    (hh2 : (hash2Spec (H := H) hash2).Sound hash2')
-    {d : Nat} (siblings isRight : Vector (Lin F) d) (leaf : Lin F) (env : Env F) :
-    ∀ m, m ≤ d → ∀ n,
-      (∀ i, i < m → IsBool ((isRight.getD i 0).eval env)) →
-      ConstraintsHold env ((merkleRootLoopWith hash2' siblings isRight leaf m).ops n) →
-      ((merkleRootLoopWith hash2' siblings isRight leaf m).output n).eval env =
-        merkleRootPrefix hash2 (siblings.map (Lin.eval env)) (isRight.map (Lin.eval env))
-          (leaf.eval env) m
-  | 0, _, _, _, _ => by simp [merkleRootLoopWith, merkleRootPrefix]
-  | m + 1, hm, n, hbool, hc => by
-    have hm_le : m ≤ d := Nat.le_of_succ_le hm
-    circuit_simp [merkleRootLoopWith] at hc ⊢
-    rcases hc with ⟨hc_prev, hc_step⟩
-    have ih := merkleRootLoopWith_sound hh2 siblings isRight leaf env m hm_le n
-      (fun i hi => hbool i (Nat.lt_succ_of_lt hi)) hc_prev
-    have hstep := merkleStepWith_sound hh2 _ env
-      ((merkleRootLoopWith hash2' siblings isRight leaf m).output n)
-      (siblings.getD m 0) (isRight.getD m 0) (hbool m (Nat.lt_succ_self m)) hc_step
-    rw [hstep, ih]
-    simp only [merkleRootPrefix]
-    rw [vector_map_getD_merkle (Lin.eval env) siblings m hm 0 0,
-      vector_map_getD_merkle (Lin.eval env) isRight m hm 0 0]
-
-private theorem merkleRootLoopWith_complete {hash2 : F → F → F}
-    {hash2' : Lin F × Lin F → Circuit F H (Lin F)}
-    (hh2 : (hash2Spec (H := H) hash2).Complete hash2')
-    {d : Nat} (siblings isRight : Vector (Lin F) d) (leaf : Lin F) (h : H) (env : Env F) :
-    ∀ m, m ≤ d → ∀ n,
-      (∀ i, i < m → IsBool ((isRight.getD i 0).eval env)) →
-      Honest h env n ((merkleRootLoopWith hash2' siblings isRight leaf m).ops n) →
-      ConstraintsHold env ((merkleRootLoopWith hash2' siblings isRight leaf m).ops n)
-  | 0, _, _, _, _ => by simp [merkleRootLoopWith]
-  | m + 1, hm, n, hbool, hh => by
-    have hm_le : m ≤ d := Nat.le_of_succ_le hm
-    circuit_simp [merkleRootLoopWith] at hh ⊢
-    rcases hh with ⟨hh_prev, hh_step⟩
-    exact ⟨merkleRootLoopWith_complete hh2 siblings isRight leaf h env m hm_le n
-        (fun i hi => hbool i (Nat.lt_succ_of_lt hi)) hh_prev,
-      merkleStepWith_complete hh2 _ h env
-        ((merkleRootLoopWith hash2' siblings isRight leaf m).output n)
-        (siblings.getD m 0) (isRight.getD m 0) (hbool m (Nat.lt_succ_self m)) hh_step⟩
-
 /-! ## `merkleRootWith` -/
 
 /-- Spec of `merkleRootWith`: under boolean direction bits `isRight`, outputs `merkleRoot hash2 m`. -/
@@ -126,11 +100,34 @@ theorem merkleRootWith_sound {hash2 : F → F → F}
   intro n env m hpre hc
   simp only [merkleRootSpec, evalShape_merkleInput] at hpre
   circuit_simp [merkleRootSpec, merkleRootWith, merkleRoot] at hc ⊢
-  have hbool : ∀ i, i < d → IsBool ((m.isRight.getD i 0).eval env) := by
-    intro i hi
-    have h := hpre ⟨i, hi⟩
-    simpa [Vector.getD, hi] using h
-  exact merkleRootLoopWith_sound hh2 m.siblings m.isRight m.leaf env d (Nat.le_refl d) n hbool hc
+  let pairs : Vector (Lin F × Lin F) d :=
+    Vector.ofFn fun i : Fin d => (m.siblings[i], m.isRight[i])
+  let P : List (Lin F × Lin F) → Lin F → Prop := fun done acc =>
+    acc.eval env =
+      (done.map fun sb => (sb.1.eval env, sb.2.eval env)).foldl
+        (fun cur sb => merkleStep hash2 cur sb.1 sb.2) (m.leaf.eval env)
+  have hfold := Circuit.foldVec_sound env n pairs m.leaf
+    (fun cur sibBit => merkleStepWith hash2' cur sibBit.1 sibBit.2) P rfl hc
+    (fun _ x acc mm hx hP hcm => by
+      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hx
+      have hid : i < d := by simpa [pairs] using hi
+      have hbool : IsBool (pairs.toList[i].2.eval env) := by
+        simpa [pairs, hid] using hpre ⟨i, hid⟩
+      have hstep := merkleStepWith_sound hh2 mm env acc
+        pairs.toList[i].1 pairs.toList[i].2 hbool hcm
+      simpa [P, List.map_append, List.foldl_append, hP] using hstep)
+  have hmap : pairs.toList.map (fun sb => (sb.1.eval env, sb.2.eval env)) =
+      (Vector.ofFn fun i : Fin d =>
+        ((m.siblings.map (Lin.eval env))[i], (m.isRight.map (Lin.eval env))[i])).toList := by
+    apply List.ext_getElem
+    · simp [pairs]
+    · intro i _ _
+      simp [pairs]
+  have hfull := merkleRootPrefix_eq_foldl hash2
+    (m.siblings.map (Lin.eval env)) (m.isRight.map (Lin.eval env)) (m.leaf.eval env) d (Nat.le_refl d)
+  rw [List.take_of_length_le (by simp)] at hfull
+  rw [hfull, ← hmap]
+  exact hfold
 
 theorem merkleRootWith_complete {hash2 : F → F → F}
     {hash2' : Lin F × Lin F → Circuit F H (Lin F)}
@@ -139,12 +136,19 @@ theorem merkleRootWith_complete {hash2 : F → F → F}
   intro n h env m hpre _ hh
   simp only [merkleRootSpec, evalShape_merkleInput] at hpre
   circuit_simp [merkleRootWith] at hh ⊢
-  have hbool : ∀ i, i < d → IsBool ((m.isRight.getD i 0).eval env) := by
-    intro i hi
-    have h := hpre ⟨i, hi⟩
-    simpa [Vector.getD, hi] using h
-  exact merkleRootLoopWith_complete hh2 m.siblings m.isRight m.leaf h env d (Nat.le_refl d) n
-    hbool hh
+  let pairs : Vector (Lin F × Lin F) d :=
+    Vector.ofFn fun i : Fin d => (m.siblings[i], m.isRight[i])
+  exact Circuit.foldVec_complete h env n pairs m.leaf
+    (fun cur sibBit => merkleStepWith hash2' cur sibBit.1 sibBit.2)
+    (fun _ _ => True) trivial hh
+    (fun _ _ acc mm hx _ hhm => by
+      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hx
+      have hid : i < d := by simpa [pairs] using hi
+      have hbool : IsBool (pairs.toList[i].2.eval env) := by
+        simpa [pairs, hid] using hpre ⟨i, hid⟩
+      exact merkleStepWith_complete hh2 mm h env acc
+        pairs.toList[i].1 pairs.toList[i].2 hbool hhm)
+    (fun _ _ _ _ _ _ _ => trivial)
 
 theorem merkleRootWith_implements {hash2 : F → F → F}
     {hash2' : Lin F × Lin F → Circuit F H (Lin F)}
@@ -201,42 +205,17 @@ def assertMerkleVerifyCheckedSpec (hash2 : F → F → F) (d : Nat) :
     AssertSpec F H (MerkleVerifyInput d) where
   prop m := (∀ i : Fin d, IsBool m.path.isRight[i]) ∧ merkleRoot hash2 m.path = m.root
 
-private theorem assertBitsBoolPrefix_constraintsHold_merkle {d : Nat} (env : Env F)
-    (bits : Vector (Lin F) d) (n : Nat) :
-    ∀ m, ConstraintsHold env ((assertBitsBoolPrefix (H := H) bits m).ops n) ↔
-      ∀ i, i < m → IsBool ((bits.getD i 0).eval env)
-  | 0 => by simp [assertBitsBoolPrefix]
-  | m + 1 => by
-    circuit_simp [assertBitsBoolPrefix, assertBitsBoolPrefix_constraintsHold_merkle env bits n m,
-      assertBool, bool_constraint_iff]
-    constructor
-    · rintro ⟨hprev, hm⟩ i hi
-      by_cases hlt : i < m
-      · exact hprev i hlt
-      · have heq : i = m := by omega
-        subst heq
-        exact hm
-    · intro hall
-      exact ⟨fun i hi => hall i (Nat.lt_succ_of_lt hi), hall m (Nat.lt_succ_self m)⟩
-
-private theorem assertBitsBoolPrefix_size_merkle {d : Nat} (bits : Vector (Lin F) d) (n : Nat) :
-    ∀ m, (assertBitsBoolPrefix (H := H) bits m).size n = 0
-  | 0 => by simp [assertBitsBoolPrefix]
-  | m + 1 => by simp [assertBitsBoolPrefix, assertBool, assertBitsBoolPrefix_size_merkle bits n m]
-
 theorem assertMerkleVerifyCheckedWith_sound {hash2 : F → F → F}
     {hash2' : Lin F × Lin F → Circuit F H (Lin F)}
     (hh2 : (hash2Spec (H := H) hash2).Sound hash2') (d : Nat) :
     (assertMerkleVerifyCheckedSpec (H := H) hash2 d).Sound
       (assertMerkleVerifyCheckedWith (d := d) hash2') := by
   intro n env m _ hc
-  circuit_simp [assertMerkleVerifyCheckedWith, assertBitsBoolPrefix_constraintsHold_merkle] at hc
+  circuit_simp [assertMerkleVerifyCheckedWith, size_assertVecBool] at hc
   rcases hc with ⟨hc_bool, hc_ver⟩
-  have hbool : ∀ i : Fin d, IsBool (m.path.isRight.map (Lin.eval env))[i] := by
-    intro i
-    have h := hc_bool i.val i.isLt
-    simpa [Vector.getD, i.isLt] using h
-  have hroot := assertMerkleVerifyWith_sound hh2 d _ env m hbool hc_ver
+  have hbool := assertVecBool_sound d n env m.path.isRight trivial hc_bool
+  simp only [assertVecBoolSpec, evalShape_vec] at hbool
+  have hroot := assertMerkleVerifyWith_sound hh2 d n env m hbool hc_ver
   simp only [assertMerkleVerifySpec, evalShape_merkleVerifyInput, evalShape_merkleInput] at hroot
   simp only [assertMerkleVerifyCheckedSpec, evalShape_merkleVerifyInput, evalShape_merkleInput]
   exact ⟨hbool, hroot⟩
@@ -250,12 +229,10 @@ theorem assertMerkleVerifyCheckedWith_complete {hash2 : F → F → F}
   simp only [assertMerkleVerifyCheckedSpec, evalShape_merkleVerifyInput,
     evalShape_merkleInput] at hprop
   rcases hprop with ⟨hbool, hroot⟩
-  circuit_simp [assertMerkleVerifyCheckedWith, assertBitsBoolPrefix_constraintsHold_merkle,
-    Circuit.allocCount_ops, assertBitsBoolPrefix_size_merkle] at hh ⊢
-  refine ⟨?_, assertMerkleVerifyWith_complete hh2 d n h env m hbool hroot trivial hh.2⟩
-  intro i hi
-  have h := hbool ⟨i, hi⟩
-  simpa [Vector.getD, hi] using h
+  circuit_simp [assertMerkleVerifyCheckedWith, Circuit.allocCount_ops, size_assertVecBool] at hh ⊢
+  exact ⟨assertVecBool_complete d n h env m.path.isRight trivial
+      (by simpa [assertVecBoolSpec, evalShape_vec] using hbool) trivial hh.1,
+    assertMerkleVerifyWith_complete hh2 d n h env m hbool hroot trivial hh.2⟩
 
 theorem assertMerkleVerifyCheckedWith_implements {hash2 : F → F → F}
     {hash2' : Lin F × Lin F → Circuit F H (Lin F)}

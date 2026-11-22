@@ -15,13 +15,13 @@ public import Lurk.Gadgets.NovaFold
 Proves:
 1. Algebraic invariants: `onCurve_novaFold` (curve membership preservation for `commW'` and
    `commE'`) and `novaFold_relaxed_r1cs_row` (the Relaxed R1CS folding equation).
-2. `bitsRecompose` evaluation and `assertBitsBool` soundness/completeness.
-3. D12-compositional `Sound`, `Complete`, and `Implements` for `novaFoldWith` and
+2. D12-compositional `Sound`, `Complete`, and `Implements` for `novaFoldWith` and
    `novaFoldStrictWith` (plus their default instantiations `novaFoldGadget` and
-   `novaFoldStrictGadget`), using only `scalarMulBitsSpec` and `pointAddSpec` without unfolding
-   curve gadget internals.
-4. `assertBitsBoolSpec` (`AssertSpec`) and its `Implements` proof (AUD-12).
-5. The single-field end-to-end NIFS verifier: `novaNIFSChallengeGadgetWith` (SAFE transcript
+   `novaFoldStrictGadget`), using only `scalarMulBitsSpec`, `pointAddSpec`, and
+   `assertVecBoolSpec` without unfolding curve gadget internals.
+3. `assertVecBoolSpec` (`AssertSpec` in `LurkProofs.Gadgets.Bits`) composed in `novaFoldStrictWith`
+   (AUD-12, AUD-13).
+4. The single-field end-to-end NIFS verifier: `novaNIFSChallengeGadgetWith` (SAFE transcript
    bound to `ppDigest`), `novaNIFSVerifyGadgetWith` (unchecked; `pre` = boolean `isInf` flags), and
    the checked `novaNIFSVerifyCheckedWith` / `novaNIFSVerifyCheckedCompact` whose `Sound` assumes
    `onCurve b` only for the running commitments and nothing about `fresh.commW` / `commT`
@@ -68,92 +68,6 @@ theorem novaFold_relaxed_r1cs_row {az1 bz1 cz1 e1 u1 az2 bz2 cz2 t r : F}
 
 end NativeLaws
 
-section Helpers
-
-variable {F H : Type} [FieldModel F]
-
-theorem eval_bitsRecomposeAux {k : Nat} (env : Env F) (bits : Vector (Lin F) k) :
-    ∀ (m : Nat) (hm : m ≤ k),
-      (bitsRecomposeAux bits m hm).eval env = bitsValueAux (bits.map (Lin.eval env)) m hm
-  | 0, _ => rfl
-  | m + 1, hm => by
-    simp only [bitsRecomposeAux, bitsValueAux, Lin.eval_add, Lin.eval_scale, Vector.getElem_map]
-    rw [eval_bitsRecomposeAux env bits m (Nat.le_of_succ_le hm)]
-
-theorem eval_bitsRecompose {k : Nat} (env : Env F) (bits : Vector (Lin F) k) :
-    (bitsRecompose bits).eval env = bitsValue (bits.map (Lin.eval env)) :=
-  eval_bitsRecomposeAux env bits k (Nat.le_refl k)
-
-theorem assertBitsBoolAux_size {k : Nat} (bits : Vector (Lin F) k) :
-    ∀ (m : Nat) (hm : m ≤ k) (n : Nat),
-      (assertBitsBoolAux (H := H) bits m hm).size n = 0
-  | 0, _, _ => by simp [assertBitsBoolAux]
-  | m + 1, hm, n => by
-    circuit_simp [assertBitsBoolAux, assertBool]
-    exact assertBitsBoolAux_size bits m (Nat.le_of_succ_le hm) n
-
-theorem assertBitsBool_size {k : Nat} (bits : Vector (Lin F) k) (n : Nat) :
-    (assertBitsBool (H := H) bits).size n = 0 := by
-  circuit_simp [assertBitsBool]
-  exact assertBitsBoolAux_size bits k (Nat.le_refl k) n
-
-theorem assertBitsBoolAux_sound {k : Nat} (env : Env F) (bits : Vector (Lin F) k) :
-    ∀ (m : Nat) (hm : m ≤ k) (n : Nat),
-      ConstraintsHold env ((assertBitsBoolAux (H := H) bits m hm).ops n) →
-      ∀ i (hi : i < m), bits[i].eval env = 0 ∨ bits[i].eval env = 1
-  | 0, _, _, _, _, hi => absurd hi (Nat.not_lt_zero _)
-  | m + 1, hm, n, hc, i, hi => by
-    circuit_simp [assertBitsBoolAux, assertBool] at hc
-    obtain ⟨hcPrev, hBitM⟩ := hc
-    by_cases him : i < m
-    · exact assertBitsBoolAux_sound env bits m (Nat.le_of_succ_le hm) n hcPrev i him
-    · have hieq : i = m := by omega
-      subst hieq
-      exact bool_constraint_iff.mp hBitM
-
-theorem assertBitsBool_sound {k : Nat} (n : Nat) (env : Env F) (bits : Vector (Lin F) k)
-    (hc : ConstraintsHold env ((assertBitsBool (H := H) bits).ops n)) :
-    ∀ i (hi : i < k), bits[i].eval env = 0 ∨ bits[i].eval env = 1 := by
-  circuit_simp [assertBitsBool] at hc
-  exact assertBitsBoolAux_sound env bits k (Nat.le_refl k) n hc
-
-theorem assertBitsBoolAux_complete {k : Nat} (h : H) (env : Env F) (bits : Vector (Lin F) k) :
-    ∀ (m : Nat) (hm : m ≤ k) (n : Nat),
-      (∀ i (hi : i < m), bits[i].eval env = 0 ∨ bits[i].eval env = 1) →
-      Honest h env n ((assertBitsBoolAux (H := H) bits m hm).ops n) →
-      ConstraintsHold env ((assertBitsBoolAux (H := H) bits m hm).ops n)
-  | 0, _, _, _, _ => by simp [assertBitsBoolAux]
-  | m + 1, hm, n, hbits, hh => by
-    circuit_simp [assertBitsBoolAux, assertBool] at hh ⊢
-    refine ⟨assertBitsBoolAux_complete h env bits m (Nat.le_of_succ_le hm) n
-              (fun i hi => hbits i (Nat.lt_succ_of_lt hi)) hh, ?_⟩
-    exact bool_constraint_iff.mpr (hbits m (Nat.lt_succ_self m))
-
-theorem assertBitsBool_complete {k : Nat} (n : Nat) (h : H) (env : Env F) (bits : Vector (Lin F) k)
-    (hbits : ∀ i (hi : i < k), bits[i].eval env = 0 ∨ bits[i].eval env = 1)
-    (hh : Honest h env n ((assertBitsBool (H := H) bits).ops n)) :
-    ConstraintsHold env ((assertBitsBool (H := H) bits).ops n) := by
-  circuit_simp [assertBitsBool] at hh ⊢
-  exact assertBitsBoolAux_complete h env bits k (Nat.le_refl k) n hbits hh
-
-/-- Specification of `assertBitsBool`: every entry of `bits` is boolean (`0` or `1`). `Sound`
-concludes this from the constraints alone (no `pre`); `Complete` assumes it (AUD-12). -/
-def assertBitsBoolSpec (k : Nat) : AssertSpec F H (Vec k) where
-  prop bits := ∀ i (hi : i < k), bits[i] = 0 ∨ bits[i] = 1
-
-theorem assertBitsBool_implements (k : Nat) :
-    (assertBitsBoolSpec (F := F) (H := H) k).Implements (assertBitsBool (H := H) (k := k)) where
-  sound := by
-    intro n env bits _ hc
-    simp only [assertBitsBoolSpec, evalShape_vec, Vector.getElem_map]
-    exact assertBitsBool_sound n env bits hc
-  complete := by
-    intro n h env bits _ hprop _ hh
-    simp only [assertBitsBoolSpec, evalShape_vec, Vector.getElem_map] at hprop
-    exact assertBitsBool_complete n h env bits hprop hh
-
-end Helpers
-
 section GadgetProofs
 
 variable {F H : Type} [FieldModel F]
@@ -168,7 +82,7 @@ def novaFoldPointsValid {k : Nat} (inp : NovaFoldInput k F) : Prop :=
 /-- Challenge validity: `rBits` are boolean and recompose to `r`. -/
 def novaFoldChallengeValid {k : Nat} (inp : NovaFoldInput k F) : Prop :=
   (∀ i (hi : i < k), inp.rBits[i] = 0 ∨ inp.rBits[i] = 1) ∧
-  inp.r = bitsValue inp.rBits
+  inp.r = ((bitsToNat inp.rBits : Nat) : F)
 
 /-! ## `novaFoldWith` -/
 
@@ -281,7 +195,7 @@ theorem novaFoldGadget_implements {k : Nat} :
 /-- Specification of `novaFoldStrictWith`:
 - `pre`: only requires the four input curve points to have boolean `isInf` flags.
 - `advice` (completeness-only, NOT assumed by `Sound`!): `rBits` are boolean and recompose to `r`.
-- `post`: guarantees `rBits` are boolean, `r = bitsValue rBits`, and `out = novaFold inp`. -/
+- `post`: guarantees `rBits` are boolean, `r = ((bitsToNat rBits : Nat) : F)`, and `out = novaFold inp`. -/
 def novaFoldStrictSpec {k : Nat} : Spec F H (NovaFoldInput k) RelaxedR1CSInstance where
   pre inp := novaFoldPointsValid inp
   advice _ inp := novaFoldChallengeValid inp
@@ -294,21 +208,24 @@ theorem novaFoldStrictWith_sound {k : Nat}
     (hadd : Sound add' pointAddSpec) :
     Sound (novaFoldStrictWith (k := k) scalarMul' add') novaFoldStrictSpec := by
   intro n env inp hpre hc
-  circuit_simp [novaFoldStrictWith, assertEq, assertBitsBool_size] at hc
+  circuit_simp [novaFoldStrictWith, assertEq, size_assertVecBool] at hc
   obtain ⟨hcBits, hRecomp, hcFold⟩ := hc
-  have hBits := assertBitsBool_sound n env inp.rBits hcBits
-  have hReq : inp.r.eval env = bitsValue (inp.rBits.map (Lin.eval env)) := by
+  have hBits := assertVecBool_sound k n env inp.rBits trivial hcBits
+  simp only [assertVecBoolSpec, evalShape_vec] at hBits
+  have hBoolLin : ∀ i : Fin k, IsBool (inp.rBits[i].eval env) := fun i => by
+    simpa [Vector.getElem_map] using hBits i
+  have hReq : inp.r.eval env = ((bitsToNat (inp.rBits.map (Lin.eval env)) : Nat) : F) := by
     have hEq := eq_constraint_iff.mp hRecomp
-    rw [eval_bitsRecompose] at hEq
+    rw [fromBitsLin_eval env inp.rBits hBoolLin] at hEq
     exact hEq.symm
   have hChall : novaFoldChallengeValid (evalShape (In := NovaFoldInput k) env inp) := by
     refine ⟨?_, ?_⟩
     · intro i hi
-      simpa [evalShape_novaFoldInput] using hBits i hi
+      simpa [evalShape_novaFoldInput, IsBool] using hBits ⟨i, hi⟩
     · simpa [evalShape_novaFoldInput] using hReq
   have hFoldOut := novaFoldWith_sound hsm hadd n env inp ⟨hpre, hChall⟩ hcFold
   simp only [novaFoldSpec] at hFoldOut
-  circuit_simp [novaFoldStrictSpec, novaFoldStrictWith, assertEq, assertBitsBool_size]
+  circuit_simp [novaFoldStrictSpec, novaFoldStrictWith, assertEq, size_assertVecBool]
   exact ⟨hChall, hFoldOut⟩
 
 theorem novaFoldStrictWith_complete {k : Nat}
@@ -321,16 +238,13 @@ theorem novaFoldStrictWith_complete {k : Nat}
   have hChall : novaFoldChallengeValid (evalShape (In := NovaFoldInput k) env inp) := hadv
   obtain ⟨hBits, hReq⟩ := hChall
   simp only [evalShape_novaFoldInput, Vector.getElem_map] at hBits hReq
-  circuit_simp [novaFoldStrictWith, assertEq] at hh ⊢
-  have hSz : allocCount ((assertBitsBool (H := H) inp.rBits).ops n) = 0 :=
-    assertBitsBool_size inp.rBits n
-  have hSz' : (assertBitsBool (H := H) inp.rBits).size n = 0 :=
-    assertBitsBool_size inp.rBits n
-  simp only [hSz, hSz', Nat.add_zero] at hh ⊢
+  circuit_simp [novaFoldStrictWith, assertEq, Circuit.allocCount_ops, size_assertVecBool] at hh ⊢
   obtain ⟨hhBits, hhFold⟩ := hh
-  have hcBits := assertBitsBool_complete n h env inp.rBits hBits hhBits
-  have hcRecomp : ((bitsRecompose inp.rBits).eval env - inp.r.eval env) * 1 = 0 := by
-    rw [eval_bitsRecompose, hReq, sub_self, zero_mul]
+  have hBitsFin : ∀ i : Fin k, IsBool (inp.rBits[i].eval env) := fun i => hBits i.val i.isLt
+  have hcBits := assertVecBool_complete k n h env inp.rBits trivial
+    (by simpa [assertVecBoolSpec, evalShape_vec, Vector.getElem_map] using hBitsFin) trivial hhBits
+  have hcRecomp : ((fromBitsLin inp.rBits).eval env - inp.r.eval env) * 1 = 0 := by
+    rw [fromBitsLin_eval env inp.rBits hBitsFin, hReq, sub_self, zero_mul]
   have hcFold := novaFoldWith_complete hsm hadd n h env inp ⟨hpre, hadv⟩ trivial hhFold
   exact ⟨hcBits, hcRecomp, hcFold⟩
 
@@ -355,30 +269,6 @@ theorem onCurve_novaNIFSVerifyWith {b : F} {rate : Nat} (hr : 0 < rate)
     onCurve b (novaNIFSVerifyWith hr perm challBits inp).commW ∧
     onCurve b (novaNIFSVerifyWith hr perm challBits inp).commE := by
   exact onCurve_novaFold (b := b) (k := challBits) ⟨h.1, h.2.1, h.2.2.1, h.2.2.2⟩
-
-private theorem eval_fromBitsPrefix_eq_bitsValueAux {k : Nat} (env : Env F)
-    (bits : Vector (Lin F) k) :
-    ∀ (m : Nat) (hm : m ≤ k),
-      (fromBitsPrefix bits m).eval env = bitsValueAux (bits.map (Lin.eval env)) m hm
-  | 0, _ => rfl
-  | m + 1, hm => by
-    simp only [fromBitsPrefix, bitsValueAux, pow2, Lin.eval_add, Lin.eval_scale, Vector.getElem_map]
-    rw [eval_fromBitsPrefix_eq_bitsValueAux env bits m (Nat.le_of_succ_le hm)]
-    have hm' : m < k := Nat.lt_of_succ_le hm
-    have hget : bits.getD m 0 = bits[m] := by simp [Vector.getD, hm']
-    rw [hget]
-
-theorem eval_fromBitsLin_eq_bitsValue {k : Nat} (env : Env F) (bits : Vector (Lin F) k) :
-    (fromBitsLin bits).eval env = bitsValue (bits.map (Lin.eval env)) :=
-  eval_fromBitsPrefix_eq_bitsValueAux env bits k (Nat.le_refl k)
-
-private def materializeSpec : Spec F H Single Single where
-  pre _ := True
-  post x y := y = x
-
-private theorem materialize_implements (msg : String) :
-    Implements (fun x : Lin F => materialize (F := F) (H := H) x msg) materializeSpec := by
-  circuit_implements! [materializeSpec, materialize]
 
 /-- Specification of `novaNIFSChallengeGadgetWith`: unconditionally computes the exact
 Fiat-Shamir challenge scalar `novaNIFSChallengeWith`. -/
@@ -521,8 +411,8 @@ theorem novaNIFSVerifyGadgetWith_sound {rate : Nat} (hr : 0 < rate)
     have hti := hAllTestBit ⟨i, Nat.lt_of_lt_of_le hi hle⟩
     simp only [rBits, Vector.getElem_map, Vector.getElem_ofFn, Fin.getElem_fin] at hti ⊢
     rw [hti, hCh, FieldModel.primeField_toNat]
-  have hrLoEq : rLo.eval env = bitsValue (rBits.map (Lin.eval env)) := by
-    rw [hMat, eval_fromBitsLin_eq_bitsValue]
+  have hrLoEq : rLo.eval env = ((bitsToNat (rBits.map (Lin.eval env)) : Nat) : F) := by
+    rw [hMat, fromBitsLin_eval env rBits (fun i => by simpa [rBits] using hAllBool ⟨i.val, Nat.lt_of_lt_of_le i.isLt hle⟩)]
   set foldInp : NovaFoldInput challBits (Lin F) :=
     ⟨inp.running, inp.fresh, inp.commT, rLo, rBits⟩
   have hFoldPre : (novaFoldSpec (H := H) (k := challBits)).pre
@@ -567,8 +457,8 @@ theorem novaNIFSVerifyGadgetWith_complete {rate : Nat} (hr : 0 < rate)
     intro i hi
     have hbi := hBits.1 ⟨i, Nat.lt_of_lt_of_le hi hle⟩
     simpa [rBits, IsBool, Vector.getElem_map, Vector.getElem_ofFn] using hbi
-  have hrLoEq : rLo.eval env = bitsValue (rBits.map (Lin.eval env)) := by
-    rw [hMat, eval_fromBitsLin_eq_bitsValue]
+  have hrLoEq : rLo.eval env = ((bitsToNat (rBits.map (Lin.eval env)) : Nat) : F) := by
+    rw [hMat, fromBitsLin_eval env rBits (fun i => by simpa [rBits] using hBits.1 ⟨i.val, Nat.lt_of_lt_of_le i.isLt hle⟩)]
   set foldInp : NovaFoldInput challBits (Lin F) :=
     ⟨inp.running, inp.fresh, inp.commT, rLo, rBits⟩
   have hFoldPre : (novaFoldSpec (H := H) (k := challBits)).pre
@@ -758,31 +648,12 @@ theorem onCurve_cycleNovaFold {b : F} {arity k chBits : Nat} (w : Nat) (mLimbs :
   exact ⟨onCurve_pointAdd hW1 (onCurve_scalarMulBits hW2),
          onCurve_pointAdd hE1 (onCurve_scalarMulBits hT)⟩
 
-/-- For boolean `bits`, `bitsValue` is the field cast of the integer `bitsPrefixNat`. -/
-theorem bitsValueAux_eq_cast {k : Nat} (bits : Vector F k)
-    (hbool : ∀ i (hi : i < k), bits[i] = 0 ∨ bits[i] = 1) :
-    ∀ (m : Nat) (hm : m ≤ k), bitsValueAux bits m hm = ((bitsPrefixNat bits m : Nat) : F)
-  | 0, _ => by simp [bitsValueAux, bitsPrefixNat]
-  | m + 1, hm => by
-    have ih := bitsValueAux_eq_cast bits hbool m (Nat.le_of_succ_le hm)
-    have hm' : m < k := hm
-    have hget : bits.getD m 0 = bits[m] := by simp [Vector.getD, hm']
-    simp only [bitsValueAux, bitsPrefixNat, ih, hget, Nat.cast_add, Nat.cast_mul, Nat.cast_pow,
-      Nat.cast_ofNat]
-    rcases hbool m hm' with h | h <;> simp [h]
-
-theorem bitsValue_eq_cast_bitsToNat {k : Nat} (bits : Vector F k)
-    (hbool : ∀ i (hi : i < k), bits[i] = 0 ∨ bits[i] = 1) :
-    bitsValue bits = ((bitsToNat bits : Nat) : F) :=
-  bitsValueAux_eq_cast bits hbool k (Nat.le_refl k)
-
-/-- For boolean `k`-bit `bits` with `2 ^ k ≤ modulus F`, `toNat (bitsValue bits) = bitsToNat bits`
+/-- For `k`-bit `bits` with `2 ^ k ≤ modulus F`, `toNat ((bitsToNat bits : Nat) : F) = bitsToNat bits`
 (in particular `< 2 ^ k`). -/
-theorem toNat_bitsValue {k : Nat} (bits : Vector F k)
-    (hbool : ∀ i (hi : i < k), bits[i] = 0 ∨ bits[i] = 1) (hk : 2 ^ k ≤ FieldModel.modulus F) :
-    FieldModel.toNat (bitsValue bits) = bitsToNat bits := by
-  rw [bitsValue_eq_cast_bitsToNat bits hbool]
-  exact FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le (bitsToNat_lt bits) hk)
+theorem toNat_cast_bitsToNat {k : Nat} (bits : Vector F k)
+    (hk : 2 ^ k ≤ FieldModel.modulus F) :
+    FieldModel.toNat ((bitsToNat bits : Nat) : F) = bitsToNat bits :=
+  FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le (bitsToNat_lt bits) hk)
 
 /-- Booleanity precondition on the four commitment curve points in a `CycleNovaFoldInput`. -/
 def cycleNovaFoldPointsValid {arity k chBits : Nat} (inp : CycleNovaFoldInput arity k chBits F) :
@@ -792,10 +663,11 @@ def cycleNovaFoldPointsValid {arity k chBits : Nat} (inp : CycleNovaFoldInput ar
   (inp.fresh.commW.isInf = 0 ∨ inp.fresh.commW.isInf = 1) ∧
   (inp.commT.isInf = 0 ∨ inp.commT.isInf = 1)
 
-/-- Challenge validity: `rBits` are boolean and `r = bitsValue rBits`. -/
+/-- Challenge validity: `rBits` are boolean and `r = ((bitsToNat rBits : Nat) : F)`. -/
 def cycleNovaFoldChallengeValid {arity k chBits : Nat} (inp : CycleNovaFoldInput arity k chBits F) :
     Prop :=
-  (∀ i (hi : i < chBits), inp.rBits[i] = 0 ∨ inp.rBits[i] = 1) ∧ inp.r = bitsValue inp.rBits
+  (∀ i (hi : i < chBits), inp.rBits[i] = 0 ∨ inp.rBits[i] = 1) ∧
+  inp.r = ((bitsToNat inp.rBits : Nat) : F)
 
 /-- Under challenge validity and `cycleNovaFoldNoWrap`, the native `u' = u₁ + r` is the integer sum
 `u₁ + r` (no wrap modulo `modulus F`), `r < 2 ^ chBits`, and `u'` is still below the other modulus
@@ -811,7 +683,7 @@ theorem cycleNovaFold_u_noWrap {arity k chBits : Nat} (w : Nat) (mLimbs : Limbs 
   obtain ⟨hnw1, hnw2⟩ := hnw
   have hk : 2 ^ chBits ≤ FieldModel.modulus F := by omega
   have hr : FieldModel.toNat inp.r = bitsToNat inp.rBits := by
-    rw [hch.2]; exact toNat_bitsValue inp.rBits hch.1 hk
+    rw [hch.2]; exact toNat_cast_bitsToNat inp.rBits hk
   have hrlt : FieldModel.toNat inp.r < 2 ^ chBits := hr ▸ bitsToNat_lt inp.rBits
   have hsum : FieldModel.toNat inp.running.u + FieldModel.toNat inp.r < FieldModel.modulus F := by
     omega
@@ -899,7 +771,7 @@ theorem cycleFoldXWith_implements {arity k w : Nat} {mLimbs : Limbs k F}
 /-! ### `cycleNovaFoldWith` -/
 
 /-- Specification of `cycleNovaFoldWith`:
-- `pre`: valid `isInf` flags, a valid challenge (`rBits` boolean, `r = bitsValue rBits`),
+- `pre`: valid `isInf` flags, a valid challenge (`rBits` boolean, `r = ((bitsToNat rBits : Nat) : F)`),
   `w`-bounded `rLimbs`, and `w`-bounded limbs for every public input of `running` and `fresh`;
 - `advice` (completeness-only): the `limbsMulAddMod` side conditions for every public input
   (`cycleMulAddAdvice`), which hold e.g. when `rLimbs < m` and `running.x[j] < m`;
@@ -1191,12 +1063,12 @@ theorem cycleNovaNIFSVerifyWith_u_noWrap {arity k rate : Nat} (hr : 0 < rate)
   have hnat : bitsToNat rBits = rNat % 2 ^ challBits :=
     bitsPrefixNat_of_testBit rNat rBits hbits challBits (Nat.le_refl _)
   have hfold := cycleNovaFold_u_noWrap w mLimbs (arity := arity) (chBits := challBits)
-    (inp := ⟨inp.running, inp.fresh, inp.commT, bitsValue rBits, rBits,
+    (inp := ⟨inp.running, inp.fresh, inp.commT, ((bitsToNat rBits : Nat) : F), rBits,
       natToLimbs k w (rNat % 2 ^ challBits)⟩) ⟨hbool, rfl⟩
     (by simpa [cycleNovaFoldNoWrap] using hnw)
-  have hr' : FieldModel.toNat (bitsValue rBits) = rNat % 2 ^ challBits := by
+  have hr' : FieldModel.toNat ((bitsToNat rBits : Nat) : F) = rNat % 2 ^ challBits := by
     have hk : 2 ^ challBits ≤ FieldModel.modulus F := by omega
-    rw [toNat_bitsValue rBits hbool hk, hnat]
+    rw [toNat_cast_bitsToNat rBits hk, hnat]
   obtain ⟨h1, _, h3⟩ := hfold
   refine ⟨?_, h3⟩
   simpa [cycleNovaNIFSVerifyWith, hr'] using h1
@@ -1320,8 +1192,8 @@ theorem cycleNovaNIFSVerifyGadgetWith_sound {arity k rate : Nat} (hr : 0 < rate)
       intro i hi
       rw [hrBitsTest i hi]
       simp
-    have hrLoEq : rLo.eval env = bitsValue (rBits.map (Lin.eval env)) := by
-      rw [hMat, eval_fromBitsLin_eq_bitsValue]
+    have hrLoEq : rLo.eval env = ((bitsToNat (rBits.map (Lin.eval env)) : Nat) : F) := by
+      rw [hMat, fromBitsLin_eval env rBits (fun i => by simpa [rBits] using hAllBool ⟨i.val, Nat.lt_of_lt_of_le i.isLt hle⟩)]
     have hpadBool : ∀ i : Fin (k * w), IsBool ((evalShape (In := Vec (k * w)) env padded)[i]) := by
       intro i
       simp only [evalShape_vec, hpaddedDef, Vector.getElem_map, Fin.getElem_fin,
@@ -1436,8 +1308,8 @@ theorem cycleNovaNIFSVerifyGadgetWith_complete {arity k rate : Nat} (hr : 0 < ra
     have hti := hAllTestBit ⟨i, Nat.lt_of_lt_of_le hi hle⟩
     simp only [rBits, Vector.getElem_map, Vector.getElem_ofFn, Fin.getElem_fin] at hti ⊢
     rw [hti, hCh, FieldModel.primeField_toNat]
-  have hrLoEq : rLo.eval env = bitsValue (rBits.map (Lin.eval env)) := by
-    rw [hMat, eval_fromBitsLin_eq_bitsValue]
+  have hrLoEq : rLo.eval env = ((bitsToNat (rBits.map (Lin.eval env)) : Nat) : F) := by
+    rw [hMat, fromBitsLin_eval env rBits (fun i => by simpa [rBits] using hAllBool ⟨i.val, Nat.lt_of_lt_of_le i.isLt hle⟩)]
   have hpadBool : ∀ i : Fin (k * w), IsBool ((evalShape (In := Vec (k * w)) env padded)[i]) := by
     intro i
     simp only [evalShape_vec, hpaddedDef, Vector.getElem_map, Fin.getElem_fin,

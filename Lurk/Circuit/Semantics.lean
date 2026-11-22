@@ -215,6 +215,31 @@ namespace Circuit
 @[simp] theorem ops_forFin (k : Nat) (f : Fin k → Circuit F H Unit) (n : Nat) :
     (forFin k f).ops n = (forList (List.finRange k) f).ops n := rfl
 
+/-- Allocation size of `forList` is `0` when every step allocates `0` wires. -/
+theorem size_forList_of_zero {xs : List α} {f : α → Circuit F H Unit} {n : Nat}
+    (hf : ∀ x ∈ xs, ∀ m, (f x).size m = 0) :
+    (forList xs f).size n = 0 := by
+  induction xs generalizing n with
+  | nil => simp [forList, Circuit.size]
+  | cons x xs ih =>
+    have hx : (f x).size n = 0 := hf x (by simp) n
+    have hxs : (forList xs f).size (n + (f x).size n) = 0 :=
+      ih (n := n + (f x).size n) (fun y hy => hf y (by simp [hy]))
+    simp only [Circuit.size, ops_forList_cons, allocCount_append] at hx hxs ⊢
+    omega
+
+/-- Allocation size of `forVec` is `0` when every step allocates `0` wires. -/
+theorem size_forVec_of_zero {k : Nat} {xs : Vector α k} {f : α → Circuit F H Unit} {n : Nat}
+    (hf : ∀ x ∈ xs.toList, ∀ m, (f x).size m = 0) :
+    (forVec xs f).size n = 0 :=
+  size_forList_of_zero hf
+
+/-- Allocation size of `forFin` is `0` when every step allocates `0` wires. -/
+theorem size_forFin_of_zero {k : Nat} {f : Fin k → Circuit F H Unit} {n : Nat}
+    (hf : ∀ i : Fin k, ∀ m, (f i).size m = 0) :
+    (forFin k f).size n = 0 :=
+  size_forList_of_zero (fun i _ => hf i)
+
 /-- Compositional soundness helper for `forList`: every element's constraints hold at some
 allocation index, so child `Sound` lemmas apply without tracking index offsets. -/
 theorem constraintsHold_forList_mem [PrimeField F] (env : Env F) (n : Nat)

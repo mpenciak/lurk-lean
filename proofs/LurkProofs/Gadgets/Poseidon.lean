@@ -3,6 +3,7 @@ module
 public import LurkProofs.Field
 public import LurkProofs.Tactics
 public import LurkProofs.Compiler
+public import LurkProofs.Gadgets.Basic
 public import LurkProofs.Gadgets.Cons
 public import Lurk.Gadgets.Poseidon
 import Mathlib.FieldTheory.Finite.Basic
@@ -11,7 +12,7 @@ import Mathlib.FieldTheory.Finite.Basic
 # Verification of Poseidon Hash and Poseidon-backed Lurk Cons Gadgets
 
 Proves `Spec`, `Sound`, `Complete`, and `Implements` for:
-* `materialize` and `materializeTail` (tree-resetting wire allocations);
+* `materializeTail` (tree-resetting wire allocations via `materialize`);
 * `sboxGadget` (`x^5` and `x^7`, matching both native `sbox` and algebraic `x ^ exp.exponent`);
 * `addRoundConstantsLin`, `linDot`, `mdsMulLin` (zero-constraint linear layers);
 * `fullRoundGadget` and `partialRoundGadget` (for both materialized and unmaterialized variants);
@@ -19,7 +20,7 @@ Proves `Spec`, `Sound`, `Complete`, and `Implements` for:
   holding for all `PoseidonParams F t` and all `materializePeriod : Nat`);
 * `poseidonHash2Gadget`, `poseidonHash4Gadget`, and `poseidonSpongeGadget`;
 * D12 compositional verification of `poseidonHashPtrsGadget`, `consPoseidon`, `unconsPoseidon`,
-  and `unconsCheckedPoseidon` (including unconditional tag-check soundness).
+  and `unconsPoseidonUnchecked` (including unconditional tag-check soundness).
 -/
 
 @[expose] public section
@@ -77,29 +78,13 @@ theorem eval_mdsMulLin {t : Nat} (env : Env F)
   ext i hi
   simp [mdsMulLin, mdsMul, eval_linDot]
 
-/-! ## Wire materialization (`materializeWire` and `materializeTail`) -/
-
-/-- Specification for `materializeWire`: output wire evaluates to the same field value as input. -/
-def materializeWireSpec : Spec F H Single Single where
-  post x y := y = x
-
-theorem materializeWire_sound :
-    Sound (materializeWire (F := F) (H := H)) materializeWireSpec := by
-  circuit_sound! [materializeWireSpec, materializeWire, assertEq]
-
-theorem materializeWire_complete :
-    Complete (materializeWire (F := F) (H := H)) materializeWireSpec := by
-  circuit_complete! [materializeWireSpec, materializeWire, assertEq]
-
-theorem materializeWire_implements :
-    Implements (materializeWire (F := F) (H := H)) materializeWireSpec :=
-  ⟨materializeWire_sound, materializeWire_complete⟩
+/-! ## Tail wire materialization (`materializeTail` via `materialize`) -/
 
 private theorem materializeTailAux_succ_succ {t : Nat} (s : Vector (Lin F) t)
     (k : Nat) (hk : k + 2 ≤ t) :
     materializeTailAux (H := H) s (k + 2) hk = (do
       let init ← materializeTailAux (H := H) s (k + 1) (Nat.le_of_succ_le hk)
-      let y ← materializeWire s[k + 1]
+      let y ← materialize s[k + 1]
       pure (init.push y)) := by
   rw [materializeTailAux]
   intro _ _ h; exact Nat.succ_ne_zero k h
@@ -121,9 +106,9 @@ private theorem materializeTailAux_sound {t : Nat} (s : Vector (Lin F) t) :
       circuit_simp at hc ⊢
       obtain ⟨hinit, hmat⟩ := hc
       have hih := materializeTailAux_sound s (k + 1) (Nat.le_of_succ_le hk) n env hinit
-      have hlast := materializeWire_sound (n + (materializeTailAux (H := H) s (k + 1)
-        (Nat.le_of_succ_le hk)).size n) env s[k + 1] trivial hmat
-      simp [materializeWireSpec] at hlast
+      have hlast : env.aux (n + (materializeTailAux (H := H) s (k + 1)
+          (Nat.le_of_succ_le hk)).size n) = s[k + 1].eval env := by
+        simpa [mul_one] using hmat.symm
       by_cases hlt : i < k + 1
       · rw [Vector.getElem_push_lt hlt]
         exact hih i hlt
@@ -143,7 +128,7 @@ private theorem materializeTailAux_complete {t : Nat} (s : Vector (Lin F) t) :
       circuit_simp at hh ⊢
       obtain ⟨hinit, hmat⟩ := hh
       exact ⟨materializeTailAux_complete s (k + 1) (Nat.le_of_succ_le hk) n h env hinit,
-        materializeWire_complete _ h env s[k + 1] trivial trivial hmat⟩
+        by simpa [mul_one, Circuit.size] using hmat.symm⟩
 
 /-- Specification for `materializeTail`: preserves all lane values. -/
 def materializeTailSpec (t : Nat) : Spec F H (fun α => Vector α t) (fun α => Vector α t) where
@@ -451,10 +436,15 @@ private theorem partialRoundsLoopGadget_complete {t : Nat} (params : PoseidonPar
 
 /-! ## Full Poseidon permutation gadget (`poseidonPermGadget`) -/
 
+/-- Generic specification for any width-`t` permutation gadget matching `nativePerm`. -/
+def permSpec {t : Nat} (nativePerm : Vector F t → Vector F t) :
+    Spec F H (Vec t) (Vec t) where
+  post s out := out = nativePerm s
+
 /-- Specification for `poseidonPermGadget`: exact agreement with native `poseidonPerm`. -/
-def poseidonPermSpec {t : Nat} (params : PoseidonParams F t) :
-    Spec F H (fun α => Vector α t) (fun α => Vector α t) where
-  post s out := out = poseidonPerm params s
+abbrev poseidonPermSpec {t : Nat} (params : PoseidonParams F t) :
+    Spec F H (Vec t) (Vec t) :=
+  permSpec (poseidonPerm params)
 
 theorem poseidonPermGadget_sound {t : Nat} (params : PoseidonParams F t)
     (materializePeriod : Nat := 1) :
@@ -469,7 +459,7 @@ theorem poseidonPermGadget_sound {t : Nat} (params : PoseidonParams F t)
     params.partialRounds params.halfFullRounds _ _ env _ h2C
   have h3 := fullRoundsLoopGadget_sound (H := H) params params.halfFullRounds
     (params.halfFullRounds + params.partialRounds) _ _ env _ h3C
-  simp only [poseidonPermSpec, evalShape_vec, poseidonPermGadget, poseidonPerm]
+  simp only [poseidonPermSpec, permSpec, evalShape_vec, poseidonPermGadget, poseidonPerm]
   circuit_simp
   rw [h3, h2, h1]
 
@@ -497,9 +487,13 @@ theorem poseidonPermGadget_implements {t : Nat} (params : PoseidonParams F t)
 
 /-! ## Fixed-arity hash gadgets (`poseidonHash2Gadget`, `poseidonHash4Gadget`) -/
 
+/-- Generic specification for any 2-to-1 hash gadget computing `hash2 : F → F → F`. -/
+def hash2Spec (hash2 : F → F → F) : Spec F H Pair Single where
+  post xy out := out = hash2 xy.1 xy.2
+
 /-- Specification for `poseidonHash2Gadget`: exact agreement with native `poseidonHash2`. -/
-def poseidonHash2Spec (params : PoseidonParams F 3) : Spec F H (Both Single Single) Single where
-  post xy out := out = poseidonHash2 params xy.1 xy.2
+abbrev poseidonHash2Spec (params : PoseidonParams F 3) : Spec F H Pair Single :=
+  hash2Spec (poseidonHash2 params)
 
 theorem poseidonHash2Gadget_sound (params : PoseidonParams F 3)
     (materializePeriod : Nat := 1) :
@@ -510,8 +504,8 @@ theorem poseidonHash2Gadget_sound (params : PoseidonParams F 3)
   circuit_simp [poseidonHash2Gadget] at hc
   have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
     n env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial hc
-  simp only [poseidonPermSpec, evalShape_vec] at hperm
-  simp only [poseidonHash2Spec, evalShape_both, evalShape_single, poseidonHash2Gadget,
+  simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
+  simp only [poseidonHash2Spec, hash2Spec, evalShape_both, evalShape_single, poseidonHash2Gadget,
     poseidonHash2]
   circuit_simp
   have h1 := congrArg (fun v : Vector F 3 => v[1]) hperm
@@ -550,7 +544,7 @@ theorem poseidonHash4Gadget_sound (params : PoseidonParams F 5)
   circuit_simp [poseidonHash4Gadget] at hc
   have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
     n env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial hc
-  simp only [poseidonPermSpec, evalShape_vec] at hperm
+  simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
   simp only [poseidonHash4Spec, evalShape_both, evalShape_single, poseidonHash4Gadget,
     poseidonHash4]
   circuit_simp
@@ -598,7 +592,7 @@ theorem poseidonSpongeAbsorbGadget_sound {r : Nat} (params : PoseidonParams F (r
         if h : i.val = 0 then state[0] else state[i] + blk[i.val - 1]'(by omega)
       have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
         n env absorbed trivial hpermC
-      simp only [poseidonPermSpec, evalShape_vec] at hperm
+      simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
       have hrest := poseidonSpongeAbsorbGadget_sound params materializePeriod rest _
         (n + (poseidonPermGadget (H := H) params absorbed materializePeriod).size n) env hrestC
       simp only [poseidonSpongeAbsorbGadget, poseidonSpongeAbsorb, List.map_cons]
@@ -644,7 +638,7 @@ theorem poseidonSpongeGadget_sound {r : Nat} (hr : 0 < r) (params : PoseidonPara
       circuit_simp [poseidonSpongeGadget] at hc
       have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
         n env init trivial hc
-      simp only [poseidonPermSpec, evalShape_vec, hinit] at hperm
+      simp only [poseidonPermSpec, permSpec, evalShape_vec, hinit] at hperm
       simp only [poseidonSpongeGadget, poseidonSponge, List.map_nil]
       circuit_simp
       have h1 := congrArg (fun v : Vector F (r + 1) => v[1]'(by omega)) hperm
@@ -700,34 +694,35 @@ theorem consPoseidon_implements (params : PoseidonParams F 5) (materializePeriod
       (consSpec (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
   consWith_implements (poseidonHashPtrsGadget_implements params materializePeriod)
 
-/-- `unconsPoseidon` opens a Poseidon-hashed cons cell, proved purely compositionally (D12). -/
+/-- `unconsPoseidonUnchecked` opens a Poseidon-hashed cons cell (unchecked tag). -/
+theorem unconsPoseidonUnchecked_implements [HasConsPreimage H F] (params : PoseidonParams F 5)
+    (materializePeriod : Nat := 1) :
+    Implements (In := Ptr) (Out := Both Ptr Ptr)
+      (fun p => unconsPoseidonUnchecked (F := F) (H := H) params p materializePeriod)
+      (unconsSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
+  unconsUnchecked_implements (poseidonHashPtrsGadget_implements params materializePeriod)
+
+/-- Unconditional soundness of `unconsPoseidon`: enforces `p.tag = consTag` and
+`poseidonHashPtrs params car cdr = p.hash` with NO precondition on `p.tag` (D19). -/
+theorem unconsPoseidon_sound_uncond [HasConsPreimage H F] (params : PoseidonParams F 5)
+    (materializePeriod : Nat := 1) (n : Nat) (env : Env F) (p : Ptr (Lin F))
+    (hc : ConstraintsHold env ((unconsPoseidon (H := H) params p materializePeriod).ops n)) :
+    (evalShape (In := Ptr) env p).tag = consTag ∧
+      let cd := evalShape (In := Both Ptr Ptr) env
+        ((unconsPoseidon (H := H) params p materializePeriod).output n)
+      poseidonHashPtrs params cd.1 cd.2 = (evalShape (In := Ptr) env p).hash :=
+  uncons_sound
+    (poseidonHashPtrsGadget_implements (F := F) (H := H) params materializePeriod).sound n env p
+    trivial hc
+
+/-- `unconsPoseidon` implements `unconsCheckedSpec` for Poseidon-4, proved purely
+compositionally (D12, D19). -/
 theorem unconsPoseidon_implements [HasConsPreimage H F] (params : PoseidonParams F 5)
     (materializePeriod : Nat := 1) :
     Implements (In := Ptr) (Out := Both Ptr Ptr)
       (fun p => unconsPoseidon (F := F) (H := H) params p materializePeriod)
-      (unconsSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  unconsWith_implements (poseidonHashPtrsGadget_implements params materializePeriod)
-
-/-- Unconditional soundness of `unconsCheckedPoseidon`: enforces `p.tag = consTag` and
-`poseidonHashPtrs params car cdr = p.hash` with NO precondition on `p.tag`. -/
-theorem unconsCheckedPoseidon_sound_uncond [HasConsPreimage H F] (params : PoseidonParams F 5)
-    (materializePeriod : Nat := 1) (n : Nat) (env : Env F) (p : Ptr (Lin F))
-    (hc : ConstraintsHold env ((unconsCheckedPoseidon (H := H) params p materializePeriod).ops n)) :
-    (evalShape (In := Ptr) env p).tag = consTag ∧
-      let cd := evalShape (In := Both Ptr Ptr) env
-        ((unconsCheckedPoseidon (H := H) params p materializePeriod).output n)
-      poseidonHashPtrs params cd.1 cd.2 = (evalShape (In := Ptr) env p).hash :=
-  unconsCheckedWith_sound_uncond
-    (poseidonHashPtrsGadget_implements (F := F) (H := H) params materializePeriod).sound n env p hc
-
-/-- `unconsCheckedPoseidon` implements `unconsCheckedSpec` for Poseidon-4, proved purely
-compositionally (D12). -/
-theorem unconsCheckedPoseidon_implements [HasConsPreimage H F] (params : PoseidonParams F 5)
-    (materializePeriod : Nat := 1) :
-    Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (fun p => unconsCheckedPoseidon (F := F) (H := H) params p materializePeriod)
       (unconsCheckedSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  unconsCheckedWith_implements (poseidonHashPtrsGadget_implements params materializePeriod)
+  uncons_implements (poseidonHashPtrsGadget_implements params materializePeriod)
 
 /-! ## R4/D12 Refinement: Zero-Extra-Constraint `Lin.compact` Poseidon Verification (B8) -/
 
@@ -840,7 +835,7 @@ theorem poseidonPermCompactGadget_sound {t : Nat} (params : PoseidonParams F t) 
     params.partialRounds params.halfFullRounds _ _ env _ h2C
   have h3 := fullRoundsLoopGadget_sound (H := H) params params.halfFullRounds
     (params.halfFullRounds + params.partialRounds) _ _ env _ h3C
-  simp only [poseidonPermSpec, evalShape_vec, poseidonPermCompactGadget, poseidonPerm]
+  simp only [poseidonPermSpec, permSpec, evalShape_vec, poseidonPermCompactGadget, poseidonPerm]
   circuit_simp
   rw [h3, h2, h1]
 
@@ -872,9 +867,9 @@ theorem poseidonHash2CompactGadget_implements (params : PoseidonParams F 3) :
     circuit_simp [poseidonHash2CompactGadget] at hc
     have hperm := poseidonPermCompactGadget_sound (F := F) (H := H) params
       n env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial hc
-    simp only [poseidonPermSpec, evalShape_vec] at hperm
-    simp only [poseidonHash2Spec, evalShape_both, evalShape_single, poseidonHash2CompactGadget,
-      poseidonHash2]
+    simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
+    simp only [poseidonHash2Spec, hash2Spec, evalShape_both, evalShape_single,
+      poseidonHash2CompactGadget, poseidonHash2]
     circuit_simp
     have h1 := congrArg (fun v : Vector F 3 => v[1]) hperm
     simpa using h1
@@ -894,7 +889,7 @@ theorem poseidonHash4CompactGadget_implements (params : PoseidonParams F 5) :
     circuit_simp [poseidonHash4CompactGadget] at hc
     have hperm := poseidonPermCompactGadget_sound (F := F) (H := H) params
       n env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial hc
-    simp only [poseidonPermSpec, evalShape_vec] at hperm
+    simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
     simp only [poseidonHash4Spec, evalShape_both, evalShape_single, poseidonHash4CompactGadget,
       poseidonHash4]
     circuit_simp
@@ -928,28 +923,28 @@ theorem consPoseidonCompact_implements (params : PoseidonParams F 5) :
       (consSpec (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
   consWith_implements (poseidonHashPtrsCompactGadget_implements params)
 
-theorem unconsPoseidonCompact_implements [HasConsPreimage H F] (params : PoseidonParams F 5) :
+theorem unconsPoseidonCompactUnchecked_implements [HasConsPreimage H F] (params : PoseidonParams F 5) :
     Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (unconsPoseidonCompact (F := F) (H := H) params)
+      (unconsPoseidonCompactUnchecked (F := F) (H := H) params)
       (unconsSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  unconsWith_implements (poseidonHashPtrsCompactGadget_implements params)
+  unconsUnchecked_implements (poseidonHashPtrsCompactGadget_implements params)
 
-theorem unconsCheckedPoseidonCompact_sound_uncond [HasConsPreimage H F]
+theorem unconsPoseidonCompact_sound_uncond [HasConsPreimage H F]
     (params : PoseidonParams F 5) (n : Nat) (env : Env F) (p : Ptr (Lin F))
-    (hc : ConstraintsHold env ((unconsCheckedPoseidonCompact (H := H) params p).ops n)) :
+    (hc : ConstraintsHold env ((unconsPoseidonCompact (H := H) params p).ops n)) :
     (evalShape (In := Ptr) env p).tag = consTag ∧
       let cd := evalShape (In := Both Ptr Ptr) env
-        ((unconsCheckedPoseidonCompact (H := H) params p).output n)
+        ((unconsPoseidonCompact (H := H) params p).output n)
       poseidonHashPtrs params cd.1 cd.2 = (evalShape (In := Ptr) env p).hash :=
-  unconsCheckedWith_sound_uncond
-    (poseidonHashPtrsCompactGadget_implements (F := F) (H := H) params).sound n env p hc
+  uncons_sound
+    (poseidonHashPtrsCompactGadget_implements (F := F) (H := H) params).sound n env p trivial hc
 
-theorem unconsCheckedPoseidonCompact_implements [HasConsPreimage H F]
+theorem unconsPoseidonCompact_implements [HasConsPreimage H F]
     (params : PoseidonParams F 5) :
     Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (unconsCheckedPoseidonCompact (F := F) (H := H) params)
+      (unconsPoseidonCompact (F := F) (H := H) params)
       (unconsCheckedSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  unconsCheckedWith_implements (poseidonHashPtrsCompactGadget_implements params)
+  uncons_implements (poseidonHashPtrsCompactGadget_implements params)
 
 /-! ## Parameter validity and permutation bijectivity (AUD-9, D21) -/
 

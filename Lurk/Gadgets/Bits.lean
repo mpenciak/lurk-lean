@@ -7,7 +7,9 @@ public import Lurk.Gadgets.Bool
 
 Provides:
 - `pow2`: `2 ^ i` as a field element.
+- `bitsPrefixNat` / `bitsToNat`: LSB-first natural number decoding of a `Vector F k`.
 - `fromBitsLin` / `fromBits`: zero-constraint linear recomposition of a `k`-bit vector (LSB-first).
+- `assertVecBool`: assert every wire in a `Vector (Lin F) k` is boolean (`k` constraints).
 - `toBits`: `k`-bit decomposition (`k + 1` constraints, `k` allocations), guarded by `2 ^ k ≤ modulus`.
 - `toBitsUnchecked`: unguarded internal `k`-bit decomposition (used by `toBitsStrict`).
 - `lessThanConst` / `assertLessThanConst`: compares a `k`-bit boolean vector against a compile-time
@@ -23,10 +25,25 @@ Provides:
 
 namespace Lurk
 
-variable {F H : Type} [PrimeField F]
+section Native
+
+variable {F : Type} [PrimeField F]
 
 /-- `2 ^ i` as a field element. -/
 def pow2 (i : Nat) : F := ((2 ^ i : Nat) : F)
+
+/-- Natural number encoded by the first `m` entries of a bit vector (LSB-first). -/
+def bitsPrefixNat {k : Nat} (bits : Vector F k) : Nat → Nat
+  | 0 => 0
+  | m + 1 => bitsPrefixNat bits m + (if bits.getD m 0 = 1 then 1 else 0) * 2 ^ m
+
+/-- Natural number encoded by a `k`-bit vector (LSB-first). -/
+def bitsToNat {k : Nat} (bits : Vector F k) : Nat :=
+  bitsPrefixNat bits k
+
+end Native
+
+variable {F H : Type} [PrimeField F]
 
 /-- Recompose the first `m` entries of `bits` (LSB-first) into `Σ_{i < m} 2^i · bits[i]`. -/
 def fromBitsPrefix {k : Nat} (bits : Vector (Lin F) k) : Nat → Lin F
@@ -43,12 +60,10 @@ Zero constraints, zero allocations. -/
 def fromBits {k : Nat} (bits : Vector (Lin F) k) : Circuit F H (Lin F) :=
   pure (fromBitsLin bits)
 
-/-- Assert that the first `m` entries of `bits` are boolean, in index order `0, 1, ..., m - 1`. -/
-def assertBitsBoolPrefix {k : Nat} (bits : Vector (Lin F) k) : Nat → Circuit F H Unit
-  | 0 => pure ()
-  | m + 1 => do
-    assertBitsBoolPrefix bits m
-    assertBool (bits.getD m 0) "bit is boolean"
+/-- Assert that every wire in `bits` is boolean, in index order `0, 1, ..., k - 1`.
+`k` constraints, 0 allocations. -/
+def assertVecBool {k : Nat} (bits : Vector (Lin F) k) : Circuit F H Unit :=
+  scope "assertVecBool" (Circuit.forVec bits fun b => assertBool b "bit is boolean")
 
 /-- Internal `k`-bit decomposition without the `2 ^ k ≤ PrimeField.modulus F` guard.
 Only use when the caller independently constrains the decomposed value below `PrimeField.modulus F`
@@ -57,7 +72,7 @@ def toBitsUnchecked (k : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) := sc
   let bits ← allocN k fun _ env =>
     let n := PrimeField.toNat (x.eval env)
     Vector.ofFn fun i : Fin k => if n.testBit i then 1 else 0
-  assertBitsBoolPrefix bits k
+  assertVecBool bits
   assertEq (fromBitsLin bits) x "bits recompose"
   pure bits
 

@@ -257,16 +257,16 @@ def run : IO Nat := do
   IO.println s!"      [B8 summary] mat-56:  {mat56C.shape.numConstraints}c, nnz={mat56C.shape.nnz}, \
     linNodes={mat56C.scopes.total.linNodes}, warnings={mat56C.blowupWarnings.size}"
 
-  -- 7. AUD-14: O(N) Circuit builder under deep left-nested binds (assertBitsBoolPrefix).
+  -- 7. AUD-14: O(N) Circuit builder under deep left-nested binds (assertVecBool).
   let leftNestedCircuit (n : Nat) : Circuit F Unit Unit :=
     let bits : Vector (Lin F) n := Vector.ofFn fun i : Fin n => pubInput i.1
-    assertBitsBoolPrefix bits n
+    assertVecBool bits
   let prefix4000 ← compile! 4000 (leftNestedCircuit 4000)
-  expect "AUD-14: 4000-step left-nested assertBitsBoolPrefix compiles (4000c, 0 aux)"
+  expect "AUD-14: 4000-step assertVecBool compiles (4000c, 0 aux)"
     (prefix4000.shape.numConstraints == 4000 && prefix4000.shape.numAux == 0)
-  expect "AUD-14: 4000-step left-nested circuit satisfied on all-1 inputs"
+  expect "AUD-14: 4000-step assertVecBool satisfied on all-1 inputs"
     (prefix4000.isSat () (Array.replicate 4000 (1 : F)))
-  expect "AUD-14: 4000-step left-nested circuit rejects non-bit input"
+  expect "AUD-14: 4000-step assertVecBool rejects non-bit input"
     (!prefix4000.isSat () ((Array.replicate 4000 (1 : F)).set! 2999 (f 2)))
   for k in [1000, 2000, 4000, 8000] do
     let t0 ← IO.monoNanosNow
@@ -279,7 +279,8 @@ def run : IO Nat := do
     let compileUs := (t2 - t1) / 1000
     IO.println s!"      [AUD-14 bench] k={k}: build={buildUs}us, compile={compileUs}us \
       ({opsLen} ops, {comp.shape.numConstraints}c)"
-    expect s!"AUD-14: left-nested ops length == {k}" (opsLen == k && comp.shape.numConstraints == k)
+    expect s!"AUD-14: ops length == {k + 2}"
+      (opsLen == k + 2 && comp.shape.numConstraints == k)
 
   -- 8. AUD-16: R1CS.isSat variable-vector length check and scope-name validation.
   let lenCheckC ← compile! 2 (assertEq (pubInput 0) (pubInput 1))

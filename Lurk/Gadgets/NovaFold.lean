@@ -115,15 +115,6 @@ section Native
 
 variable {F : Type} [PrimeField F]
 
-/-- Helper evaluating `∑_{i=0}^{m-1} 2^i * bits[i]` natively in `F`. -/
-def bitsValueAux {k : Nat} (bits : Vector F k) : (m : Nat) → m ≤ k → F
-  | 0, _ => 0
-  | m + 1, hm => bitsValueAux bits m (Nat.le_of_succ_le hm) + ((2 ^ m : Nat) : F) * bits[m]
-
-/-- Value `∑_{i=0}^{k-1} 2^i * bits[i]` in `F` of a little-endian bit vector. -/
-def bitsValue {k : Nat} (bits : Vector F k) : F :=
-  bitsValueAux bits k (Nat.le_refl k)
-
 /-- Native Nova Relaxed R1CS folding step:
 `commW' = commW₁ + [rBits] · commW₂`, `commE' = commE₁ + [rBits] · commT`,
 `u' = u₁ + r`, `x' = x₁ + r · x₂`. -/
@@ -145,28 +136,6 @@ end Native
 section Gadgets
 
 variable {F H : Type} [PrimeField F]
-
-/-- Linear combination `∑_{i=0}^{m-1} 2^i * bits[i]` (0 constraints). -/
-def bitsRecomposeAux {k : Nat} (bits : Vector (Lin F) k) : (m : Nat) → m ≤ k → Lin F
-  | 0, _ => 0
-  | m + 1, hm =>
-    bitsRecomposeAux bits m (Nat.le_of_succ_le hm) + .scale (((2 ^ m : Nat) : F)) bits[m]
-
-/-- Linear combination `∑_{i=0}^{k-1} 2^i * bits[i]` (0 constraints). -/
-def bitsRecompose {k : Nat} (bits : Vector (Lin F) k) : Lin F :=
-  bitsRecomposeAux bits k (Nat.le_refl k)
-
-/-- Constrain the first `m` entries of `bits` to be boolean (`0` or `1`). `m` constraints. -/
-def assertBitsBoolAux {k : Nat} (bits : Vector (Lin F) k) :
-    (m : Nat) → m ≤ k → Circuit F H Unit
-  | 0, _ => pure ()
-  | m + 1, hm => do
-    assertBitsBoolAux bits m (Nat.le_of_succ_le hm)
-    assertBool bits[m] "challenge bit is boolean"
-
-/-- Constrain every entry of `bits` to be boolean (`0` or `1`). `k` constraints. -/
-def assertBitsBool {k : Nat} (bits : Vector (Lin F) k) : Circuit F H Unit :=
-  scope "assertBitsBool" (assertBitsBoolAux bits k (Nat.le_refl k))
 
 /-- Nova Relaxed R1CS folding verifier gadget, parameterized by curve scalar-mul and point-add
 gadgets (docs/decisions.md, D12).
@@ -204,8 +173,8 @@ def novaFoldStrictWith {k : Nat}
     (add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (inp : NovaFoldInput k (Lin F)) : Circuit F H (RelaxedR1CSInstance (Lin F)) :=
   scope "novaFoldStrict" do
-    assertBitsBool inp.rBits
-    assertEq (bitsRecompose inp.rBits) inp.r "challenge bits recompose to r"
+    assertVecBool inp.rBits
+    assertEq (fromBitsLin inp.rBits) inp.r "challenge bits recompose to r"
     novaFoldWith scalarMul' add' inp
 
 /-- Default strict Nova folding verifier gadget. `63 * k + 40` constraints, `62 * k + 39` allocs. -/
@@ -275,7 +244,7 @@ def novaNIFSVerifyWith {rate : Nat} (hr : 0 < rate)
   let rNat := PrimeField.toNat rFull
   let rBits : Vector F challBits :=
     Vector.ofFn fun i : Fin challBits => if rNat.testBit i.val then 1 else 0
-  let rLo : F := bitsValue rBits
+  let rLo : F := ((bitsToNat rBits : Nat) : F)
   novaFold ⟨inp.running, inp.fresh, inp.commT, rLo, rBits⟩
 
 /-- Concrete Poseidon-backed native Nova NIFS verifier. -/
@@ -568,7 +537,7 @@ def cycleNovaNIFSVerifyWith {arity k rate : Nat} (hr : 0 < rate)
   let rNat := PrimeField.toNat rFull
   let rBits : Vector F challBits :=
     Vector.ofFn fun i : Fin challBits => if rNat.testBit i.val then 1 else 0
-  let rLo : F := bitsValue rBits
+  let rLo : F := ((bitsToNat rBits : Nat) : F)
   let rLimbs : Limbs k F := natToLimbs k w (rNat % 2 ^ challBits)
   cycleNovaFold w mLimbs ⟨inp.running, inp.fresh, inp.commT, rLo, rBits, rLimbs⟩
 

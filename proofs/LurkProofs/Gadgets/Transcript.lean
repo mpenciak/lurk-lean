@@ -10,15 +10,15 @@ public import Lurk.Gadgets.Transcript
 
 Proves `Spec`, `Sound`, `Complete`, and `Implements` for every operation in
 `Lurk.Gadgets.Transcript`:
-* `initLin`, `addLaneLin` (0 constraints);
+* `initPatternLin`, `addLaneLin` (0 constraints);
 * `absorbFieldGadgetWith` / `absorbFieldsGadgetWith`;
 * `absorbPointGadgetWith` (for Nova `CurvePoint (Lin F)` commitments);
 * `absorbPtrGadgetWith` (for Lurk `Ptr (Lin F)` values);
 * `squeezeFieldGadgetWith` / `squeezeFieldsGadgetWith`.
 
 Every `*With` theorem is proved compositionally against an arbitrary permutation gadget `perm`
-implementing `permSpec nativePerm` (docs/decisions.md, D12), with concrete Poseidon corollaries
-instantiated via `poseidonPermGadget_implements`.
+implementing `permSpec nativePerm` (defined in `LurkProofs.Gadgets.Poseidon`, docs/decisions.md D12),
+with concrete Poseidon corollaries instantiated via `poseidonPermGadget_implements`.
 -/
 
 @[expose] public section
@@ -29,27 +29,23 @@ namespace Transcript
 
 variable {F H : Type} [FieldModel F]
 
-/-- Generic specification for any width-`t` permutation gadget matching `nativePerm`. -/
-def permSpec {t : Nat} (nativePerm : Vector F t → Vector F t) :
-    Spec F H (fun α => Vector α t) (fun α => Vector α t) where
-  post s out := out = nativePerm s
+/-- Alias for `Lurk.permSpec`: generic specification for any width-`t` permutation gadget matching
+`nativePerm`. -/
+abbrev permSpec {t : Nat} (nativePerm : Vector F t → Vector F t) :
+    Spec F H (Vec t) (Vec t) :=
+  Lurk.permSpec nativePerm
 
-/-! ## Zero-constraint helpers (`initLin`, `addLaneLin`) -/
-
-theorem eval_initLin {rate : Nat} (env : Env F) (domainTag : F := 0) :
-    evalShape (In := TranscriptState rate) env (initLin (F := F) (rate := rate) domainTag) =
-      init (rate := rate) domainTag := by
-  refine TranscriptState.ext ?_ rfl rfl
-  simp only [initLin, init]
-  ext i hi
-  by_cases hi0 : i = 0 <;> simp [hi0]
+/-! ## Zero-constraint helpers (`initPatternLin`, `addLaneLin`) -/
 
 @[simp] theorem eval_initPatternLin {rate : Nat} (env : Env F)
     (pat : DomainTag.IOPattern) (domainSep : UInt32 := 0) :
     evalShape (In := TranscriptState rate) env
         (initPatternLin (F := F) (rate := rate) pat domainSep) =
-      initPattern (rate := rate) pat domainSep :=
-  eval_initLin env ((DomainTag.ioPatternTag pat domainSep : Nat) : F)
+      initPattern (rate := rate) pat domainSep := by
+  refine TranscriptState.ext ?_ rfl rfl
+  simp only [initPatternLin, initPattern]
+  ext i hi
+  by_cases hi0 : i = 0 <;> simp [hi0]
 
 /-- Specification for `initPatternGadget`: initializes a SAFE pattern-bound transcript matching
 native `initPattern pat domainSep`. -/

@@ -436,7 +436,7 @@ def run : IO Nat := do
   IO.println ""
 
   -- Compositional Merkle inclusion (depth-3 Poseidon tree, materialized vs Lin.compact)
-  let p3 : PoseidonParams F 3 := PoseidonParams.mkBenchParams 3 .pow5 4 56
+  let p3 : PoseidonParams F 3 := PoseidonParams.mkTestBenchParams 3 .pow5 4 56
   let h2 (a b : F) : F := poseidonHash2 p3 a b
   -- 8 leaves at level 0
   let l0 := f 100; let l1 := f 101; let l2 := f 102; let l3 := f 103

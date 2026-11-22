@@ -48,12 +48,10 @@ Assumes each wire in `conds` is already boolean (and `conds.length ≤ p` for ex
 def assertOneHot (conds : List (Lin F)) : Circuit F H Unit := scope "assertOneHot" do
   assertEq (Lin.sum conds) 1 "sum of one-hot selectors = 1"
 
-/-- Assert that every wire in `xs` is boolean. `xs.length` constraints, 0 allocations. -/
-def assertListBool : List (Lin F) → Circuit F H Unit
-  | [] => pure ()
-  | x :: xs => do
-    assertBool x "selector is boolean"
-    assertListBool xs
+/-- Assert that every wire in `xs` is boolean, using `Circuit.forList`.
+`xs.length` constraints, 0 allocations. -/
+def assertListBool (xs : List (Lin F)) : Circuit F H Unit :=
+  scope "assertListBool" (Circuit.forList xs fun x => assertBool x "selector is boolean")
 
 /-- Unconditionally constrain `conds` to be boolean wires summing to `1`.
 `conds.length + 1` constraints, 0 allocations. Guards `conds.length ≤ PrimeField.modulus F` so

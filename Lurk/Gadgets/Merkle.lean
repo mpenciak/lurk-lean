@@ -84,19 +84,13 @@ def merkleStepWith (hash2' : Lin F × Lin F → Circuit F H (Lin F))
   let (left, right) ← condSwap isRight cur sib
   hash2' (left, right)
 
-/-- Recursive helper folding the first `m` levels of a Merkle path. -/
-def merkleRootLoopWith (hash2' : Lin F × Lin F → Circuit F H (Lin F)) {d : Nat}
-    (siblings isRight : Vector (Lin F) d) (leaf : Lin F) : Nat → Circuit F H (Lin F)
-  | 0 => pure leaf
-  | m + 1 => do
-    let cur ← merkleRootLoopWith hash2' siblings isRight leaf m
-    merkleStepWith hash2' cur (siblings.getD m 0) (isRight.getD m 0)
-
 /-- Compute the Merkle root of a depth-`d` authentication path using any 2-to-1 hash gadget
-`hash2'`. `d * (1 + cost(hash2'))` constraints. Requires `isRight` entries to be boolean. -/
+`hash2'`, via `Circuit.foldVec`. `d * (1 + cost(hash2'))` constraints. Requires `isRight` entries
+to be boolean. -/
 def merkleRootWith (hash2' : Lin F × Lin F → Circuit F H (Lin F)) {d : Nat}
     (m : MerkleInput d (Lin F)) : Circuit F H (Lin F) := scope "merkleRoot" do
-  merkleRootLoopWith hash2' m.siblings m.isRight m.leaf d
+  Circuit.foldVec m.leaf (Vector.ofFn fun i : Fin d => (m.siblings[i], m.isRight[i]))
+    fun cur sibBit => merkleStepWith hash2' cur sibBit.1 sibBit.2
 
 /-- Assert Merkle membership (`merkleRoot = root`) assuming `isRight` entries are already boolean.
 `d * (1 + cost(hash2')) + 1` constraints. -/
@@ -109,7 +103,7 @@ def assertMerkleVerifyWith (hash2' : Lin F × Lin F → Circuit F H (Lin F)) {d 
 `d * (2 + cost(hash2')) + 1` constraints. Unconditionally sound even on untrusted witness paths. -/
 def assertMerkleVerifyCheckedWith (hash2' : Lin F × Lin F → Circuit F H (Lin F)) {d : Nat}
     (m : MerkleVerifyInput d (Lin F)) : Circuit F H Unit := scope "assertMerkleVerifyChecked" do
-  assertBitsBoolPrefix m.path.isRight d
+  assertVecBool m.path.isRight
   assertMerkleVerifyWith hash2' m
 
 /-! ## Concrete Poseidon-backed Merkle gadgets -/

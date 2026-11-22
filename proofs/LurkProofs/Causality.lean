@@ -272,29 +272,31 @@ theorem fromBits_causal (k : Nat) :
   simp only [fromBits, fromBitsLin, allWires_vecOf, allWires_single] at hb ⊢
   simpa using fromBitsPrefix_auxBelow hb
 
-private theorem assertBitsBoolPrefix_causal {k : Nat} (bits : Vector (Lin F) k) (m n : Nat) :
-    OpsCausal n ((assertBitsBoolPrefix (H := H) bits m).ops n) ∧
-      (assertBitsBoolPrefix (H := H) bits m).size n = 0 := by
-  induction m generalizing n with
-  | zero => simp [assertBitsBoolPrefix]
-  | succ m ih =>
-      simp only [assertBitsBoolPrefix, opsCausal_bind, Circuit.size_bind, assertBool,
-        opsCausal_enforce_circuit, size_enforce, and_true, Nat.add_zero]
-      exact ih n
+theorem assertVecBool_causal (k : Nat) :
+    GadgetCausal (F := F) (H := H) (In := Vec k) (Out := UnitShape)
+      (assertVecBool (H := H) (k := k)) := by
+  intro n bits _
+  refine ⟨?_, trivial⟩
+  simp only [assertVecBool, opsCausal_scope]
+  exact opsCausal_forVec n bits (fun b => assertBool b "bit is boolean")
+    fun _ _ _ _ => by simp [assertBool]
 
 theorem toBitsUnchecked_causal (k : Nat) :
     GadgetCausal (F := F) (H := H) (In := Single) (Out := Vec k) (toBitsUnchecked k) := by
   intro n x hx
   simp only [toBitsUnchecked, allWires_single, allWires_vecOf] at hx ⊢
+  have hsz : ∀ v : Vector (Lin F) k, (assertVecBool (H := H) v).size (n + k) = 0 := fun v => by
+    simp only [assertVecBool, size_scope]
+    exact Circuit.size_forVec_of_zero fun b _ m => by simp [assertBool]
   refine ⟨?_, ?_⟩
   · simp only [opsCausal_scope, opsCausal_bind, opsCausal_allocN_circuit, size_allocN,
-      assertEq, opsCausal_enforce_circuit, opsCausal_pure, and_true]
-    refine ⟨?_, (assertBitsBoolPrefix_causal (F := F) (H := H) _ k (n + k)).1⟩
+      assertEq, opsCausal_enforce_circuit, opsCausal_pure, hsz, and_true]
+    refine ⟨?_, (assertVecBool_causal (F := F) (H := H) k (n + k) _ (by
+      intro i hi
+      simp [Lin.auxBelow_var_aux]; omega)).1⟩
     exact GenCausal.of_lin_map
       (fun _ v => Vector.ofFn fun i : Fin k => if (PrimeField.toNat v).testBit i then 1 else 0) hx
   · intro i hi
-    have hsz := (assertBitsBoolPrefix_causal (F := F) (H := H)
-      (Vector.ofFn fun j : Fin k => Lin.var (.aux (n + j))) k (n + k)).2
     simp only [output_scope, size_scope, Circuit.output_bind, Circuit.size_bind,
       output_allocN, size_allocN, assertEq, size_enforce, Circuit.output_pure,
       Circuit.size_pure, hsz, Nat.add_zero, Vector.getElem_ofFn, Lin.auxBelow_var_aux]
@@ -621,15 +623,16 @@ section PoseidonCausality
 
 variable {F H : Type} [PrimeField F]
 
-theorem materializeWire_causal :
-    GadgetCausal (F := F) (H := H) (In := Single) (Out := Single) materializeWire := by
+theorem materialize_causal (label : String := "materialize") :
+    GadgetCausal (F := F) (H := H) (In := Single) (Out := Single)
+      (fun x => materialize (F := F) (H := H) x label) := by
   intro n x hx
-  simp only [materializeWire, allWires_single] at hx ⊢
+  simp only [materialize, allWires_single] at hx ⊢
   refine ⟨?_, ?_⟩
-  · simp only [opsCausal_bind, opsCausal_alloc_circuit, assertEq, opsCausal_enforce_circuit,
+  · simp only [opsCausal_bind, opsCausal_alloc_circuit, opsCausal_enforce_circuit,
       opsCausal_pure, and_true]
     exact GenCausal.of_lin hx
-  · simp [assertEq]
+  · simp
 
 theorem sboxGadget_causal (exp : SboxExp) :
     GadgetCausal (F := F) (H := H) (In := Single) (Out := Single) (sboxGadget exp) := by
@@ -738,7 +741,7 @@ private theorem materializeTailAux_causal {t : Nat} (s : Vector (Lin F) t) :
             fun m v => ∀ (i : Nat) (hi : i < k' + 2), v[i].auxBelow m
           have hinit := ih (Nat.le_of_succ_le hk) n hs
           refine causal_bind_vec (Q := Qk) hinit fun m1 v hnm1 hv => ?_
-          have hy := materializeWire_causal (F := F) (H := H) m1 s[k' + 1]
+          have hy := materialize_causal (F := F) (H := H) "materialize" m1 s[k' + 1]
             ((hs (k' + 1) hk).mono hnm1)
           refine causal_bind_lin (Q := Qk) hy fun m2 y hm12 hy' => ?_
           refine ⟨by simp, fun i hi => ?_⟩
@@ -974,7 +977,7 @@ theorem poseidonHash2_fp_endToEnd_sound (params : PoseidonParams (Fp p) 3)
   have himp := poseidonHash2Gadget_implements (F := Fp p) (H := H) params materializePeriod
   have hpost := Circuit.compile_sound_isSat himp.sound (x := (pubInput 0, pubInput 1))
     hcomp haux hpub trivial hsat
-  simpa [poseidonHash2Spec, pubInput, Env.ofArrays] using hpost
+  simpa [poseidonHash2Spec, hash2Spec, pubInput, Env.ofArrays] using hpost
 
 /-- End-to-end compiled **Completeness** of `poseidonHash2Gadget` on runtime `Fp p`:
 running executable `Compiled.witgen` on any two public inputs always satisfies every R1CS row of

@@ -135,4 +135,22 @@ theorem select_implements :
       (fun cab => select (H := H) cab.1 cab.2.1 cab.2.2) :=
   ⟨select_sound, select_complete⟩
 
+/-! ## `materialize` -/
+
+/-- Specification for `materialize`: output wire evaluates to the same field value as `x`. -/
+def materializeSpec : Spec F H Single Single where
+  post x y := y = x
+
+theorem materialize_sound (label : String := "materialize") :
+    Sound (fun x : Lin F => materialize (F := F) (H := H) x label) materializeSpec := by
+  circuit_sound! [materializeSpec, materialize]
+
+theorem materialize_complete (label : String := "materialize") :
+    Complete (fun x : Lin F => materialize (F := F) (H := H) x label) materializeSpec := by
+  circuit_complete! [materializeSpec, materialize]
+
+theorem materialize_implements (label : String := "materialize") :
+    Implements (fun x : Lin F => materialize (F := F) (H := H) x label) materializeSpec :=
+  ⟨materialize_sound label, materialize_complete label⟩
+
 end Lurk

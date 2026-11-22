@@ -134,12 +134,6 @@ def uncons [HasConsPreimage H F]
     assertEq p.tag (.const consTag) "pointer tag = consTag"
     unconsUnchecked hashPair p
 
-/-- Temporary Wave 1 compatibility alias for `Lurk/Gadgets/Poseidon.lean` (removed in Wave 3). -/
-abbrev unconsWith := @unconsUnchecked
-
-/-- Temporary Wave 1 compatibility alias for `Lurk/Gadgets/Poseidon.lean` (removed in Wave 3). -/
-abbrev unconsCheckedWith := @uncons
-
 /-- Unchecked first component of a cons cell, parameterized by `hashPair`.
 
 WARNING: Does **not** check `p.tag = consTag`. Moreover, standalone `car`/`cdr` open the cell twice

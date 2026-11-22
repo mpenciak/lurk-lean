@@ -148,55 +148,24 @@ section Gadgets
 
 variable {F H : Type} [PrimeField F]
 
-/-- Linear combination `∑_{i=0}^{m-1} 2^i * bits[i]` (0 constraints). -/
-def rangeBitsSumAux {w : Nat} (bits : Vector (Lin F) w) : (m : Nat) → m ≤ w → Lin F
-  | 0, _ => 0
-  | m + 1, hm =>
-    rangeBitsSumAux bits m (Nat.le_of_succ_le hm) + .scale (((2 ^ m : Nat) : F)) bits[m]
-
-/-- Constrain the first `m` entries of `bits` to be boolean. `m` constraints. -/
-def rangeBitsBoolAux {w : Nat} (bits : Vector (Lin F) w) :
-    (m : Nat) → m ≤ w → Circuit F H Unit
-  | 0, _ => pure ()
-  | m + 1, hm => do
-    rangeBitsBoolAux bits m (Nat.le_of_succ_le hm)
-    assertBool bits[m] "range bit is boolean"
-
 /-- Constrain `x` to represent a natural number strictly less than `2 ^ w`.
 Guards `2 ^ w ≤ PrimeField.modulus F`. Allocates `w` bit witnesses and enforces booleanity +
-recomposition. `w + 1` constraints, `w` allocations. -/
+recomposition via `toBits`. `w + 1` constraints, `w` allocations. -/
 def assertRangeBits (w : Nat) (x : Lin F) : Circuit F H Unit := scope "assertRangeBits" do
-  guard (2 ^ w ≤ PrimeField.modulus F)
-    s!"assertRangeBits: 2^{w} exceeds field modulus {PrimeField.modulus F}"
-  let bits ← allocN w fun _ env =>
-    let n := PrimeField.toNat (x.eval env)
-    Vector.ofFn fun i : Fin w => if n.testBit i.val then 1 else 0
-  rangeBitsBoolAux bits w (Nat.le_refl w)
-  assertEq (rangeBitsSumAux bits w (Nat.le_refl w)) x "range bits recompose"
+  let _ ← toBits w x
+  pure ()
 
-/-- Constrain the first `m` limbs of `x` to lie in `[0, 2 ^ w)`. `m * (w + 1)` constraints. -/
-def assertLimbsRangeAux (w : Nat) {k : Nat} (x : Limbs k (Lin F)) :
-    (m : Nat) → m ≤ k → Circuit F H Unit
-  | 0, _ => pure ()
-  | m + 1, hm => do
-    assertLimbsRangeAux w x m (Nat.le_of_succ_le hm)
-    assertRangeBits w x.limbs[m]
-
-/-- Constrain all `k` limbs of `x` to lie in `[0, 2 ^ w)`. `k * (w + 1)` constraints. -/
+/-- Constrain all `k` limbs of `x` to lie in `[0, 2 ^ w)`, using `Circuit.forVec`.
+`k * (w + 1)` constraints. -/
 def assertLimbsRange (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Circuit F H Unit :=
-  scope "assertLimbsRange" (assertLimbsRangeAux w x k (Nat.le_refl k))
+  scope "assertLimbsRange" (Circuit.forVec x.limbs (assertRangeBits w))
 
-/-- Constrain the first `m` limbs of `a` and `b` to be equal. `m` constraints. -/
-def assertLimbsEqAux {k : Nat} (a b : Limbs k (Lin F)) :
-    (m : Nat) → m ≤ k → Circuit F H Unit
-  | 0, _ => pure ()
-  | m + 1, hm => do
-    assertLimbsEqAux a b m (Nat.le_of_succ_le hm)
-    assertEq a.limbs[m] b.limbs[m] "limb equality"
-
-/-- Constrain two `k`-limb integers to be limb-wise equal. `k` constraints. -/
+/-- Constrain two `k`-limb integers to be limb-wise equal, using `Circuit.forVec`.
+`k` constraints. -/
 def assertLimbsEq {k : Nat} (a b : Limbs k (Lin F)) : Circuit F H Unit :=
-  scope "assertLimbsEq" (assertLimbsEqAux a b k (Nat.le_refl k))
+  scope "assertLimbsEq" do
+    Circuit.forVec (Vector.ofFn fun i : Fin k => (a.limbs[i], b.limbs[i])) fun pq =>
+      assertEq pq.1 pq.2 "limb equality"
 
 /-- Recursive LSB-to-MSB helper for `assertLimbsLessThanConst`. Computes whether the low `m`
 limbs of `x` encode an integer strictly less than the low `m` limbs of `mLimbs`, returning

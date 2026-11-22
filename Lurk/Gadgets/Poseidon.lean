@@ -199,13 +199,6 @@ section Gadgets
 
 variable {F H : Type} [PrimeField F]
 
-/-- Allocate a fresh wire constrained to equal `x`, resetting `x`'s `Lin` tree size to 1.
-One constraint, one allocation. -/
-def materializeWire (x : Lin F) : Circuit F H (Lin F) := do
-  let y ← alloc fun _ env => x.eval env
-  assertEq y x "materialize"
-  pure y
-
 /-- S-box gadget: `x^5` (3 constraints) or `x^7` (4 constraints). -/
 def sboxGadget (exp : SboxExp) (x : Lin F) : Circuit F H (Lin F) :=
   scope "sbox" do
@@ -264,7 +257,7 @@ def materializeTailAux {t : Nat} (s : Vector (Lin F) t) :
   | 1, hk => pure #v[s[0]]
   | k + 1, hk => do
       let init ← materializeTailAux s k (Nat.le_of_succ_le hk)
-      let y ← materializeWire s[k]
+      let y ← materialize s[k]
       pure (init.push y)
 
 /-- Materialize lanes `1 .. t-1` of `s`, leaving lane 0 untouched (`t - 1` constraints). -/
@@ -389,15 +382,16 @@ def consPoseidon (params : PoseidonParams F 5) (cd : Ptr (Lin F) × Ptr (Lin F))
     (materializePeriod : Nat := 1) : Circuit F H (Ptr (Lin F)) :=
   consWith (fun p => poseidonHashPtrsGadget params p materializePeriod) cd
 
-/-- Open a cons cell using Poseidon-4 (unchecked tag). -/
+/-- Open a cons cell using Poseidon-4 (unchecked tag).
+Prefer `unconsPoseidon` unless `p.tag = consTag` has already been verified. -/
+def unconsPoseidonUnchecked [HasConsPreimage H F] (params : PoseidonParams F 5) (p : Ptr (Lin F))
+    (materializePeriod : Nat := 1) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+  unconsUnchecked (fun cd => poseidonHashPtrsGadget params cd materializePeriod) p
+
+/-- Open a cons cell using Poseidon-4 with tag check (`p.tag = consTag`, D19). -/
 def unconsPoseidon [HasConsPreimage H F] (params : PoseidonParams F 5) (p : Ptr (Lin F))
     (materializePeriod : Nat := 1) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
-  unconsWith (fun cd => poseidonHashPtrsGadget params cd materializePeriod) p
-
-/-- Open a cons cell using Poseidon-4 with tag check (`p.tag = consTag`). -/
-def unconsCheckedPoseidon [HasConsPreimage H F] (params : PoseidonParams F 5) (p : Ptr (Lin F))
-    (materializePeriod : Nat := 1) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
-  unconsCheckedWith (fun cd => poseidonHashPtrsGadget params cd materializePeriod) p
+  uncons (fun cd => poseidonHashPtrsGadget params cd materializePeriod) p
 
 /-! ## Zero-extra-constraint `Lin.compact` Poseidon refinement (R4, B8) -/
 
@@ -468,15 +462,16 @@ def consPoseidonCompact (params : PoseidonParams F 5) (cd : Ptr (Lin F) × Ptr (
     Circuit F H (Ptr (Lin F)) :=
   consWith (poseidonHashPtrsCompactGadget params) cd
 
-/-- Open a cons cell using compacted Poseidon-4 (unchecked tag). -/
-def unconsPoseidonCompact [HasConsPreimage H F] (params : PoseidonParams F 5) (p : Ptr (Lin F)) :
-    Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
-  unconsWith (poseidonHashPtrsCompactGadget params) p
-
-/-- Open a cons cell using compacted Poseidon-4 with tag check (`p.tag = consTag`). -/
-def unconsCheckedPoseidonCompact [HasConsPreimage H F] (params : PoseidonParams F 5)
+/-- Open a cons cell using compacted Poseidon-4 (unchecked tag).
+Prefer `unconsPoseidonCompact` unless `p.tag = consTag` has already been verified. -/
+def unconsPoseidonCompactUnchecked [HasConsPreimage H F] (params : PoseidonParams F 5)
     (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
-  unconsCheckedWith (poseidonHashPtrsCompactGadget params) p
+  unconsUnchecked (poseidonHashPtrsCompactGadget params) p
+
+/-- Open a cons cell using compacted Poseidon-4 with tag check (`p.tag = consTag`, D19). -/
+def unconsPoseidonCompact [HasConsPreimage H F] (params : PoseidonParams F 5)
+    (p : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+  uncons (poseidonHashPtrsCompactGadget params) p
 
 end Gadgets
 
@@ -643,12 +638,6 @@ def mkTestBenchParams {F : Type} [PrimeField F] (t : Nat) (sboxExp : SboxExp)
     partialRounds
     roundConstants := rcs
     mds := mkCauchyMDS t }
-
-/-- Temporary compatibility alias for `mkTestBenchParams` during Wave 1 (to be removed in Wave 3). -/
-abbrev mkBenchParams {F : Type} [PrimeField F] (t : Nat) (sboxExp : SboxExp)
-    (halfFullRounds partialRounds : Nat) (seed : UInt64 := 0x506f736569646f6e) :
-    PoseidonParams F t :=
-  mkTestBenchParams t sboxExp halfFullRounds partialRounds seed
 
 end Lurk.PoseidonParams
 

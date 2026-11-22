@@ -29,15 +29,6 @@ variable {F H : Type} [FieldModel F]
 
 /-! ## Binary arithmetic helpers on `Nat` and `Vector F k` -/
 
-/-- Natural number encoded by the first `m` entries of a bit vector (LSB-first). -/
-def bitsPrefixNat {k : Nat} (bits : Vector F k) : Nat → Nat
-  | 0 => 0
-  | m + 1 => bitsPrefixNat bits m + (if bits.getD m 0 = 1 then 1 else 0) * 2 ^ m
-
-/-- Natural number encoded by a `k`-bit vector (LSB-first). -/
-def bitsToNat {k : Nat} (bits : Vector F k) : Nat :=
-  bitsPrefixNat bits k
-
 private theorem vector_getD_eq_getElem {α : Type} {k : Nat} (v : Vector α k) (i : Nat)
     (hi : i < k) (d : α) : v.getD i d = v[i] := by
   simp [Vector.getD, hi]
@@ -192,38 +183,37 @@ theorem fromBits_implements (k : Nat) :
     Implements (fromBits (F := F) (H := H) (k := k)) (fromBitsSpec k) :=
   ⟨fromBits_sound k, fromBits_complete k⟩
 
-/-! ## `assertBitsBoolPrefix` helper lemmas -/
+/-! ## `assertVecBool` -/
 
-private theorem assertBitsBoolPrefix_size {k : Nat} (bits : Vector (Lin F) k) (n : Nat) :
-    ∀ m, (assertBitsBoolPrefix (H := H) bits m).size n = 0
-  | 0 => by simp [assertBitsBoolPrefix]
-  | m + 1 => by
-    simp [assertBitsBoolPrefix, assertBool, assertBitsBoolPrefix_size bits n m]
+/-- Specification of `assertVecBool`: every entry of `bits` is boolean (`0` or `1`). -/
+def assertVecBoolSpec (k : Nat) : AssertSpec F H (Vec k) where
+  prop bits := ∀ i : Fin k, IsBool bits[i]
 
-private theorem assertBitsBoolPrefix_honest {k : Nat} (h : H) (env : Env F) (bits : Vector (Lin F) k)
-    (n : Nat) :
-    ∀ m, Honest h env n ((assertBitsBoolPrefix (H := H) bits m).ops n)
-  | 0 => by simp [assertBitsBoolPrefix]
-  | m + 1 => by
-    simp [assertBitsBoolPrefix, assertBool, assertBitsBoolPrefix_honest h env bits n m]
+@[simp] theorem size_assertVecBool {k : Nat} (bits : Vector (Lin F) k) (n : Nat) :
+    (assertVecBool (H := H) bits).size n = 0 := by
+  circuit_simp [assertVecBool]
+  exact Circuit.size_forVec_of_zero fun b _ m => by simp [assertBool]
 
-private theorem assertBitsBoolPrefix_constraintsHold {k : Nat} (env : Env F) (bits : Vector (Lin F) k)
-    (n : Nat) :
-    ∀ m, ConstraintsHold env ((assertBitsBoolPrefix (H := H) bits m).ops n) ↔
-      ∀ i, i < m → IsBool ((bits.getD i 0).eval env)
-  | 0 => by simp [assertBitsBoolPrefix]
-  | m + 1 => by
-    circuit_simp [assertBitsBoolPrefix, assertBitsBoolPrefix_constraintsHold env bits n m, assertBool,
-      bool_constraint_iff]
-    constructor
-    · rintro ⟨hprev, hm⟩ i hi
-      by_cases hlt : i < m
-      · exact hprev i hlt
-      · have heq : i = m := by omega
-        subst heq
-        exact hm
-    · intro hall
-      exact ⟨fun i hi => hall i (Nat.lt_succ_of_lt hi), hall m (Nat.lt_succ_self m)⟩
+theorem assertVecBool_sound (k : Nat) :
+    (assertVecBoolSpec (F := F) (H := H) k).Sound (assertVecBool (H := H) (k := k)) := by
+  intro n env bits _ hc
+  circuit_simp [assertVecBool] at hc
+  intro i
+  obtain ⟨m, hm⟩ := Circuit.constraintsHold_forVec_get env n bits _ hc i.val i.isLt
+  exact bool_constraint_iff.mp (by simpa [assertBool] using hm)
+
+theorem assertVecBool_complete (k : Nat) :
+    (assertVecBoolSpec (F := F) (H := H) k).Complete (assertVecBool (H := H) (k := k)) := by
+  intro n h env bits _ hprop _ hh
+  simp only [assertVecBoolSpec, evalShape_vec] at hprop
+  circuit_simp [assertVecBool] at hh ⊢
+  refine Circuit.constraintsHold_forVec_of_honest h env n bits _ hh fun i hi m _ => ?_
+  have hb : IsBool (bits[i].eval env) := by simpa using hprop ⟨i, hi⟩
+  simpa [assertBool] using bool_constraint_iff.mpr hb
+
+theorem assertVecBool_implements (k : Nat) :
+    (assertVecBoolSpec (F := F) (H := H) k).Implements (assertVecBool (H := H) (k := k)) :=
+  ⟨assertVecBool_sound k, assertVecBool_complete k⟩
 
 /-! ## `toBitsUnchecked` and `toBits` -/
 
@@ -239,17 +229,16 @@ def toBitsSpec (k : Nat) : Spec F H Single (Vec k) where
 theorem toBitsUnchecked_sound (k : Nat) :
     Sound (Out := Vec k) (toBitsUnchecked (F := F) (H := H) k) (toBitsSpec k) := by
   intro n env x _ hc
-  circuit_simp [toBitsUnchecked, assertBitsBoolPrefix_constraintsHold, assertEq, eq_constraint_iff] at hc
+  circuit_simp [toBitsUnchecked, assertEq, eq_constraint_iff] at hc
   rcases hc with ⟨hbitsBool, hrecomp⟩
+  have hbool := assertVecBool_sound k (n + k) env _ trivial hbitsBool
+  simp only [assertVecBoolSpec, evalShape_vec] at hbool
   circuit_simp [toBitsSpec, toBitsUnchecked]
   set rawBits : Vector (Lin F) k := Vector.ofFn fun i : Fin k => .var (.aux (n + i))
-  have hbool : ∀ i : Fin k, IsBool (rawBits[i].eval env) := by
-    intro i
-    have hi := hbitsBool i.val i.isLt
-    rwa [vector_getD_eq_getElem rawBits i.val i.isLt 0] at hi
-  refine ⟨fun i => by simpa [rawBits] using hbool i, ?_⟩
-  have heval := fromBitsLin_eval env rawBits hbool
-  rw [← heval]
+  have hbool' : ∀ i : Fin k, IsBool (rawBits[i].eval env) := fun i => by
+    simpa [Vector.getElem_map] using hbool i
+  refine ⟨hbool, ?_⟩
+  rw [← fromBitsLin_eval env rawBits hbool']
   exact hrecomp
 
 theorem toBitsUnchecked_complete (k : Nat) :
@@ -257,8 +246,8 @@ theorem toBitsUnchecked_complete (k : Nat) :
   intro n h env x _ hadv hh
   simp only [toBitsSpec, evalShape_single] at hadv
   circuit_simp [toBitsUnchecked] at hh
-  rcases hh with ⟨hgen, _⟩
-  circuit_simp [toBitsUnchecked, assertBitsBoolPrefix_constraintsHold, assertEq, eq_constraint_iff]
+  rcases hh with ⟨hgen, hhVec, _⟩
+  circuit_simp [toBitsUnchecked, assertEq, eq_constraint_iff]
   set rawBits : Vector (Lin F) k := Vector.ofFn fun i : Fin k => .var (.aux (n + i))
   have hbitVal : ∀ i (hi : i < k),
       (rawBits.map (Lin.eval env))[i] = if (FieldModel.toNat (x.eval env)).testBit i then 1 else 0 := by
@@ -271,7 +260,8 @@ theorem toBitsUnchecked_complete (k : Nat) :
     change IsBool (rawBits[i.val].eval env)
     rw [hv]
     exact IsBool.ite _
-  refine ⟨fun i hi => by rw [vector_getD_eq_getElem rawBits i hi 0]; exact hbool ⟨i, hi⟩, ?_⟩
+  refine ⟨assertVecBool_complete k (n + k) h env rawBits trivial
+      (by simpa [assertVecBoolSpec, evalShape_vec] using hbool) trivial hhVec, ?_⟩
   rw [fromBitsLin_eval env rawBits hbool]
   rw [bitsToNat_of_testBit (FieldModel.toNat (x.eval env)) hadv (rawBits.map (Lin.eval env)) hbitVal]
   exact FieldModel.cast_toNat (x.eval env)

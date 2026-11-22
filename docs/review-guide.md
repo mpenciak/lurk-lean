@@ -29,6 +29,43 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-54] Deduplicate helpers/specs, port loops to collection combinators, and finish Wave 1 cleanup (AUD-13, AUD-5, AUD-9, AUD-3) (2026-11-22)
+
+- **Canonical bit/boolean/materialization primitives** (`Lurk/Gadgets/Bits.lean`, `fromBitsLin`,
+  `bitsPrefixNat`/`bitsToNat`, `assertVecBool`; `Lurk/Gadgets/Mux.lean`, `assertListBool`;
+  `Lurk/Gadgets/NonNative.lean`, `assertRangeBits`; `Lurk/Circuit/Basic.lean`, `materialize`):
+  Verify `fromBitsLin` and `bitsToNat` replace `rangeBitsSumAux`, `bitsRecompose*`, and `bitsValue*`
+  across `NonNative.lean` and `NovaFold.lean`; verify `assertVecBool` (wrapped in
+  `scope "assertVecBool"`) and `assertListBool` (wrapped in `scope "assertListBool"`) replace
+  `assertBitsBoolPrefix`, `rangeBitsBoolAux`, and `assertBitsBool*` (`Tests/Main.lean` now expects
+  `"circuit/toBits#0 (bits recompose)"` after the `assertVecBool` subscope); verify
+  `assertRangeBits` delegates to `toBits w x` (preserving its `2 ^ w ≤ modulus` guard and witness
+  shape); and verify `materialize` replaces `materializeWire` everywhere in `Poseidon.lean`.
+- **Unified specs & collection-combinator ports** (`proofs/LurkProofs/Gadgets/Basic.lean`,
+  `materializeSpec`, `materialize_implements`; `proofs/LurkProofs/Gadgets/Bits.lean`,
+  `assertVecBoolSpec`, `assertVecBool_implements`; `proofs/LurkProofs/Gadgets/Mux.lean`,
+  `assertListBoolSpec`, `assertListBool_implements`; `proofs/LurkProofs/Gadgets/Poseidon.lean`,
+  `permSpec`, `poseidonPermSpec`, `hash2Spec`, `poseidonHash2Spec`;
+  `proofs/LurkProofs/Gadgets/Transcript.lean`, `Transcript.permSpec`;
+  `proofs/LurkProofs/Gadgets/Merkle.lean`, `merkleRootWith_implements`;
+  `proofs/LurkProofs/Gadgets/NonNative.lean`, `assertRangeBits_*`, `assertLimbsRange_*`,
+  `assertLimbsEq_*`; `proofs/LurkProofs/Causality.lean`, `assertVecBool_causal`,
+  `materialize_causal`): Verify `permSpec` and `hash2Spec` each have a single `Spec` definition
+  reused via `abbrev`s, and verify five loops (`assertVecBool`, `assertListBool`,
+  `assertLimbsRange`, `assertLimbsEq` via `Circuit.forVec`/`forList`, and `merkleRootWith` via
+  `Circuit.foldVec`) compose through `Lurk.Circuit.Semantics` (`constraintsHold_forVec_*`,
+  `constraintsHold_forList_*`, `foldVec_sound`/`foldVec_complete`, `size_forList_of_zero`/
+  `size_forVec_of_zero`) without manual recursive `*Aux` helpers.
+- **AUD-5 / AUD-9 / AUD-3 naming & alias removal** (`Lurk/Gadgets/Poseidon.lean`,
+  `Lurk/Gadgets/Cons.lean`, `Lurk/Gadgets/Transcript.lean`, `proofs/LurkProofs/Gadgets/Poseidon.lean`,
+  `proofs/LurkProofs/Gadgets/Cons.lean`, `Tests/`): Verify `unconsPoseidon` and
+  `unconsPoseidonCompact` are now the tag-checked (`p.tag = consTag`, D19) defaults while
+  `unconsPoseidonUnchecked` / `unconsPoseidonCompactUnchecked` carry `Unchecked`; verify no
+  `Lurk/Gadgets/` definition lacking `Toy` or `Unchecked` skips the tag check or uses `toyHash`;
+  and verify removal of Wave 1 aliases (`unconsWith`, `unconsCheckedWith`,
+  `unconsWith_implements`, `unconsCheckedWith_*`, `mkBenchParams`, raw unpatterned `Transcript.init`/
+  `initLin`/`eval_initLin`), with `Tests/GadgetsPoseidon.lean` test 8 ported to `initPattern`.
+
 ## [RG-53] Add cycle-aware Nova folding verifier with non-native public inputs mod m (AUD-1 / D17) (2026-11-22)
 
 - **Cycle shapes, native semantics, and runtime gadgets** (`Lurk/Gadgets/NovaFold.lean`,

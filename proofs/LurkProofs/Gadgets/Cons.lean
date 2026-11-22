@@ -334,17 +334,9 @@ theorem unconsUnchecked_implements [HasConsPreimage H F] {nativeHash : Ptr F × 
       (unconsUnchecked hashPair) (unconsSpec nativeHash) :=
   ⟨unconsUnchecked_sound hi.sound, unconsUnchecked_complete hi⟩
 
-/-- Temporary Wave 1 compatibility alias for `Poseidon.lean` (removed in Wave 3). -/
-theorem unconsWith_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
-    {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
-    (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Implements (In := Ptr) (Out := Both Ptr Ptr) (unconsWith hashPair) (unconsSpec nativeHash) :=
-  unconsUnchecked_implements hi
-
-/-- Specification for tag-checked `uncons` (kept under `unconsCheckedSpec` in Wave 1 for
-`Poseidon.lean` compatibility): `advice` requires `p.tag = consTag` and a valid preimage
-(completeness only), while `Sound` holds unconditionally (`pre := True`) and guarantees
-`p.tag = consTag ∧ nativeHash (car, cdr) = p.hash` (AUD-11). -/
+/-- Specification for tag-checked `uncons`: `advice` requires `p.tag = consTag` and a valid
+preimage (completeness only), while `Sound` holds unconditionally (`pre := True`) and guarantees
+`p.tag = consTag ∧ nativeHash (car, cdr) = p.hash` (AUD-11, D19). -/
 def unconsCheckedSpec [HasConsPreimage H F] (nativeHash : Ptr F × Ptr F → F) :
     Spec F H Ptr (Both Ptr Ptr) where
   advice h p :=
@@ -382,26 +374,6 @@ theorem uncons_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F →
     Implements (In := Ptr) (Out := Both Ptr Ptr)
       (uncons hashPair) (unconsCheckedSpec nativeHash) :=
   ⟨uncons_sound hi.sound, uncons_complete hi⟩
-
-/-- Temporary Wave 1 compatibility corollary for `Poseidon.lean`: 1-line specialization of
-`uncons_sound` (removed in Wave 3). -/
-theorem unconsCheckedWith_sound_uncond [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
-    {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
-    (hs : Sound (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash))
-    (n : Nat) (env : Env F) (p : Ptr (Lin F))
-    (hc : ConstraintsHold env ((unconsCheckedWith hashPair p).ops n)) :
-    (evalShape (In := Ptr) env p).tag = consTag ∧
-      nativeHash (evalShape (In := Both Ptr Ptr) env ((unconsCheckedWith hashPair p).output n)) =
-        (evalShape (In := Ptr) env p).hash :=
-  uncons_sound hs n env p trivial hc
-
-/-- Temporary Wave 1 compatibility alias for `Poseidon.lean` (removed in Wave 3). -/
-theorem unconsCheckedWith_implements [HasConsPreimage H F] {nativeHash : Ptr F × Ptr F → F}
-    {hashPair : Ptr (Lin F) × Ptr (Lin F) → Circuit F H (Lin F)}
-    (hi : Implements (In := Both Ptr Ptr) (Out := Single) hashPair (ptrHashSpec nativeHash)) :
-    Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (unconsCheckedWith hashPair) (unconsCheckedSpec nativeHash) :=
-  uncons_implements hi
 
 /-! ## Compositional verification of `carUnchecked` and `carChecked` -/
 

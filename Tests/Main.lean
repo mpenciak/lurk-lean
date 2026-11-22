@@ -119,7 +119,7 @@ def main : IO UInt32 := do
   let overflow := bitsC.check () #[f 300]
   expect "toBits: 300 does not fit in 8 bits" (overflow.size == 1)
   expect "toBits: the failure is named"
-    ((overflow.map (·.info.toString)) == #["circuit/toBits#8 (bits recompose)"])
+    ((overflow.map (·.info.toString)) == #["circuit/toBits#0 (bits recompose)"])
 
   -- Sibling scopes get distinct names.
   let twoC ← compile! 2 (do

@@ -13,7 +13,7 @@ Exercises:
 * S-box bijection `gcd` checks on `Pasta.p` and `Pasta.q`;
 * `sboxGadget` (`pow5`, `pow7`), `fullRoundGadget`, `partialRoundGadget`, `poseidonPermGadget`,
   `poseidonHash2Gadget`, `poseidonHash4Gadget`, `poseidonSpongeGadget`;
-* `assertPtrEq`, `selectPtr`, `consPoseidon`, `unconsPoseidon`, `unconsCheckedPoseidon`;
+* `assertPtrEq`, `selectPtr`, `consPoseidon`, `unconsPoseidon`, `unconsPoseidonUnchecked`;
 * B7 benchmark: compile time, witness generation time, constraint count, allocs, nnz, and
   `linNodes` on full Pasta-sized Poseidon (`t = 3`, `R_F = 8`, `R_P = 56`, `α = 5` & `α = 7`;
   `t = 5`, `R_F = 8`, `R_P = 56`, `α = 5`);
@@ -481,30 +481,30 @@ def runTests : IO Nat := do
     (consC.check () #[carV.tag, carV.hash, cdrV.tag, cdrV.hash, cellV.tag, cellV.hash]).isEmpty
 
   let unconsChkC ← compile! 6 (do
-    let (a, d) ← unconsCheckedPoseidon p5_small ⟨pubInput 0, pubInput 1⟩
+    let (a, d) ← unconsPoseidon p5_small ⟨pubInput 0, pubInput 1⟩
     assertPtrEq a ⟨pubInput 2, pubInput 3⟩ "car"
     assertPtrEq d ⟨pubInput 4, pubInput 5⟩ "cdr")
-  expect "unconsCheckedPoseidon: valid cons cell accepted"
+  expect "unconsPoseidon: valid cons cell accepted"
     (unconsChkC.check store
       #[cellV.tag, cellV.hash, carV.tag, carV.hash, cdrV.tag, cdrV.hash]).isEmpty
-  expect "unconsCheckedPoseidon: wrong tag rejected even with valid hash in store"
+  expect "unconsPoseidon: wrong tag rejected even with valid hash in store"
     (!(unconsChkC.check store
       #[f 99, cellV.hash, carV.tag, carV.hash, cdrV.tag, cdrV.hash]).isEmpty)
-  expect "unconsCheckedPoseidon: missing advice rejected"
+  expect "unconsPoseidon: missing advice rejected"
     (!(unconsChkC.check (∅ : PStore)
       #[cellV.tag, cellV.hash, carV.tag, carV.hash, cdrV.tag, cdrV.hash]).isEmpty)
 
-  -- Compacted cons / unconsCheckedPoseidonCompact (R4 refinement: same digest, fewer constraints).
+  -- Compacted cons / unconsPoseidonCompact (R4 refinement: same digest, fewer constraints).
   let unconsChkCmpC ← compile! 6 (do
-    let (a, d) ← unconsCheckedPoseidonCompact p5_small ⟨pubInput 0, pubInput 1⟩
+    let (a, d) ← unconsPoseidonCompact p5_small ⟨pubInput 0, pubInput 1⟩
     assertPtrEq a ⟨pubInput 2, pubInput 3⟩ "car"
     assertPtrEq d ⟨pubInput 4, pubInput 5⟩ "cdr")
-  expect "unconsCheckedPoseidonCompact: valid cons cell accepted"
+  expect "unconsPoseidonCompact: valid cons cell accepted"
     (unconsChkCmpC.check store
       #[cellV.tag, cellV.hash, carV.tag, carV.hash, cdrV.tag, cdrV.hash]).isEmpty
-  expect "unconsCheckedPoseidonCompact: strictly fewer constraints than materialized"
+  expect "unconsPoseidonCompact: strictly fewer constraints than materialized"
     (unconsChkCmpC.shape.numConstraints < unconsChkC.shape.numConstraints)
-  expect "unconsCheckedPoseidonCompact: wrong tag rejected"
+  expect "unconsPoseidonCompact: wrong tag rejected"
     (!(unconsChkCmpC.check store
       #[f 99, cellV.hash, carV.tag, carV.hash, cdrV.tag, cdrV.hash]).isEmpty)
 
@@ -536,7 +536,8 @@ def runTests : IO Nat := do
   let hr2 : 0 < 2 := by omega
   let ptV : CurvePoint F := ⟨-(1 : F), f 2, 0⟩
   let ptrV : Ptr F := ⟨consTag, f 999⟩
-  let st0N := Transcript.init (F := F) (rate := 2) (f 42)
+  let testPat : DomainTag.IOPattern := [.absorb 5, .squeeze 3, .absorb 1, .squeeze 1]
+  let st0N := Transcript.initPattern (F := F) (rate := 2) testPat 42
   let st1N := Transcript.absorbPoint hr2 p3_small st0N ptV
   let st2N := Transcript.absorbPtr hr2 p3_small st1N ptrV
   let (chalsN, st3N) := Transcript.squeezeFields hr2 p3_small 3 st2N
@@ -547,7 +548,7 @@ def runTests : IO Nat := do
     let pt : CurvePoint (Lin F) := ⟨pubInput 0, pubInput 1, pubInput 2⟩
     let ptr : Ptr (Lin F) := ⟨pubInput 3, pubInput 4⟩
     let extra : Lin F := pubInput 5
-    let st0 := Transcript.initLin (F := F) (rate := 2) (f 42)
+    let st0 := Transcript.initPatternLin (F := F) (rate := 2) testPat 42
     let st1 ← Transcript.absorbPointGadget (H := Unit) hr2 p3_small st0 pt
     let st2 ← Transcript.absorbPtrGadget (H := Unit) hr2 p3_small st1 ptr
     let (chals, st3) ← Transcript.squeezeFieldsGadget (H := Unit) hr2 p3_small 3 st2
