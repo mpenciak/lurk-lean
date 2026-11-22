@@ -21,15 +21,21 @@ Provides:
   - `assertLimbsRange w x`: constrains every limb `< 2^w` (`k * (w + 1)` constraints)
   - `assertLimbsEq a b`: constrains limb-wise equality (`k` constraints)
   - `assertLimbsLessThanConst w mLimbs x`: constrains `limbsToNat w x < limbsToNat w mLimbs`
+  - `limbsOfBits k w bits` / `limbsToField w x`: zero-constraint conversions between bits, `Limbs`,
+    and `Lin F`
+  - `fieldToLimbs k w fullBits hle x`: canonical field-to-limbs conversion via `toBitsCanonical`
   - `limbsAdd w (a, b)`: `k`-limb addition with carry propagation (`k * (w + 3)` constraints)
+  - `limbsAddModWith` / `limbsAddMod`: modular `(a + b) % m` via `limbsAdd` and quotient bit
   - `limbsMul w cw (a, b)`: schoolbook `k × k → 2k`-limb exact multiplication with non-negative
     carry propagation (`k²` muls + carry range checks)
+  - `limbsReduceWith` / `limbsReduce`: modular reduction `x % m` for `w`-bounded `k`-limb `x`
   - `limbsMulModLazyWith` / `limbsMulModLazy`: lazy non-native modular multiplication verifying
     `a * b = q * m + r` without enforcing `r < m`
   - `limbsMulModWith` / `limbsMulMod`: canonical non-native modular multiplication verifying
     `a * b = q * m + r` and `r < m` via witness hints for `(q, r)` and compositional calls to
     `assertLimbsRange`, `assertLimbsLessThanConst`, `limbsMul`, and `limbsAdd`
     (docs/decisions.md, D12).
+  - `limbsMulAddModWith` / `limbsMulAddMod`: compositional `(x₁ + r * x₂) % m`
 -/
 
 @[expose] public section
@@ -403,6 +409,161 @@ def limbsMulModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
 def limbsMulMod (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
   limbsMulModWith w mLimbs (limbsMul w cw) (limbsAdd w) ab
+
+/-- Extract the `i`-th `w`-bit little-endian limb slice (`bits[i*w .. i*w + w)`). -/
+def limbBitsSlice {α : Type} (k w : Nat) (bits : Vector α (k * w)) (i : Fin k) : Vector α w :=
+  Vector.ofFn fun j : Fin w =>
+    bits[i.val * w + j.val]'(by
+      have h1 : i.val + 1 ≤ k := i.isLt
+      calc i.val * w + j.val
+          < i.val * w + w := Nat.add_lt_add_left j.isLt _
+        _ = (i.val + 1) * w := by rw [Nat.succ_mul]
+        _ ≤ k * w := Nat.mul_le_mul_right w h1)
+
+/-- Zero-constraint linear recomposition of a `(k * w)`-bit vector (LSB-first) into `k` `w`-bit
+limbs via `fromBitsLin`. -/
+def limbsOfBitsLin (k w : Nat) (bits : Vector (Lin F) (k * w)) : Limbs k (Lin F) :=
+  ⟨Vector.ofFn fun i : Fin k => fromBitsLin (limbBitsSlice k w bits i)⟩
+
+/-- Recompose a `(k * w)`-bit boolean vector (LSB-first) into `k` `w`-bit limbs (`0` constraints).
+Guards `2 ^ w ≤ PrimeField.modulus F`. -/
+def limbsOfBits (k w : Nat) (bits : Vector (Lin F) (k * w)) : Circuit F H (Limbs k (Lin F)) :=
+  scope "limbsOfBits" do
+    guard (2 ^ w ≤ PrimeField.modulus F)
+      s!"limbsOfBits: 2^{w} exceeds field modulus {PrimeField.modulus F}"
+    pure (limbsOfBitsLin k w bits)
+
+/-- Recursive helper for `limbsToField`, computing `∑_{i < m} x[i] * (2^w)^i`. -/
+def limbsToFieldAux (w : Nat) {k : Nat} (xs : Vector (Lin F) k) : (m : Nat) → m ≤ k → Lin F
+  | 0, _ => 0
+  | m + 1, hm =>
+    limbsToFieldAux w xs m (Nat.le_of_succ_le hm) +
+      .scale ((((2 ^ w) ^ m : Nat) : F)) xs[m]
+
+/-- Zero-constraint linear recomposition `∑_{i < k} x[i] * (2^w)^i` of a `k`-limb integer into
+a single field wire `Lin F`. -/
+def limbsToField (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Lin F :=
+  limbsToFieldAux w x.limbs k (Nat.le_refl k)
+
+/-- Circuit wrapper around `limbsToField` (`0` constraints, `0` allocations). -/
+def limbsToFieldGadget (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Circuit F H (Lin F) :=
+  pure (limbsToField w x)
+
+/-- Decompose a field element `x` into `k` little-endian `w`-bit limbs via canonical
+`fullBits`-bit decomposition (`toBitsCanonical fullBits`) zero-padded to `k * w` bits followed by
+`limbsOfBits`.
+
+Guards `PrimeField.modulus F ≤ 2 ^ fullBits` (via `toBitsCanonical`) and
+`2 ^ w ≤ PrimeField.modulus F` (via `limbsOfBits`). -/
+def fieldToLimbs (k w fullBits : Nat) (_hle : fullBits ≤ k * w) (x : Lin F) :
+    Circuit F H (Limbs k (Lin F)) :=
+  scope "fieldToLimbs" do
+    let bits ← toBitsCanonical fullBits x
+    let padded : Vector (Lin F) (k * w) :=
+      Vector.ofFn fun i : Fin (k * w) =>
+        if h : i.val < fullBits then bits[i.val] else 0
+    limbsOfBits k w padded
+
+/-- Non-native modular reduction gadget for a `w`-bounded `k`-limb integer `x` modulo `mLimbs`,
+returning canonical `r` with `val(r) = val(x) % val(m)`.
+
+Guards `limbsBoundedBool w mLimbs`, `limbsToNat w mLimbs ≠ 0`, and `2 ^ w ≤ PrimeField.modulus F`.
+Parameterized by `mul'` and `add'` gadgets (docs/decisions.md, D12) so its proof composes purely
+through `limbsMulSpec` and `limbsAddSpec`. -/
+def limbsReduceWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F)))
+    (add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
+      Circuit F H (LimbsAddOut (2 * k) (Lin F)))
+    (x : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
+  scope "limbsReduce" do
+    guard (limbsBoundedBool w mLimbs && limbsToNat w mLimbs != 0 &&
+        2 ^ w ≤ PrimeField.modulus F)
+      s!"limbsReduce: modulus limbs must be < 2^{w}, non-zero, and 2^{w} ≤ modulus {PrimeField.modulus F}"
+    let mNat := limbsToNat w mLimbs
+    let qVec ← allocN k fun _ env =>
+      let xVal := limbsToNat w (evalShape (In := Limbs k) env x)
+      let qVal := if mNat = 0 then 0 else xVal / mNat
+      (natToLimbs (F := F) k w qVal).limbs
+    let rVec ← allocN k fun _ env =>
+      let xVal := limbsToNat w (evalShape (In := Limbs k) env x)
+      let rVal := if mNat = 0 then 0 else xVal % mNat
+      (natToLimbs (F := F) k w rVal).limbs
+    let q : Limbs k (Lin F) := ⟨qVec⟩
+    let r : Limbs k (Lin F) := ⟨rVec⟩
+    assertLimbsRange w q
+    assertLimbsRange w r
+    assertLimbsLessThanConst w mLimbs r
+    let qmProd ← mul' (q, limbsConst mLimbs)
+    let rExt : Limbs (2 * k) (Lin F) := limbsZeroExtend r
+    let rhs ← add' (qmProd, rExt)
+    assertEq rhs.carry 0 "reduce rhs carry is zero"
+    assertLimbsEq (limbsZeroExtend x) rhs.sum
+    pure r
+
+/-- Default non-native modular reduction gadget using `limbsMul w cw` and `limbsAdd w`. -/
+def limbsReduce (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
+  limbsReduceWith w mLimbs (limbsMul w cw) (limbsAdd w) x
+
+/-- Non-native modular addition gadget computing `(a + b) % m` for `w`-bounded `k`-limb inputs
+satisfying `val(a) + val(b) < 2 * val(m)` (in particular whenever `val(a) < val(m)` and
+`val(b) < val(m)`).
+
+Uses `add'` (typically `limbsAdd w`), a boolean-constrained quotient/borrow bit `qBit ∈ {0, 1}`
+representing `(val(a) + val(b)) / val(m)`, constant-scaled `qBit * m`, and
+`assertLimbsLessThanConst w mLimbs r`.
+
+Guards `limbsBoundedBool w mLimbs`, `limbsToNat w mLimbs ≠ 0`, and `2 ^ w ≤ PrimeField.modulus F`.
+Parameterized by `add'` (docs/decisions.md, D12) so its proof composes purely through `limbsAddSpec`. -/
+def limbsAddModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (add' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (LimbsAddOut k (Lin F)))
+    (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
+  scope "limbsAddMod" do
+    guard (limbsBoundedBool w mLimbs && limbsToNat w mLimbs != 0 &&
+        2 ^ w ≤ PrimeField.modulus F)
+      s!"limbsAddMod: modulus limbs must be < 2^{w}, non-zero, and 2^{w} ≤ modulus {PrimeField.modulus F}"
+    let mNat := limbsToNat w mLimbs
+    let qBit ← alloc fun _ env =>
+      let aVal := limbsToNat w (evalShape (In := Limbs k) env ab.1)
+      let bVal := limbsToNat w (evalShape (In := Limbs k) env ab.2)
+      if aVal + bVal < mNat then 0 else 1
+    let rVec ← allocN k fun _ env =>
+      let aVal := limbsToNat w (evalShape (In := Limbs k) env ab.1)
+      let bVal := limbsToNat w (evalShape (In := Limbs k) env ab.2)
+      let rVal := if mNat = 0 then 0 else (aVal + bVal) % mNat
+      (natToLimbs (F := F) k w rVal).limbs
+    let r : Limbs k (Lin F) := ⟨rVec⟩
+    assertBool qBit "addMod quotient bit is boolean"
+    assertLimbsRange w r
+    assertLimbsLessThanConst w mLimbs r
+    let qmLimbs : Limbs k (Lin F) := ⟨mLimbs.limbs.map fun l => .scale l qBit⟩
+    let lhs ← add' (ab.1, ab.2)
+    let rhs ← add' (qmLimbs, r)
+    assertLimbsEq lhs.sum rhs.sum
+    assertEq lhs.carry rhs.carry "addMod carry equality"
+    pure r
+
+/-- Default non-native modular addition gadget using `limbsAdd w`. -/
+def limbsAddMod (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
+  limbsAddModWith w mLimbs (limbsAdd w) ab
+
+/-- Non-native modular multiply-add gadget computing `(x₁ + r * x₂) % m` by composing a
+`limbsMulModSpec w mLimbs` gadget (`mulMod'`) and a `limbsAddModSpec w mLimbs` gadget (`addMod'`)
+(docs/decisions.md, D12). -/
+def limbsMulAddModWith {k : Nat}
+    (mulMod' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (LimbsMulModOut k (Lin F)))
+    (addMod' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F)))
+    (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
+  scope "limbsMulAddMod" do
+    let prod ← mulMod' (r, x₂)
+    addMod' (x₁, prod.rem)
+
+/-- Default non-native modular multiply-add gadget computing `(x₁ + r * x₂) % m` using
+`limbsMulMod w cw` and `limbsAddMod w`. -/
+def limbsMulAddMod (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
+  limbsMulAddModWith (limbsMulMod w cw mLimbs) (limbsAddMod w mLimbs) x₁ r x₂
 
 end Gadgets
 

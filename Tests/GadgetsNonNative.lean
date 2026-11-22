@@ -5,8 +5,10 @@ public import Lurk
 /-!
 # Runtime tests for NonNative multi-limb arithmetic gadgets (AUD-2, AUD-10)
 
-Tests `assertLimbsLessThanConst`, `limbsMulModLazy`, and canonical `limbsMulMod` (including the
-AUD-2 forged-witness regression test over `Pasta.PallasScalar`), parameter guards, and
+Tests `assertLimbsLessThanConst`, `limbsMulModLazy`, canonical `limbsMulMod` (including the AUD-2
+forged-witness regression test over `Pasta.PallasScalar`), and the AUD-10 non-native arithmetic
+gadgets (`limbsOfBits`, `limbsToField`, `fieldToLimbs`, `limbsReduce`, `limbsAddMod`,
+`limbsMulAddMod`) over both Pasta base fields, including parameter guards and
 `Compiled.blowupWarnings` / `linNodes` budgets.
 -/
 
@@ -35,6 +37,22 @@ private def compile! {F H α : Type} [PrimeField F] (numPub : Nat) (c : Circuit 
 
 private def pubLimbs {F : Type} [PrimeField F] (k offset : Nat) : Limbs k (Lin F) :=
   ⟨Vector.ofFn fun i : Fin k => pubInput (offset + i.val)⟩
+
+private def pubBits {F : Type} [PrimeField F] (n offset : Nat) : Vector (Lin F) n :=
+  Vector.ofFn fun i : Fin n => pubInput (offset + i.val)
+
+private def natToBitsVec {F : Type} [PrimeField F] (n val : Nat) : Vector F n :=
+  Vector.ofFn fun i : Fin n => if val.testBit i.val then 1 else 0
+
+private def checkStats {F H : Type} (failed : IO.Ref Nat) (label : String)
+    (c : Compiled F H) : IO Unit := do
+  let st := c.scopes.total
+  let nnz := st.nnzA + st.nnzB + st.nnzC
+  IO.println s!"{label}: constraints={st.constraints}, allocs={st.allocs}, \
+    nnz=({st.nnzA}, {st.nnzB}, {st.nnzC}) [total {nnz}], \
+    linNodes={st.linNodes}, blowupWarnings={c.blowupWarnings.size}"
+  expect failed s!"{label}: zero blowupWarnings and linear linNodes"
+    (c.blowupWarnings.isEmpty && st.linNodes < 3 * nnz)
 
 /-- Forged witness generator matching `limbsMulModLazy`'s exact allocation order, returning
 `(q - 1, r + m)` instead of canonical `(q, r)`. -/
@@ -236,6 +254,237 @@ def run : IO Nat := do
   expect "guard (Fp 101): limbsMulMod w=2 zero modulus fails compilation"
     (isCompileError ((limbsMulMod (F := Fp 101) (H := Unit) (k := 2) 2 4
       ⟨#v[0, 0]⟩ (pubLimbs 2 0, pubLimbs 2 2)).compile 4))
+
+  -- AUD-10: limbsOfBits and limbsOfBitsLin (0 constraints, 0 allocs)
+  let lobSmallC ← compile! (F := Pasta.PallasScalar) (H := Unit) 10 (do
+    let out ← limbsOfBits 2 4 (pubBits 8 0)
+    assertLimbsEq out (pubLimbs 2 8))
+  expect "limbsOfBits(k=2, w=4): matches natToLimbs on 0, 7, 165, 255" (
+    [0, 7, 165, 255].all fun v =>
+      let bits := natToBitsVec (F := Pasta.PallasScalar) 8 v
+      let limbs : Limbs 2 Pasta.PallasScalar := natToLimbs 2 4 v
+      (lobSmallC.check () (bits.toArray ++ limbs.limbs.toArray)).isEmpty)
+  let lobZeroCheck ← compile! (F := Pasta.PallasScalar) (H := Unit) 8
+    (limbsOfBits 2 4 (pubBits 8 0))
+  expect "limbsOfBits(k=2, w=4): 0 constraints and 0 allocs"
+    (lobZeroCheck.shape.numConstraints == 0 && lobZeroCheck.shape.numAux == 0)
+  let lob256C ← compile! (F := Pasta.PallasScalar) (H := Unit) 260 (do
+    let out ← limbsOfBits 4 64 (pubBits 256 0)
+    assertLimbsEq out (pubLimbs 4 256))
+  for v in [0, 1, Pasta.p - 1, Pasta.q - 1, 2 ^ 256 - 1] do
+    let bits := natToBitsVec (F := Pasta.PallasScalar) 256 v
+    let limbs : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 v
+    expect s!"limbsOfBits(k=4, w=64): matches natToLimbs ({v % 1000})"
+      (lob256C.check () (bits.toArray ++ limbs.limbs.toArray)).isEmpty
+  expect "guard (Fp 13): limbsOfBits w=4 fails compilation (2^4 = 16 > 13)"
+    (isCompileError ((limbsOfBits (F := Fp 13) (H := Unit) 2 4 (pubBits 8 0)).compile 8))
+
+  -- AUD-10: limbsToField and limbsToFieldGadget (0 constraints, 0 allocs)
+  let ltfZeroC ← compile! (F := Pasta.PallasScalar) (H := Unit) 4
+    (limbsToFieldGadget 64 (pubLimbs 4 0))
+  expect "limbsToFieldGadget(k=4, w=64): 0 constraints and 0 allocs"
+    (ltfZeroC.shape.numConstraints == 0 && ltfZeroC.shape.numAux == 0)
+  let ltfPallasC ← compile! (F := Pasta.PallasScalar) (H := Unit) 5 (do
+    let out ← limbsToFieldGadget 64 (pubLimbs 4 0)
+    assertEq out (pubInput 4) "limbsToField matches pubInput 4")
+  for v in [0, 1, 2 ^ 64, Pasta.q - 1, Pasta.q, Pasta.q + 7, 2 ^ 256 - 1] do
+    let vLimbs : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 v
+    let expected : Pasta.PallasScalar := (v : Pasta.PallasScalar)
+    expect s!"limbsToField(PallasScalar): matches mod q ({v % 1000})"
+      (ltfPallasC.check () (vLimbs.limbs.toArray ++ #[expected])).isEmpty
+  let ltfVestaC ← compile! (F := Pasta.VestaScalar) (H := Unit) 5 (do
+    let out ← limbsToFieldGadget 64 (pubLimbs 4 0)
+    assertEq out (pubInput 4) "limbsToField matches pubInput 4")
+  for v in [0, 1, 2 ^ 64, Pasta.p - 1, Pasta.p, 2 ^ 256 - 1] do
+    let vLimbs : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 v
+    let expected : Pasta.VestaScalar := (v : Pasta.VestaScalar)
+    expect s!"limbsToField(VestaScalar): matches mod p ({v % 1000})"
+      (ltfVestaC.check () (vLimbs.limbs.toArray ++ #[expected])).isEmpty
+
+  -- AUD-10: fieldToLimbs (k=4, w=64, fullBits=255) over both Pasta fields + round-trip
+  let ftlPallasC ← compile! (F := Pasta.PallasScalar) (H := Unit) 5 (do
+    let out ← fieldToLimbs 4 64 255 (by decide) (pubInput 0)
+    assertLimbsEq out (pubLimbs 4 1)
+    assertEq (limbsToField 64 out) (pubInput 0) "fieldToLimbs round-trip")
+  checkStats failed "fieldToLimbs(k=4, w=64, 255, PallasScalar)" ftlPallasC
+  for v in [0, 1, 2 ^ 64 - 1, 2 ^ 64, 2 ^ 128 + 12345, Pasta.q - 1] do
+    let x : Pasta.PallasScalar := (v : Pasta.PallasScalar)
+    let xLimbs : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 v
+    expect s!"fieldToLimbs(PallasScalar): decomposes {v % 1000}"
+      (ftlPallasC.check () (#[x] ++ xLimbs.limbs.toArray)).isEmpty
+  let ftlVestaC ← compile! (F := Pasta.VestaScalar) (H := Unit) 5 (do
+    let out ← fieldToLimbs 4 64 255 (by decide) (pubInput 0)
+    assertLimbsEq out (pubLimbs 4 1)
+    assertEq (limbsToField 64 out) (pubInput 0) "fieldToLimbs round-trip")
+  checkStats failed "fieldToLimbs(k=4, w=64, 255, VestaScalar)" ftlVestaC
+  for v in [0, 1, 2 ^ 64 - 1, 2 ^ 64, 2 ^ 192 + 98765, Pasta.p - 1] do
+    let x : Pasta.VestaScalar := (v : Pasta.VestaScalar)
+    let xLimbs : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 v
+    expect s!"fieldToLimbs(VestaScalar): decomposes {v % 1000}"
+      (ftlVestaC.check () (#[x] ++ xLimbs.limbs.toArray)).isEmpty
+  expect "guard (Fp 13): fieldToLimbs w=4 fails compilation (2^4 = 16 > 13)"
+    (isCompileError ((fieldToLimbs (F := Fp 13) (H := Unit) 2 4 4 (by decide) (pubInput 0)).compile 1))
+  expect "guard (PallasScalar): fieldToLimbs fullBits=254 fails compilation (q > 2^254)"
+    (isCompileError ((fieldToLimbs (F := Pasta.PallasScalar) (H := Unit)
+      4 64 254 (by decide) (pubInput 0)).compile 1))
+
+  -- AUD-10: limbsReduce (k=4, w=64, cw=66) over both Pasta fields + forged witness check
+  let redPallasC ← compile! (F := Pasta.PallasScalar) (H := Unit) 8 (do
+    let out ← limbsReduce 64 66 pLimbs (pubLimbs 4 0)
+    assertLimbsEq out (pubLimbs 4 4))
+  checkStats failed "limbsReduce(k=4, w=64, cw=66, mod p / PallasScalar)" redPallasC
+  for v in [0, 1, Pasta.p - 1, Pasta.p, Pasta.p + 1, 2 * Pasta.p + 42, 2 ^ 256 - 1] do
+    let xL : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 v
+    let rL : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 (v % Pasta.p)
+    expect s!"limbsReduce(PallasScalar, mod p): reduces {v % 1000}"
+      (redPallasC.check () (xL.limbs.toArray ++ rL.limbs.toArray)).isEmpty
+  let badRedX : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 (Pasta.p + 5)
+  let badRedOut : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 (Pasta.p + 5)
+  expect "limbsReduce(PallasScalar, mod p): rejects non-canonical remainder (p + 5)"
+    (!(redPallasC.check () (badRedX.limbs.toArray ++ badRedOut.limbs.toArray)).isEmpty)
+
+  let redVestaC ← compile! (F := Pasta.VestaScalar) (H := Unit) 8 (do
+    let out ← limbsReduce 64 66 qLimbs (pubLimbs 4 0)
+    assertLimbsEq out (pubLimbs 4 4))
+  checkStats failed "limbsReduce(k=4, w=64, cw=66, mod q / VestaScalar)" redVestaC
+  for v in [0, 1, Pasta.q - 1, Pasta.q, Pasta.q + 1, 2 * Pasta.q + 99, 2 ^ 256 - 1] do
+    let xL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 v
+    let rL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 (v % Pasta.q)
+    expect s!"limbsReduce(VestaScalar, mod q): reduces {v % 1000}"
+      (redVestaC.check () (xL.limbs.toArray ++ rL.limbs.toArray)).isEmpty
+  expect "guard (Fp 101): limbsReduce w=2 zero modulus fails compilation"
+    (isCompileError ((limbsReduce (F := Fp 101) (H := Unit) (k := 2) 2 4
+      ⟨#v[0, 0]⟩ (pubLimbs 2 0)).compile 2))
+  expect "guard (PallasScalar): limbsReduce k*2^w > 2^cw fails compilation"
+    (isCompileError ((limbsReduce (F := Pasta.PallasScalar) (H := Unit) (k := 4) 64 65
+      pLimbs (pubLimbs 4 0)).compile 4))
+
+  -- AUD-10: limbsAddMod (k=4, w=64) over both Pasta fields + carry=1 small-limb test
+  let addModPallasC ← compile! (F := Pasta.PallasScalar) (H := Unit) 12 (do
+    let out ← limbsAddMod 64 pLimbs (pubLimbs 4 0, pubLimbs 4 4)
+    assertLimbsEq out (pubLimbs 4 8))
+  checkStats failed "limbsAddMod(k=4, w=64, mod p / PallasScalar)" addModPallasC
+  for (a, b) in [(0, 0), (123, 456), (1, Pasta.p - 1), (Pasta.p - 1, 1),
+                 (Pasta.p - 1, Pasta.p - 1), (Pasta.p / 2 + 5, Pasta.p / 2 + 9)] do
+    let aL : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 a
+    let bL : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 b
+    let rL : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 ((a + b) % Pasta.p)
+    expect s!"limbsAddMod(PallasScalar, mod p): ({a % 1000} + {b % 1000}) % p"
+      (addModPallasC.check () (aL.limbs.toArray ++ bL.limbs.toArray ++ rL.limbs.toArray)).isEmpty
+  let badAddOut : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 (Pasta.p + 3)
+  expect "limbsAddMod(PallasScalar, mod p): rejects non-canonical sum p + 3"
+    (!(addModPallasC.check ()
+      ((natToLimbs (F := Pasta.PallasScalar) 4 64 (Pasta.p - 1)).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 4 64 4).limbs.toArray ++
+       badAddOut.limbs.toArray)).isEmpty)
+
+  let addModVestaC ← compile! (F := Pasta.VestaScalar) (H := Unit) 12 (do
+    let out ← limbsAddMod 64 qLimbs (pubLimbs 4 0, pubLimbs 4 4)
+    assertLimbsEq out (pubLimbs 4 8))
+  checkStats failed "limbsAddMod(k=4, w=64, mod q / VestaScalar)" addModVestaC
+  for (a, b) in [(0, 0), (77, 88), (1, Pasta.q - 1), (Pasta.q - 1, Pasta.q - 1)] do
+    let aL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 a
+    let bL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 b
+    let rL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 ((a + b) % Pasta.q)
+    expect s!"limbsAddMod(VestaScalar, mod q): ({a % 1000} + {b % 1000}) % q"
+      (addModVestaC.check () (aL.limbs.toArray ++ bL.limbs.toArray ++ rL.limbs.toArray)).isEmpty
+
+  -- Small-limb carry=1 check for limbsAddMod: w=4, k=2, m=200, a=190, b=150 (sum=340 >= 256)
+  let m200 : Limbs 2 Pasta.PallasScalar := natToLimbs 2 4 200
+  let addModCarryC ← compile! (F := Pasta.PallasScalar) (H := Unit) 6 (do
+    let out ← limbsAddMod 4 m200 (pubLimbs 2 0, pubLimbs 2 2)
+    assertLimbsEq out (pubLimbs 2 4))
+  expect "limbsAddMod(k=2, w=4, m=200): handles carry=1 (190 + 150) % 200 = 140"
+    (addModCarryC.check ()
+      ((natToLimbs (F := Pasta.PallasScalar) 2 4 190).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 2 4 150).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 2 4 140).limbs.toArray)).isEmpty
+  expect "guard (Fp 13): limbsAddMod w=3 fails compilation (2^(3+1) = 16 > 13)"
+    (isCompileError ((limbsAddMod (F := Fp 13) (H := Unit) (k := 2) 3
+      (natToLimbs 2 3 5) (pubLimbs 2 0, pubLimbs 2 2)).compile 4))
+
+  -- AUD-10: limbsMulAddMod ((x₁ + r * x₂) % m) for k=4, w=64, cw=66 over BOTH Pasta fields
+  let mulAddPallasC ← compile! (F := Pasta.PallasScalar) (H := Unit) 16 (do
+    let out ← limbsMulAddMod 64 66 pLimbs (pubLimbs 4 0) (pubLimbs 4 4) (pubLimbs 4 8)
+    assertLimbsEq out (pubLimbs 4 12))
+  checkStats failed "limbsMulAddMod(k=4, w=64, cw=66, mod p / PallasScalar)" mulAddPallasC
+  let pallasCases : List (Nat × Nat × Nat) := [
+    (0, 0, 0),
+    (1, 0, Pasta.p - 1),
+    (0, 2 ^ 128 + 5, Pasta.p - 1),
+    (Pasta.p - 1, Pasta.p - 1, Pasta.p - 1),
+    (Pasta.p - 2, Pasta.p - 1, Pasta.p - 3),
+    (0x123456789abcdef0112233445566778899aabbccddeeff00102030405060708,
+     0x23456789abcdef01112233445566778899aabbccddeeff000102030405060708,
+     0x3141592653589793238462643383279502884197169399375105820974944592),
+    (Pasta.p / 3, Pasta.p - 5, 2 ^ 256 - 1),
+    (Pasta.p - 1, 2 ^ 256 - 1, Pasta.p - 5)
+  ]
+  for (x1, r, x2) in pallasCases do
+    let x1L : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 x1
+    let rL  : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 r
+    let x2L : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 x2
+    let expL : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 ((x1 + r * x2) % Pasta.p)
+    let pub := x1L.limbs.toArray ++ rL.limbs.toArray ++ x2L.limbs.toArray ++ expL.limbs.toArray
+    expect s!"limbsMulAddMod(PallasScalar, mod p): ({x1 % 1000} + {r % 1000} * {x2 % 1000}) % p"
+      (mulAddPallasC.check () pub).isEmpty
+  -- When both r and x2 exceed m enough that quotient >= 2^256, advice fails (soundness holds):
+  expect "limbsMulAddMod(PallasScalar, mod p): quotient >= 2^256 cannot pass"
+    (!(mulAddPallasC.check ()
+      ((natToLimbs (F := Pasta.PallasScalar) 4 64 (Pasta.p / 3)).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 4 64 (2 ^ 255 + 17)).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 4 64 (2 ^ 256 - 1)).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 4 64
+         (((Pasta.p / 3) + (2 ^ 255 + 17) * (2 ^ 256 - 1)) % Pasta.p)).limbs.toArray)).isEmpty)
+  let badMulAddOut : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 1
+  expect "limbsMulAddMod(PallasScalar, mod p): rejects wrong output for (0 + 0 * 0) % p"
+    (!(mulAddPallasC.check ()
+      ((natToLimbs (F := Pasta.PallasScalar) 4 64 0).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 4 64 0).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 4 64 0).limbs.toArray ++
+       badMulAddOut.limbs.toArray)).isEmpty)
+
+  let mulAddVestaC ← compile! (F := Pasta.VestaScalar) (H := Unit) 16 (do
+    let out ← limbsMulAddMod 64 66 qLimbs (pubLimbs 4 0) (pubLimbs 4 4) (pubLimbs 4 8)
+    assertLimbsEq out (pubLimbs 4 12))
+  checkStats failed "limbsMulAddMod(k=4, w=64, cw=66, mod q / VestaScalar)" mulAddVestaC
+  let vestaCases : List (Nat × Nat × Nat) := [
+    (0, 0, 0),
+    (1, 0, Pasta.q - 1),
+    (0, 2 ^ 128 + 5, Pasta.q - 1),
+    (Pasta.q - 1, Pasta.q - 1, Pasta.q - 1),
+    (Pasta.q - 2, Pasta.q - 1, Pasta.q - 3),
+    (0x123456789abcdef0112233445566778899aabbccddeeff00102030405060708,
+     0x23456789abcdef01112233445566778899aabbccddeeff000102030405060708,
+     0x2718281828459045235360287471352662497757247093699959574966967627),
+    (Pasta.q / 3, Pasta.q - 5, 2 ^ 256 - 1),
+    (Pasta.q - 1, 2 ^ 256 - 1, Pasta.q - 5)
+  ]
+  for (x1, r, x2) in vestaCases do
+    let x1L : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 x1
+    let rL  : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 r
+    let x2L : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 x2
+    let expL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 ((x1 + r * x2) % Pasta.q)
+    let pub := x1L.limbs.toArray ++ rL.limbs.toArray ++ x2L.limbs.toArray ++ expL.limbs.toArray
+    expect s!"limbsMulAddMod(VestaScalar, mod q): ({x1 % 1000} + {r % 1000} * {x2 % 1000}) % q"
+      (mulAddVestaC.check () pub).isEmpty
+
+  -- End-to-end fieldToLimbs -> limbsReduce -> limbsMulAddMod pipeline over PallasScalar
+  let e2eC ← compile! (F := Pasta.PallasScalar) (H := Unit) 7 (do
+    let x1 ← limbsReduce 64 66 pLimbs (← fieldToLimbs 4 64 255 (by decide) (pubInput 0))
+    let r  ← fieldToLimbs 4 64 255 (by decide) (pubInput 1)
+    let x2 ← limbsReduce 64 66 pLimbs (← fieldToLimbs 4 64 255 (by decide) (pubInput 2))
+    let out ← limbsMulAddMod 64 66 pLimbs x1 r x2
+    assertLimbsEq out (pubLimbs 4 3))
+  checkStats failed "fieldToLimbs+limbsReduce+limbsMulAddMod(PallasScalar)" e2eC
+  let e2eX1 := Pasta.p + 123456789
+  let e2eR  := Pasta.q - 42
+  let e2eX2 := Pasta.q - 1
+  let e2eExp : Limbs 4 Pasta.PallasScalar :=
+    natToLimbs 4 64 (((e2eX1 % Pasta.p) + e2eR * (e2eX2 % Pasta.p)) % Pasta.p)
+  expect "end-to-end fieldToLimbs -> limbsReduce -> limbsMulAddMod matches Nat mod p"
+    (e2eC.check () (#[(e2eX1 : Pasta.PallasScalar), (e2eR : Pasta.PallasScalar),
+      (e2eX2 : Pasta.PallasScalar)] ++ e2eExp.limbs.toArray)).isEmpty
 
   failed.get
 

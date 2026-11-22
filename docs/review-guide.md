@@ -29,6 +29,31 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-51] Add missing non-native arithmetic gadgets and proofs (AUD-10) (2026-11-22)
+
+- **New specs** (`proofs/LurkProofs/Gadgets/NonNative.lean`, `limbsOfBitsSpec`, `limbsToFieldSpec`,
+  `fieldToLimbsSpec`, `limbsReduceSpec`, `limbsAddModSpec`, `limbsMulAddModSpec`, and their
+  `*_implements` theorems): Verify the functional postconditions over `Nat`
+  (`limbsReduce` = `% m`; `limbsAddMod` = `(a + b) % m`; `limbsMulAddMod` = `(x₁ + r · x₂) % m`).
+  In `limbsAddModSpec` and `limbsMulAddModSpec` the size conditions
+  (`val a + val b < 2 * val m`, and the analogous `(val r * val x₂) / m < (2^w)^k ∧
+  val x₁ + (val r * val x₂) % m < 2 * m`) are completeness-only `advice` and are **not** assumed by
+  `Sound`: the canonical `r < m` check and the boolean carry bit make the constraints unsatisfiable
+  for out-of-range inputs rather than permitting a wrong result (helpers
+  `limbsAddModSpec_advice_of_lt`, `limbsMulAddMod_advice_of_lt`). `fieldToLimbs` requires
+  `fullBits ≤ k * w`, `2 ^ w ≤ modulus` and `modulus ≤ 2 ^ fullBits`.
+- **New gadgets & guards** (`Lurk/Gadgets/NonNative.lean`, `limbsOfBits`, `limbsToField`,
+  `fieldToLimbs`, `limbsReduceWith`/`limbsReduce`, `limbsAddModWith`/`limbsAddMod`,
+  `limbsMulAddModWith`/`limbsMulAddMod`): Verify `limbsOfBits` / `limbsToField` are
+  0-constraint, `fieldToLimbs` uses `toBitsCanonical fullBits` zero-padded into `limbsOfBits`, and
+  runtime `guard`s match the proof hypotheses.
+- **Tests** (`Tests/GadgetsNonNative.lean`): Verify `limbsMulAddMod` (`k = 4`, `w = 64`,
+  `cw = 66`: 4701c/4641a, 0 blowup warnings, linear `linNodes`) is checked against `Nat` reference
+  arithmetic over both `Pasta.PallasScalar` (`m = Pasta.p`) and `Pasta.VestaScalar`
+  (`m = Pasta.q`), including the carry-out and end-to-end `fieldToLimbs → limbsReduce →
+  limbsMulAddMod` cases. This is the arithmetic core the cycle-aware Nova fold (`D17`, AUD-1) needs;
+  `Transcript.absorbLimbs` and the fold itself are not yet built.
+
 ## [RG-50] Enforce canonical remainder check in limbsMulMod (AUD-2) (2026-11-22)
 
 - **Canonical-remainder spec** (`proofs/LurkProofs/Gadgets/NonNative.lean`,
