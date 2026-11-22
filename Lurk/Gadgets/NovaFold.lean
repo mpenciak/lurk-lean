@@ -1,5 +1,7 @@
 import Lurk.Gadgets.Basic
+import Lurk.Gadgets.Bits
 import Lurk.Gadgets.Curve
+import Lurk.Gadgets.Transcript
 
 /-!
 # Nova Relaxed R1CS folding verifier gadget
@@ -186,5 +188,133 @@ def novaFoldStrictGadget {k : Nat} (inp : NovaFoldInput k (Lin F)) :
   novaFoldStrictWith scalarMulBitsGadget pointAddGadget inp
 
 end Gadgets
+
+/-! ## End-to-End Nova NIFS Verifier (`Transcript` + `toBitsStrict` + `novaFold`) -/
+
+/-- Input to the end-to-end Nova NIFS verifier: running relaxed instance, fresh R1CS instance,
+and cross-term commitment `commT`. The folding challenge scalar `r` is derived in-circuit via
+a Poseidon-sponge Fiat-Shamir `Transcript`. -/
+structure NovaNIFSInput (α : Type) where
+  running : RelaxedR1CSInstance α
+  fresh : R1CSInstance α
+  commT : CurvePoint α
+  deriving DecidableEq, Repr
+
+instance : Shape NovaNIFSInput where
+  map f inp := ⟨Shape.map f inp.running, Shape.map f inp.fresh, Shape.map f inp.commT⟩
+
+@[simp] theorem evalShape_novaNIFSInput {F : Type} [PrimeField F] (env : Env F)
+    (inp : NovaNIFSInput (Lin F)) :
+    evalShape (In := NovaNIFSInput) env inp =
+      ⟨evalShape (In := RelaxedR1CSInstance) env inp.running,
+       evalShape (In := R1CSInstance) env inp.fresh,
+       evalShape (In := CurvePoint) env inp.commT⟩ := rfl
+
+section NativeNIFS
+
+variable {F : Type} [PrimeField F]
+
+/-- Absorb a `NovaNIFSInput` (`running`, `fresh`, `commT`) into a fresh duplex transcript and
+squeeze the full-field Fiat-Shamir challenge scalar `rFull`. -/
+def novaNIFSChallengeWith {rate : Nat} (hr : 0 < rate)
+    (perm : Vector F (rate + 1) → Vector F (rate + 1)) (domainTag : F)
+    (inp : NovaNIFSInput F) : F :=
+  let st0 := Transcript.init (rate := rate) domainTag
+  let st1 := Transcript.absorbPointWith hr perm st0 inp.running.commW
+  let st2 := Transcript.absorbPointWith hr perm st1 inp.running.commE
+  let st3 := Transcript.absorbFieldWith hr perm st2 inp.running.u
+  let st4 := Transcript.absorbFieldWith hr perm st3 inp.running.x
+  let st5 := Transcript.absorbPointWith hr perm st4 inp.fresh.commW
+  let st6 := Transcript.absorbFieldWith hr perm st5 inp.fresh.x
+  let st7 := Transcript.absorbPointWith hr perm st6 inp.commT
+  (Transcript.squeezeFieldWith hr perm st7).1
+
+/-- End-to-end native Nova NIFS verifier: derives the Fiat-Shamir challenge via `Transcript`,
+truncates to its low `challBits` canonical bits (`128` in Nova), and folds the instances. -/
+def novaNIFSVerifyWith {rate : Nat} (hr : 0 < rate)
+    (perm : Vector F (rate + 1) → Vector F (rate + 1)) (domainTag : F)
+    (challBits : Nat) (inp : NovaNIFSInput F) : RelaxedR1CSInstance F :=
+  let rFull := novaNIFSChallengeWith hr perm domainTag inp
+  let rNat := PrimeField.toNat rFull
+  let rBits : Vector F challBits :=
+    Vector.ofFn fun i : Fin challBits => if rNat.testBit i.val then 1 else 0
+  let rLo : F := bitsValue rBits
+  novaFold ⟨inp.running, inp.fresh, inp.commT, rLo, rBits⟩
+
+/-- Concrete Poseidon-backed native Nova NIFS verifier. -/
+def novaNIFSVerify {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+    (domainTag : F) (challBits : Nat) (inp : NovaNIFSInput F) : RelaxedR1CSInstance F :=
+  novaNIFSVerifyWith hr (poseidonPerm params) domainTag challBits inp
+
+/-- Predicate: all four commitment curve points in a `NovaNIFSInput` lie on `y² = x³ + b`. -/
+def novaNIFSOnCurve (b : F) (inp : NovaNIFSInput F) : Prop :=
+  onCurve b inp.running.commW ∧
+  onCurve b inp.running.commE ∧
+  onCurve b inp.fresh.commW ∧
+  onCurve b inp.commT
+
+end NativeNIFS
+
+section GadgetsNIFS
+
+variable {F H : Type} [PrimeField F]
+
+/-- Derive the full-field Fiat-Shamir challenge scalar `rFull` in-circuit by absorbing
+`running` (`commW`, `commE`, `u`, `x`), `fresh` (`commW`, `x`), and `commT` into a fresh
+duplex sponge `Transcript` parameterized by `perm'`. -/
+def novaNIFSChallengeGadgetWith {rate : Nat} (hr : 0 < rate) (domainTag : F)
+    (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
+    (inp : NovaNIFSInput (Lin F)) : Circuit F H (Lin F) :=
+  scope "novaNIFSChallenge" do
+    let st0 := Transcript.initLin (rate := rate) domainTag
+    let st1 ← Transcript.absorbPointGadgetWith hr perm' st0 inp.running.commW
+    let st2 ← Transcript.absorbPointGadgetWith hr perm' st1 inp.running.commE
+    let st3 ← Transcript.absorbFieldGadgetWith hr perm' st2 inp.running.u
+    let st4 ← Transcript.absorbFieldGadgetWith hr perm' st3 inp.running.x
+    let st5 ← Transcript.absorbPointGadgetWith hr perm' st4 inp.fresh.commW
+    let st6 ← Transcript.absorbFieldGadgetWith hr perm' st5 inp.fresh.x
+    let st7 ← Transcript.absorbPointGadgetWith hr perm' st6 inp.commT
+    let (rFull, _) ← Transcript.squeezeFieldGadgetWith hr perm' st7
+    pure rFull
+
+/-- End-to-end Nova NIFS verifier circuit, compositionally parameterized over:
+- `perm'`: sponge permutation gadget (e.g. `poseidonPermCompactGadget params`)
+- `toBitsStrict'`: canonical full-width bit-decomposition gadget (`toBitsStrict fullBits p`)
+- `scalarMul'` & `add'`: curve scalar-multiplication and complete point-addition gadgets.
+
+Absorbs `running` (`commW`, `commE`, `u`, `x`), `fresh` (`commW`, `x`), and `commT` into a
+Poseidon `Transcript`, squeezes the challenge `rFull`, decomposes `rFull` into `fullBits`
+canonical bits, takes the low `challBits` bits (`rBits`), materializes `rLo = fromBitsLin rBits`
+(1 constraint, avoiding `Lin` duplication in `u'` and `x'`), and folds via `novaFoldWith`. -/
+def novaNIFSVerifyGadgetWith {rate : Nat} (hr : 0 < rate) (domainTag : F)
+    (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
+    (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
+    (toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits))
+    (scalarMul' : ScalarMulInput challBits (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (inp : NovaNIFSInput (Lin F)) : Circuit F H (RelaxedR1CSInstance (Lin F)) :=
+  scope "novaNIFSVerify" do
+    let rFull ← novaNIFSChallengeGadgetWith hr domainTag perm' inp
+    let rAllBits ← toBitsStrict' rFull
+    let rBits : Vector (Lin F) challBits :=
+      Vector.ofFn fun i : Fin challBits => rAllBits[i.val]'(Nat.lt_of_lt_of_le i.isLt hle)
+    let rLo ← materialize (fromBitsLin rBits) "challenge r_lo"
+    novaFoldWith scalarMul' add' ⟨inp.running, inp.fresh, inp.commT, rLo, rBits⟩
+
+/-- Concrete end-to-end Nova NIFS verifier backed by zero-extra-constraint `Lin.compact` Poseidon
+(`poseidonPermCompactGadget`), `toBitsStrict fullBits bound`, `scalarMulBitsGadget`, and
+`pointAddGadget`. -/
+def novaNIFSVerifyCompact {rate : Nat} (hr : 0 < rate)
+    (params : PoseidonParams F (rate + 1)) (domainTag : F)
+    (fullBits bound challBits : Nat) (hle : challBits ≤ fullBits)
+    (inp : NovaNIFSInput (Lin F)) : Circuit F H (RelaxedR1CSInstance (Lin F)) :=
+  novaNIFSVerifyGadgetWith hr domainTag fullBits challBits hle
+    (poseidonPermCompactGadget params)
+    (toBitsStrict fullBits bound)
+    scalarMulBitsGadget
+    pointAddGadget
+    inp
+
+end GadgetsNIFS
 
 end Lurk

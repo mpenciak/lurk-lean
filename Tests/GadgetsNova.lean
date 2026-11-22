@@ -144,6 +144,68 @@ private def runNovaFoldTests {F : Type} [PrimeField F] (fieldName : String)
   expect s!"{fieldName}: novaFoldStrict(8) rejects non-boolean rBits"
     (!(strictC.check () (mkFoldPub badBitInp (novaFold badBitInp))).isEmpty)
 
+private def runNovaNIFSTests {F : Type} [PrimeField F] (fieldName : String) (bound : Nat)
+    (failed : IO.Ref Nat) : IO Unit := do
+  let expect := expect failed
+  let b : F := pastaB
+  let g : CurvePoint F := ⟨-(1 : F), ((2 : Nat) : F), 0⟩
+  let g2 := pointDouble g
+  let g3 := pointAdd g2 g
+  let g5 := pointAdd g2 g3
+  let inf : CurvePoint F := CurvePoint.inf
+  -- Production Pasta Poseidon parameters: width t = 3 (rate = 2), R_F = 8, R_P = 56, α = 5.
+  let params : PoseidonParams F 3 := PoseidonParams.mkBenchParams 3 .pow5 4 56
+  let domainTag : F := ((0x4e6f7661 : Nat) : F) -- "Nova"
+  let fullBits := 255
+  let challBits := 128
+
+  -- Layout of public inputs:
+  -- running (8) | fresh (4) | commT (3) | expected (8) => 23 public inputs.
+  let mkNIFSPub (inp : NovaNIFSInput F) (out : RelaxedR1CSInstance F) : Array F :=
+    relaxedArr inp.running ++ pointArr inp.fresh.commW ++ #[inp.fresh.x] ++
+    pointArr inp.commT ++ relaxedArr out
+
+  let nifsC ← compile! (F := F) (H := Unit) 23 (do
+    let running := pubRelaxed 0
+    let fresh : R1CSInstance (Lin F) := ⟨pubPoint 8, pubInput 11⟩
+    let commT := pubPoint 12
+    let inp : NovaNIFSInput (Lin F) := ⟨running, fresh, commT⟩
+    let out ← novaNIFSVerifyCompact (rate := 2) (by omega) params domainTag
+      fullBits bound challBits (by omega) inp
+    assertRelaxedEq out (pubRelaxed 15))
+
+  -- Non-trivial end-to-end NIFS fold.
+  let inp1 : NovaNIFSInput F :=
+    ⟨⟨g2, g3, ((7 : Nat) : F), ((11 : Nat) : F)⟩, ⟨g, ((13 : Nat) : F)⟩, g5⟩
+  let out1 := novaNIFSVerify (rate := 2) (by omega) params domainTag challBits inp1
+  expect s!"{fieldName}: novaNIFSVerifyCompact(255/128, t=3 RF=8 RP=56) output on curve"
+    (isOnCurve b out1.commW && isOnCurve b out1.commE)
+  expect s!"{fieldName}: novaNIFSVerifyCompact(255/128) satisfies non-trivial fold"
+    (nifsC.check () (mkNIFSPub inp1 out1)).isEmpty
+
+  -- Base-case end-to-end NIFS fold from infinity running instance (O, O, u=0, x=0).
+  let inpBase : NovaNIFSInput F :=
+    ⟨⟨inf, inf, 0, 0⟩, ⟨g, ((99 : Nat) : F)⟩, g2⟩
+  let outBase := novaNIFSVerify (rate := 2) (by omega) params domainTag challBits inpBase
+  expect s!"{fieldName}: novaNIFSVerifyCompact(255/128) base case (O, O, 0, 0)"
+    (isOnCurve b outBase.commW && isOnCurve b outBase.commE &&
+     (nifsC.check () (mkNIFSPub inpBase outBase)).isEmpty)
+
+  -- Forged output scalar x' rejected.
+  let forgedX : RelaxedR1CSInstance F := { out1 with x := out1.x + 1 }
+  expect s!"{fieldName}: novaNIFSVerifyCompact rejects forged x'"
+    !(nifsC.check () (mkNIFSPub inp1 forgedX)).isEmpty
+
+  -- Forged output commitment commW' rejected.
+  let forgedW : RelaxedR1CSInstance F := { out1 with commW := g }
+  expect s!"{fieldName}: novaNIFSVerifyCompact rejects forged commW'"
+    !(nifsC.check () (mkNIFSPub inp1 forgedW)).isEmpty
+
+  -- Tampered cross-term commT (changes Fiat-Shamir challenge r!) rejected against old output.
+  let forgedT : NovaNIFSInput F := { inp1 with commT := g2 }
+  expect s!"{fieldName}: novaNIFSVerifyCompact rejects tampered commT (Fiat-Shamir binding)"
+    !(nifsC.check () (mkNIFSPub forgedT out1)).isEmpty
+
 private def pubLimbs {F : Type} [PrimeField F] (k offset : Nat) : Limbs k (Lin F) :=
   ⟨Vector.ofFn fun i : Fin k => pubInput (offset + i.val)⟩
 
@@ -409,8 +471,48 @@ def run : IO Nat := do
   runNovaFoldTests (F := Pasta.VestaScalar) "Pallas (𝔽_p)" failed
   runNovaFoldTests (F := Pasta.PallasScalar) "Vesta (𝔽_q)" failed
 
+  -- End-to-end Nova NIFS verifier tests (Transcript + Poseidon Compact + toBitsStrict + novaFold)
+  -- on both Pallas (𝔽_p, bound = Pasta.p) and Vesta (𝔽_q, bound = Pasta.q).
+  runNovaNIFSTests (F := Pasta.VestaScalar) "Pallas (𝔽_p)" Pasta.p failed
+  runNovaNIFSTests (F := Pasta.PallasScalar) "Vesta (𝔽_q)" Pasta.q failed
+
   -- Non-native multi-limb & 256-bit Pasta modular multiplication tests.
   runNonNativeTests failed
+
+  -- Full Pasta end-to-end Nova NIFS verifier metrics (compact vs materialized Poseidon,
+  -- t=3, RF=8, RP=56, α=5, fullBits=255, challBits=128).
+  let nifsParams : PoseidonParams Pasta.VestaScalar 3 :=
+    PoseidonParams.mkBenchParams 3 .pow5 4 56
+  let nifsDomain : Pasta.VestaScalar := ((0x4e6f7661 : Nat) : Pasta.VestaScalar)
+  let nifsCompactC ← compile! (F := Pasta.VestaScalar) (H := Unit) 15 (do
+    let inp : NovaNIFSInput (Lin Pasta.VestaScalar) :=
+      ⟨pubRelaxed 0, ⟨pubPoint 8, pubInput 11⟩, pubPoint 12⟩
+    let _ ← novaNIFSVerifyCompact (rate := 2) (by omega) nifsParams nifsDomain
+      255 Pasta.p 128 (by omega) inp
+    pure ())
+  let nifsMatC ← compile! (F := Pasta.VestaScalar) (H := Unit) 15 (do
+    let inp : NovaNIFSInput (Lin Pasta.VestaScalar) :=
+      ⟨pubRelaxed 0, ⟨pubPoint 8, pubInput 11⟩, pubPoint 12⟩
+    let _ ← novaNIFSVerifyGadgetWith (rate := 2) (by omega) nifsDomain
+      255 128 (by omega)
+      (fun s => poseidonPermGadget nifsParams s 1)
+      (toBitsStrict 255 Pasta.p)
+      scalarMulBitsGadget
+      pointAddGadget
+      inp
+    pure ())
+  let nifsStats := nifsCompactC.scopes.total
+  let nifsNnz := nifsStats.nnzA + nifsStats.nnzB + nifsStats.nnzC
+  let nifsWarnings := nifsCompactC.blowupWarnings
+  IO.println s!"novaNIFSVerifyCompact(t=3, RF=8, RP=56, 255/128): \
+    constraints={nifsStats.constraints}, allocs={nifsStats.allocs}, \
+    nnz=({nifsStats.nnzA}, {nifsStats.nnzB}, {nifsStats.nnzC}) [total {nifsNnz}], \
+    linNodes={nifsStats.linNodes}, blowupWarnings={nifsWarnings.size} \
+    (saves {nifsMatC.shape.numConstraints - nifsCompactC.shape.numConstraints}c vs materialized)"
+  expect "novaNIFSVerifyCompact(255/128): compact Poseidon saves 896c vs materialized"
+    (nifsCompactC.shape.numConstraints + 896 == nifsMatC.shape.numConstraints)
+  expect "novaNIFSVerifyCompact(255/128): zero blowupWarnings and linear linNodes (< 4 * nnz)"
+    (nifsWarnings.isEmpty && nifsStats.linNodes < 4 * nifsNnz)
 
   -- 128-bit Nova folding verifier scaling check (standard 128-bit NIFS challenge width).
   let fold128C ← compile! (F := Pasta.VestaScalar) (H := Unit) 144 (do

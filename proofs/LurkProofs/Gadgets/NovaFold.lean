@@ -1,6 +1,9 @@
 import LurkProofs.Field
 import LurkProofs.Tactics
+import LurkProofs.Gadgets.Bits
 import LurkProofs.Gadgets.Curve
+import LurkProofs.Gadgets.Poseidon
+import LurkProofs.Gadgets.Transcript
 import Lurk.Gadgets.NovaFold
 
 /-!
@@ -309,6 +312,270 @@ theorem novaFoldStrictWith_implements {k : Nat}
 theorem novaFoldStrictGadget_implements {k : Nat} :
     Implements (novaFoldStrictGadget (F := F) (H := H) (k := k)) novaFoldStrictSpec :=
   novaFoldStrictWith_implements scalarMulBitsGadget_implements pointAddGadget_implements
+
+/-! ## End-to-End Nova NIFS Verifier Proofs (`Transcript` + `toBitsStrict` + `novaFold`) -/
+
+/-- Curve membership preservation for end-to-end `novaNIFSVerifyWith`. -/
+theorem onCurve_novaNIFSVerifyWith {b : F} {rate : Nat} (hr : 0 < rate)
+    (perm : Vector F (rate + 1) → Vector F (rate + 1)) (domainTag : F)
+    (challBits : Nat) {inp : NovaNIFSInput F} (h : novaNIFSOnCurve b inp) :
+    onCurve b (novaNIFSVerifyWith hr perm domainTag challBits inp).commW ∧
+    onCurve b (novaNIFSVerifyWith hr perm domainTag challBits inp).commE := by
+  exact onCurve_novaFold (b := b) (k := challBits) ⟨h.1, h.2.1, h.2.2.1, h.2.2.2⟩
+
+private theorem eval_fromBitsPrefix_eq_bitsValueAux {k : Nat} (env : Env F)
+    (bits : Vector (Lin F) k) :
+    ∀ (m : Nat) (hm : m ≤ k),
+      (fromBitsPrefix bits m).eval env = bitsValueAux (bits.map (Lin.eval env)) m hm
+  | 0, _ => rfl
+  | m + 1, hm => by
+    simp only [fromBitsPrefix, bitsValueAux, pow2, Lin.eval_add, Lin.eval_scale, Vector.getElem_map]
+    rw [eval_fromBitsPrefix_eq_bitsValueAux env bits m (Nat.le_of_succ_le hm)]
+    have hm' : m < k := Nat.lt_of_succ_le hm
+    have hget : bits.getD m 0 = bits[m] := by simp [Vector.getD, hm']
+    rw [hget]
+
+theorem eval_fromBitsLin_eq_bitsValue {k : Nat} (env : Env F) (bits : Vector (Lin F) k) :
+    (fromBitsLin bits).eval env = bitsValue (bits.map (Lin.eval env)) :=
+  eval_fromBitsPrefix_eq_bitsValueAux env bits k (Nat.le_refl k)
+
+private def materializeSpec : Spec F H Single Single where
+  pre _ := True
+  post x y := y = x
+
+private theorem materialize_implements (msg : String) :
+    Implements (fun x : Lin F => materialize (F := F) (H := H) x msg) materializeSpec := by
+  circuit_implements! [materializeSpec, materialize]
+
+/-- Specification of `novaNIFSChallengeGadgetWith`: unconditionally computes the exact
+Fiat-Shamir challenge scalar `novaNIFSChallengeWith`. -/
+def novaNIFSChallengeSpec {rate : Nat} (hr : 0 < rate)
+    (nativePerm : Vector F (rate + 1) → Vector F (rate + 1)) (domainTag : F) :
+    Spec F H NovaNIFSInput Single where
+  pre _ := True
+  post inp out := out = novaNIFSChallengeWith hr nativePerm domainTag inp
+
+theorem novaNIFSChallengeGadgetWith_sound {rate : Nat} (hr : 0 < rate) (domainTag : F)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hperm : Sound (In := Vec (rate + 1)) (Out := Vec (rate + 1))
+      perm' (Transcript.permSpec nativePerm)) :
+    Sound (novaNIFSChallengeGadgetWith hr domainTag perm')
+      (novaNIFSChallengeSpec hr nativePerm domainTag) := by
+  intro n env inp _ hc
+  simp only [novaNIFSChallengeSpec, evalShape_single]
+  dsimp only [novaNIFSChallengeGadgetWith] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  have hsPt := Transcript.absorbPointGadgetWith_sound hr hperm
+  have hsFld := Transcript.absorbFieldGadgetWith_sound hr hperm
+  have hsSq := Transcript.squeezeFieldGadgetWith_sound hr hperm
+  set st0 := Transcript.initLin (F := F) (rate := rate) domainTag
+  let P : Lin F → Prop := fun o =>
+    o.eval env = novaNIFSChallengeWith hr nativePerm domainTag (evalShape (In := NovaNIFSInput) env inp)
+  refine bind_sound_step (P := P) (x := (st0, inp.running.commW)) hsPt hc trivial fun st1 _ h1 hc => ?_
+  refine bind_sound_step (P := P) (x := (st1, inp.running.commE)) hsPt hc trivial fun st2 _ h2 hc => ?_
+  refine bind_sound_step (P := P) (x := (st2, inp.running.u)) hsFld hc trivial fun st3 _ h3 hc => ?_
+  refine bind_sound_step (P := P) (x := (st3, inp.running.x)) hsFld hc trivial fun st4 _ h4 hc => ?_
+  refine bind_sound_step (P := P) (x := (st4, inp.fresh.commW)) hsPt hc trivial fun st5 _ h5 hc => ?_
+  refine bind_sound_step (P := P) (x := (st5, inp.fresh.x)) hsFld hc trivial fun st6 _ h6 hc => ?_
+  refine bind_sound_step (P := P) (x := (st6, inp.commT)) hsPt hc trivial fun st7 _ h7 hc => ?_
+  refine bind_sound_step (P := P) (x := st7) hsSq hc trivial fun sqOut _ hSq _ => ?_
+  simp only [Transcript.absorbPointSpec, Transcript.absorbFieldSpec, Transcript.squeezeFieldSpec,
+    evalShape_both, evalShape_single] at h1 h2 h3 h4 h5 h6 h7 hSq
+  have h1Sq : sqOut.1.eval env = (Transcript.squeezeFieldWith hr nativePerm (evalShape env st7)).1 :=
+    congrArg Prod.fst hSq
+  simp only [P, novaNIFSChallengeWith, evalShape_novaNIFSInput, evalShape_relaxedR1CS,
+    evalShape_r1cs, Circuit.output_pure]
+  rw [h1Sq, h7, h6, h5, h4, h3, h2, h1]
+  simp only [st0, Transcript.eval_initLin]
+
+theorem novaNIFSChallengeGadgetWith_complete {rate : Nat} (hr : 0 < rate) (domainTag : F)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hperm : Implements (In := Vec (rate + 1)) (Out := Vec (rate + 1))
+      perm' (Transcript.permSpec nativePerm)) :
+    Complete (novaNIFSChallengeGadgetWith hr domainTag perm')
+      (novaNIFSChallengeSpec hr nativePerm domainTag) := by
+  intro n h env inp _ _ hh
+  dsimp only [novaNIFSChallengeGadgetWith] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  have hiPt := Transcript.absorbPointGadgetWith_implements hr hperm
+  have hiFld := Transcript.absorbFieldGadgetWith_implements hr hperm
+  have hiSq := Transcript.squeezeFieldGadgetWith_implements hr hperm
+  set st0 := Transcript.initLin (F := F) (rate := rate) domainTag
+  refine bind_complete_step (x := (st0, inp.running.commW)) hiPt hh trivial trivial fun st1 _ _ hh => ?_
+  refine bind_complete_step (x := (st1, inp.running.commE)) hiPt hh trivial trivial fun st2 _ _ hh => ?_
+  refine bind_complete_step (x := (st2, inp.running.u)) hiFld hh trivial trivial fun st3 _ _ hh => ?_
+  refine bind_complete_step (x := (st3, inp.running.x)) hiFld hh trivial trivial fun st4 _ _ hh => ?_
+  refine bind_complete_step (x := (st4, inp.fresh.commW)) hiPt hh trivial trivial fun st5 _ _ hh => ?_
+  refine bind_complete_step (x := (st5, inp.fresh.x)) hiFld hh trivial trivial fun st6 _ _ hh => ?_
+  refine bind_complete_step (x := (st6, inp.commT)) hiPt hh trivial trivial fun st7 _ _ hh => ?_
+  refine bind_complete_step (x := st7) hiSq hh trivial trivial fun _ _ _ _ => ?_
+  circuit_simp
+
+theorem novaNIFSChallengeGadgetWith_implements {rate : Nat} (hr : 0 < rate) (domainTag : F)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hperm : Implements (In := Vec (rate + 1)) (Out := Vec (rate + 1))
+      perm' (Transcript.permSpec nativePerm)) :
+    Implements (novaNIFSChallengeGadgetWith hr domainTag perm')
+      (novaNIFSChallengeSpec hr nativePerm domainTag) :=
+  ⟨novaNIFSChallengeGadgetWith_sound hr domainTag hperm.sound,
+   novaNIFSChallengeGadgetWith_complete hr domainTag hperm⟩
+
+/-- Booleanity precondition on the four commitment curve points in a `NovaNIFSInput`. -/
+def novaNIFSPointsValid (inp : NovaNIFSInput F) : Prop :=
+  (inp.running.commW.isInf = 0 ∨ inp.running.commW.isInf = 1) ∧
+  (inp.running.commE.isInf = 0 ∨ inp.running.commE.isInf = 1) ∧
+  (inp.fresh.commW.isInf = 0 ∨ inp.fresh.commW.isInf = 1) ∧
+  (inp.commT.isInf = 0 ∨ inp.commT.isInf = 1)
+
+/-- End-to-end specification of `novaNIFSVerifyGadgetWith`: under boolean `isInf` flags on the
+four commitment curve points, outputs exact `novaNIFSVerifyWith`. -/
+def novaNIFSVerifySpec {rate : Nat} (hr : 0 < rate)
+    (nativePerm : Vector F (rate + 1) → Vector F (rate + 1)) (domainTag : F)
+    (challBits : Nat) : Spec F H NovaNIFSInput RelaxedR1CSInstance where
+  pre inp := novaNIFSPointsValid inp
+  post inp out := out = novaNIFSVerifyWith hr nativePerm domainTag challBits inp
+
+theorem novaNIFSVerifyGadgetWith_sound {rate : Nat} (hr : 0 < rate) (domainTag : F)
+    (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    {toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits)}
+    {scalarMul' : ScalarMulInput challBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    (hperm : Sound (In := Vec (rate + 1)) (Out := Vec (rate + 1))
+      perm' (Transcript.permSpec nativePerm))
+    (hbits : Sound (Out := Vec fullBits) toBitsStrict' (toBitsStrictModulusSpec fullBits))
+    (hsm : Sound scalarMul' scalarMulBitsSpec)
+    (hadd : Sound add' pointAddSpec) :
+    Sound (novaNIFSVerifyGadgetWith hr domainTag fullBits challBits hle
+        perm' toBitsStrict' scalarMul' add')
+      (novaNIFSVerifySpec hr nativePerm domainTag challBits) := by
+  intro n env inp hpre hc
+  simp only [novaNIFSVerifySpec]
+  dsimp only [novaNIFSVerifyGadgetWith] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  have hsCh := novaNIFSChallengeGadgetWith_sound hr domainTag hperm
+  have hsMat := (materialize_implements (F := F) (H := H) "challenge r_lo").sound
+  let P : RelaxedR1CSInstance (Lin F) → Prop := fun o =>
+    evalShape (In := RelaxedR1CSInstance) env o =
+      novaNIFSVerifyWith hr nativePerm domainTag challBits (evalShape (In := NovaNIFSInput) env inp)
+  refine bind_sound_step (P := P) hsCh hc trivial fun rFull _ hCh hc => ?_
+  refine bind_sound_step (P := P) hbits hc trivial fun rAllBits _ hBits hc => ?_
+  set rBits : Vector (Lin F) challBits :=
+    Vector.ofFn fun i : Fin challBits => rAllBits[i.val]'(Nat.lt_of_lt_of_le i.isLt hle)
+  refine bind_sound_step (P := P) hsMat hc trivial fun rLo n3 hMat hcFold => ?_
+  simp only [novaNIFSChallengeSpec, toBitsStrictModulusSpec, materializeSpec,
+    evalShape_single, evalShape_vec] at hCh hBits hMat
+  obtain ⟨hAllBool, _, _, hAllTestBit⟩ := hBits
+  have hrBitsBool : ∀ i (hi : i < challBits),
+      (rBits.map (Lin.eval env))[i] = 0 ∨ (rBits.map (Lin.eval env))[i] = 1 := by
+    intro i hi
+    have hbi := hAllBool ⟨i, Nat.lt_of_lt_of_le hi hle⟩
+    simpa [rBits, IsBool, Vector.getElem_map, Vector.getElem_ofFn] using hbi
+  have hrBitsVec : rBits.map (Lin.eval env) =
+      Vector.ofFn fun i : Fin challBits =>
+        if (PrimeField.toNat (novaNIFSChallengeWith hr nativePerm domainTag
+            (evalShape (In := NovaNIFSInput) env inp))).testBit i.val then 1 else 0 := by
+    apply Vector.ext
+    intro i hi
+    have hti := hAllTestBit ⟨i, Nat.lt_of_lt_of_le hi hle⟩
+    simp only [rBits, Vector.getElem_map, Vector.getElem_ofFn, Fin.getElem_fin] at hti ⊢
+    rw [hti, hCh, FieldModel.primeField_toNat]
+  have hrLoEq : rLo.eval env = bitsValue (rBits.map (Lin.eval env)) := by
+    rw [hMat, eval_fromBitsLin_eq_bitsValue]
+  set foldInp : NovaFoldInput challBits (Lin F) :=
+    ⟨inp.running, inp.fresh, inp.commT, rLo, rBits⟩
+  have hFoldPre : (novaFoldSpec (H := H) (k := challBits)).pre
+      (evalShape (In := NovaFoldInput challBits) env foldInp) := by
+    refine ⟨hpre, hrBitsBool, ?_⟩
+    simpa [foldInp, evalShape_novaFoldInput] using hrLoEq
+  have hsFold := novaFoldWith_sound hsm hadd n3 env foldInp hFoldPre hcFold
+  simp only [novaFoldSpec] at hsFold
+  dsimp only [P]
+  rw [hsFold]
+  simp only [novaNIFSVerifyWith, foldInp, evalShape_novaFoldInput, evalShape_novaNIFSInput,
+    hrLoEq, hrBitsVec]
+
+theorem novaNIFSVerifyGadgetWith_complete {rate : Nat} (hr : 0 < rate) (domainTag : F)
+    (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    {toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits)}
+    {scalarMul' : ScalarMulInput challBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    (hperm : Implements (In := Vec (rate + 1)) (Out := Vec (rate + 1))
+      perm' (Transcript.permSpec nativePerm))
+    (hbits : Implements (Out := Vec fullBits) toBitsStrict' (toBitsStrictModulusSpec fullBits))
+    (hsm : Implements scalarMul' scalarMulBitsSpec)
+    (hadd : Implements add' pointAddSpec) :
+    Complete (novaNIFSVerifyGadgetWith hr domainTag fullBits challBits hle
+        perm' toBitsStrict' scalarMul' add')
+      (novaNIFSVerifySpec hr nativePerm domainTag challBits) := by
+  intro n h env inp hpre _ hh
+  dsimp only [novaNIFSVerifyGadgetWith] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  have hiCh := novaNIFSChallengeGadgetWith_implements hr domainTag hperm
+  have hiMat := materialize_implements (F := F) (H := H) "challenge r_lo"
+  refine bind_complete_step hiCh hh trivial trivial fun rFull _ _ hh => ?_
+  refine bind_complete_step hbits hh trivial trivial fun rAllBits _ hBits hh => ?_
+  set rBits : Vector (Lin F) challBits :=
+    Vector.ofFn fun i : Fin challBits => rAllBits[i.val]'(Nat.lt_of_lt_of_le i.isLt hle)
+  refine bind_complete_step hiMat hh trivial trivial fun rLo n3 hMat hhFold => ?_
+  simp only [toBitsStrictModulusSpec, materializeSpec, evalShape_single, evalShape_vec] at hBits hMat
+  have hrBitsBool : ∀ i (hi : i < challBits),
+      (rBits.map (Lin.eval env))[i] = 0 ∨ (rBits.map (Lin.eval env))[i] = 1 := by
+    intro i hi
+    have hbi := hBits.1 ⟨i, Nat.lt_of_lt_of_le hi hle⟩
+    simpa [rBits, IsBool, Vector.getElem_map, Vector.getElem_ofFn] using hbi
+  have hrLoEq : rLo.eval env = bitsValue (rBits.map (Lin.eval env)) := by
+    rw [hMat, eval_fromBitsLin_eq_bitsValue]
+  set foldInp : NovaFoldInput challBits (Lin F) :=
+    ⟨inp.running, inp.fresh, inp.commT, rLo, rBits⟩
+  have hFoldPre : (novaFoldSpec (H := H) (k := challBits)).pre
+      (evalShape (In := NovaFoldInput challBits) env foldInp) := by
+    refine ⟨hpre, hrBitsBool, ?_⟩
+    simpa [foldInp, evalShape_novaFoldInput] using hrLoEq
+  exact novaFoldWith_complete hsm hadd n3 h env foldInp hFoldPre trivial hhFold
+
+theorem novaNIFSVerifyGadgetWith_implements {rate : Nat} (hr : 0 < rate) (domainTag : F)
+    (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    {toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits)}
+    {scalarMul' : ScalarMulInput challBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    (hperm : Implements (In := Vec (rate + 1)) (Out := Vec (rate + 1))
+      perm' (Transcript.permSpec nativePerm))
+    (hbits : Implements (Out := Vec fullBits) toBitsStrict' (toBitsStrictModulusSpec fullBits))
+    (hsm : Implements scalarMul' scalarMulBitsSpec)
+    (hadd : Implements add' pointAddSpec) :
+    Implements (novaNIFSVerifyGadgetWith hr domainTag fullBits challBits hle
+        perm' toBitsStrict' scalarMul' add')
+      (novaNIFSVerifySpec hr nativePerm domainTag challBits) :=
+  ⟨novaNIFSVerifyGadgetWith_sound hr domainTag fullBits challBits hle
+      hperm.sound hbits.sound hsm.sound hadd.sound,
+   novaNIFSVerifyGadgetWith_complete hr domainTag fullBits challBits hle
+      hperm hbits hsm hadd⟩
+
+/-- Concrete end-to-end verification theorem for `novaNIFSVerifyCompact` backed by zero-constraint
+`Lin.compact` Poseidon, canonical `toBitsStrict fullBits (FieldModel.modulus F)`,
+`scalarMulBitsGadget`, and `pointAddGadget`. -/
+theorem novaNIFSVerifyCompact_implements {rate : Nat} (hr : 0 < rate)
+    (params : PoseidonParams F (rate + 1)) (domainTag : F)
+    (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
+    (hmod : FieldModel.modulus F ≤ 2 ^ fullBits) :
+    Implements
+      (novaNIFSVerifyCompact (F := F) (H := H) hr params domainTag
+        fullBits (FieldModel.modulus F) challBits hle)
+      (novaNIFSVerifySpec hr (poseidonPerm params) domainTag challBits) :=
+  novaNIFSVerifyGadgetWith_implements hr domainTag fullBits challBits hle
+    (poseidonPermCompactGadget_implements params)
+    (toBitsStrict_implements_modulus fullBits hmod)
+    scalarMulBitsGadget_implements
+    pointAddGadget_implements
 
 end GadgetProofs
 

@@ -29,6 +29,25 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-34] Add and verify end-to-end Nova NIFS verifier gadget (2026-11-22)
+
+- **End-to-end Fiat-Shamir NIFS transcript & truncation spec** (`Lurk/Gadgets/NovaFold.lean`,
+  `novaNIFSChallengeWith`, `novaNIFSVerifyWith`, `novaNIFSVerifyGadgetWith`,
+  `novaNIFSVerifyCompact`): Verify Fiat-Shamir transcript absorption order
+  (`running.{commW,commE,u,x}`, `fresh.{commW,x}`, `commT`), full-width canonical `toBitsStrict`
+  before truncating to low `challBits` (128 bits), `materialize (fromBitsLin rBits)` (1c, preventing
+  128-term `Lin` duplication), and `novaNIFSPointsValid` precondition (boolean `isInf` on the 4
+  input commitments; challenge bit booleanity and recomposition are enforced in-circuit rather than
+  assumed in `pre`).
+- **D12/R4 compositional verification & full Pasta scale** (`proofs/LurkProofs/Gadgets/NovaFold.lean`,
+  `onCurve_novaNIFSVerifyWith`, `novaNIFSVerifyGadgetWith_implements`,
+  `novaNIFSVerifyCompact_implements`; `Tests/GadgetsNova.lean`): Verify D12/R4 compositional proof
+  without unfolding child gadgets (`perm'`, `toBitsStrict'`, `scalarMul'`, `add'`), the
+  `FieldModel.modulus F ≤ 2 ^ fullBits` guard on `novaNIFSVerifyCompact_implements`, and the full
+  Pasta benchmark (`t=3, RF=8, RP=56, α=5, 255/128`: 10,407c / 10,405a / 206,586 `linNodes` =
+  2.28× `nnz`, 0 `blowupWarnings`, saving 896c vs materialized Poseidon; 15 new Pallas & Vesta
+  tests).
+
 ## [RG-33] Prove GadgetCausal for core gadgets and end-to-end Fp p R1CS theorems (2026-11-22)
 
 - **Compositional causality & zero-gap end-to-end runtime `Fp p` R1CS theorems**
