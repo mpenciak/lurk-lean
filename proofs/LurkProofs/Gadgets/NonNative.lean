@@ -2,6 +2,8 @@ module
 
 public import LurkProofs.Field
 public import LurkProofs.Tactics
+public import LurkProofs.Gadgets.Bits
+public import LurkProofs.Gadgets.IsEqual
 public import Lurk.Gadgets.NonNative
 
 /-!
@@ -11,15 +13,15 @@ Proves:
 1. Native `Limbs` / `Nat` arithmetic laws: `limbsToNat_lt`, `limbsBounded_natToLimbs`,
    `limbsToNat_natToLimbs`, `limbsToNat_zeroExtend`, and the schoolbook convolution identity
    `schoolbookWeightedSum_eq_mul`.
-2. `AssertSpec.Implements` for `assertRangeBits`, `assertLimbsRange`, and `assertLimbsEq` under
-   `2 ^ w ≤ FieldModel.modulus F`.
+2. `AssertSpec.Implements` for `assertRangeBits`, `assertLimbsRange`, `assertLimbsEq`, and
+   `assertLimbsLessThanConst` under `2 ^ w ≤ FieldModel.modulus F`.
 3. `Implements` for `limbsAdd` under `2 ^ (w + 1) ≤ modulus F`: exact `Nat` addition
    `limbsToNat w out.sum + toNat out.carry * (2^w)^k = limbsToNat w a + limbsToNat w b`.
 4. `Implements` for `limbsMul` under `1 ≤ w`, `k * 2^w ≤ 2^cw`, `2 ^ (w + cw) ≤ modulus F`:
    exact `Nat` multiplication `limbsToNat w out = limbsToNat w a * limbsToNat w b`.
-5. D12-compositional `Implements` for `limbsMulModWith` / `limbsMulMod` (parameterized by
-   `limbsMulSpec` and `limbsAddSpec`): verifies `val(a) * val(b) = val(q) * val(m) + val(r)`
-   and modular congruence `(val(a) * val(b)) % val(m) = val(r) % val(m)`.
+5. D12-compositional `Implements` for `limbsMulModLazyWith` / `limbsMulModLazy` (lazy Euclidean
+   relation) and `limbsMulModWith` / `limbsMulMod` (canonical modular multiplication with
+   functional `%` and `/` postconditions via `assertLimbsLessThanConst`).
 -/
 
 @[expose] public section
@@ -588,6 +590,319 @@ theorem assertLimbsEq_implements {k : Nat} :
     (assertLimbsEqSpec (F := F) (H := H) (k := k)).Implements (fun ab => assertLimbsEq ab.1 ab.2) :=
   ⟨assertLimbsEq_sound, assertLimbsEq_complete⟩
 
+/-! ## `assertLimbsLessThanConst` -/
+
+theorem limbsBoundedBool_eq_true {w k : Nat} {x : Limbs k F} :
+    limbsBoundedBool w x = true ↔ limbsBounded w x := by
+  simp only [limbsBoundedBool, Vector.all_eq_true, decide_eq_true_eq, limbsBounded,
+    FieldModel.primeField_toNat]
+
+private theorem limbsToNatAux_step_lt_iff {B xLow mLow xm mm : Nat}
+    (hxLow : xLow < B) (hmLow : mLow < B) :
+    xLow + xm * B < mLow + mm * B ↔ xm < mm ∨ (xm = mm ∧ xLow < mLow) := by
+  constructor
+  · intro hlt
+    by_cases hlt_m : xm < mm
+    · exact Or.inl hlt_m
+    · have hge : mm ≤ xm := Nat.le_of_not_lt hlt_m
+      by_cases heq_m : xm = mm
+      · subst heq_m
+        exact Or.inr ⟨rfl, by omega⟩
+      · exfalso
+        have hgt : mm + 1 ≤ xm := by omega
+        have h1 : mLow + mm * B < B + mm * B := by omega
+        have h2 : B + mm * B = (mm + 1) * B := by ring
+        have h3 : (mm + 1) * B ≤ xm * B := Nat.mul_le_mul_right B hgt
+        omega
+  · rintro (hlt_m | ⟨rfl, hlt_low⟩)
+    · have hle : xm + 1 ≤ mm := hlt_m
+      have h1 : xLow + xm * B < B + xm * B := by omega
+      have h2 : B + xm * B = (xm + 1) * B := by ring
+      have h3 : (xm + 1) * B ≤ mm * B := Nat.mul_le_mul_right B hle
+      omega
+    · omega
+
+private theorem isEqual_sound :
+    Sound (fun xy : Pair (Lin F) => isEqual (F := F) (H := H) xy.1 xy.2) isEqualSpec := by
+  intro n env xy hpre hc
+  exact isEqualWith_sound (isZero_sound (F := F) (H := H)) n env xy hpre hc
+
+private theorem isEqual_complete :
+    Complete (fun xy : Pair (Lin F) => isEqual (F := F) (H := H) xy.1 xy.2) isEqualSpec := by
+  intro n h env xy hpre hadv hh
+  exact isEqualWith_complete (isZero_complete (F := F) (H := H)) n h env xy hpre hadv hh
+
+/-- `AssertSpec` for `assertLimbsLessThanConst w mLimbs`: assuming `limbsBounded w x`, enforces
+`limbsToNat w x < limbsToNat w mLimbs`. -/
+def assertLimbsLessThanConstSpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
+    AssertSpec F H (Limbs k) where
+  pre x := limbsBounded w x
+  prop x := limbsToNat w x < limbsToNat w mLimbs
+
+private theorem assertLimbsLessThanConstAux_sound {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) (env : Env F) (x : Limbs k (Lin F))
+    (hx : limbsBounded w (evalShape (In := Limbs k) env x)) :
+    ∀ (m : Nat) (hm : m ≤ k) (n : Nat),
+      ConstraintsHold env ((assertLimbsLessThanConstAux (H := H) w mLimbs x m hm).ops n) →
+      match (assertLimbsLessThanConstAux (H := H) w mLimbs x m hm).output n with
+      | none => ¬ (limbsToNatAux w (x.limbs.map (Lin.eval env)) m hm <
+          limbsToNatAux w mLimbs.limbs m hm)
+      | some lt =>
+          lt.eval env =
+            if limbsToNatAux w (x.limbs.map (Lin.eval env)) m hm <
+                limbsToNatAux w mLimbs.limbs m hm
+            then 1 else 0
+  | 0, _, _, _ => by
+    simp [assertLimbsLessThanConstAux, limbsToNatAux]
+  | m + 1, hm, n, hc => by
+    have hm_le : m ≤ k := Nat.le_of_succ_le hm
+    have ih := assertLimbsLessThanConstAux_sound hw hmBd env x hx m hm_le n
+    set xLow := limbsToNatAux w (x.limbs.map (Lin.eval env)) m hm_le
+    set mLow := limbsToNatAux w mLimbs.limbs m hm_le
+    have hxLow : xLow < (2 ^ w) ^ m := limbsToNatAux_lt w _ m hm_le fun i hi => by
+      have := hx i (Nat.lt_of_lt_of_le hi hm_le)
+      simpa [evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using this
+    have hmLow : mLow < (2 ^ w) ^ m := limbsToNatAux_lt w mLimbs.limbs m hm_le fun i hi => by
+      have := hmBd i (Nat.lt_of_lt_of_le hi hm_le)
+      simpa [limbsBounded, FieldModel.primeField_toNat] using this
+    set xm := FieldModel.toNat (x.limbs[m].eval env)
+    have hstep_iff :
+        limbsToNatAux w (x.limbs.map (Lin.eval env)) (m + 1) hm <
+          limbsToNatAux w mLimbs.limbs (m + 1) hm ↔
+        xm < FieldModel.toNat mLimbs.limbs[m] ∨
+          (xm = FieldModel.toNat mLimbs.limbs[m] ∧ xLow < mLow) := by
+      simpa [limbsToNatAux, FieldModel.primeField_toNat, Vector.getElem_map, xLow, mLow, xm]
+        using limbsToNatAux_step_lt_iff (xm := xm) (mm := FieldModel.toNat mLimbs.limbs[m])
+          hxLow hmLow
+    simp only [assertLimbsLessThanConstAux] at hc ⊢
+    circuit_simp at hc ⊢
+    rcases hc with ⟨hc_prev, hc_step⟩
+    specialize ih hc_prev
+    cases hprev : (assertLimbsLessThanConstAux (H := H) w mLimbs x m hm_le).output n with
+    | none =>
+      rw [hprev] at ih hc_step
+      dsimp only at ih hc_step ⊢
+      by_cases hmm : FieldModel.toNat mLimbs.limbs[m] = 0
+      · circuit_simp [hmm]
+        rw [hstep_iff, hmm]
+        rintro (hlt0 | ⟨_, hlow⟩)
+        · omega
+        · exact ih hlow
+      · circuit_simp [hmm] at hc_step ⊢
+        rcases hc_step with ⟨hc_bits, hc_lt⟩
+        set n1 := n + (assertLimbsLessThanConstAux (H := H) w mLimbs x m hm_le).size n
+        have hbits := toBits_sound_canonical (H := H) w hw n1 env x.limbs[m] trivial hc_bits
+        simp only [toBitsCanonicalSpec, evalShape_single, evalShape_vec] at hbits
+        set outBits := (toBits (H := H) w x.limbs[m]).output n1
+        have hlt := lessThanConst_sound (H := H) w (FieldModel.toNat mLimbs.limbs[m])
+          (n1 + (toBits (H := H) w x.limbs[m]).size n1) env outBits hbits.1 hc_lt
+        simp only [lessThanConstSpec, evalShape_vec, evalShape_single] at hlt
+        change ((lessThanConst (H := H) w (FieldModel.toNat mLimbs.limbs[m]) outBits).output
+          (n1 + (toBits (H := H) w x.limbs[m]).size n1)).eval env = _
+        rw [hlt, hbits.2.2.1]
+        have hfalse : ¬ (xm = FieldModel.toNat mLimbs.limbs[m] ∧ xLow < mLow) :=
+          fun ⟨_, h⟩ => ih h
+        simp only [hstep_iff]
+        simp [xm, ih]
+    | some prevLt =>
+      rw [hprev] at ih hc_step
+      dsimp only at ih hc_step ⊢
+      circuit_simp at hc_step
+      rcases hc_step with ⟨hc_eq, hc_rest⟩
+      set n1 := n + (assertLimbsLessThanConstAux (H := H) w mLimbs x m hm_le).size n
+      have heq_spec := isEqual_sound (F := F) (H := H) n1 env
+        (x.limbs[m], .const mLimbs.limbs[m]) trivial hc_eq
+      simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at heq_spec
+      set eqHere := (isEqual (H := H) x.limbs[m] (.const mLimbs.limbs[m])).output n1
+      have heq_iff : x.limbs[m].eval env = mLimbs.limbs[m] ↔ xm = FieldModel.toNat mLimbs.limbs[m] :=
+        FieldModel.toNat_eq_iff.symm
+      have heq_bool : IsBool (eqHere.eval env) := by
+        rw [heq_spec]; exact IsBool.ite _
+      have hprev_bool : IsBool (prevLt.eval env) := by
+        rw [ih]; exact IsBool.ite _
+      by_cases hmm : FieldModel.toNat mLimbs.limbs[m] = 0
+      · circuit_simp [hmm] at hc_rest ⊢
+        have hand := boolAnd_sound (H := H) _ env (eqHere, prevLt) ⟨heq_bool, hprev_bool⟩ hc_rest
+        simp only [boolAndSpec, evalShape_both, evalShape_single] at hand
+        rw [hand, heq_spec, ih]
+        simp only [hstep_iff, heq_iff, hmm]
+        by_cases h1 : xm = 0 <;> by_cases h2 : xLow < mLow <;> simp [h1, h2]
+      · circuit_simp [hmm] at hc_rest ⊢
+        rcases hc_rest with ⟨hc_and, hc_bits, hc_lt, hc_or⟩
+        have hand := boolAnd_sound (H := H) _ env (eqHere, prevLt) ⟨heq_bool, hprev_bool⟩ hc_and
+        simp only [boolAndSpec, evalShape_both, evalShape_single] at hand
+        set tieLt := (boolAnd (H := H) eqHere prevLt).output _
+        have htie_bool : IsBool (tieLt.eval env) := by
+          rw [hand]; exact IsBool.ite _
+        have hbits := toBits_sound_canonical (H := H) w hw _ env x.limbs[m] trivial hc_bits
+        simp only [toBitsCanonicalSpec, evalShape_single, evalShape_vec] at hbits
+        set outBits := (toBits (H := H) w x.limbs[m]).output _
+        have hlt := lessThanConst_sound (H := H) w (FieldModel.toNat mLimbs.limbs[m]) _ env
+          outBits hbits.1 hc_lt
+        simp only [lessThanConstSpec, evalShape_vec, evalShape_single] at hlt
+        set ltHere := (lessThanConst (H := H) w (FieldModel.toNat mLimbs.limbs[m]) outBits).output _
+        have hlt_bool : IsBool (ltHere.eval env) := by
+          rw [hlt]; exact IsBool.ite _
+        have hor := boolOr_sound (H := H) _ env (ltHere, tieLt) ⟨hlt_bool, htie_bool⟩ hc_or
+        simp only [boolOrSpec, evalShape_both, evalShape_single] at hor
+        rw [hor, hlt, hand, heq_spec, ih, hbits.2.2.1]
+        simp only [hstep_iff, heq_iff]
+        by_cases hltm : xm < FieldModel.toNat mLimbs.limbs[m] <;>
+          by_cases heqm : xm = FieldModel.toNat mLimbs.limbs[m] <;>
+          by_cases hlow : xLow < mLow <;>
+          simp [xm, hltm, heqm, hlow]
+
+private theorem assertLimbsLessThanConstAux_complete {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) (h : H) (env : Env F) (x : Limbs k (Lin F))
+    (hx : limbsBounded w (evalShape (In := Limbs k) env x)) :
+    ∀ (m : Nat) (hm : m ≤ k) (n : Nat),
+      Honest h env n ((assertLimbsLessThanConstAux (H := H) w mLimbs x m hm).ops n) →
+      ConstraintsHold env ((assertLimbsLessThanConstAux (H := H) w mLimbs x m hm).ops n)
+  | 0, _, _, _ => by simp [assertLimbsLessThanConstAux]
+  | m + 1, hm, n, hh => by
+    have hm_le : m ≤ k := Nat.le_of_succ_le hm
+    have hx_m : FieldModel.toNat (x.limbs[m].eval env) < 2 ^ w := by
+      have := hx m hm
+      simpa [evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using this
+    simp only [assertLimbsLessThanConstAux] at hh ⊢
+    circuit_simp at hh ⊢
+    simp only [Circuit.allocCount_ops] at hh
+    rcases hh with ⟨hh_prev, hh_step⟩
+    have hc_prev := assertLimbsLessThanConstAux_complete hw hmBd h env x hx m hm_le n hh_prev
+    have hsound_prev := assertLimbsLessThanConstAux_sound hw hmBd env x hx m hm_le n hc_prev
+    refine ⟨hc_prev, ?_⟩
+    cases hprev : (assertLimbsLessThanConstAux (H := H) w mLimbs x m hm_le).output n with
+    | none =>
+      rw [hprev] at hh_step
+      by_cases hmm : FieldModel.toNat mLimbs.limbs[m] = 0
+      · circuit_simp [hmm]
+      · circuit_simp [hmm] at hh_step ⊢
+        rcases hh_step with ⟨hh_bits, hh_lt⟩
+        have hc_bits := toBits_complete (H := H) w hw _ h env x.limbs[m] trivial hx_m hh_bits
+        have hbits := toBits_sound_canonical (H := H) w hw _ env x.limbs[m] trivial hc_bits
+        simp only [toBitsCanonicalSpec, evalShape_single, evalShape_vec] at hbits
+        have hc_lt := lessThanConst_complete (H := H) w (FieldModel.toNat mLimbs.limbs[m]) _ h env
+          ((toBits (H := H) w x.limbs[m]).output _) hbits.1 trivial hh_lt
+        exact ⟨hc_bits, hc_lt⟩
+    | some prevLt =>
+      rw [hprev] at hsound_prev hh_step
+      dsimp only at hsound_prev
+      circuit_simp at hh_step ⊢
+      simp only [Circuit.allocCount_ops] at hh_step
+      rcases hh_step with ⟨hh_eq, hh_rest⟩
+      set n1 := n + (assertLimbsLessThanConstAux (H := H) w mLimbs x m hm_le).size n
+      have hc_eq := isEqual_complete (F := F) (H := H) n1 h env
+        (x.limbs[m], .const mLimbs.limbs[m]) trivial trivial hh_eq
+      have heq_spec := isEqual_sound (F := F) (H := H) n1 env
+        (x.limbs[m], .const mLimbs.limbs[m]) trivial hc_eq
+      simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at heq_spec
+      set eqHere := (isEqual (H := H) x.limbs[m] (.const mLimbs.limbs[m])).output n1
+      have heq_bool : IsBool (eqHere.eval env) := by
+        rw [heq_spec]; exact IsBool.ite _
+      have hprev_bool : IsBool (prevLt.eval env) := by
+        rw [hsound_prev]; exact IsBool.ite _
+      by_cases hmm : FieldModel.toNat mLimbs.limbs[m] = 0
+      · circuit_simp [hmm] at hh_rest ⊢
+        exact ⟨hc_eq, boolAnd_complete (H := H) _ h env (eqHere, prevLt)
+          ⟨heq_bool, hprev_bool⟩ trivial hh_rest⟩
+      · circuit_simp [hmm] at hh_rest ⊢
+        simp only [Circuit.allocCount_ops] at hh_rest
+        rcases hh_rest with ⟨hh_and, hh_bits, hh_lt, hh_or⟩
+        set n2 := n1 + (isEqual (H := H) x.limbs[m] (.const mLimbs.limbs[m])).size n1
+        have hc_and := boolAnd_complete (H := H) n2 h env (eqHere, prevLt)
+          ⟨heq_bool, hprev_bool⟩ trivial hh_and
+        have hand := boolAnd_sound (H := H) n2 env (eqHere, prevLt)
+          ⟨heq_bool, hprev_bool⟩ hc_and
+        simp only [boolAndSpec, evalShape_both, evalShape_single] at hand
+        set tieLt := (boolAnd (H := H) eqHere prevLt).output n2
+        have htie_bool : IsBool (tieLt.eval env) := by
+          rw [hand]; exact IsBool.ite _
+        set n3 := n2 + (boolAnd (H := H) eqHere prevLt).size n2
+        have hc_bits := toBits_complete (H := H) w hw n3 h env x.limbs[m] trivial hx_m hh_bits
+        have hbits := toBits_sound_canonical (H := H) w hw n3 env x.limbs[m] trivial hc_bits
+        simp only [toBitsCanonicalSpec, evalShape_single, evalShape_vec] at hbits
+        set outBits := (toBits (H := H) w x.limbs[m]).output n3
+        set n4 := n3 + (toBits (H := H) w x.limbs[m]).size n3
+        have hc_lt := lessThanConst_complete (H := H) w (FieldModel.toNat mLimbs.limbs[m]) n4 h env
+          outBits hbits.1 trivial hh_lt
+        have hlt := lessThanConst_sound (H := H) w (FieldModel.toNat mLimbs.limbs[m]) n4 env
+          outBits hbits.1 hc_lt
+        simp only [lessThanConstSpec, evalShape_vec, evalShape_single] at hlt
+        set ltHere := (lessThanConst (H := H) w (FieldModel.toNat mLimbs.limbs[m]) outBits).output n4
+        have hlt_bool : IsBool (ltHere.eval env) := by
+          rw [hlt]; exact IsBool.ite _
+        set n5 := n4 + (lessThanConst (H := H) w (FieldModel.toNat mLimbs.limbs[m]) outBits).size n4
+        have hc_or := boolOr_complete (H := H) n5 h env (ltHere, tieLt)
+          ⟨hlt_bool, htie_bool⟩ trivial hh_or
+        exact ⟨hc_eq, hc_and, hc_bits, hc_lt, hc_or⟩
+
+theorem assertLimbsLessThanConst_sound {w k : Nat} {mLimbs : Limbs k F} :
+    (assertLimbsLessThanConstSpec (F := F) (H := H) w mLimbs).Sound
+      (assertLimbsLessThanConst w mLimbs) := by
+  intro n env x hpre hc
+  simp only [assertLimbsLessThanConstSpec, evalShape_limbs] at hpre ⊢
+  by_cases hmBd : limbsBounded w mLimbs
+  · by_cases hw : 2 ^ w ≤ FieldModel.modulus F
+    · have hmAll : limbsBoundedBool w mLimbs = true := limbsBoundedBool_eq_true.mpr hmBd
+      circuit_simp [assertLimbsLessThanConst, hmAll, decide_eq_true hw] at hc
+      rcases hc with ⟨hc_aux, hc_eq⟩
+      have haux := assertLimbsLessThanConstAux_sound (H := H) hw hmBd env x
+        (by simpa [evalShape_limbs] using hpre) k (Nat.le_refl k) n hc_aux
+      cases hout : (assertLimbsLessThanConstAux (H := H) w mLimbs x k (Nat.le_refl k)).output n with
+      | none =>
+        rw [hout] at hc_eq
+        circuit_simp [assertEq, eq_constraint_iff] at hc_eq
+        exact absurd hc_eq zero_ne_one
+      | some lt =>
+        rw [hout] at haux hc_eq
+        dsimp only at haux
+        circuit_simp [assertEq, eq_constraint_iff] at hc_eq
+        rw [haux] at hc_eq
+        by_contra hnot
+        have hnot' : ¬ (limbsToNatAux w (x.limbs.map (Lin.eval env)) k (Nat.le_refl k) <
+            limbsToNatAux w mLimbs.limbs k (Nat.le_refl k)) := by
+          simpa [limbsToNat] using hnot
+        simp only [hnot', ↓reduceIte] at hc_eq
+        exact zero_ne_one hc_eq
+    · circuit_simp [assertLimbsLessThanConst, decide_eq_false hw] at hc
+  · have hmFalse : limbsBoundedBool w mLimbs = false := by
+      rw [Bool.eq_false_iff]; exact fun h => hmBd (limbsBoundedBool_eq_true.mp h)
+    circuit_simp [assertLimbsLessThanConst, hmFalse] at hc
+
+theorem assertLimbsLessThanConst_complete {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
+    (assertLimbsLessThanConstSpec (F := F) (H := H) w mLimbs).Complete
+      (assertLimbsLessThanConst w mLimbs) := by
+  intro n h env x hpre hprop _ hh
+  simp only [assertLimbsLessThanConstSpec, evalShape_limbs] at hpre hprop
+  have hmAll : limbsBoundedBool w mLimbs = true := limbsBoundedBool_eq_true.mpr hmBd
+  circuit_simp [assertLimbsLessThanConst, hmAll, decide_eq_true hw] at hh ⊢
+  have hc_aux := assertLimbsLessThanConstAux_complete (H := H) hw hmBd h env x
+    (by simpa [evalShape_limbs] using hpre) k (Nat.le_refl k) n hh.1
+  have haux := assertLimbsLessThanConstAux_sound (H := H) hw hmBd env x
+    (by simpa [evalShape_limbs] using hpre) k (Nat.le_refl k) n hc_aux
+  refine ⟨hc_aux, ?_⟩
+  cases hout : (assertLimbsLessThanConstAux (H := H) w mLimbs x k (Nat.le_refl k)).output n with
+  | none =>
+    rw [hout] at haux
+    dsimp only at haux
+    exact absurd (by simpa [limbsToNat] using hprop) haux
+  | some lt =>
+    rw [hout] at haux
+    dsimp only at haux
+    have hlt' : limbsToNatAux w (x.limbs.map (Lin.eval env)) k (Nat.le_refl k) <
+        limbsToNatAux w mLimbs.limbs k (Nat.le_refl k) := by
+      simpa [limbsToNat] using hprop
+    circuit_simp [assertEq, eq_constraint_iff, haux, hlt']
+
+theorem assertLimbsLessThanConst_implements {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
+    (assertLimbsLessThanConstSpec (F := F) (H := H) w mLimbs).Implements
+      (assertLimbsLessThanConst w mLimbs) :=
+  ⟨assertLimbsLessThanConst_sound, assertLimbsLessThanConst_complete hw hmBd⟩
+
 end RangeAndEqProofs
 
 section AddAndMulProofs
@@ -1076,15 +1391,15 @@ theorem limbsMul_implements {w cw k : Nat}
     Implements (limbsMul (F := F) (H := H) (k := k) w cw) (limbsMulSpec w) :=
   ⟨limbsMul_sound hw1 hcw hmod, limbsMul_complete hw1 hcw hmod⟩
 
-/-! ## `limbsMulModWith` / `limbsMulMod` (D12-compositional modular multiplication) -/
+/-! ## `limbsMulModLazyWith` / `limbsMulModLazy` and canonical `limbsMulModWith` / `limbsMulMod` -/
 
-/-- Specification of `limbsMulModWith`:
+/-- Lazy specification of `limbsMulModLazyWith`:
 - `pre`: inputs `a, b` have `w`-bit bounded limbs.
 - `advice` (completeness-only, NOT assumed by `Sound`!): honest quotient `(val a * val b) / val m`
   fits in `k` limbs (`< (2^w)^k`, which holds automatically whenever `val a < val m` or `val b < val m`).
 - `post`: outputs `q, r` are `w`-bit bounded and satisfy the exact `Nat` Euclidean relation
-  `val a * val b = val q * val m + val r` (hence `(val a * val b) % val m = val r % val m`). -/
-def limbsMulModSpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
+  `val a * val b = val q * val m + val r` (without enforcing `r < m`). -/
+def limbsMulModLazySpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
     Spec F H (Both (Limbs k) (Limbs k)) (LimbsMulModOut k) where
   pre ab := limbsBounded w ab.1 ∧ limbsBounded w ab.2
   advice _ ab :=
@@ -1095,13 +1410,29 @@ def limbsMulModSpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
     limbsToNat w ab.1 * limbsToNat w ab.2 =
       limbsToNat w out.quot * limbsToNat w mLimbs + limbsToNat w out.rem
 
-/-- Modular congruence corollary of `limbsMulModSpec.post`. -/
-theorem limbsMulMod_mod_eq {w k : Nat} {mLimbs : Limbs k F}
+/-- Modular congruence corollary of `limbsMulModLazySpec.post`. -/
+theorem limbsMulModLazy_mod_eq {w k : Nat} {mLimbs : Limbs k F}
     {ab : Both (Limbs k) (Limbs k) F} {out : LimbsMulModOut k F}
-    (hpost : (limbsMulModSpec (H := H) w mLimbs).post ab out) :
+    (hpost : (limbsMulModLazySpec (H := H) w mLimbs).post ab out) :
     (limbsToNat w ab.1 * limbsToNat w ab.2) % limbsToNat w mLimbs =
       limbsToNat w out.rem % limbsToNat w mLimbs := by
   rw [hpost.2.2, Nat.mul_add_mod_self_right]
+
+/-- Functional specification of canonical `limbsMulModWith` / `limbsMulMod`:
+- `pre`: inputs `a, b` have `w`-bit bounded limbs.
+- `advice` (completeness-only): honest quotient `(val a * val b) / val m` fits in `k` limbs.
+- `post`: outputs `q, r` are `w`-bit bounded, `val r = (val a * val b) % val m`, and
+  `val q = (val a * val b) / val m`. -/
+def limbsMulModSpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
+    Spec F H (Both (Limbs k) (Limbs k)) (LimbsMulModOut k) where
+  pre ab := limbsBounded w ab.1 ∧ limbsBounded w ab.2
+  advice _ ab :=
+    (limbsToNat w ab.1 * limbsToNat w ab.2) / limbsToNat w mLimbs < (2 ^ w) ^ k
+  post ab out :=
+    limbsBounded w out.quot ∧
+    limbsBounded w out.rem ∧
+    limbsToNat w out.rem = (limbsToNat w ab.1 * limbsToNat w ab.2) % limbsToNat w mLimbs ∧
+    limbsToNat w out.quot = (limbsToNat w ab.1 * limbsToNat w ab.2) / limbsToNat w mLimbs
 
 private theorem evalShape_limbsZeroExtend {k : Nat} (env : Env F) (x : Limbs k (Lin F)) :
     evalShape (In := Limbs (2 * k)) env (limbsZeroExtend x) =
@@ -1152,12 +1483,10 @@ theorem limbs_eq_natToLimbs {w n : Nat} {x : Limbs n F} (hx : limbsBounded w x) 
 
 private theorem limbsBounded_all_eq_true {w k : Nat} {mLimbs : Limbs k F}
     (hmBd : limbsBounded w mLimbs) :
-    (mLimbs.limbs.all fun l => decide (FieldModel.toNat l < 2 ^ w)) = true := by
-  rw [Vector.all_eq_true]
-  intro i hi
-  simpa [limbsBounded, FieldModel.primeField_toNat] using hmBd i hi
+    limbsBoundedBool w mLimbs = true :=
+  limbsBoundedBool_eq_true.mpr hmBd
 
-theorem limbsMulModWith_sound {w k : Nat} {mLimbs : Limbs k F}
+theorem limbsMulModLazyWith_sound {w k : Nat} {mLimbs : Limbs k F}
     (hw : 2 ^ w ≤ FieldModel.modulus F)
     (hmBd : limbsBounded w mLimbs)
     {mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F))}
@@ -1165,13 +1494,13 @@ theorem limbsMulModWith_sound {w k : Nat} {mLimbs : Limbs k F}
       Circuit F H (LimbsAddOut (2 * k) (Lin F))}
     (hmul : Sound mul' (limbsMulSpec w))
     (hadd : Sound add' (limbsAddSpec w)) :
-    Sound (limbsMulModWith w mLimbs mul' add') (limbsMulModSpec w mLimbs) := by
+    Sound (limbsMulModLazyWith w mLimbs mul' add') (limbsMulModLazySpec w mLimbs) := by
   intro n env ab hpre hc
   have hmAll := limbsBounded_all_eq_true hmBd
   by_cases hmPos : 0 < limbsToNat w mLimbs
   · have hmNe : (limbsToNat w mLimbs != 0) = true := by
       simp [bne_iff_ne, Nat.ne_of_gt hmPos]
-    circuit_simp [limbsMulModWith, hmAll, hmNe, assertEq] at hc
+    circuit_simp [limbsMulModLazyWith, hmAll, hmNe, assertEq] at hc
     obtain ⟨hcRq, hcRr, hcAb, hcQm, hcAdd, hCarry0, hcEq⟩ := hc
     set q : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => .var (.aux (n + i.val))⟩
     set r : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => .var (.aux (n + k + i.val))⟩
@@ -1200,7 +1529,7 @@ theorem limbsMulModWith_sound {w k : Nat} {mLimbs : Limbs k F}
     have hEqSpec := assertLimbsEq_sound n6 env (abProd, rhs.sum) trivial hcEq
     simp only [assertLimbsEqSpec, evalShape_both] at hEqSpec
     have hCarryZero : rhs.carry.eval env = 0 := eq_constraint_iff.mp hCarry0
-    circuit_simp [limbsMulModSpec, limbsMulModWith, hmAll, hmNe, assertEq,
+    circuit_simp [limbsMulModLazySpec, limbsMulModLazyWith, hmAll, hmNe, assertEq,
       evalShape_limbsMulModOut, evalShape_both]
     refine ⟨hqBd, hrBd, ?_⟩
     have hSum := hAddSpec.2.2
@@ -1210,9 +1539,9 @@ theorem limbsMulModWith_sound {w k : Nat} {mLimbs : Limbs k F}
   · have hmZero : (limbsToNat w mLimbs != 0) = false := by
       simp
       omega
-    circuit_simp [limbsMulModWith, hmAll, hmZero] at hc
+    circuit_simp [limbsMulModLazyWith, hmAll, hmZero] at hc
 
-theorem limbsMulModWith_complete {w k : Nat} {mLimbs : Limbs k F}
+theorem limbsMulModLazyWith_complete {w k : Nat} {mLimbs : Limbs k F}
     (hw : 2 ^ w ≤ FieldModel.modulus F)
     (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
     {mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F))}
@@ -1220,12 +1549,12 @@ theorem limbsMulModWith_complete {w k : Nat} {mLimbs : Limbs k F}
       Circuit F H (LimbsAddOut (2 * k) (Lin F))}
     (hmul : Implements mul' (limbsMulSpec w))
     (hadd : Implements add' (limbsAddSpec w)) :
-    Complete (limbsMulModWith w mLimbs mul' add') (limbsMulModSpec w mLimbs) := by
+    Complete (limbsMulModLazyWith w mLimbs mul' add') (limbsMulModLazySpec w mLimbs) := by
   intro n h env ab hpre hadv hh
   have hmAll := limbsBounded_all_eq_true hmBd
   have hmNe : (limbsToNat w mLimbs != 0) = true := by
     simp [bne_iff_ne, Nat.ne_of_gt hmPos]
-  circuit_simp [limbsMulModWith, hmAll, hmNe, assertEq] at hh ⊢
+  circuit_simp [limbsMulModLazyWith, hmAll, hmNe, assertEq] at hh ⊢
   obtain ⟨hhQ, hhR, hhRq, hhRr, hhAb, hhQm, hhAdd, hhEq⟩ := hh
   set q : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => .var (.aux (n + i.val))⟩
   set r : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => .var (.aux (n + k + i.val))⟩
@@ -1311,6 +1640,199 @@ theorem limbsMulModWith_complete {w k : Nat} {mLimbs : Limbs k F}
     rw [limbs_eq_natToLimbs hAbSpec.1, limbs_eq_natToLimbs hAddSpec.1, hNatValEq]
   have hcEq := assertLimbsEq_complete n6 h env (abProd, rhs.sum) trivial hLimbsEq trivial hhEq
   exact ⟨hcRq, hcRr, hcAb, hcQm, hcAdd, by rw [hCarry0, sub_self, zero_mul], hcEq⟩
+
+theorem limbsMulModLazyWith_implements {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    {mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F))}
+    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
+      Circuit F H (LimbsAddOut (2 * k) (Lin F))}
+    (hmul : Implements mul' (limbsMulSpec w))
+    (hadd : Implements add' (limbsAddSpec w)) :
+    Implements (limbsMulModLazyWith w mLimbs mul' add') (limbsMulModLazySpec w mLimbs) :=
+  ⟨limbsMulModLazyWith_sound hw hmBd hmul.sound hadd.sound,
+   limbsMulModLazyWith_complete hw hmBd hmPos hmul hadd⟩
+
+theorem limbsMulModLazy_implements {w cw k : Nat} {mLimbs : Limbs k F}
+    (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw) (hmod : 2 ^ (w + cw) ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    (hAddMod : 2 ^ (w + 1) ≤ FieldModel.modulus F) :
+    Implements (limbsMulModLazy (F := F) (H := H) (k := k) w cw mLimbs)
+      (limbsMulModLazySpec w mLimbs) := by
+  have hw : 2 ^ w ≤ FieldModel.modulus F := by
+    have : 2 ^ w ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (Nat.le_succ w)
+    omega
+  exact limbsMulModLazyWith_implements hw hmBd hmPos
+    (limbsMul_implements hw1 hcw hmod) (limbsAdd_implements hAddMod)
+
+theorem limbsMulModWith_sound {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs)
+    {mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F))}
+    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
+      Circuit F H (LimbsAddOut (2 * k) (Lin F))}
+    (hmul : Sound mul' (limbsMulSpec w))
+    (hadd : Sound add' (limbsAddSpec w)) :
+    Sound (limbsMulModWith w mLimbs mul' add') (limbsMulModSpec w mLimbs) := by
+  intro n env ab hpre hc
+  have hmAll := limbsBounded_all_eq_true hmBd
+  by_cases hmPos : 0 < limbsToNat w mLimbs
+  · have hmNe : (limbsToNat w mLimbs != 0) = true := by
+      simp [bne_iff_ne, Nat.ne_of_gt hmPos]
+    circuit_simp [limbsMulModWith, hmAll, hmNe, decide_eq_true hw, assertEq] at hc
+    obtain ⟨hcRq, hcRr, hcLt, hcAb, hcQm, hcAdd, hCarry0, hcEq⟩ := hc
+    set q : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => .var (.aux (n + i.val))⟩
+    set r : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => .var (.aux (n + k + i.val))⟩
+    set n1 := n + k + k
+    set n2 := n1 + (assertLimbsRange (H := H) w q).size n1
+    set n3 := n2 + (assertLimbsRange (H := H) w r).size n2
+    set n4 := n3 + (assertLimbsLessThanConst (H := H) w mLimbs r).size n3
+    set abProd := (mul' (ab.1, ab.2)).output n4
+    set n5 := n4 + (mul' (ab.1, ab.2)).size n4
+    set qmProd := (mul' (q, limbsConst mLimbs)).output n5
+    set n6 := n5 + (mul' (q, limbsConst mLimbs)).size n5
+    set rhs := (add' (qmProd, limbsZeroExtend r)).output n6
+    set n7 := n6 + (add' (qmProd, limbsZeroExtend r)).size n6
+    have hqBd : limbsBounded w (evalShape (In := Limbs k) env q) :=
+      assertLimbsRange_sound hw n1 env q trivial hcRq
+    have hrBd : limbsBounded w (evalShape (In := Limbs k) env r) :=
+      assertLimbsRange_sound hw n2 env r trivial hcRr
+    have hrLt : limbsToNat w (evalShape (In := Limbs k) env r) < limbsToNat w mLimbs :=
+      assertLimbsLessThanConst_sound n3 env r hrBd hcLt
+    have hmConstBd : limbsBounded w (evalShape (In := Limbs k) env (limbsConst mLimbs)) := by
+      rw [evalShape_limbsConst]; exact hmBd
+    have hAbSpec := hmul n4 env (ab.1, ab.2) hpre hcAb
+    have hQmSpec := hmul n5 env (q, limbsConst mLimbs) ⟨hqBd, hmConstBd⟩ hcQm
+    simp only [limbsMulSpec, evalShape_both, evalShape_limbsConst] at hAbSpec hQmSpec
+    have hrExtBd : limbsBounded w (evalShape (In := Limbs (2 * k)) env (limbsZeroExtend r)) := by
+      rw [evalShape_limbsZeroExtend]; exact limbsBounded_zeroExtend hrBd
+    have hAddSpec := hadd n6 env (qmProd, limbsZeroExtend r) ⟨hQmSpec.1, hrExtBd⟩ hcAdd
+    simp only [limbsAddSpec, evalShape_both, evalShape_limbsAddOut] at hAddSpec
+    have hEqSpec := assertLimbsEq_sound n7 env (abProd, rhs.sum) trivial hcEq
+    simp only [assertLimbsEqSpec, evalShape_both] at hEqSpec
+    have hCarryZero : rhs.carry.eval env = 0 := eq_constraint_iff.mp hCarry0
+    have hEuc :
+        limbsToNat w (evalShape (In := Limbs k) env ab.1) *
+          limbsToNat w (evalShape (In := Limbs k) env ab.2) =
+        limbsToNat w (evalShape (In := Limbs k) env q) * limbsToNat w mLimbs +
+          limbsToNat w (evalShape (In := Limbs k) env r) := by
+      have hSum := hAddSpec.2.2
+      rw [hCarryZero, FieldModel.toNat_zero, zero_mul, Nat.add_zero, evalShape_limbsZeroExtend,
+          limbsToNat_zeroExtend] at hSum
+      rw [← hAbSpec.2, hEqSpec, hSum, hQmSpec.2]
+    circuit_simp [limbsMulModSpec, limbsMulModWith, hmAll, hmNe, decide_eq_true hw, assertEq,
+      evalShape_limbsMulModOut, evalShape_both]
+    refine ⟨hqBd, hrBd, ?_, ?_⟩
+    · rw [hEuc, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hrLt]
+    · rw [hEuc, Nat.add_comm (_ * _), Nat.mul_comm (_ : Nat) (limbsToNat w mLimbs),
+        Nat.add_mul_div_left _ _ hmPos, Nat.div_eq_of_lt hrLt, Nat.zero_add]
+  · have hmZero : (limbsToNat w mLimbs != 0) = false := by
+      simp; omega
+    circuit_simp [limbsMulModWith, hmAll, hmZero] at hc
+
+theorem limbsMulModWith_complete {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    {mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F))}
+    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
+      Circuit F H (LimbsAddOut (2 * k) (Lin F))}
+    (hmul : Implements mul' (limbsMulSpec w))
+    (hadd : Implements add' (limbsAddSpec w)) :
+    Complete (limbsMulModWith w mLimbs mul' add') (limbsMulModSpec w mLimbs) := by
+  intro n h env ab hpre hadv hh
+  have hmAll := limbsBounded_all_eq_true hmBd
+  have hmNe : (limbsToNat w mLimbs != 0) = true := by
+    simp [bne_iff_ne, Nat.ne_of_gt hmPos]
+  circuit_simp [limbsMulModWith, hmAll, hmNe, decide_eq_true hw, assertEq] at hh ⊢
+  obtain ⟨hhQ, hhR, hhRq, hhRr, hhLt, hhAb, hhQm, hhAdd, hhEq⟩ := hh
+  set q : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => .var (.aux (n + i.val))⟩
+  set r : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => .var (.aux (n + k + i.val))⟩
+  set n1 := n + k + k
+  set n2 := n1 + (assertLimbsRange (H := H) w q).size n1
+  set n3 := n2 + (assertLimbsRange (H := H) w r).size n2
+  set n4 := n3 + (assertLimbsLessThanConst (H := H) w mLimbs r).size n3
+  set abProd := (mul' (ab.1, ab.2)).output n4
+  set n5 := n4 + (mul' (ab.1, ab.2)).size n4
+  set qmProd := (mul' (q, limbsConst mLimbs)).output n5
+  set n6 := n5 + (mul' (q, limbsConst mLimbs)).size n5
+  set rhs := (add' (qmProd, limbsZeroExtend r)).output n6
+  set n7 := n6 + (add' (qmProd, limbsZeroExtend r)).size n6
+  set aVal := limbsToNat w (evalShape (In := Limbs k) env ab.1)
+  set bVal := limbsToNat w (evalShape (In := Limbs k) env ab.2)
+  set mVal := limbsToNat w mLimbs
+  have hmNe' : mVal ≠ 0 := Nat.ne_of_gt hmPos
+  have hqEval : evalShape (In := Limbs k) env q = natToLimbs k w ((aVal * bVal) / mVal) := by
+    simp only [evalShape_limbs, q]
+    congr 1; apply Vector.ext; intro i hi
+    simp only [Vector.getElem_map, Vector.getElem_ofFn, Lin.eval_var, Env.get_aux]
+    have hgi := hhQ i hi
+    simp only [hmNe', ↓reduceIte, natToLimbs, Vector.getElem_ofFn] at hgi ⊢
+    exact hgi
+  have hrEval : evalShape (In := Limbs k) env r = natToLimbs k w ((aVal * bVal) % mVal) := by
+    simp only [evalShape_limbs, r]
+    congr 1; apply Vector.ext; intro i hi
+    simp only [Vector.getElem_map, Vector.getElem_ofFn, Lin.eval_var, Env.get_aux]
+    have hgi := hhR i hi
+    simp only [hmNe', ↓reduceIte, natToLimbs, Vector.getElem_ofFn] at hgi ⊢
+    exact hgi
+  have hqBd : limbsBounded w (evalShape (In := Limbs k) env q) := by
+    rw [hqEval]; exact limbsBounded_natToLimbs hw _
+  have hrBd : limbsBounded w (evalShape (In := Limbs k) env r) := by
+    rw [hrEval]; exact limbsBounded_natToLimbs hw _
+  have hqVal : limbsToNat w (evalShape (In := Limbs k) env q) = (aVal * bVal) / mVal := by
+    rw [hqEval]
+    exact limbsToNat_natToLimbs hw hadv
+  have hrVal : limbsToNat w (evalShape (In := Limbs k) env r) = (aVal * bVal) % mVal := by
+    rw [hrEval]
+    have hremLt : (aVal * bVal) % mVal < (2 ^ w) ^ k :=
+      Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd)
+    exact limbsToNat_natToLimbs hw hremLt
+  have hrLtVal : limbsToNat w (evalShape (In := Limbs k) env r) < mVal := by
+    rw [hrVal]; exact Nat.mod_lt _ hmPos
+  have hmConstBd : limbsBounded w (evalShape (In := Limbs k) env (limbsConst mLimbs)) := by
+    rw [evalShape_limbsConst]; exact hmBd
+  have hcRq := assertLimbsRange_complete hw n1 h env q trivial hqBd trivial hhRq
+  have hcRr := assertLimbsRange_complete hw n2 h env r trivial hrBd trivial hhRr
+  have hcLt := assertLimbsLessThanConst_complete hw hmBd n3 h env r hrBd hrLtVal trivial hhLt
+  have hcAb := hmul.complete n4 h env (ab.1, ab.2) hpre trivial hhAb
+  have hAbSpec := hmul.sound n4 env (ab.1, ab.2) hpre hcAb
+  have hcQm := hmul.complete n5 h env (q, limbsConst mLimbs) ⟨hqBd, hmConstBd⟩ trivial hhQm
+  have hQmSpec := hmul.sound n5 env (q, limbsConst mLimbs) ⟨hqBd, hmConstBd⟩ hcQm
+  simp only [limbsMulSpec, evalShape_both, evalShape_limbsConst] at hAbSpec hQmSpec
+  have hrExtBd : limbsBounded w (evalShape (In := Limbs (2 * k)) env (limbsZeroExtend r)) := by
+    rw [evalShape_limbsZeroExtend]; exact limbsBounded_zeroExtend hrBd
+  have hcAdd := hadd.complete n6 h env (qmProd, limbsZeroExtend r) ⟨hQmSpec.1, hrExtBd⟩ trivial hhAdd
+  have hAddSpec := hadd.sound n6 env (qmProd, limbsZeroExtend r) ⟨hQmSpec.1, hrExtBd⟩ hcAdd
+  simp only [limbsAddSpec, evalShape_both, evalShape_limbsAddOut] at hAddSpec
+  have hSum := hAddSpec.2.2
+  rw [evalShape_limbsZeroExtend, limbsToNat_zeroExtend] at hSum
+  have hSumEq : limbsToNat w (evalShape (In := Limbs (2 * k)) env rhs.sum) +
+      FieldModel.toNat (rhs.carry.eval env) * (2 ^ w) ^ (2 * k) = aVal * bVal := by
+    rw [hSum, hQmSpec.2, hqVal, hrVal, Nat.mul_comm]
+    exact Nat.div_add_mod (aVal * bVal) mVal
+  have hProdLt : aVal * bVal < (2 ^ w) ^ (2 * k) := by
+    have hpow : (2 ^ w) ^ (2 * k) = (2 ^ w) ^ k * (2 ^ w) ^ k := by
+      rw [Nat.two_mul, Nat.pow_add]
+    rw [hpow]
+    exact Nat.mul_lt_mul_of_lt_of_lt (limbsToNat_lt hpre.1) (limbsToNat_lt hpre.2)
+  have hCarry0Nat : FieldModel.toNat (rhs.carry.eval env) = 0 := by
+    by_contra hne
+    have hge1 : 1 ≤ FieldModel.toNat (rhs.carry.eval env) := by omega
+    have hbig : (2 ^ w) ^ (2 * k) ≤
+        FieldModel.toNat (rhs.carry.eval env) * (2 ^ w) ^ (2 * k) := by
+      simpa using Nat.mul_le_mul_right ((2 ^ w) ^ (2 * k)) hge1
+    omega
+  have hCarry0 : rhs.carry.eval env = 0 := FieldModel.toNat_eq_zero.mp hCarry0Nat
+  have hLimbsEq :
+      evalShape (In := Limbs (2 * k)) env abProd =
+      evalShape (In := Limbs (2 * k)) env rhs.sum := by
+    rw [hCarry0Nat, zero_mul, Nat.add_zero] at hSumEq
+    have hNatValEq : limbsToNat w (evalShape (In := Limbs (2 * k)) env abProd) =
+        limbsToNat w (evalShape (In := Limbs (2 * k)) env rhs.sum) := by
+      rw [hAbSpec.2, hSumEq]
+    rw [limbs_eq_natToLimbs hAbSpec.1, limbs_eq_natToLimbs hAddSpec.1, hNatValEq]
+  have hcEq := assertLimbsEq_complete n7 h env (abProd, rhs.sum) trivial hLimbsEq trivial hhEq
+  exact ⟨hcRq, hcRr, hcLt, hcAb, hcQm, hcAdd, by rw [hCarry0, sub_self, zero_mul], hcEq⟩
 
 theorem limbsMulModWith_implements {w k : Nat} {mLimbs : Limbs k F}
     (hw : 2 ^ w ≤ FieldModel.modulus F)

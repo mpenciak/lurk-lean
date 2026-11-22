@@ -6,6 +6,7 @@ public import Tests.CircuitPolish
 public import Tests.GadgetsBits
 public import Tests.GadgetsPoseidon
 public import Tests.GadgetsNova
+public import Tests.GadgetsNonNative
 
 /-!
 # Tests for the circuit DSL
@@ -189,6 +190,9 @@ def main : IO UInt32 := do
 
   let novaFailed ← Tests.GadgetsNova.run
   failed.modify (· + novaFailed)
+
+  let nonNativeFailed ← Tests.GadgetsNonNative.run
+  failed.modify (· + nonNativeFailed)
 
   let n ← failed.get
   IO.println (if n == 0 then "\nall tests passed" else s!"\n{n} test(s) failed")

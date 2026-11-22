@@ -1,6 +1,7 @@
 module
 
 public import Lurk.Gadgets.Basic
+public import Lurk.Gadgets.Bits
 public import Lurk.Circuit.Spec
 
 /-!
@@ -13,17 +14,22 @@ limbs of `w = 64` bits for 256-bit Pasta field elements inside a ~255-bit native
 
 Provides:
 - `Limbs k` (`Shape` instance), `LimbsAddOut k`, `LimbsMulModOut k`
-- Native conversions & predicates: `limbsBounded`, `limbsToNat`, `natToLimbs`, `limbsPad`
+- Native conversions & predicates: `limbsBounded`, `limbsBoundedBool`, `limbsToNat`, `natToLimbs`,
+  `limbsZeroExtend`
 - R1CS gadgets:
   - `assertRangeBits w x`: constrains `x ∈ [0, 2^w)` (`w + 1` constraints, `w` allocs)
   - `assertLimbsRange w x`: constrains every limb `< 2^w` (`k * (w + 1)` constraints)
   - `assertLimbsEq a b`: constrains limb-wise equality (`k` constraints)
+  - `assertLimbsLessThanConst w mLimbs x`: constrains `limbsToNat w x < limbsToNat w mLimbs`
   - `limbsAdd w (a, b)`: `k`-limb addition with carry propagation (`k * (w + 3)` constraints)
   - `limbsMul w cw (a, b)`: schoolbook `k × k → 2k`-limb exact multiplication with non-negative
     carry propagation (`k²` muls + carry range checks)
-  - `limbsMulModWith` / `limbsMulMod`: non-native modular multiplication verifying
-    `a * b = q * m + r` via witness hints for `(q, r)` and compositional calls to
-    `assertLimbsRange`, `limbsMul`, and `limbsAdd` (docs/decisions.md, D12).
+  - `limbsMulModLazyWith` / `limbsMulModLazy`: lazy non-native modular multiplication verifying
+    `a * b = q * m + r` without enforcing `r < m`
+  - `limbsMulModWith` / `limbsMulMod`: canonical non-native modular multiplication verifying
+    `a * b = q * m + r` and `r < m` via witness hints for `(q, r)` and compositional calls to
+    `assertLimbsRange`, `assertLimbsLessThanConst`, `limbsMul`, and `limbsAdd`
+    (docs/decisions.md, D12).
 -/
 
 @[expose] public section
@@ -78,6 +84,10 @@ variable {F : Type} [PrimeField F]
 /-- Predicate: every limb's canonical integer representative is strictly less than `2 ^ w`. -/
 def limbsBounded (w : Nat) {k : Nat} (x : Limbs k F) : Prop :=
   ∀ i (hi : i < k), PrimeField.toNat x.limbs[i] < 2 ^ w
+
+/-- Boolean decision procedure checking that every limb's canonical representative is `< 2 ^ w`. -/
+def limbsBoundedBool (w : Nat) {k : Nat} (x : Limbs k F) : Bool :=
+  x.limbs.all fun l => PrimeField.toNat l < 2 ^ w
 
 /-- Helper computing `∑_{i=0}^{m-1} toNat(xs[i]) * (2^w)^i`. -/
 def limbsToNatAux (w : Nat) {k : Nat} (xs : Vector F k) : (m : Nat) → m ≤ k → Nat
@@ -181,6 +191,46 @@ def assertLimbsEqAux {k : Nat} (a b : Limbs k (Lin F)) :
 def assertLimbsEq {k : Nat} (a b : Limbs k (Lin F)) : Circuit F H Unit :=
   scope "assertLimbsEq" (assertLimbsEqAux a b k (Nat.le_refl k))
 
+/-- Recursive LSB-to-MSB helper for `assertLimbsLessThanConst`. Computes whether the low `m`
+limbs of `x` encode an integer strictly less than the low `m` limbs of `mLimbs`, returning
+`none` when statically known to be `0` (`mLimbs` low `m` limbs are all `0`) and `some w` for a
+boolean wire `w` otherwise. -/
+def assertLimbsLessThanConstAux (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x : Limbs k (Lin F)) : (m : Nat) → m ≤ k → Circuit F H (Option (Lin F))
+  | 0, _ => pure none
+  | m + 1, hm => do
+    let prev ← assertLimbsLessThanConstAux w mLimbs x m (Nat.le_of_succ_le hm)
+    let mVal := PrimeField.toNat mLimbs.limbs[m]
+    match prev with
+    | none =>
+      if mVal = 0 then
+        pure none
+      else
+        let bits ← toBits w x.limbs[m]
+        let ltHere ← lessThanConst w mVal bits
+        pure (some ltHere)
+    | some prevLt =>
+      let eqHere ← isEqual x.limbs[m] (.const mLimbs.limbs[m])
+      let tieLt ← boolAnd eqHere prevLt
+      if mVal = 0 then
+        pure (some tieLt)
+      else
+        let bits ← toBits w x.limbs[m]
+        let ltHere ← lessThanConst w mVal bits
+        let r ← boolOr ltHere tieLt
+        pure (some r)
+
+/-- Constrain a `w`-bounded `k`-limb integer `x` to satisfy `limbsToNat w x < limbsToNat w mLimbs`
+via lexicographic comparison over `w`-bit limbs.
+Guards `limbsBoundedBool w mLimbs` and `2 ^ w ≤ PrimeField.modulus F`. -/
+def assertLimbsLessThanConst (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x : Limbs k (Lin F)) : Circuit F H Unit := scope "assertLimbsLessThanConst" do
+  guard (limbsBoundedBool w mLimbs && 2 ^ w ≤ PrimeField.modulus F)
+    s!"assertLimbsLessThanConst: invalid modulus limbs or 2^{w} > modulus {PrimeField.modulus F}"
+  match ← assertLimbsLessThanConstAux w mLimbs x k (Nat.le_refl k) with
+  | none => assertEq 0 1 "limbs < 0 impossible"
+  | some lt => assertEq lt 1 "limbs < modulus"
+
 /-- Carry-propagating addition over the first `m` limbs, returning the `m` sum limbs in a
 `Vector (Lin F) m` and the carry-out bit. -/
 def limbsAddAux (w : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
@@ -265,20 +315,21 @@ def limbsMul (w cw : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
   assertEq finalCarry 0 "mul final carry is zero"
   pure ⟨prodLimbs⟩
 
-/-- Non-native modular multiplication gadget verifying `val(a) * val(b) = val(q) * val(m) + val(r)`
-with `w`-bit limb range checks on the witness-hinted quotient `q` and remainder `r`.
+/-- Lazy non-native modular multiplication gadget verifying `val(a) * val(b) = val(q) * val(m) + val(r)`
+with `w`-bit limb range checks on the witness-hinted quotient `q` and remainder `r`, without
+constraining `r < m`. Prefer `limbsMulModWith` / `limbsMulMod` unless lazy reduction is intended.
 
 Guards that every limb of `mLimbs` is `< 2 ^ w` and `limbsToNat w mLimbs ≠ 0`. Parameterized by
 `mul'` and `add'` gadgets (docs/decisions.md, D12) so its proof composes purely through
 `limbsMulSpec` and `limbsAddSpec`. -/
-def limbsMulModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+def limbsMulModLazyWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F)))
     (add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
       Circuit F H (LimbsAddOut (2 * k) (Lin F)))
     (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
-  scope "limbsMulMod" do
-    guard ((mLimbs.limbs.all fun l => PrimeField.toNat l < 2 ^ w) && limbsToNat w mLimbs != 0)
-      s!"limbsMulMod: modulus limbs must be < 2^{w} and non-zero"
+  scope "limbsMulModLazy" do
+    guard (limbsBoundedBool w mLimbs && limbsToNat w mLimbs != 0)
+      s!"limbsMulModLazy: modulus limbs must be < 2^{w} and non-zero"
     let mNat := limbsToNat w mLimbs
     let qVec ← allocN k fun _ env =>
       let aVal := limbsToNat w (evalShape (In := Limbs k) env ab.1)
@@ -302,7 +353,53 @@ def limbsMulModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     assertLimbsEq abProd rhs.sum
     pure ⟨q, r⟩
 
-/-- Default non-native modular multiplication gadget using `limbsMul w cw` and `limbsAdd w`. -/
+/-- Default lazy non-native modular multiplication gadget using `limbsMul w cw` and `limbsAdd w`. -/
+def limbsMulModLazy (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
+  limbsMulModLazyWith w mLimbs (limbsMul w cw) (limbsAdd w) ab
+
+/-- Canonical non-native modular multiplication gadget verifying
+`val(a) * val(b) = val(q) * val(m) + val(r)` with `w`-bit limb range checks on `(q, r)` and a
+canonical remainder check `val(r) < val(m)` (`assertLimbsLessThanConst`).
+
+Guards `limbsBoundedBool w mLimbs`, `limbsToNat w mLimbs ≠ 0`, and `2 ^ w ≤ PrimeField.modulus F`.
+Parameterized by `mul'` and `add'` gadgets (docs/decisions.md, D12) so its proof composes purely
+through `limbsMulSpec` and `limbsAddSpec`. -/
+def limbsMulModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F)))
+    (add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
+      Circuit F H (LimbsAddOut (2 * k) (Lin F)))
+    (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
+  scope "limbsMulMod" do
+    guard (limbsBoundedBool w mLimbs && limbsToNat w mLimbs != 0 &&
+        2 ^ w ≤ PrimeField.modulus F)
+      s!"limbsMulMod: modulus limbs must be < 2^{w}, non-zero, and 2^{w} ≤ modulus {PrimeField.modulus F}"
+    let mNat := limbsToNat w mLimbs
+    let qVec ← allocN k fun _ env =>
+      let aVal := limbsToNat w (evalShape (In := Limbs k) env ab.1)
+      let bVal := limbsToNat w (evalShape (In := Limbs k) env ab.2)
+      let qVal := if mNat = 0 then 0 else (aVal * bVal) / mNat
+      (natToLimbs (F := F) k w qVal).limbs
+    let rVec ← allocN k fun _ env =>
+      let aVal := limbsToNat w (evalShape (In := Limbs k) env ab.1)
+      let bVal := limbsToNat w (evalShape (In := Limbs k) env ab.2)
+      let rVal := if mNat = 0 then 0 else (aVal * bVal) % mNat
+      (natToLimbs (F := F) k w rVal).limbs
+    let q : Limbs k (Lin F) := ⟨qVec⟩
+    let r : Limbs k (Lin F) := ⟨rVec⟩
+    assertLimbsRange w q
+    assertLimbsRange w r
+    assertLimbsLessThanConst w mLimbs r
+    let abProd ← mul' (ab.1, ab.2)
+    let qmProd ← mul' (q, limbsConst mLimbs)
+    let rExt : Limbs (2 * k) (Lin F) := limbsZeroExtend r
+    let rhs ← add' (qmProd, rExt)
+    assertEq rhs.carry 0 "mulMod rhs carry is zero"
+    assertLimbsEq abProd rhs.sum
+    pure ⟨q, r⟩
+
+/-- Default canonical non-native modular multiplication gadget using `limbsMul w cw` and
+`limbsAdd w`. -/
 def limbsMulMod (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
   limbsMulModWith w mLimbs (limbsMul w cw) (limbsAdd w) ab

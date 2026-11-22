@@ -29,6 +29,33 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-50] Enforce canonical remainder check in limbsMulMod (AUD-2) (2026-11-22)
+
+- **Canonical-remainder spec** (`proofs/LurkProofs/Gadgets/NonNative.lean`,
+  `assertLimbsLessThanConstSpec`, `assertLimbsLessThanConst_implements`, `limbsMulModSpec`,
+  `limbsMulMod_implements`, `limbsMulModLazySpec`, `limbsMulModLazy_implements`): Verify
+  `limbsMulModSpec`'s postcondition is now functional
+  (`limbsBounded w out.quot ∧ limbsBounded w out.rem ∧ limbsToNat w out.rem = (a * b) % m ∧
+  limbsToNat w out.quot = (a * b) / m`), the quotient-fits condition is completeness-only advice,
+  `assertLimbsLessThanConstSpec` has `pre := limbsBounded w x` and
+  `prop x := limbsToNat w x < limbsToNat w mLimbs` (non-vacuous `Sound`), and the previous
+  Euclidean-only relation is preserved under the explicit name `limbsMulModLazy*`.
+- **Gadgets & guards** (`Lurk/Gadgets/NonNative.lean`, `limbsBoundedBool`,
+  `assertLimbsLessThanConst`, `limbsMulModWith`, `limbsMulMod`, `limbsMulModLazyWith`,
+  `limbsMulModLazy`): Verify the MSB-to-LSB comparison (via `toBits`, `lessThanConst`, `isEqual`)
+  and that its runtime guards (`limbsBoundedBool w mLimbs`, `2 ^ w ≤ PrimeField.modulus F`) reject a
+  zero or out-of-range modulus at compile time. `Lurk.Gadgets.NonNative` now imports
+  `Lurk.Gadgets.Bits` (new internal dependency edge, not a layering concern).
+- **Cost** : canonical `limbsMulMod` (`k = 4`, `w = 64`, `cw = 66`) grows from 3227c/3192a to
+  3561c/3522a (+334c) for the new `< m` check; `Tests/GadgetsNova.lean` still passes unchanged
+  (`linNodes = 28089 < 3 * 14167`, 0 blowup warnings).
+- **Tests** (`Tests/GadgetsNonNative.lean`, wired into `Tests/Main.lean` so `lake test` runs it;
+  `run : IO Nat` returns the failed-check count like the other `Tests.*.run`, with `Tests/Main`
+  printing the single final summary):
+  Verify the AUD-2 forged-witness regression (`w = 4`, `cw = 6`, `k = 2`, `m = 7`, `a = 5`, `b = 6`
+  over `Pasta.PallasScalar`: forged `(q, r) = (3, 9)` satisfies `limbsMulModLazy` and is rejected by
+  `limbsMulMod`).
+
 ## [RG-49] Prove PoseidonParams.Valid and poseidonPerm bijectivity (AUD-9) (2026-11-22)
 
 - **Parameter validity predicates** (`proofs/LurkProofs/Gadgets/Poseidon.lean`,
