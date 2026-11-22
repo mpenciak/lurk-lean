@@ -29,6 +29,27 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-16] Implement and verify bit decomposition, constant comparison, toBitsStrict, and lessThan gadgets (2026-11-22)
+
+- **Bit-width & modulus soundness boundaries** (`proofs/LurkProofs/Gadgets/Bits.lean`,
+  `fromBitsSpec`, `toBitsSpec`, `toBitsCanonicalSpec`, `toBitsStrictSpec`,
+  `toBitsStrictModulusSpec`, `lessThanSpec`; `docs/poc-results.md`, gap 4; TODO B6): Verify that
+  `toBits_implements_canonical` requires `2^k ≤ modulus`, `toBitsStrict_implements` requires
+  `bound ≤ modulus` with unconditional `Sound` (`advice`-only bounds),
+  `toBitsStrict_implements_modulus` achieves total completeness (`advice := True`) when
+  `modulus ≤ 2^k`, and `lessThan_implements` guards `2^(k+1) ≤ modulus` and
+  `toNat x, toNat y < 2^k` in `pre`.
+- **Constant comparison, strict full-width decomposition & forged overflow test**
+  (`Lurk/Gadgets/Bits.lean`, `lessThanConst`, `assertLessThanConst`, `toBitsStrict`, `lessThan`;
+  `Tests/GadgetsBits.lean`): Verify `assertLessThanConstSpec` uses non-vacuous `AssertSpec`,
+  `lessThanConst` skips trailing zero bits (≤ `k-1` constraints, linear `linNodes` via
+  `boolAnd`/`boolOr`), and `Tests/GadgetsBits.lean` confirms forged non-canonical `1 + Pasta.q` is
+  accepted by `toBits 255` and rejected by `toBitsStrict 255 Pasta.q` (511c/509a, 0 blow-up
+  warnings).
+- **Wiring & TODO B6 / gap 4 closure** (`proofs/LurkProofs.lean`, `docs/TODO.md`,
+  `docs/poc-results.md`): Wires `LurkProofs.Gadgets.Bits` into `LurkProofs` and closes TODO B6 /
+  PoC gap 4.
+
 ## [RG-15] Add and verify Nova Relaxed R1CS folding verifier gadget (2026-11-22)
 
 - **Nova NIFS folding equations & shapes** (`Lurk/Gadgets/NovaFold.lean`, `RelaxedR1CSInstance`,

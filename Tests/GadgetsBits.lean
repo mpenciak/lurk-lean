@@ -2,6 +2,7 @@ import Lurk.Field.Reference
 import Lurk.Circuit.Check
 import Lurk.Gadgets.Basic
 import Lurk.Gadgets.Bool
+import Lurk.Gadgets.Bits
 
 /-!
 # Runtime tests for Basic, Bool, Bits, and Mux gadgets
@@ -131,6 +132,136 @@ def run : IO Nat := do
     pure ())
   IO.println ""
   IO.println boolBenchC.report
+  IO.println ""
+
+  -- fromBits (0 constraints, 0 allocs)
+  let fromBitsC ← compile! (H := Unit) 9 (do
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput i.val
+    let r ← fromBits bits
+    assertEq r (pubInput 8))
+  expect "fromBits(8): 1 total constraint (just assertEq), 0 allocs"
+    (fromBitsC.shape.numConstraints == 1 && fromBitsC.shape.numAux == 0)
+  expect "fromBits(8): 0xA5 recomposes"
+    (fromBitsC.check () #[1, 0, 1, 0, 0, 1, 0, 1, f 0xA5]).isEmpty
+  expect "fromBits(8): wrong recomposition rejected"
+    (!(fromBitsC.check () #[1, 0, 1, 0, 0, 1, 0, 1, f 0xA4]).isEmpty)
+
+  -- lessThanConst: edge bounds (0, 2^k, power of 2, general bound)
+  let ltc0 ← compile! (H := Unit) 9 (do
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput i.val
+    let r ← lessThanConst 8 0 bits
+    assertEq r (pubInput 8))
+  expect "lessThanConst(8, 0): 0 gadget constraints"
+    (ltc0.shape.numConstraints == 1 && ltc0.shape.numAux == 0)
+  expect "lessThanConst(8, 0): 0 < 0 is 0"
+    (ltc0.check () #[0, 0, 0, 0, 0, 0, 0, 0, 0]).isEmpty
+
+  let ltc256 ← compile! (H := Unit) 9 (do
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput i.val
+    let r ← lessThanConst 8 256 bits
+    assertEq r (pubInput 8))
+  expect "lessThanConst(8, 256): 0 gadget constraints"
+    (ltc256.shape.numConstraints == 1 && ltc256.shape.numAux == 0)
+  expect "lessThanConst(8, 256): 255 < 256 is 1"
+    (ltc256.check () #[1, 1, 1, 1, 1, 1, 1, 1, 1]).isEmpty
+
+  let ltc128 ← compile! (H := Unit) 9 (do
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput i.val
+    let r ← lessThanConst 8 128 bits
+    assertEq r (pubInput 8))
+  expect "lessThanConst(8, 128): 0 gadget constraints (trailing zeros)"
+    (ltc128.shape.numConstraints == 1 && ltc128.shape.numAux == 0)
+  expect "lessThanConst(8, 128): 127 < 128 is 1"
+    (ltc128.check () #[1, 1, 1, 1, 1, 1, 1, 0, 1]).isEmpty
+  expect "lessThanConst(8, 128): 128 < 128 is 0"
+    (ltc128.check () #[0, 0, 0, 0, 0, 0, 0, 1, 0]).isEmpty
+
+  let bitsOf (k n : Nat) : Array F :=
+    (Array.range k).map fun i => if n.testBit i then 1 else 0
+
+  let ltc173 ← compile! (H := Unit) 9 (do
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput i.val
+    let r ← lessThanConst 8 173 bits
+    assertEq r (pubInput 8))
+  expect "lessThanConst(8, 173): 7 gadget constraints + 1 assertEq, 7 allocs"
+    (ltc173.shape.numConstraints == 8 && ltc173.shape.numAux == 7)
+  for (v, expected) in [(0, 1), (172, 1), (173, 0), (174, 0), (255, 0)] do
+    expect s!"lessThanConst(8, 173): {v} < 173 is {expected}"
+      (ltc173.check () ((bitsOf 8 v).push (f expected))).isEmpty
+  -- Forged output claiming 173 < 173 is rejected even if intermediate witness is tampered.
+  let ltc173Wit := ltc173.witgen () ((bitsOf 8 173).push 0)
+  let forged173Wit := ltc173Wit.set! (ltc173Wit.size - 1) 1
+  expect "lessThanConst(8, 173): forged 173 < 173 rejected"
+    (!ltc173.shape.isSat (R1CS.assemble forged173Wit ((bitsOf 8 173).push 1)))
+
+  -- toBitsStrict (full-width 255-bit Pallas scalar modulus Pasta.q)
+  let raw255C ← compile! (H := Unit) 1 (toBits 255 (pubInput 0))
+  let strict255C ← compile! (H := Unit) 1 (toBitsStrict 255 Pasta.q (pubInput 0))
+  expect "toBitsStrict(255, q): 511 constraints (256 + 255), 509 allocs"
+    (strict255C.shape.numConstraints == 511 && strict255C.shape.numAux == 509)
+  expect "toBitsStrict(255, q): x = 0 passes" (strict255C.check () #[0]).isEmpty
+  expect "toBitsStrict(255, q): x = 1 passes" (strict255C.check () #[1]).isEmpty
+  expect "toBitsStrict(255, q): x = 0xDEADBEEF passes"
+    (strict255C.check () #[f 0xDEADBEEF]).isEmpty
+  expect "toBitsStrict(255, q): x = q - 1 (max field element) passes"
+    (strict255C.check () #[-(1 : F)]).isEmpty
+  -- Forged overflow attack: 1 + q < 2^255 recomposes to 1 mod q.
+  -- Plain `toBits 255` accepts this non-canonical representation, while `toBitsStrict` rejects it!
+  let forgedOverflowBits := bitsOf 255 (1 + Pasta.q)
+  expect "toBits(255): accepts forged non-canonical 1 + q (shows why B6 is needed)"
+    (raw255C.shape.isSat (R1CS.assemble forgedOverflowBits #[1]))
+  -- Build a full witness for `strict255C` starting from the forged `1 + q` bits and running
+  -- `lessThanConst` honestly on those bits (which yields lt = 0, failing `lt = 1`).
+  let strictForgedCheck ← compile! (H := Unit) 255 (do
+    let bits : Vector (Lin F) 255 := Vector.ofFn fun i : Fin 255 => pubInput i.val
+    assertLessThanConst 255 Pasta.q bits)
+  expect "assertLessThanConst(255, q): rejects forged 1 + q"
+    ((strictForgedCheck.check () forgedOverflowBits).size == 1)
+  expect "toBitsStrict(255, q): rejects forged 1 + q witness"
+    (!strict255C.shape.isSat
+      (R1CS.assemble (forgedOverflowBits ++ strictForgedCheck.witgen () forgedOverflowBits) #[1]))
+
+  -- lessThan (k-bit comparison, k + 2 constraints)
+  let lt8C ← compile! (H := Unit) 3 (do
+    let r ← lessThan 8 (pubInput 0) (pubInput 1)
+    assertEq r (pubInput 2))
+  expect "lessThan(8): 10 gadget constraints + 1 assertEq, 9 allocs"
+    (lt8C.shape.numConstraints == 11 && lt8C.shape.numAux == 9)
+  for (x, y, expected) in
+      [(0, 0, 0), (0, 1, 1), (1, 0, 0), (42, 42, 0), (42, 43, 1),
+       (43, 42, 0), (0, 255, 1), (255, 0, 0), (255, 255, 0)] do
+    expect s!"lessThan(8): {x} < {y} is {expected}"
+      (lt8C.check () #[f x, f y, f expected]).isEmpty
+  let lt8Wit := lt8C.witgen () #[f 50, f 40, 0]
+  expect "lessThan(8): forged 50 < 40 = 1 rejected"
+    (!lt8C.shape.isSat (R1CS.assemble lt8Wit #[f 50, f 40, 1]))
+
+  let lt64C ← compile! (H := Unit) 3 (do
+    let r ← lessThan 64 (pubInput 0) (pubInput 1)
+    assertEq r (pubInput 2))
+  expect "lessThan(64): 66 gadget constraints + 1 assertEq, 65 allocs"
+    (lt64C.shape.numConstraints == 67 && lt64C.shape.numAux == 65)
+  let u64Max := 2 ^ 64 - 1
+  expect "lessThan(64): (2^64 - 2) < (2^64 - 1) is 1"
+    (lt64C.check () #[f (u64Max - 1), f u64Max, 1]).isEmpty
+  expect "lessThan(64): (2^64 - 1) < (2^64 - 2) is 0"
+    (lt64C.check () #[f u64Max, f (u64Max - 1), 0]).isEmpty
+  expect "lessThan(64): (2^64 - 1) < (2^64 - 1) is 0"
+    (lt64C.check () #[f u64Max, f u64Max, 0]).isEmpty
+
+  -- Check zero blow-up warnings on full-width 255-bit strict decomposition and 64-bit lessThan
+  let s255 := strict255C.scopes.total
+  IO.println s!"toBitsStrict(255, q): constraints={s255.constraints}, allocs={s255.allocs}, \
+    nnz=({s255.nnzA}, {s255.nnzB}, {s255.nnzC}) [total {s255.nnz}], linNodes={s255.linNodes}"
+  expect "toBitsStrict(255, q): zero blowupWarnings" (strict255C.blowupWarnings.isEmpty)
+  expect "lessThan(64): zero blowupWarnings" (lt64C.blowupWarnings.isEmpty)
+
+  -- Compact Compiled.report for Bits suite
+  let bitsBenchC ← compile! (H := Unit) 3 (scope "bitsSuite" do
+    let _ ← toBitsStrict 8 173 (pubInput 0)
+    let _ ← lessThan 8 (pubInput 1) (pubInput 2)
+    pure ())
+  IO.println bitsBenchC.report
   IO.println ""
 
   failed.get

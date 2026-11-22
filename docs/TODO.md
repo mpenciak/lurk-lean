@@ -36,8 +36,6 @@ This is a proposal, not an agreement.
 - **B5. Verify the compiler.** Prove that a compiled row evaluates to the same value as its `Lin`
   tree, so that theorems about operations become theorems about the R1CS matrices (gap 2). ArkLib's
   definition of the R1CS relation is a possible target.
-- **B6. Verify the remaining gadgets**: `mul`, `select`, `toBits`, `uncons` (gap 4). `toBits` also
-  needs a full-width variant with a check that the bits encode a value below the modulus.
 - **B7. Measure the DSL on a realistic circuit.** Build time, witness generation time and memory for
   something the size of a Poseidon permutation. This tests the cost of the builder representation
   (I1) and of one closure per allocation before more is built on them.

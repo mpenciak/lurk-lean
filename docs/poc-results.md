@@ -42,6 +42,6 @@ Finished 2026-11-19.
 3. **No concrete field has a `FieldModel` instance.** The theorems hold for every `FieldModel`.
    Applying them to the reference field or the fast field needs a proof that the field is a field,
    which needs primality of the Pasta moduli. CompPoly has those proofs.
-4. **Only `isZero` and the equality test are verified.** `mul`, `select`, `toBits` and `uncons` are
-   tested only. `toBits` is sound only for widths below the field's bit length, which its
-   documentation says and nothing enforces.
+4. **Only `isZero` and the equality test are verified (closed 2026-11-22).** `assertEq`,
+   `assertBool`, `mul`, `square`, `select`, `uncons`/`car`, `toBits`, and full-width `toBitsStrict`
+   (with `< modulus` range check) are now all verified in `proofs/LurkProofs/Gadgets/`.
