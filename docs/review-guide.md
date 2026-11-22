@@ -29,6 +29,26 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-15] Add and verify Nova Relaxed R1CS folding verifier gadget (2026-11-22)
+
+- **Nova NIFS folding equations & shapes** (`Lurk/Gadgets/NovaFold.lean`, `RelaxedR1CSInstance`,
+  `R1CSInstance`, `NovaFoldInput`, `novaFold`, `novaFoldWith`, `novaFoldStrictWith`; E4, D12):
+  Verify the four folding equations (`commW' = commW₁ + [rBits]·commW₂`,
+  `commE' = commE₁ + [rBits]·commT`, `u' = u₁ + r`, `x' = x₁ + r·x₂`), D12 parameterization over
+  arbitrary `scalarMul'` and `add'` gadgets, and `novaFold_relaxed_r1cs_row` algebraic row-folding
+  invariant.
+- **Challenge binding & non-vacuous strict spec** (`proofs/LurkProofs/Gadgets/NovaFold.lean`,
+  `novaFoldSpec`, `novaFoldStrictSpec`, `novaFoldStrictWith_sound`/`complete`, `onCurve_novaFold`):
+  Verify `novaFoldStrictSpec` puts `novaFoldChallengeValid` (`rBits` boolean and
+  `r = bitsValue rBits`) in completeness-only `advice` (never `pre`), so `Sound` prevents a
+  malicious prover from forging mismatched `r` vs `rBits` or non-boolean bits. Note
+  `bitsValue rBits = r` holds mod `p`; for Nova's 128-bit challenges `2^128 < min(p, q)` gives
+  unique integer agreement across the Pasta cycle.
+- **128-bit Nova folding scaling, tests & wiring** (`Tests/GadgetsNova.lean`, `Lurk.lean`,
+  `proofs/LurkProofs.lean`): 22 new tests across Pallas & Vesta (including forged mismatched
+  `(r, rBits)` and non-boolean `rBits` rejection) and `novaFoldStrict(128)` metrics (8104c, 7975a,
+  54796 `linNodes`, 1.50× `nnz`).
+
 ## [RG-14] Use mergeSort in toRow, expose CompileState, add blow-up warnings and polish tests (2026-11-22)
 
 - **O(n log n) `Lin.toRow`, public `CompileState`, and B8 blow-up warnings**

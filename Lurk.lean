@@ -12,3 +12,4 @@ import Lurk.Gadgets.Bits
 import Lurk.Gadgets.Cons
 import Lurk.Gadgets.Poseidon
 import Lurk.Gadgets.Curve
+import Lurk.Gadgets.NovaFold

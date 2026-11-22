@@ -2,6 +2,7 @@ import Lurk.Field.Reference
 import Lurk.Circuit.Check
 import Lurk.Gadgets.Basic
 import Lurk.Gadgets.Curve
+import Lurk.Gadgets.NovaFold
 
 /-!
 # Runtime tests for Nova verifier gadgets (Curve, NovaFold, NonNative)
@@ -43,6 +44,104 @@ private def pointArr {F : Type} (p : CurvePoint F) : Array F :=
 
 private def natToBits {F : Type} [PrimeField F] (k n : Nat) : Vector F k :=
   Vector.ofFn fun i : Fin k => if n.testBit i then 1 else 0
+
+private def relaxedArr {F : Type} (inst : RelaxedR1CSInstance F) : Array F :=
+  pointArr inst.commW ++ pointArr inst.commE ++ #[inst.u, inst.x]
+
+private def pubRelaxed {F : Type} [PrimeField F] (offset : Nat) : RelaxedR1CSInstance (Lin F) :=
+  ⟨pubPoint offset, pubPoint (offset + 3), pubInput (offset + 6), pubInput (offset + 7)⟩
+
+private def assertRelaxedEq {F H : Type} [PrimeField F]
+    (a b : RelaxedR1CSInstance (Lin F)) : Circuit F H Unit := do
+  assertPointEq a.commW b.commW
+  assertPointEq a.commE b.commE
+  assertEq a.u b.u "relaxed.u"
+  assertEq a.x b.x "relaxed.x"
+
+private def runNovaFoldTests {F : Type} [PrimeField F] (fieldName : String)
+    (failed : IO.Ref Nat) : IO Unit := do
+  let expect := expect failed
+  let b : F := pastaB
+  let g : CurvePoint F := ⟨-(1 : F), ((2 : Nat) : F), 0⟩
+  let g2 := pointDouble g
+  let g3 := pointAdd g2 g
+  let g5 := pointAdd g2 g3
+  let inf : CurvePoint F := CurvePoint.inf
+
+  -- Layout of public inputs for k = 8:
+  -- running (8: commW[3], commE[3], u, x) | fresh (4: commW[3], x) | commT (3) | r (1) | rBits (8) | expected (8)
+  -- Total = 32 public inputs.
+  let mkFoldPub (inp : NovaFoldInput 8 F) (out : RelaxedR1CSInstance F) : Array F :=
+    relaxedArr inp.running ++ pointArr inp.fresh.commW ++ #[inp.fresh.x] ++
+    pointArr inp.commT ++ #[inp.r] ++ inp.rBits.toArray ++ relaxedArr out
+
+  let mkFoldCircuit (strict : Bool) : Circuit F Unit Unit := do
+    let running := pubRelaxed 0
+    let fresh : R1CSInstance (Lin F) := ⟨pubPoint 8, pubInput 11⟩
+    let commT := pubPoint 12
+    let r := pubInput 15
+    let rBits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput (16 + i.val)
+    let inp : NovaFoldInput 8 (Lin F) := ⟨running, fresh, commT, r, rBits⟩
+    let out ← if strict then novaFoldStrictGadget inp else novaFoldGadget inp
+    assertRelaxedEq out (pubRelaxed 24)
+
+  let foldC ← compile! (F := F) (H := Unit) 32 (mkFoldCircuit false)
+  let strictC ← compile! (F := F) (H := Unit) 32 (mkFoldCircuit true)
+  -- novaFoldGadget(8): 62*8 + 39 = 535 gadget + 8 assertEq = 543c, 535a.
+  expect s!"{fieldName}: novaFold(8) shape (535 gadget + 8 eq = 543c, 535a)"
+    (foldC.shape.numConstraints == 543 && foldC.shape.numAux == 535)
+  -- novaFoldStrictGadget(8): 63*8 + 40 = 544 gadget + 8 assertEq = 552c, 535a.
+  expect s!"{fieldName}: novaFoldStrict(8) shape (544 gadget + 8 eq = 552c, 535a)"
+    (strictC.shape.numConstraints == 552 && strictC.shape.numAux == 535)
+
+  -- Non-trivial fold: running = (2G, 3G, u=7, x=11), fresh = (G, x=13), commT = 5G, r = 0x2D (45).
+  let rNat := 45
+  let inp1 : NovaFoldInput 8 F :=
+    ⟨⟨g2, g3, ((7 : Nat) : F), ((11 : Nat) : F)⟩,
+     ⟨g, ((13 : Nat) : F)⟩,
+     g5,
+     ((rNat : Nat) : F),
+     natToBits 8 rNat⟩
+  let out1 := novaFold inp1
+  expect s!"{fieldName}: novaFold output commitments are on curve"
+    (isOnCurve b out1.commW && isOnCurve b out1.commE)
+  expect s!"{fieldName}: novaFold(8) satisfies non-trivial fold"
+    (foldC.check () (mkFoldPub inp1 out1)).isEmpty
+  expect s!"{fieldName}: novaFoldStrict(8) satisfies non-trivial fold"
+    (strictC.check () (mkFoldPub inp1 out1)).isEmpty
+
+  -- Base-case fold from running infinity (O, O, u=0, x=0) with r = 1.
+  let inpBase : NovaFoldInput 8 F :=
+    ⟨⟨inf, inf, 0, 0⟩, ⟨g, ((99 : Nat) : F)⟩, g2, 1, natToBits 8 1⟩
+  let outBase := novaFold inpBase
+  expect s!"{fieldName}: novaFoldStrict(8) base case (O, O, 0, 0) + 1*(G, 99)"
+    (outBase.commW == g && outBase.commE == g2 && outBase.u == 1 && outBase.x == ((99 : Nat) : F) &&
+     (strictC.check () (mkFoldPub inpBase outBase)).isEmpty)
+
+  -- Zero-challenge fold (r = 0) leaves running instance unchanged.
+  let inpZero : NovaFoldInput 8 F :=
+    ⟨⟨g2, g3, ((7 : Nat) : F), ((11 : Nat) : F)⟩, ⟨g, ((13 : Nat) : F)⟩, g5, 0, natToBits 8 0⟩
+  let outZero := novaFold inpZero
+  expect s!"{fieldName}: novaFoldStrict(8) r = 0 is identity"
+    (outZero == inpZero.running && (strictC.check () (mkFoldPub inpZero outZero)).isEmpty)
+
+  -- Forged output x' rejected.
+  let badOut : RelaxedR1CSInstance F := ⟨out1.commW, out1.commE, out1.u, out1.x + 1⟩
+  expect s!"{fieldName}: novaFoldStrict(8) rejects forged x'"
+    (!(strictC.check () (mkFoldPub inp1 badOut)).isEmpty)
+
+  -- Mismatched (r, rBits) attack: r = 46 while rBits = bits(45) -> rejected by novaFoldStrict!
+  let badChall : NovaFoldInput 8 F :=
+    ⟨inp1.running, inp1.fresh, inp1.commT, ((46 : Nat) : F), natToBits 8 45⟩
+  expect s!"{fieldName}: novaFoldStrict(8) rejects mismatched r vs rBits"
+    (!(strictC.check () (mkFoldPub badChall (novaFold badChall))).isEmpty)
+
+  -- Non-boolean challenge bit attack: rBits[0] = 2 -> rejected by novaFoldStrict!
+  let badBits : Vector F 8 := (natToBits 8 45).set 0 ((2 : Nat) : F)
+  let badBitInp : NovaFoldInput 8 F :=
+    ⟨inp1.running, inp1.fresh, inp1.commT, ((46 : Nat) : F), badBits⟩
+  expect s!"{fieldName}: novaFoldStrict(8) rejects non-boolean rBits"
+    (!(strictC.check () (mkFoldPub badBitInp (novaFold badBitInp))).isEmpty)
 
 private def runCurveFieldTests {F : Type} [PrimeField F] (fieldName : String)
     (failed : IO.Ref Nat) : IO Unit := do
@@ -179,6 +278,30 @@ def run : IO Nat := do
   runCurveFieldTests (F := Pasta.VestaScalar) "Pallas (𝔽_p)" failed
   -- Vesta curve is y² = x³ + 5 over 𝔽_q (`Pasta.PallasScalar`).
   runCurveFieldTests (F := Pasta.PallasScalar) "Vesta (𝔽_q)" failed
+
+  -- Nova folding verifier tests on both Pallas and Vesta.
+  runNovaFoldTests (F := Pasta.VestaScalar) "Pallas (𝔽_p)" failed
+  runNovaFoldTests (F := Pasta.PallasScalar) "Vesta (𝔽_q)" failed
+
+  -- 128-bit Nova folding verifier scaling check (standard 128-bit NIFS challenge width).
+  let fold128C ← compile! (F := Pasta.VestaScalar) (H := Unit) 144 (do
+    let running := pubRelaxed 0
+    let fresh : R1CSInstance (Lin Pasta.VestaScalar) := ⟨pubPoint 8, pubInput 11⟩
+    let commT := pubPoint 12
+    let r := pubInput 15
+    let rBits : Vector (Lin Pasta.VestaScalar) 128 :=
+      Vector.ofFn fun i : Fin 128 => pubInput (16 + i.val)
+    let _ ← novaFoldStrictGadget ⟨running, fresh, commT, r, rBits⟩
+    pure ())
+  expect "novaFoldStrict(128): 63*128 + 40 = 8104 constraints, 62*128 + 39 = 7975 allocs"
+    (fold128C.shape.numConstraints == 8104 && fold128C.shape.numAux == 7975)
+  let foldStats := fold128C.scopes.total
+  let foldNnz := foldStats.nnzA + foldStats.nnzB + foldStats.nnzC
+  IO.println s!"novaFoldStrict(128): constraints={foldStats.constraints}, allocs={foldStats.allocs}, \
+    nnz=({foldStats.nnzA}, {foldStats.nnzB}, {foldStats.nnzC}) [total {foldNnz}], \
+    linNodes={foldStats.linNodes}"
+  expect "novaFoldStrict(128): no Lin blow-up (linNodes < 3 * nnz)"
+    (foldStats.linNodes < 3 * foldNnz)
 
   -- Size / linNodes report for curve suite + 255-bit scalarMulBits scaling check.
   let curveSuiteC ← compile! (F := Pasta.VestaScalar) (H := Unit) 10 (scope "curveSuite" do

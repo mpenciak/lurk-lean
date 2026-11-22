@@ -7,4 +7,5 @@ import LurkProofs.Gadgets.IsEqual
 import LurkProofs.Gadgets.Cons
 import LurkProofs.Gadgets.Poseidon
 import LurkProofs.Gadgets.Curve
+import LurkProofs.Gadgets.NovaFold
 import LurkProofs.Examples.Refinement
