@@ -3,6 +3,7 @@ import Lurk.Circuit.Check
 import Lurk.Gadgets.Basic
 import Lurk.Gadgets.Curve
 import Lurk.Gadgets.NovaFold
+import Lurk.Gadgets.NonNative
 
 /-!
 # Runtime tests for Nova verifier gadgets (Curve, NovaFold, NonNative)
@@ -143,6 +144,131 @@ private def runNovaFoldTests {F : Type} [PrimeField F] (fieldName : String)
   expect s!"{fieldName}: novaFoldStrict(8) rejects non-boolean rBits"
     (!(strictC.check () (mkFoldPub badBitInp (novaFold badBitInp))).isEmpty)
 
+private def pubLimbs {F : Type} [PrimeField F] (k offset : Nat) : Limbs k (Lin F) :=
+  ⟨Vector.ofFn fun i : Fin k => pubInput (offset + i.val)⟩
+
+private def runNonNativeTests (failed : IO.Ref Nat) : IO Unit := do
+  let expect := expect failed
+
+  -- assertRangeBits(8)
+  let rngC ← compile! (F := Pasta.VestaScalar) (H := Unit) 1 (assertRangeBits 8 (pubInput 0))
+  expect "nonNative: assertRangeBits(8) shape (9c, 8a)"
+    (rngC.shape.numConstraints == 9 && rngC.shape.numAux == 8)
+  expect "nonNative: assertRangeBits(8) accepts 0" (rngC.check () #[0]).isEmpty
+  expect "nonNative: assertRangeBits(8) accepts 255"
+    (rngC.check () #[((255 : Nat) : Pasta.VestaScalar)]).isEmpty
+  expect "nonNative: assertRangeBits(8) rejects 256"
+    (!(rngC.check () #[((256 : Nat) : Pasta.VestaScalar)]).isEmpty)
+
+  -- limbsAdd (k = 4, w = 16): 64-bit multi-limb addition with carry propagation
+  let addC ← compile! (F := Pasta.VestaScalar) (H := Unit) 13 (do
+    let a := pubLimbs 4 0
+    let b := pubLimbs 4 4
+    let out ← limbsAdd 16 (a, b)
+    assertLimbsEq out.sum (pubLimbs 4 8)
+    assertEq out.carry (pubInput 12) "carry")
+  expect "nonNative: limbsAdd(k=4, w=16) shape (4*19 + 5 = 81c, 4*18 = 72a)"
+    (addC.shape.numConstraints == 81 && addC.shape.numAux == 72)
+  let x1 : Nat := 0x123456789ABCDEF0
+  let y1 : Nat := 0x0001000200030004
+  let a1 : Limbs 4 Pasta.VestaScalar := natToLimbs 4 16 x1
+  let b1 : Limbs 4 Pasta.VestaScalar := natToLimbs 4 16 y1
+  let s1 := limbsAddNative 16 a1 b1
+  expect "nonNative: limbsAdd(k=4, w=16) no-carry sum"
+    (limbsToNat 16 s1.sum == x1 + y1 && s1.carry == 0 &&
+     (addC.check () (a1.limbs.toArray ++ b1.limbs.toArray ++ s1.sum.limbs.toArray ++ #[s1.carry])).isEmpty)
+  -- Carry propagation across all 4 limbs: (2^64 - 1) + 1 = 0 with carry = 1.
+  let max64 : Nat := 2 ^ 64 - 1
+  let aMax : Limbs 4 Pasta.VestaScalar := natToLimbs 4 16 max64
+  let bOne : Limbs 4 Pasta.VestaScalar := natToLimbs 4 16 1
+  let sWrap := limbsAddNative 16 aMax bOne
+  expect "nonNative: limbsAdd(k=4, w=16) full carry cascade (2^64-1)+1"
+    (limbsToNat 16 sWrap.sum == 0 && sWrap.carry == 1 &&
+     (addC.check () (aMax.limbs.toArray ++ bOne.limbs.toArray ++ sWrap.sum.limbs.toArray ++ #[sWrap.carry])).isEmpty)
+  expect "nonNative: limbsAdd(k=4, w=16) rejects forged carry=0"
+    (!(addC.check () (aMax.limbs.toArray ++ bOne.limbs.toArray ++ sWrap.sum.limbs.toArray ++ #[0])).isEmpty)
+
+  -- limbsMul (k = 4, w = 16, cw = 18): exact 64x64 -> 128-bit multiplication
+  let mulC ← compile! (F := Pasta.VestaScalar) (H := Unit) 16 (do
+    let a := pubLimbs 4 0
+    let b := pubLimbs 4 4
+    let prod ← limbsMul 16 18 (a, b)
+    assertLimbsEq prod (pubLimbs 8 8))
+  let p1 : Limbs 8 Pasta.VestaScalar := limbsMulNative 16 a1 b1
+  expect "nonNative: limbsMul(k=4, w=16) 64x64 -> 128-bit exact product"
+    (limbsToNat 16 p1 == x1 * y1 &&
+     (mulC.check () (a1.limbs.toArray ++ b1.limbs.toArray ++ p1.limbs.toArray)).isEmpty)
+  let pMax : Limbs 8 Pasta.VestaScalar := limbsMulNative 16 aMax aMax
+  expect "nonNative: limbsMul(k=4, w=16) (2^64-1)^2 exact product"
+    (limbsToNat 16 pMax == max64 * max64 &&
+     (mulC.check () (aMax.limbs.toArray ++ aMax.limbs.toArray ++ pMax.limbs.toArray)).isEmpty)
+  let badProd : Limbs 8 Pasta.VestaScalar := natToLimbs 8 16 (max64 * max64 - 1)
+  expect "nonNative: limbsMul(k=4, w=16) rejects wrong product"
+    (!(mulC.check () (aMax.limbs.toArray ++ aMax.limbs.toArray ++ badProd.limbs.toArray)).isEmpty)
+
+  -- Real 256-bit Pasta cross-field modular multiplication (k = 4, w = 64, cw = 66):
+  -- 1) Emulate Vesta modulus `Pasta.q` inside Pallas base field `𝔽_p` (`Pasta.VestaScalar`).
+  let qLimbs : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 Pasta.q
+  expect "nonNative: Pasta.q round-trips through 4x64 limbs"
+    (limbsToNat 64 qLimbs == Pasta.q)
+  let modQC ← compile! (F := Pasta.VestaScalar) (H := Unit) 16 (do
+    let a := pubLimbs 4 0
+    let b := pubLimbs 4 4
+    let out ← limbsMulMod 64 66 qLimbs (a, b)
+    assertLimbsEq out.quot (pubLimbs 4 8)
+    assertLimbsEq out.rem (pubLimbs 4 12))
+  let testMulModQ (label : String) (an bn : Nat) : IO Unit := do
+    let aL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 an
+    let bL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 bn
+    let qL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 ((an * bn) / Pasta.q)
+    let rL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 ((an * bn) % Pasta.q)
+    expect s!"nonNative (mod Pasta.q in 𝔽_p): {label}"
+      (modQC.check () (aL.limbs.toArray ++ bL.limbs.toArray ++ qL.limbs.toArray ++ rL.limbs.toArray)).isEmpty
+  testMulModQ "(q - 1) * (q - 2) ≡ 2 (mod q)" (Pasta.q - 1) (Pasta.q - 2)
+  testMulModQ "254-bit * 254-bit mod q"
+    0x123456789abcdef0fedcba98765432100123456789abcdef1122334455667788
+    0x2fedcba9876543210123456789abcdef88776655443322110fedcba987654321
+  testMulModQ "0 * (q - 1) = 0" 0 (Pasta.q - 1)
+  -- Forged remainder rejected:
+  let aF : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 (Pasta.q - 1)
+  let bF : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 (Pasta.q - 2)
+  let qF : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 (((Pasta.q - 1) * (Pasta.q - 2)) / Pasta.q)
+  let rBad : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 3
+  expect "nonNative (mod Pasta.q in 𝔽_p): rejects forged remainder (3 instead of 2)"
+    (!(modQC.check () (aF.limbs.toArray ++ bF.limbs.toArray ++ qF.limbs.toArray ++ rBad.limbs.toArray)).isEmpty)
+
+  -- 2) Emulate Pallas modulus `Pasta.p` inside Vesta base field `𝔽_q` (`Pasta.PallasScalar`).
+  let pLimbs : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 Pasta.p
+  expect "nonNative: Pasta.p round-trips through 4x64 limbs"
+    (limbsToNat 64 pLimbs == Pasta.p)
+  let modPC ← compile! (F := Pasta.PallasScalar) (H := Unit) 16 (do
+    let a := pubLimbs 4 0
+    let b := pubLimbs 4 4
+    let out ← limbsMulMod 64 66 pLimbs (a, b)
+    assertLimbsEq out.quot (pubLimbs 4 8)
+    assertLimbsEq out.rem (pubLimbs 4 12))
+  let aP : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 (Pasta.p - 1)
+  let bP : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 (Pasta.p - 3)
+  let qP : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 (((Pasta.p - 1) * (Pasta.p - 3)) / Pasta.p)
+  let rP : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 (((Pasta.p - 1) * (Pasta.p - 3)) % Pasta.p)
+  expect "nonNative (mod Pasta.p in 𝔽_q): (p - 1) * (p - 3) ≡ 3 (mod p)"
+    (limbsToNat 64 rP == 3 &&
+     (modPC.check () (aP.limbs.toArray ++ bP.limbs.toArray ++ qP.limbs.toArray ++ rP.limbs.toArray)).isEmpty)
+
+  -- Size & blow-up check for 256-bit Pasta limbsMulMod (k = 4, w = 64, cw = 66).
+  let modQBenchC ← compile! (F := Pasta.VestaScalar) (H := Unit) 8 (do
+    let _ ← limbsMulMod 64 66 qLimbs (pubLimbs 4 0, pubLimbs 4 4)
+    pure ())
+  let nnStats := modQBenchC.scopes.total
+  let nnNnz := nnStats.nnzA + nnStats.nnzB + nnStats.nnzC
+  IO.println s!"limbsMulMod(k=4, w=64, cw=66): constraints={nnStats.constraints}, \
+    allocs={nnStats.allocs}, nnz=({nnStats.nnzA}, {nnStats.nnzB}, {nnStats.nnzC}) [total {nnNnz}], \
+    linNodes={nnStats.linNodes}, blowupWarnings={modQBenchC.blowupWarnings.size}"
+  expect "nonNative: limbsMulMod(4x64) has zero blowupWarnings"
+    modQBenchC.blowupWarnings.isEmpty
+  expect "nonNative: limbsMulMod(4x64) linear Lin size (linNodes < 3 * nnz)"
+    (nnStats.linNodes < 3 * nnNnz)
+
 private def runCurveFieldTests {F : Type} [PrimeField F] (fieldName : String)
     (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
@@ -282,6 +408,9 @@ def run : IO Nat := do
   -- Nova folding verifier tests on both Pallas and Vesta.
   runNovaFoldTests (F := Pasta.VestaScalar) "Pallas (𝔽_p)" failed
   runNovaFoldTests (F := Pasta.PallasScalar) "Vesta (𝔽_q)" failed
+
+  -- Non-native multi-limb & 256-bit Pasta modular multiplication tests.
+  runNonNativeTests failed
 
   -- 128-bit Nova folding verifier scaling check (standard 128-bit NIFS challenge width).
   let fold128C ← compile! (F := Pasta.VestaScalar) (H := Unit) 144 (do

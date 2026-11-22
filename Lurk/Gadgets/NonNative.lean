@@ -1,0 +1,299 @@
+import Lurk.Gadgets.Basic
+import Lurk.Circuit.Spec
+
+/-!
+# Non-native multi-limb integer and modular arithmetic
+
+Represents big integers in base `B = 2^w` as `k` little-endian field limbs (`Limbs k`), where
+each limb is range-checked to `< 2^w`. This is the arithmetic core needed by Nova's recursive
+verifier when emulating one Pasta curve's scalar/base field inside the other (e.g., `k = 4`
+limbs of `w = 64` bits for 256-bit Pasta field elements inside a ~255-bit native prime field).
+
+Provides:
+- `Limbs k` (`Shape` instance), `LimbsAddOut k`, `LimbsMulModOut k`
+- Native conversions & predicates: `limbsBounded`, `limbsToNat`, `natToLimbs`, `limbsPad`
+- R1CS gadgets:
+  - `assertRangeBits w x`: constrains `x ∈ [0, 2^w)` (`w + 1` constraints, `w` allocs)
+  - `assertLimbsRange w x`: constrains every limb `< 2^w` (`k * (w + 1)` constraints)
+  - `assertLimbsEq a b`: constrains limb-wise equality (`k` constraints)
+  - `limbsAdd w (a, b)`: `k`-limb addition with carry propagation (`k * (w + 3)` constraints)
+  - `limbsMul w cw (a, b)`: schoolbook `k × k → 2k`-limb exact multiplication with non-negative
+    carry propagation (`k²` muls + carry range checks)
+  - `limbsMulModWith` / `limbsMulMod`: non-native modular multiplication verifying
+    `a * b = q * m + r` via witness hints for `(q, r)` and compositional calls to
+    `assertLimbsRange`, `limbsMul`, and `limbsAdd` (docs/decisions.md, D12).
+-/
+
+namespace Lurk
+
+/-- A little-endian multi-limb integer with `k` limbs (`limbs[0]` is least significant). -/
+structure Limbs (k : Nat) (α : Type) where
+  limbs : Vector α k
+  deriving DecidableEq, Repr
+
+instance {k : Nat} : Shape (Limbs k) :=
+  ⟨fun f x => ⟨x.limbs.map f⟩⟩
+
+@[simp] theorem evalShape_limbs {F : Type} [PrimeField F] {k : Nat} (env : Env F)
+    (x : Limbs k (Lin F)) :
+    evalShape (In := Limbs k) env x = ⟨x.limbs.map (Lin.eval env)⟩ := rfl
+
+/-- Output of `limbsAdd`: a `k`-limb sum and a boolean carry-out bit. -/
+structure LimbsAddOut (k : Nat) (α : Type) where
+  sum : Limbs k α
+  carry : α
+  deriving DecidableEq, Repr
+
+instance {k : Nat} : Shape (LimbsAddOut k) :=
+  ⟨fun f o => ⟨Shape.map f o.sum, f o.carry⟩⟩
+
+@[simp] theorem evalShape_limbsAddOut {F : Type} [PrimeField F] {k : Nat} (env : Env F)
+    (o : LimbsAddOut k (Lin F)) :
+    evalShape (In := LimbsAddOut k) env o =
+      ⟨evalShape (In := Limbs k) env o.sum, o.carry.eval env⟩ := rfl
+
+/-- Output of `limbsMulMod`: quotient `q` and remainder `r`, both `k`-limb integers satisfying
+`val a * val b = val q * val m + val r`. -/
+structure LimbsMulModOut (k : Nat) (α : Type) where
+  quot : Limbs k α
+  rem : Limbs k α
+  deriving DecidableEq, Repr
+
+instance {k : Nat} : Shape (LimbsMulModOut k) :=
+  ⟨fun f o => ⟨Shape.map f o.quot, Shape.map f o.rem⟩⟩
+
+@[simp] theorem evalShape_limbsMulModOut {F : Type} [PrimeField F] {k : Nat} (env : Env F)
+    (o : LimbsMulModOut k (Lin F)) :
+    evalShape (In := LimbsMulModOut k) env o =
+      ⟨evalShape (In := Limbs k) env o.quot, evalShape (In := Limbs k) env o.rem⟩ := rfl
+
+section Native
+
+variable {F : Type} [PrimeField F]
+
+/-- Predicate: every limb's canonical integer representative is strictly less than `2 ^ w`. -/
+def limbsBounded (w : Nat) {k : Nat} (x : Limbs k F) : Prop :=
+  ∀ i (hi : i < k), PrimeField.toNat x.limbs[i] < 2 ^ w
+
+/-- Helper computing `∑_{i=0}^{m-1} toNat(xs[i]) * (2^w)^i`. -/
+def limbsToNatAux (w : Nat) {k : Nat} (xs : Vector F k) : (m : Nat) → m ≤ k → Nat
+  | 0, _ => 0
+  | m + 1, hm =>
+    limbsToNatAux w xs m (Nat.le_of_succ_le hm) +
+      PrimeField.toNat xs[m] * (2 ^ w) ^ m
+
+/-- Integer value `∑_{i=0}^{k-1} toNat(x[i]) * (2^w)^i` of a `k`-limb number in base `2^w`. -/
+def limbsToNat (w : Nat) {k : Nat} (x : Limbs k F) : Nat :=
+  limbsToNatAux w x.limbs k (Nat.le_refl k)
+
+/-- Encode a natural number `n` into `k` little-endian `w`-bit limbs. -/
+def natToLimbs (k w : Nat) (n : Nat) : Limbs k F :=
+  ⟨Vector.ofFn fun i : Fin k => (((n / (2 ^ w) ^ i.val) % 2 ^ w : Nat) : F)⟩
+
+/-- Convert a constant `Limbs k F` into constant circuit wires `Limbs k (Lin F)`. -/
+def limbsConst {k : Nat} (x : Limbs k F) : Limbs k (Lin F) :=
+  ⟨x.limbs.map Lin.const⟩
+
+/-- Zero-extend a `k`-limb integer to `2 * k` limbs. -/
+def limbsZeroExtend {α : Type} [Zero α] {k : Nat} (x : Limbs k α) : Limbs (2 * k) α :=
+  ⟨Vector.ofFn fun i : Fin (2 * k) =>
+    if h : i.val < k then x.limbs[i.val] else 0⟩
+
+/-- Native schoolbook column sum `∑_{i+j=t} toNat(a[i]) * toNat(b[j])` (helper over `i < m`). -/
+def schoolbookColNatAux {k : Nat} (a b : Vector F k) (t : Nat) : (m : Nat) → m ≤ k → Nat
+  | 0, _ => 0
+  | m + 1, hm =>
+    let prev := schoolbookColNatAux a b t m (Nat.le_of_succ_le hm)
+    if h : m ≤ t ∧ t - m < k then
+      prev + PrimeField.toNat a[m] * PrimeField.toNat b[t - m]
+    else prev
+
+/-- Native schoolbook column sum `∑_{i+j=t, 0 ≤ i, j < k} toNat(a[i]) * toNat(b[j])`. -/
+def schoolbookColNat {k : Nat} (a b : Limbs k F) (t : Nat) : Nat :=
+  schoolbookColNatAux a.limbs b.limbs t k (Nat.le_refl k)
+
+/-- Native carry-propagating addition on `k` limbs of width `w`. -/
+def limbsAddNative (w : Nat) {k : Nat} (a b : Limbs k F) : LimbsAddOut k F :=
+  let total := limbsToNat w a + limbsToNat w b
+  ⟨natToLimbs k w total, ((total / (2 ^ w) ^ k : Nat) : F)⟩
+
+/-- Native exact multiplication `k × k → 2k` limbs of width `w`. -/
+def limbsMulNative (w : Nat) {k : Nat} (a b : Limbs k F) : Limbs (2 * k) F :=
+  natToLimbs (2 * k) w (limbsToNat w a * limbsToNat w b)
+
+end Native
+
+section Gadgets
+
+variable {F H : Type} [PrimeField F]
+
+/-- Linear combination `∑_{i=0}^{m-1} 2^i * bits[i]` (0 constraints). -/
+def rangeBitsSumAux {w : Nat} (bits : Vector (Lin F) w) : (m : Nat) → m ≤ w → Lin F
+  | 0, _ => 0
+  | m + 1, hm =>
+    rangeBitsSumAux bits m (Nat.le_of_succ_le hm) + .scale (((2 ^ m : Nat) : F)) bits[m]
+
+/-- Constrain the first `m` entries of `bits` to be boolean. `m` constraints. -/
+def rangeBitsBoolAux {w : Nat} (bits : Vector (Lin F) w) :
+    (m : Nat) → m ≤ w → Circuit F H Unit
+  | 0, _ => pure ()
+  | m + 1, hm => do
+    rangeBitsBoolAux bits m (Nat.le_of_succ_le hm)
+    assertBool bits[m] "range bit is boolean"
+
+/-- Constrain `x` to represent a natural number strictly less than `2 ^ w` (when `2 ^ w ≤ p`).
+Allocates `w` bit witnesses and enforces booleanity + recomposition.
+`w + 1` constraints, `w` allocations. -/
+def assertRangeBits (w : Nat) (x : Lin F) : Circuit F H Unit := scope "assertRangeBits" do
+  let bits ← allocN w fun _ env =>
+    let n := PrimeField.toNat (x.eval env)
+    Vector.ofFn fun i : Fin w => if n.testBit i.val then 1 else 0
+  rangeBitsBoolAux bits w (Nat.le_refl w)
+  assertEq (rangeBitsSumAux bits w (Nat.le_refl w)) x "range bits recompose"
+
+/-- Constrain the first `m` limbs of `x` to lie in `[0, 2 ^ w)`. `m * (w + 1)` constraints. -/
+def assertLimbsRangeAux (w : Nat) {k : Nat} (x : Limbs k (Lin F)) :
+    (m : Nat) → m ≤ k → Circuit F H Unit
+  | 0, _ => pure ()
+  | m + 1, hm => do
+    assertLimbsRangeAux w x m (Nat.le_of_succ_le hm)
+    assertRangeBits w x.limbs[m]
+
+/-- Constrain all `k` limbs of `x` to lie in `[0, 2 ^ w)`. `k * (w + 1)` constraints. -/
+def assertLimbsRange (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Circuit F H Unit :=
+  scope "assertLimbsRange" (assertLimbsRangeAux w x k (Nat.le_refl k))
+
+/-- Constrain the first `m` limbs of `a` and `b` to be equal. `m` constraints. -/
+def assertLimbsEqAux {k : Nat} (a b : Limbs k (Lin F)) :
+    (m : Nat) → m ≤ k → Circuit F H Unit
+  | 0, _ => pure ()
+  | m + 1, hm => do
+    assertLimbsEqAux a b m (Nat.le_of_succ_le hm)
+    assertEq a.limbs[m] b.limbs[m] "limb equality"
+
+/-- Constrain two `k`-limb integers to be limb-wise equal. `k` constraints. -/
+def assertLimbsEq {k : Nat} (a b : Limbs k (Lin F)) : Circuit F H Unit :=
+  scope "assertLimbsEq" (assertLimbsEqAux a b k (Nat.le_refl k))
+
+/-- Carry-propagating addition over the first `m` limbs, returning the `m` sum limbs in a
+`Vector (Lin F) m` and the carry-out bit. -/
+def limbsAddAux (w : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
+    (m : Nat) → m ≤ k → Circuit F H (Vector (Lin F) m × Lin F)
+  | 0, _ => pure (#v[], 0)
+  | m + 1, hm => do
+    let (prevLimbs, cIn) ← limbsAddAux w a b m (Nat.le_of_succ_le hm)
+    let ai := a.limbs[m]
+    let bi := b.limbs[m]
+    let baseNat : Nat := 2 ^ w
+    let baseF : F := (baseNat : F)
+    let s ← alloc fun _ env =>
+      let tot := PrimeField.toNat (ai.eval env) + PrimeField.toNat (bi.eval env) +
+        PrimeField.toNat (cIn.eval env)
+      ((tot % baseNat : Nat) : F)
+    let cOut ← alloc fun _ env =>
+      let tot := PrimeField.toNat (ai.eval env) + PrimeField.toNat (bi.eval env) +
+        PrimeField.toNat (cIn.eval env)
+      ((tot / baseNat : Nat) : F)
+    assertEq (ai + bi + cIn) (s + .scale baseF cOut) "limb add carry equation"
+    assertRangeBits w s
+    assertBool cOut "limb add carry is boolean"
+    pure (prevLimbs.push s, cOut)
+
+/-- Multi-limb addition with carry propagation for `k` limbs of width `w`.
+Soundness requires `2 ^ (w + 1) ≤ modulus F` and `limbsBounded w` on both inputs.
+`k * (w + 3)` constraints, `k * (w + 2)` allocations. -/
+def limbsAdd (w : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
+    Circuit F H (LimbsAddOut k (Lin F)) := scope "limbsAdd" do
+  let (sumVec, carry) ← limbsAddAux w ab.1 ab.2 k (Nat.le_refl k)
+  pure ⟨⟨sumVec⟩, carry⟩
+
+/-- Compute the schoolbook convolution column `∑_{i+j=t, i < m} a[i] * b[j]` in-circuit. -/
+def schoolbookColGadgetAux {k : Nat} (a b : Limbs k (Lin F)) (t : Nat) :
+    (m : Nat) → m ≤ k → Circuit F H (Lin F)
+  | 0, _ => pure 0
+  | m + 1, hm => do
+    let prev ← schoolbookColGadgetAux a b t m (Nat.le_of_succ_le hm)
+    if h : m ≤ t ∧ t - m < k then
+      let prod ← mul a.limbs[m] b.limbs[t - m]
+      pure (prev + prod)
+    else
+      pure prev
+
+/-- Compute the schoolbook convolution column `t` (`∑_{i+j=t} a[i] * b[j]`) in-circuit. -/
+def schoolbookColGadget {k : Nat} (a b : Limbs k (Lin F)) (t : Nat) : Circuit F H (Lin F) :=
+  schoolbookColGadgetAux a b t k (Nat.le_refl k)
+
+/-- Propagate non-negative carries across the first `m` schoolbook columns (`m ≤ 2 * k`),
+returning the `m` normalized `w`-bit product limbs and the carry out of column `m - 1`.
+Every intermediate carry is range-checked to `cw` bits. -/
+def limbsMulCarryAux (w cw : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
+    (m : Nat) → m ≤ 2 * k → Circuit F H (Vector (Lin F) m × Lin F)
+  | 0, _ => pure (#v[], 0)
+  | m + 1, hm => do
+    let (prevLimbs, cIn) ← limbsMulCarryAux w cw a b m (Nat.le_of_succ_le hm)
+    let col ← schoolbookColGadget a b m
+    let baseNat : Nat := 2 ^ w
+    let baseF : F := (baseNat : F)
+    let pLimb ← alloc fun _ env =>
+      let tot := PrimeField.toNat (col.eval env) + PrimeField.toNat (cIn.eval env)
+      ((tot % baseNat : Nat) : F)
+    let cOut ← alloc fun _ env =>
+      let tot := PrimeField.toNat (col.eval env) + PrimeField.toNat (cIn.eval env)
+      ((tot / baseNat : Nat) : F)
+    assertEq (col + cIn) (pLimb + .scale baseF cOut) "mul carry equation"
+    assertRangeBits w pLimb
+    assertRangeBits cw cOut
+    pure (prevLimbs.push pLimb, cOut)
+
+/-- Exact `k × k → 2k` multi-limb multiplication gadget using schoolbook convolution and
+non-negative `cw`-bit carry propagation.
+Soundness and completeness require `1 ≤ w`, `k * 2 ^ w ≤ 2 ^ cw`, `2 ^ (w + cw) ≤ modulus F`,
+and `limbsBounded w` on both inputs. -/
+def limbsMul (w cw : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
+    Circuit F H (Limbs (2 * k) (Lin F)) := scope "limbsMul" do
+  let (prodLimbs, finalCarry) ← limbsMulCarryAux w cw ab.1 ab.2 (2 * k) (Nat.le_refl (2 * k))
+  assertEq finalCarry 0 "mul final carry is zero"
+  pure ⟨prodLimbs⟩
+
+/-- Non-native modular multiplication gadget verifying `val(a) * val(b) = val(q) * val(m) + val(r)`
+with `w`-bit limb range checks on the witness-hinted quotient `q` and remainder `r`.
+
+Parameterized by `mul'` and `add'` gadgets (docs/decisions.md, D12) so its proof composes purely
+through `limbsMulSpec` and `limbsAddSpec`. -/
+def limbsMulModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F)))
+    (add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
+      Circuit F H (LimbsAddOut (2 * k) (Lin F)))
+    (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
+  scope "limbsMulMod" do
+    let mNat := limbsToNat w mLimbs
+    let qVec ← allocN k fun _ env =>
+      let aVal := limbsToNat w (evalShape (In := Limbs k) env ab.1)
+      let bVal := limbsToNat w (evalShape (In := Limbs k) env ab.2)
+      let qVal := if mNat = 0 then 0 else (aVal * bVal) / mNat
+      (natToLimbs (F := F) k w qVal).limbs
+    let rVec ← allocN k fun _ env =>
+      let aVal := limbsToNat w (evalShape (In := Limbs k) env ab.1)
+      let bVal := limbsToNat w (evalShape (In := Limbs k) env ab.2)
+      let rVal := if mNat = 0 then 0 else (aVal * bVal) % mNat
+      (natToLimbs (F := F) k w rVal).limbs
+    let q : Limbs k (Lin F) := ⟨qVec⟩
+    let r : Limbs k (Lin F) := ⟨rVec⟩
+    assertLimbsRange w q
+    assertLimbsRange w r
+    let abProd ← mul' (ab.1, ab.2)
+    let qmProd ← mul' (q, limbsConst mLimbs)
+    let rExt : Limbs (2 * k) (Lin F) := limbsZeroExtend r
+    let rhs ← add' (qmProd, rExt)
+    assertEq rhs.carry 0 "mulMod rhs carry is zero"
+    assertLimbsEq abProd rhs.sum
+    pure ⟨q, r⟩
+
+/-- Default non-native modular multiplication gadget using `limbsMul w cw` and `limbsAdd w`. -/
+def limbsMulMod (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
+  limbsMulModWith w mLimbs (limbsMul w cw) (limbsAdd w) ab
+
+end Gadgets
+
+end Lurk

@@ -13,5 +13,6 @@ import Lurk.Gadgets.Mux
 import Lurk.Gadgets.Cons
 import Lurk.Gadgets.Poseidon
 import Lurk.Gadgets.Curve
+import Lurk.Gadgets.NonNative
 import Lurk.Gadgets.NovaFold
 import Lurk.Gadgets.Transcript

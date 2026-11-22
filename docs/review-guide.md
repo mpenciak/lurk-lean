@@ -29,6 +29,24 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-26] Add and verify non-native multi-limb arithmetic and modular multiplication (2026-11-22)
+
+- **Native-modulus no-wrap soundness boundaries** (`Lurk/Gadgets/NonNative.lean`,
+  `proofs/LurkProofs/Gadgets/NonNative.lean`, `assertRangeBitsSpec`, `assertLimbsRangeSpec`,
+  `limbsAddSpec`, `limbsMulSpec`): Verify the exact native-modulus no-wrap preconditions
+  (`2^w ≤ p` for range checks, `2^(w+1) ≤ p` for limb-addition carry equations, and
+  `1 ≤ w ∧ k * 2^w ≤ 2^cw ∧ 2^(w+cw) ≤ p` for schoolbook column products + carries in `limbsMul`).
+- **D12-compositional modular multiplication boundary** (`Lurk/Gadgets/NonNative.lean`,
+  `proofs/LurkProofs/Gadgets/NonNative.lean`, `limbsMulModWith`, `limbsMulModSpec`,
+  `limbsMulMod_mod_eq`): Verify `Sound` depends only on limb range bounds and carry-width/modulus
+  guards (`m > 0` and quotient-fit `(a * b) / m < (2^w)^k` live strictly in completeness-only
+  `advice`), witness closures are total (`mNat = 0 → 0`), and `post` proves modular congruence
+  `r ≡ a * b (mod m)` with `r < (2^w)^k` (limb-range reduced, not canonical `< m`).
+- **256-bit Pasta cross-field tests & wiring** (`Tests/GadgetsNova.lean`, `Lurk.lean`,
+  `proofs/LurkProofs.lean`): Wires `Lurk.Gadgets.NonNative` and `LurkProofs.Gadgets.NonNative`,
+  and adds 20 tests including real 256-bit Pasta cross-field `limbsMulMod(k=4, w=64, cw=66)`
+  (3227c, 3192a, 25583 `linNodes` = 2.00× `nnz`, 0 blow-up warnings).
+
 ## [RG-25] Add and verify zero-extra-constraint Lin.compact Poseidon refinement (2026-11-22)
 
 - **R4/D12 refinement via zero-constraint `Lin.compact`** (`Lurk/Gadgets/Poseidon.lean`,
