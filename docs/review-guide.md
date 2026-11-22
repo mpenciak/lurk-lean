@@ -29,6 +29,30 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-48] Add Neptune Grain-LFSR Pasta Poseidon parameters and BLS12-381/Pasta KATs (AUD-9) (2026-11-22)
+
+- **Neptune Grain LFSR & Cauchy MDS** (`Lurk/Gadgets/Poseidon.lean`, `grainGenerateConstants`,
+  `mkNeptuneMDS`, `mkNeptuneParams`, `neptunePallasT3`/`T5`, `neptuneVestaT3`/`T5`; `D21`): Verify
+  `grainGenerateConstants` (non-exposed `public section` to avoid `whnf` blow-ups; 80-bit seed with
+  `FIELD = 1`, `SBOX = 1`, `fieldSize`, `t`, `r_f`, `r_p`; 160 discarded bits; self-shrinking
+  pairs; `fieldSize % 8` MSB-first packing; rejection of candidates `≥ PrimeField.modulus F`),
+  `mkNeptuneMDS` (`M[i][j] = (i + j + t)⁻¹`), and the named Pasta parameter sets (`t = 3`: `RF = 8`,
+  `RP = 55`; `t = 5`: `RF = 8`, `RP = 56`; `pow5`).
+- **Layering choice** (`Lurk/Gadgets/Poseidon.lean` imports `Lurk.Field.Reference`): the named
+  Pasta parameter sets live in the runtime Poseidon module, so it now pulls the concrete `Pasta`
+  field types into its import closure. Worth a human glance: confirm this layering is acceptable
+  or move the named instances into a separate module.
+- **Known-answer vectors — what is and is not independently validated**
+  (`Tests/GadgetsPoseidon.lean`): The BLS12-381 `Fr` vectors (arity-2, arity-4, `ConstantLength(4)`
+  arity-4, native + compiled circuits) match upstream `lurk-lab/neptune` bit-for-bit, so Grain
+  constants, MDS, round counts and output lane are validated against independent data. The Pasta
+  vectors (`neptunePallasT3`/`T5`, `neptuneVestaT3`/`T5`, native + compiled, 0 blowup warnings) are
+  **self-generated regression vectors**: Neptune publishes no Pasta vectors, so they pin current
+  behavior but are not independent cross-validation.
+- **Rename & temporary alias** (`mkBenchParams` → `mkTestBenchParams`): Verify the temporary
+  `mkBenchParams` alias is kept only for `NovaFold.lean` and `Tests/GadgetsNova.lean`
+  and is removed in a later wave.
+
 ## [RG-47] Add DomainTag registry, SAFE Transcript, non-empty sponge, and partial-round phase fix (AUD-3, AUD-16) (2026-11-22)
 
 - **Central domain-tag registry** (`Lurk/Gadgets/DomainTag.lean`, wired into `Lurk.lean`; `D18`):

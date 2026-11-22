@@ -29,7 +29,15 @@ open Lurk
 abbrev F := Pasta.PallasScalar
 abbrev FV := Pasta.VestaScalar
 
+def blsFrMod : Nat :=
+  0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001
+
+instance : NeZero blsFrMod := ⟨by decide⟩
+
+abbrev FBLS := Fp blsFrMod
+
 private def f (n : Nat) : F := (n : F)
+private def fbls (n : Nat) : FBLS := (n : FBLS)
 
 private abbrev PStore := Std.HashMap Nat (Ptr F × Ptr F)
 
@@ -148,29 +156,29 @@ def runTests : IO Nat := do
   -- 3. B8 exponential Lin tree blow-up curve (materializePeriod = 0, t = 3, R_F = 2).
   IO.println "\n--- B8 Lin tree blow-up curve (t=3, R_F=2, alpha=5, materializePeriod=0) ---"
   for rp in [2, 4, 6, 8] do
-    let p := PoseidonParams.mkBenchParams (F := F) 3 .pow5 1 rp
+    let p := PoseidonParams.mkTestBenchParams (F := F) 3 .pow5 1 rp
     let ok ← benchPerm s!"unmat(t=3,RF=2,RP={rp})" p #v[f 1, f 2, f 3] 0
     expect s!"poseidon unmaterialized RP={rp} matches native" ok
 
   -- 4. B7 full Pasta-sized Poseidon benchmarks.
   IO.println "\n--- B7 full Pasta-sized Poseidon benchmarks (PallasScalar & VestaScalar) ---"
-  let p3_5 := PoseidonParams.mkBenchParams (F := F) 3 .pow5 4 56
+  let p3_5 := PoseidonParams.mkTestBenchParams (F := F) 3 .pow5 4 56
   let ok3_5_m1 ← benchPerm "Pallas t=3 RF=8 RP=56 a=5 mat=1" p3_5 #v[f 1, f 2, f 3] 1
   expect "poseidon Pallas t=3 RF=8 RP=56 a=5 mat=1 matches native" ok3_5_m1
 
   let ok3_5_m4 ← benchPerm "Pallas t=3 RF=8 RP=56 a=5 mat=4" p3_5 #v[f 1, f 2, f 3] 4
   expect "poseidon Pallas t=3 RF=8 RP=56 a=5 mat=4 matches native" ok3_5_m4
 
-  let p3_7 := PoseidonParams.mkBenchParams (F := F) 3 .pow7 4 56
+  let p3_7 := PoseidonParams.mkTestBenchParams (F := F) 3 .pow7 4 56
   let ok3_7_m1 ← benchPerm "Pallas t=3 RF=8 RP=56 a=7 mat=1" p3_7 #v[f 1, f 2, f 3] 1
   expect "poseidon Pallas t=3 RF=8 RP=56 a=7 mat=1 matches native" ok3_7_m1
 
-  let p3_5_v := PoseidonParams.mkBenchParams (F := FV) 3 .pow5 4 56
+  let p3_5_v := PoseidonParams.mkTestBenchParams (F := FV) 3 .pow5 4 56
   let fv (n : Nat) : FV := (n : FV)
   let ok3_5_v ← benchPerm "Vesta  t=3 RF=8 RP=56 a=5 mat=1" p3_5_v #v[fv 1, fv 2, fv 3] 1
   expect "poseidon Vesta  t=3 RF=8 RP=56 a=5 mat=1 matches native" ok3_5_v
 
-  let p5_5 := PoseidonParams.mkBenchParams (F := F) 5 .pow5 4 56
+  let p5_5 := PoseidonParams.mkTestBenchParams (F := F) 5 .pow5 4 56
   let ok5_5_m1 ← benchPerm "Pallas t=5 RF=8 RP=56 a=5 mat=1" p5_5 #v[f 4, f 10, f 20, f 30, f 40] 1
   expect "poseidon Pallas t=5 RF=8 RP=56 a=5 mat=1 matches native" ok5_5_m1
 
@@ -214,7 +222,7 @@ def runTests : IO Nat := do
     (!(h4C.check () #[f 1, f 17, f 2, f 200, h4Val + 1]).isEmpty)
 
   -- Multi-block sponge (rate 2, 2 blocks = 4 field elements).
-  let p3_small := PoseidonParams.mkBenchParams (F := F) 3 .pow5 2 4
+  let p3_small := PoseidonParams.mkTestBenchParams (F := F) 3 .pow5 2 4
   let spC ← compile! 5 (do
     let blocks : List (Vector (Lin F) 2) := [#v[pubInput 0, pubInput 1], #v[pubInput 2, pubInput 3]]
     let h ← poseidonSpongeGadget (H := Unit) (by omega) p3_small (f 123) blocks
@@ -228,8 +236,8 @@ def runTests : IO Nat := do
   -- 5b. AUD-16: partialRoundsLoopGadget uses relative partial-round index (0 .. rp - 1).
   -- With t=3, pow5, rp=6, materializePeriod=4, only relative step 3 materializes (+2c = 20c partial):
   -- rf=3 (6 full * 9c = 54c) => 74c; rf=4 (8 full * 9c = 72c) => 92c.
-  let p_rf3 := PoseidonParams.mkBenchParams (F := F) 3 .pow5 3 6
-  let p_rf4 := PoseidonParams.mkBenchParams (F := F) 3 .pow5 4 6
+  let p_rf3 := PoseidonParams.mkTestBenchParams (F := F) 3 .pow5 3 6
+  let p_rf4 := PoseidonParams.mkTestBenchParams (F := F) 3 .pow5 4 6
   let c_rf3 ← compile! 6 (do
     let state : Vector (Lin F) 3 := Vector.ofFn fun i : Fin 3 => pubInput i.val
     let out ← poseidonPermGadget (H := Unit) p_rf3 state 4
@@ -371,7 +379,98 @@ def runTests : IO Nat := do
   expect "selectPtr: cond = 0 selects b"
     (selPtrC.check () #[0, f 1, f 10, f 2, f 20, f 2, f 20]).isEmpty
 
-  let p5_small := PoseidonParams.mkBenchParams (F := F) 5 .pow5 2 6
+  -- 5d. AUD-9: Neptune Grain-LFSR BLS12-381 Fr compatibility vectors (`lurk-lab/neptune/src/poseidon.rs`)
+  -- and named Pasta production parameter sets (`neptunePallasT3`/`T5`, `neptuneVestaT3`/`T5`).
+  let blsT3 := PoseidonParams.mkNeptuneParams (F := FBLS) 3 4 55
+  let blsT5 := PoseidonParams.mkNeptuneParams (F := FBLS) 5 4 56
+  let expBlsT3 : FBLS := fbls 0x396508d75e76a56b739e0fd902efe161a6fba9339d05a69d2e203c369a02e7ff
+  let expBlsT5 : FBLS := fbls 0x58a54b10a9e5848a00db3c6579229399fb6b4605bf1327ec019814ff6662075d
+  let expBlsT5ConstLen4 : FBLS :=
+    fbls 0x3a21a6ae86754a2939443980077d75934984de08542c99778935b00a07909d45
+  expect "AUD-9 Neptune BLS12-381 Fr arity-2 (t=3, RF=8, RP=55) matches bit-for-bit"
+    (poseidonHash2 blsT3 0 1 == expBlsT3)
+  expect "AUD-9 Neptune BLS12-381 Fr arity-4 (t=5, RF=8, RP=56) matches bit-for-bit"
+    (poseidonHash4 blsT5 0 1 (fbls 2) (fbls 3) == expBlsT5)
+  expect "AUD-9 Neptune BLS12-381 Fr ConstantLength(4) arity-4 matches bit-for-bit"
+    ((poseidonPerm blsT5 #v[fbls (DomainTag.constLenTag 4), 0, 1, fbls 2, fbls 3])[1] ==
+      expBlsT5ConstLen4)
+  let blsH2C ← compile! (G := FBLS) (H := Unit) 3 (do
+    let h ← poseidonHash2CompactGadget blsT3 (pubInput 0) (pubInput 1)
+    assertEq h (pubInput 2) "bls hash2")
+  let blsH4C ← compile! (G := FBLS) (H := Unit) 5 (do
+    let h ← poseidonHash4CompactGadget blsT5 (pubInput 0) (pubInput 1) (pubInput 2) (pubInput 3)
+    assertEq h (pubInput 4) "bls hash4")
+  expect "AUD-9 Neptune BLS12-381 Fr compiled circuits (T3 & T5) match published vectors"
+    ((blsH2C.check () #[0, 1, expBlsT3]).isEmpty &&
+     !(blsH2C.check () #[0, 1, expBlsT3 + 1]).isEmpty &&
+     (blsH4C.check () #[0, 1, fbls 2, fbls 3, expBlsT5]).isEmpty &&
+     !(blsH4C.check () #[0, 1, fbls 2, fbls 3, expBlsT5 + 1]).isEmpty)
+
+  -- Production Neptune Pasta known-answer vectors (native + compiled circuits).
+  let pallasT3 := PoseidonParams.neptunePallasT3
+  let pallasT5 := PoseidonParams.neptunePallasT5
+  let vestaT3 := PoseidonParams.neptuneVestaT3
+  let vestaT5 := PoseidonParams.neptuneVestaT5
+  let expPalT3_01 : F :=
+    ((0x2b7db7fdc2e46d2821dfcd49113949f195ee9daf6d747322af95319a9facd9b2 : Nat) : F)
+  let expPalT3_42 : F :=
+    ((0x1e8455ff06141c5cea32e824c00d08a9725c29b6aefa998440c8b503845556cd : Nat) : F)
+  let expPalT5_03 : F :=
+    ((0x2df964ad7070b0992448f0fe1a1e053e50e1a9c0abb2f8149106295dfe3f5c2d : Nat) : F)
+  let expPalT5_17 : F :=
+    ((0x826799178e0d418d6ad8f7bdedb9516a12bb6ab3e5f300dad6871a955d00823 : Nat) : F)
+  let expVesT3_01 : FV :=
+    ((0x3c06fe79d4d0c13874bba873163e9ad82e5d60d75b6737867a664cfef49cc6c9 : Nat) : FV)
+  let expVesT3_42 : FV :=
+    ((0x29d40aaff31e5b4bcd820f69cbf0064faf1214fd52ce717d94351b518a62176 : Nat) : FV)
+  let expVesT5_03 : FV :=
+    ((0x223ac5ce3692226e950043eeaca3994646ec68e2370b7b9e77b7c74d0ef02a43 : Nat) : FV)
+  let expVesT5_17 : FV :=
+    ((0x3330300de717f0b30b71f9ab9b917c981314f8ac3faaeba23b4249b1375ddc94 : Nat) : FV)
+  expect "AUD-9 neptunePallasT3 known-answer digests match"
+    (poseidonHash2 pallasT3 0 1 == expPalT3_01 &&
+     poseidonHash2 pallasT3 (f 42) (f 99) == expPalT3_42)
+  expect "AUD-9 neptunePallasT5 known-answer digests match"
+    (poseidonHash4 pallasT5 0 1 (f 2) (f 3) == expPalT5_03 &&
+     poseidonHash4 pallasT5 1 (f 17) (f 2) (f 200) == expPalT5_17)
+  expect "AUD-9 neptuneVestaT3 known-answer digests match"
+    (poseidonHash2 vestaT3 0 1 == expVesT3_01 &&
+     poseidonHash2 vestaT3 (fv 42) (fv 99) == expVesT3_42)
+  expect "AUD-9 neptuneVestaT5 known-answer digests match"
+    (poseidonHash4 vestaT5 0 1 (fv 2) (fv 3) == expVesT5_03 &&
+     poseidonHash4 vestaT5 1 (fv 17) (fv 2) (fv 200) == expVesT5_17)
+
+  let palT3C ← compile! 3 (do
+    let h ← poseidonHash2CompactGadget (H := Unit) pallasT3 (pubInput 0) (pubInput 1)
+    assertEq h (pubInput 2) "pallas T3")
+  let palT5C ← compile! 5 (do
+    let h ← poseidonHash4CompactGadget (H := Unit) pallasT5
+      (pubInput 0) (pubInput 1) (pubInput 2) (pubInput 3)
+    assertEq h (pubInput 4) "pallas T5")
+  let vesT3C ← compile! (G := FV) (H := Unit) 3 (do
+    let h ← poseidonHash2CompactGadget vestaT3 (pubInput 0) (pubInput 1)
+    assertEq h (pubInput 2) "vesta T3")
+  let vesT5C ← compile! (G := FV) (H := Unit) 5 (do
+    let h ← poseidonHash4CompactGadget vestaT5
+      (pubInput 0) (pubInput 1) (pubInput 2) (pubInput 3)
+    assertEq h (pubInput 4) "vesta T5")
+  expect "AUD-9 neptunePallasT3/T5 & neptuneVestaT3/T5 compiled circuits match & have 0 warnings"
+    (palT3C.blowupWarnings.isEmpty && palT5C.blowupWarnings.isEmpty &&
+     vesT3C.blowupWarnings.isEmpty && vesT5C.blowupWarnings.isEmpty &&
+     (palT3C.check () #[0, 1, expPalT3_01]).isEmpty &&
+     (palT3C.check () #[f 42, f 99, expPalT3_42]).isEmpty &&
+     !(palT3C.check () #[0, 1, expPalT3_01 + 1]).isEmpty &&
+     (palT5C.check () #[0, 1, f 2, f 3, expPalT5_03]).isEmpty &&
+     (palT5C.check () #[1, f 17, f 2, f 200, expPalT5_17]).isEmpty &&
+     !(palT5C.check () #[0, 1, f 2, f 3, expPalT5_03 + 1]).isEmpty &&
+     (vesT3C.check () #[0, 1, expVesT3_01]).isEmpty &&
+     (vesT3C.check () #[fv 42, fv 99, expVesT3_42]).isEmpty &&
+     !(vesT3C.check () #[0, 1, expVesT3_01 + 1]).isEmpty &&
+     (vesT5C.check () #[0, 1, fv 2, fv 3, expVesT5_03]).isEmpty &&
+     (vesT5C.check () #[1, fv 17, fv 2, fv 200, expVesT5_17]).isEmpty &&
+     !(vesT5C.check () #[0, 1, fv 2, fv 3, expVesT5_03 + 1]).isEmpty)
+
+  let p5_small := PoseidonParams.mkTestBenchParams (F := F) 5 .pow5 2 6
   let consC ← compile! 6 (do
     let p ← consPoseidon (H := Unit) p5_small (⟨pubInput 0, pubInput 1⟩, ⟨pubInput 2, pubInput 3⟩)
     assertPtrEq p ⟨pubInput 4, pubInput 5⟩ "cons result")

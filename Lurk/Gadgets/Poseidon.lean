@@ -1,5 +1,6 @@
 module
 
+public import Lurk.Field.Reference
 public import Lurk.Gadgets.Basic
 public import Lurk.Gadgets.Cons
 public import Lurk.Gadgets.DomainTag
@@ -479,16 +480,24 @@ def unconsCheckedPoseidonCompact [HasConsPreimage H F] (params : PoseidonParams 
 
 end Gadgets
 
-/-! ## Deterministic Cauchy-MDS parameter builder for testing and benchmarking -/
+/-! ## Deterministic Cauchy-MDS parameter builders & Neptune Grain LFSR (D21) -/
 
 namespace PoseidonParams
 
 /-- Build a `t × t` Cauchy MDS matrix `M_{i,j} = (i + j + t + 2)⁻¹` over any `PrimeField F`.
-Valid whenever `char(F) > 3t` (since `i + j + t + 2 ≤ 3t`). -/
+Valid whenever `char(F) > 3t` (since `i + j + t + 2 ≤ 3t`). Used by `mkTestBenchParams`. -/
 def mkCauchyMDS {F : Type} [PrimeField F] (t : Nat) : Vector (Vector F t) t :=
   Vector.ofFn fun i : Fin t =>
     Vector.ofFn fun j : Fin t =>
       (((i.val + j.val + t + 2 : Nat) : F))⁻¹
+
+/-- Build Neptune's `t × t` Cauchy MDS matrix `M_{i,j} = (i + j + t)⁻¹` over any `PrimeField F`
+(`lurk-lab/neptune/src/mds.rs`: `xs = 0..t`, `ys = t..2t`). Valid whenever `t > 0` and
+`char(F) > 3t - 2`. -/
+def mkNeptuneMDS {F : Type} [PrimeField F] (t : Nat) : Vector (Vector F t) t :=
+  Vector.ofFn fun i : Fin t =>
+    Vector.ofFn fun j : Fin t =>
+      (((i.val + j.val + t : Nat) : F))⁻¹
 
 end PoseidonParams
 
@@ -499,6 +508,105 @@ end
 public section
 
 namespace Lurk.PoseidonParams
+
+/-- 80-bit Grain LFSR state (`lo` holds bits `0..63`, `hi` holds bits `64..79`). -/
+private structure GrainState where
+  lo : UInt64
+  hi : UInt64
+
+private def GrainState.pushBit (st : GrainState) (idx : Nat) (bit : Bool) : GrainState :=
+  if !bit then st
+  else if idx < 64 then { st with lo := st.lo ||| (1 <<< idx.toUInt64) }
+  else { st with hi := st.hi ||| (1 <<< (idx - 64).toUInt64) }
+
+private def GrainState.appendBits (st : GrainState) (idx width val : Nat) : GrainState × Nat :=
+  (List.range width).foldl (fun (acc, pos) k =>
+    let shift := width - 1 - k
+    let bit := ((val >>> shift) &&& 1) == 1
+    (acc.pushBit pos bit, pos + 1)) (st, idx)
+
+private def GrainState.nextRawBit (st : GrainState) : Nat × GrainState :=
+  let nb := ((st.lo >>> 62) ^^^ (st.lo >>> 51) ^^^ (st.lo >>> 38) ^^^
+             (st.lo >>> 23) ^^^ (st.lo >>> 13) ^^^ st.lo) &&& 1
+  let lo' := (st.lo >>> 1) ||| ((st.hi &&& 1) <<< 63)
+  let hi' := (st.hi >>> 1) ||| (nb <<< 15)
+  (nb.toNat, ⟨lo', hi'⟩)
+
+private def GrainState.discard (st : GrainState) : Nat → GrainState
+  | 0 => st
+  | n + 1 => (st.nextRawBit).2.discard n
+
+private def GrainState.nextShrunkBit (st : GrainState) : Nat → Nat × GrainState
+  | 0 => (0, st)
+  | fuel + 1 =>
+      let (b1, st1) := st.nextRawBit
+      let (b2, st2) := st1.nextRawBit
+      if b1 == 1 then (b2, st2) else st2.nextShrunkBit fuel
+
+private def GrainState.nextBitsNat (st : GrainState) : Nat → Nat → Nat × GrainState
+  | 0, acc => (acc, st)
+  | k + 1, acc =>
+      let (b, st') := st.nextShrunkBit 4096
+      st'.nextBitsNat k ((acc <<< 1) ||| b)
+
+private def GrainState.packBytes (st : GrainState) (acc : Nat) : Nat → Nat × GrainState
+  | 0 => (acc, st)
+  | n + 1 =>
+      let (byteVal, st') := st.nextBitsNat 8 0
+      st'.packBytes ((acc <<< 8) ||| byteVal) n
+
+private def GrainState.nextCandidate (st : GrainState) (fieldSize : Nat) : Nat × GrainState :=
+  let nBytes := (fieldSize + 7) / 8
+  let rem := fieldSize % 8
+  let firstBits := if rem > 0 then rem else 8
+  let (b0, st0) := st.nextBitsNat firstBits 0
+  st0.packBytes b0 (nBytes - 1)
+
+private def GrainState.nextFieldElem (st : GrainState) (fieldSize modulus : Nat) :
+    Nat → Nat × GrainState
+  | 0 => (0, st)
+  | fuel + 1 =>
+      let (cand, st') := st.nextCandidate fieldSize
+      if cand < modulus then (cand, st') else st'.nextFieldElem fieldSize modulus fuel
+
+private def genGrainRow {F : Type} [PrimeField F] (fieldSize : Nat) :
+    (k : Nat) → GrainState → Vector F k × GrainState
+  | 0, st => (#v[], st)
+  | k + 1, st =>
+      let (init, st1) := genGrainRow fieldSize k st
+      let (val, st2) := st1.nextFieldElem fieldSize (PrimeField.modulus F) 4096
+      (init.push (val : F), st2)
+
+private def genGrainRounds {F : Type} [PrimeField F] (fieldSize t : Nat) :
+    (r : Nat) → GrainState → Vector (Vector F t) r × GrainState
+  | 0, st => (#v[], st)
+  | r + 1, st =>
+      let (init, st1) := genGrainRounds fieldSize t r st
+      let (row, st2) := genGrainRow fieldSize t st1
+      (init.push row, st2)
+
+/-- Generate Poseidon round constants using Neptune's Grain LFSR in self-shrinking mode
+(`lurk-lab/neptune/src/round_constants.rs`):
+- 80-bit seed: `FIELD` (2b), `SBOX` (4b), `fieldSize` (12b), `t` (12b), `fullRounds` (10b),
+  `partialRounds` (10b), followed by 30 ones.
+- Discard the first 160 raw bits.
+- Self-shrinking pairs `(b1, b2)` emitting `b2` iff `b1 = 1`.
+- Pack `rem = fieldSize % 8` bits MSB-first into byte 0 (or 8 if `rem = 0`), then remaining
+  8-bit bytes in big-endian order, rejecting candidates `≥ PrimeField.modulus F`. -/
+def grainGenerateConstants {F : Type} [PrimeField F]
+    (fieldSize t fullRounds partialRounds : Nat)
+    (fieldType : Nat := 1) (sboxType : Nat := 1) :
+    Vector (Vector F t) (fullRounds + partialRounds) :=
+  let st0 : GrainState := ⟨0, 0⟩
+  let (st0, i) := st0.appendBits 0 2 fieldType
+  let (st0, i) := st0.appendBits i 4 sboxType
+  let (st0, i) := st0.appendBits i 12 fieldSize
+  let (st0, i) := st0.appendBits i 12 t
+  let (st0, i) := st0.appendBits i 10 fullRounds
+  let (st0, i) := st0.appendBits i 10 partialRounds
+  let (st0, _) := st0.appendBits i 30 ((1 <<< 30) - 1)
+  let stInit := st0.discard 160
+  (genGrainRounds fieldSize t (fullRounds + partialRounds) stInit).1
 
 /-- Deterministic SplitMix64 step for generating non-trivial test/benchmark round constants. -/
 private def splitmix64 (state : UInt64) : UInt64 × UInt64 :=
@@ -516,11 +624,12 @@ private def nextNat256 (state : UInt64) : UInt64 × Nat :=
   let n := w0.toNat + (w1.toNat <<< 64) + (w2.toNat <<< 128) + (w3.toNat <<< 192)
   (s4, n)
 
-/-- Build deterministic Cauchy-MDS Poseidon parameters for testing and benchmarking.
+/-- Build deterministic Cauchy-MDS Poseidon parameters for **testing and benchmarking only**.
 
 NOTE: Round constants are generated via SplitMix64 for reproducible testing and B7 benchmarking,
-NOT the audited Grain-LFSR constants used in production Halo2/Neptune deployments. -/
-def mkBenchParams {F : Type} [PrimeField F] (t : Nat) (sboxExp : SboxExp)
+NOT the audited Grain-LFSR constants used in production Neptune deployments (use `mkNeptuneParams`
+or `neptunePallasT3`/`T5`/`neptuneVestaT3`/`T5` for production hashing). -/
+def mkTestBenchParams {F : Type} [PrimeField F] (t : Nat) (sboxExp : SboxExp)
     (halfFullRounds partialRounds : Nat) (seed : UInt64 := 0x506f736569646f6e) :
     PoseidonParams F t :=
   let rcs : Vector (Vector F t) (2 * halfFullRounds + partialRounds) :=
@@ -534,6 +643,50 @@ def mkBenchParams {F : Type} [PrimeField F] (t : Nat) (sboxExp : SboxExp)
     partialRounds
     roundConstants := rcs
     mds := mkCauchyMDS t }
+
+/-- Temporary compatibility alias for `mkTestBenchParams` during Wave 1 (to be removed in Wave 3). -/
+abbrev mkBenchParams {F : Type} [PrimeField F] (t : Nat) (sboxExp : SboxExp)
+    (halfFullRounds partialRounds : Nat) (seed : UInt64 := 0x506f736569646f6e) :
+    PoseidonParams F t :=
+  mkTestBenchParams t sboxExp halfFullRounds partialRounds seed
+
+end Lurk.PoseidonParams
+
+end
+
+@[expose] public section
+
+namespace Lurk.PoseidonParams
+
+/-- Build production Neptune Poseidon parameters (`lurk-lab/neptune`, `Strength::Standard`,
+`x^5` S-box) over any `PrimeField F`, using Grain LFSR round constants and `mkNeptuneMDS t`. -/
+def mkNeptuneParams {F : Type} [PrimeField F] (t halfFullRounds partialRounds : Nat)
+    (fieldSize : Nat := 255) : PoseidonParams F t where
+  sboxExp := .pow5
+  halfFullRounds := halfFullRounds
+  partialRounds := partialRounds
+  roundConstants := grainGenerateConstants fieldSize t (2 * halfFullRounds) partialRounds
+  mds := mkNeptuneMDS t
+
+/-- Production Neptune Poseidon parameters for Pallas scalar field (`Pasta.PallasScalar = Fp q`),
+width `t = 3` (arity 2), `R_F = 8` (`halfFullRounds = 4`), `R_P = 55`, `x^5`. -/
+def neptunePallasT3 : PoseidonParams Pasta.PallasScalar 3 :=
+  mkNeptuneParams 3 4 55
+
+/-- Production Neptune Poseidon parameters for Pallas scalar field (`Pasta.PallasScalar = Fp q`),
+width `t = 5` (arity 4), `R_F = 8` (`halfFullRounds = 4`), `R_P = 56`, `x^5`. -/
+def neptunePallasT5 : PoseidonParams Pasta.PallasScalar 5 :=
+  mkNeptuneParams 5 4 56
+
+/-- Production Neptune Poseidon parameters for Vesta scalar field (`Pasta.VestaScalar = Fp p`),
+width `t = 3` (arity 2), `R_F = 8` (`halfFullRounds = 4`), `R_P = 55`, `x^5`. -/
+def neptuneVestaT3 : PoseidonParams Pasta.VestaScalar 3 :=
+  mkNeptuneParams 3 4 55
+
+/-- Production Neptune Poseidon parameters for Vesta scalar field (`Pasta.VestaScalar = Fp p`),
+width `t = 5` (arity 4), `R_F = 8` (`halfFullRounds = 4`), `R_P = 56`, `x^5`. -/
+def neptuneVestaT5 : PoseidonParams Pasta.VestaScalar 5 :=
+  mkNeptuneParams 5 4 56
 
 end Lurk.PoseidonParams
 
