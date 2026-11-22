@@ -8,11 +8,15 @@ public import Lurk.Gadgets.Bool
 Provides:
 - `pow2`: `2 ^ i` as a field element.
 - `fromBitsLin` / `fromBits`: zero-constraint linear recomposition of a `k`-bit vector (LSB-first).
-- `toBits`: `k`-bit decomposition (`k + 1` constraints, `k` allocations). Unique when `2 ^ k ≤ p`.
+- `toBits`: `k`-bit decomposition (`k + 1` constraints, `k` allocations), guarded by `2 ^ k ≤ modulus`.
+- `toBitsUnchecked`: unguarded internal `k`-bit decomposition (used by `toBitsStrict`).
 - `lessThanConst` / `assertLessThanConst`: compares a `k`-bit boolean vector against a compile-time
   `Nat` constant `bound` in at most `k - 1` constraints (`≤ k` with the final equality check).
-- `toBitsStrict`: full-width bit decomposition with `< bound` range check (B6).
-- `lessThan`: compares two `k`-bit field elements in `k + 2` constraints (`2 ^ (k + 1) ≤ p`).
+- `toBitsStrict`: full-width bit decomposition with `< bound` range check (B6), guarded by
+  `bound ≤ modulus`.
+- `toBitsCanonical`: canonical full-width decomposition modulo `PrimeField.modulus F`, guarded by
+  `modulus ≤ 2 ^ k` (D16).
+- `lessThan`: compares two `k`-bit field elements in `k + 2` constraints, guarded by `2 ^ (k + 1) ≤ modulus`.
 -/
 
 @[expose] public section
@@ -46,17 +50,26 @@ def assertBitsBoolPrefix {k : Nat} (bits : Vector (Lin F) k) : Nat → Circuit F
     assertBitsBoolPrefix bits m
     assertBool (bits.getD m 0) "bit is boolean"
 
-/-- The `k` low bits of `x`, least significant first. `k + 1` constraints, `k` allocations.
-
-The constraints force `x = Σ bᵢ 2ⁱ` with every `bᵢ` zero or one. That determines the bits uniquely
-only if `2 ^ k` is at most the field's modulus. For a full-width decomposition use `toBitsStrict`. -/
-def toBits (k : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) := scope "toBits" do
+/-- Internal `k`-bit decomposition without the `2 ^ k ≤ PrimeField.modulus F` guard.
+Only use when the caller independently constrains the decomposed value below `PrimeField.modulus F`
+(as `toBitsStrict` and `toBitsCanonical` do); otherwise use `toBits`. -/
+def toBitsUnchecked (k : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) := scope "toBits" do
   let bits ← allocN k fun _ env =>
     let n := PrimeField.toNat (x.eval env)
     Vector.ofFn fun i : Fin k => if n.testBit i then 1 else 0
   assertBitsBoolPrefix bits k
   assertEq (fromBitsLin bits) x "bits recompose"
   pure bits
+
+/-- The `k` low bits of `x`, least significant first. `k + 1` constraints, `k` allocations.
+
+Guards `2 ^ k ≤ PrimeField.modulus F` so the decomposition uniquely determines `x`. For a
+full-width canonical decomposition when `PrimeField.modulus F ≤ 2 ^ k` (e.g. `k = 255` on Pasta),
+use `toBitsCanonical` or `toBitsStrict`. -/
+def toBits (k : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) := do
+  guard (2 ^ k ≤ PrimeField.modulus F)
+    s!"toBits: 2^{k} exceeds field modulus {PrimeField.modulus F}"
+  toBitsUnchecked k x
 
 /-- Recursive LSB-to-MSB helper for `lessThanConst`. Computes whether the low `m` bits of `bits`
 encode an integer strictly below `bound % 2 ^ m`, returning `none` when statically known to be `0`
@@ -102,23 +115,35 @@ def assertLessThanConst (k bound : Nat) (bits : Vector (Lin F) k) : Circuit F H 
     assertEq lt 1 "bits < bound"
 
 /-- Full-width bit decomposition of `x` into `k` bits (LSB-first), additionally constraining the
-encoded integer to lie strictly below `bound`.
+encoded integer to lie strictly below `bound`. Guards `bound ≤ PrimeField.modulus F`.
 
 When `bound = p` (the field modulus) and `p ≤ 2 ^ k` (e.g. `k = 255` for Pasta `p` and `q`), this
 enforces unique canonical bit decomposition for every field element `x` (docs/TODO.md, B6). -/
 def toBitsStrict (k bound : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) :=
   scope "toBitsStrict" do
-    let bits ← toBits k x
+    guard (bound ≤ PrimeField.modulus F)
+      s!"toBitsStrict: bound {bound} exceeds field modulus {PrimeField.modulus F}"
+    let bits ← toBitsUnchecked k x
     assertLessThanConst k bound bits
     pure bits
+
+/-- Canonical full-width bit decomposition of `x` into `k` bits (LSB-first) strictly below
+`PrimeField.modulus F`. Guards `PrimeField.modulus F ≤ 2 ^ k` so every field element fits in `k`
+bits (docs/decisions.md, D16). -/
+def toBitsCanonical (k : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) := do
+  guard (PrimeField.modulus F ≤ 2 ^ k)
+    s!"toBitsCanonical: field modulus {PrimeField.modulus F} exceeds 2^{k}"
+  toBitsStrict k (PrimeField.modulus F) x
 
 /-- Compare two `k`-bit field elements: returns `1` if `toNat x < toNat y` and `0` otherwise.
 `k + 2` constraints, `k + 1` allocations.
 
-Requires both `x` and `y` to satisfy `toNat < 2 ^ k` and `2 ^ (k + 1) ≤ p`. Computes
-`x + 2^k - y` (which lies in `[1, 2^(k+1) - 1]` without wrapping modulo `p`) and returns
+Guards `2 ^ (k + 1) ≤ PrimeField.modulus F` and requires both `x` and `y` to satisfy `toNat < 2 ^ k`.
+Computes `x + 2^k - y` (which lies in `[1, 2^(k+1) - 1]` without wrapping modulo `p`) and returns
 `1 - bit_k`. -/
 def lessThan (k : Nat) (x y : Lin F) : Circuit F H (Lin F) := scope "lessThan" do
+  guard (2 ^ (k + 1) ≤ PrimeField.modulus F)
+    s!"lessThan: 2^{k + 1} exceeds field modulus {PrimeField.modulus F}"
   let bits ← toBits (k + 1) (x + .const (pow2 k) - y)
   pure (1 - bits[k])
 

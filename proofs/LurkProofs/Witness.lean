@@ -196,6 +196,7 @@ def OpsCausal : Nat → List (Op F H) → Prop
   | n, .enforce .. :: ops => OpsCausal n ops
   | n, .enter _ :: ops => OpsCausal n ops
   | n, .exit :: ops => OpsCausal n ops
+  | n, .fail _ :: ops => OpsCausal n ops
 
 @[simp] theorem opsCausal_nil (n : Nat) : OpsCausal n ([] : List (Op F H)) := trivial
 
@@ -215,6 +216,9 @@ def OpsCausal : Nat → List (Op F H) → Prop
 
 @[simp] theorem opsCausal_exit (n : Nat) (ops : List (Op F H)) :
     OpsCausal n (.exit :: ops) ↔ OpsCausal n ops := Iff.rfl
+
+@[simp] theorem opsCausal_fail (n : Nat) (msg : String) (ops : List (Op F H)) :
+    OpsCausal n (.fail msg :: ops) ↔ OpsCausal n ops := Iff.rfl
 
 @[simp] theorem opsCausal_append (n : Nat) (as bs : List (Op F H)) :
     OpsCausal n (as ++ bs) ↔ OpsCausal n as ∧ OpsCausal (n + allocCount as) bs := by
@@ -263,6 +267,10 @@ def OpsCausal : Nat → List (Op F H) → Prop
 @[simp] theorem opsCausal_enforce_circuit (n : Nat) (a b c : Lin F) (l : String) :
     OpsCausal n ((enforce a b c l : Circuit F H Unit).ops n) := by
   simp [ops_enforce]
+
+@[simp] theorem opsCausal_fail_circuit (n : Nat) (msg : String) :
+    OpsCausal n ((fail msg : Circuit F H Unit).ops n) := by
+  simp [ops_fail]
 
 /-! ### Compositional gadget causality -/
 
@@ -352,6 +360,7 @@ def extractWitness : List (Op F H) → List (WitStep F H)
   | .enforce .. :: ops => extractWitness ops
   | .enter _ :: ops => extractWitness ops
   | .exit :: ops => extractWitness ops
+  | .fail _ :: ops => extractWitness ops
 
 @[simp] theorem extractWitness_nil : extractWitness ([] : List (Op F H)) = [] := rfl
 

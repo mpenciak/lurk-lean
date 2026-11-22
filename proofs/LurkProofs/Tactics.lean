@@ -59,10 +59,11 @@ attribute [lurk_circuit]
   Lin.eval_sumVec Lin.eval_dotVec
   allocCount_nil allocCount_cons allocCount_append
   Op.allocCount_alloc Op.allocCount_allocN Op.allocCount_enforce
-  Op.allocCount_enter Op.allocCount_exit
+  Op.allocCount_enter Op.allocCount_exit Op.allocCount_fail
   constraintsHold_nil constraintsHold_enforce constraintsHold_alloc constraintsHold_allocN
-  constraintsHold_enter constraintsHold_exit constraintsHold_append
-  honest_nil honest_alloc honest_allocN honest_enforce honest_enter honest_exit honest_append
+  constraintsHold_enter constraintsHold_exit constraintsHold_fail constraintsHold_append
+  honest_nil honest_alloc honest_allocN honest_enforce honest_enter honest_exit honest_fail
+  honest_append
   Circuit.output_pure Circuit.ops_pure Circuit.size_pure
   Circuit.output_bind Circuit.ops_bind Circuit.size_bind
   Circuit.constraintsHold_bind Circuit.honest_bind
@@ -72,6 +73,8 @@ attribute [lurk_circuit]
   output_alloc ops_alloc size_alloc
   output_allocN ops_allocN size_allocN
   output_enforce ops_enforce size_enforce
+  output_fail ops_fail size_fail
+  guard_true guard_false
   output_scope ops_scope size_scope
   output_materialize ops_materialize size_materialize
   Circuit.output_forList Circuit.ops_forList_nil Circuit.ops_forList_cons
@@ -90,9 +93,10 @@ attribute [lurk_circuit]
   Spec.ofFun_pre Spec.ofFun_advice Spec.ofFun_post
   AssertSpec.ofProp_pre AssertSpec.ofProp_advice AssertSpec.ofProp_prop
   AssertSpec.toSpec_pre AssertSpec.toSpec_advice AssertSpec.toSpec_post
-  FieldModel.primeField_toNat
-  and_true true_and and_assoc Nat.add_zero Nat.zero_add
-  Bool.false_eq_true Bool.true_eq_false ite_true ite_false dite_true dite_false
+  FieldModel.primeField_modulus FieldModel.primeField_toNat
+  and_true true_and false_and and_false and_assoc Nat.add_zero Nat.zero_add
+  Bool.false_eq_true Bool.true_eq_false Bool.and_true Bool.true_and Bool.and_false Bool.false_and
+  ite_true ite_false dite_true dite_false
   Vector.getElem_ofFn Fin.val_mk
 
 attribute [lurk_circuit low] evalShape_vecOf

@@ -265,6 +265,7 @@ def compileStep [PrimeField F] (numPub numAux : Nat) (st : CompileState F H) (op
       .ok { st with
         outer := st.outer.pop
         top := { parent with children := parent.children.push st.top.close } }
+  | .fail msg => .error msg
 
 /-- Process a list of operations sequentially from an initial `CompileState`. -/
 def compileOpsLoop [PrimeField F] (numPub numAux : Nat) :
@@ -276,8 +277,9 @@ def compileOpsLoop [PrimeField F] (numPub numAux : Nat) :
 
 /-- Compile the operations of a circuit with `numPub` public inputs.
 
-Fails if a scope is closed without being opened or left open, or if a constraint mentions a variable
-that does not exist. The builder's own combinators cannot produce the first two. -/
+Fails if a scope is closed without being opened or left open, if a constraint mentions a variable
+that does not exist, or if a compile-time parameter guard fails (`Op.fail`). The builder's own
+combinators cannot produce the first two. -/
 def compileOps [PrimeField F] (numPub : Nat) (ops : List (Op F H)) :
     Except String (Compiled F H) := do
   let numAux := allocCount ops

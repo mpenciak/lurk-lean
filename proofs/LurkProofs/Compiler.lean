@@ -497,6 +497,7 @@ def extractConstraints : List (Op F H) → List (Lin F × Lin F × Lin F)
   | .allocN _ _ :: ops => extractConstraints ops
   | .enter _ :: ops => extractConstraints ops
   | .exit :: ops => extractConstraints ops
+  | .fail _ :: ops => extractConstraints ops
 
 @[simp] theorem extractConstraints_nil :
     extractConstraints ([] : List (Op F H)) = [] := rfl
@@ -507,17 +508,43 @@ def extractConstraints : List (Op F H) → List (Lin F × Lin F × Lin F)
   | nil => rfl
   | cons a as ih => cases a <;> simp [extractConstraints, ih]
 
+/-- Predicate asserting that an operation list contains no `.fail` marker (proved automatically
+whenever `compileOps` succeeds). -/
+def NoFail : List (Op F H) → Prop
+  | [] => True
+  | .fail _ :: _ => False
+  | .alloc _ :: ops => NoFail ops
+  | .allocN _ _ :: ops => NoFail ops
+  | .enforce .. :: ops => NoFail ops
+  | .enter _ :: ops => NoFail ops
+  | .exit :: ops => NoFail ops
+
+@[simp] theorem noFail_nil : NoFail ([] : List (Op F H)) := trivial
+@[simp] theorem noFail_alloc (gen : H → Env F → F) (ops : List (Op F H)) :
+    NoFail (.alloc gen :: ops) ↔ NoFail ops := Iff.rfl
+@[simp] theorem noFail_allocN (n : Nat) (gen : H → Env F → Vector F n) (ops : List (Op F H)) :
+    NoFail (.allocN n gen :: ops) ↔ NoFail ops := Iff.rfl
+@[simp] theorem noFail_enforce (a b c : Lin F) (l : String) (ops : List (Op F H)) :
+    NoFail (.enforce a b c l :: ops) ↔ NoFail ops := Iff.rfl
+@[simp] theorem noFail_enter (s : String) (ops : List (Op F H)) :
+    NoFail (.enter s :: ops) ↔ NoFail ops := Iff.rfl
+@[simp] theorem noFail_exit (ops : List (Op F H)) :
+    NoFail (.exit :: ops) ↔ NoFail ops := Iff.rfl
+@[simp] theorem noFail_fail (msg : String) (ops : List (Op F H)) :
+    NoFail (.fail msg :: ops) ↔ False := Iff.rfl
+
 variable [PrimeField F]
 
 /-- `ConstraintsHold` is equivalent to every extracted triple `(a, b, c)` satisfying
-`a.eval env * b.eval env = c.eval env`. -/
-theorem constraintsHold_iff_extractConstraints (env : Env F) (ops : List (Op F H)) :
+`a.eval env * b.eval env = c.eval env`, provided no `.fail` marker is present (`NoFail ops`). -/
+theorem constraintsHold_iff_extractConstraints (env : Env F) {ops : List (Op F H)}
+    (hnf : NoFail ops) :
     ConstraintsHold env ops ↔
       ∀ t ∈ extractConstraints ops, t.1.eval env * t.2.1.eval env = t.2.2.eval env := by
   induction ops with
   | nil => simp [extractConstraints]
   | cons op ops ih =>
-      cases op <;> simp [extractConstraints, ih]
+      cases op <;> simp_all [extractConstraints]
 
 /-- Decidable `R1CS.holdsAt` equals `true` iff the `i`-th row equation holds. -/
 theorem R1CS.holdsAt_eq_true_iff (s : R1CS F) (z : Array F) (i : Nat) :
@@ -542,10 +569,11 @@ theorem compileOpsLoop_spec (numPub numAux : Nat) (st st' : CompileState F H)
     st'.a.toList = st.a.toList ++ (extractConstraints ops).map (fun t => t.1.toRow numAux) ∧
     st'.b.toList = st.b.toList ++ (extractConstraints ops).map (fun t => t.2.1.toRow numAux) ∧
     st'.c.toList = st.c.toList ++ (extractConstraints ops).map (fun t => t.2.2.toRow numAux) ∧
-    ∀ t ∈ extractConstraints ops,
+    (∀ t ∈ extractConstraints ops,
       t.1.inRange numPub numAux = true ∧
       t.2.1.inRange numPub numAux = true ∧
-      t.2.2.inRange numPub numAux = true := by
+      t.2.2.inRange numPub numAux = true) ∧
+    NoFail ops := by
   induction ops generalizing st with
   | nil =>
       simp only [compileOpsLoop, Except.ok.injEq] at hloop
@@ -559,7 +587,7 @@ theorem compileOpsLoop_spec (numPub numAux : Nat) (st st' : CompileState F H)
           cases hloop
       | ok st₁ =>
           rw [hstep] at hloop
-          obtain ⟨hwit, ha, hb, hc, hrange⟩ := ih st₁ hloop
+          obtain ⟨hwit, ha, hb, hc, hrange, hnf⟩ := ih st₁ hloop
           cases op with
           | alloc gen =>
               simp only [compileStep, Except.ok.injEq] at hstep
@@ -567,14 +595,14 @@ theorem compileOpsLoop_spec (numPub numAux : Nat) (st st' : CompileState F H)
               refine ⟨by simpa [extractWitness, List.append_assoc] using hwit,
                 by simpa [extractConstraints] using ha,
                 by simpa [extractConstraints] using hb,
-                by simpa [extractConstraints] using hc, hrange⟩
+                by simpa [extractConstraints] using hc, hrange, hnf⟩
           | allocN n gen =>
               simp only [compileStep, Except.ok.injEq] at hstep
               subst hstep
               refine ⟨by simpa [extractWitness, List.append_assoc] using hwit,
                 by simpa [extractConstraints] using ha,
                 by simpa [extractConstraints] using hb,
-                by simpa [extractConstraints] using hc, hrange⟩
+                by simpa [extractConstraints] using hc, hrange, hnf⟩
           | enforce la lb lc label =>
               simp only [compileStep] at hstep
               by_cases hok :
@@ -584,7 +612,7 @@ theorem compileOpsLoop_spec (numPub numAux : Nat) (st st' : CompileState F H)
                   Except.ok.injEq] at hstep
                 subst hstep
                 simp only [Bool.and_eq_true] at hok
-                refine ⟨?_, ?_, ?_, ?_, ?_⟩
+                refine ⟨?_, ?_, ?_, ?_, ?_, hnf⟩
                 · simpa [extractWitness] using hwit
                 · simpa [extractConstraints, List.append_assoc] using ha
                 · simpa [extractConstraints, List.append_assoc] using hb
@@ -605,7 +633,7 @@ theorem compileOpsLoop_spec (numPub numAux : Nat) (st st' : CompileState F H)
               refine ⟨by simpa [extractWitness] using hwit,
                 by simpa [extractConstraints] using ha,
                 by simpa [extractConstraints] using hb,
-                by simpa [extractConstraints] using hc, hrange⟩
+                by simpa [extractConstraints] using hc, hrange, hnf⟩
           | exit =>
               simp only [compileStep] at hstep
               cases hback : st.outer.back? with
@@ -616,7 +644,9 @@ theorem compileOpsLoop_spec (numPub numAux : Nat) (st st' : CompileState F H)
                   refine ⟨by simpa [extractWitness] using hwit,
                     by simpa [extractConstraints] using ha,
                     by simpa [extractConstraints] using hb,
-                    by simpa [extractConstraints] using hc, hrange⟩
+                    by simpa [extractConstraints] using hc, hrange, hnf⟩
+          | fail msg =>
+              simp [compileStep] at hstep
 
 /-- Full structural specification of `compileOps` on success. -/
 theorem compileOps_spec {numPub : Nat} {ops : List (Op F H)} {c : Compiled F H}
@@ -627,10 +657,11 @@ theorem compileOps_spec {numPub : Nat} {ops : List (Op F H)} {c : Compiled F H}
     c.shape.a.toList = (extractConstraints ops).map (fun t => t.1.toRow (allocCount ops)) ∧
     c.shape.b.toList = (extractConstraints ops).map (fun t => t.2.1.toRow (allocCount ops)) ∧
     c.shape.c.toList = (extractConstraints ops).map (fun t => t.2.2.toRow (allocCount ops)) ∧
-    ∀ t ∈ extractConstraints ops,
+    (∀ t ∈ extractConstraints ops,
       t.1.inRange numPub (allocCount ops) = true ∧
       t.2.1.inRange numPub (allocCount ops) = true ∧
-      t.2.2.inRange numPub (allocCount ops) = true := by
+      t.2.2.inRange numPub (allocCount ops) = true) ∧
+    NoFail ops := by
   unfold compileOps at hcomp
   simp only [bind, Except.bind, pure, Except.pure] at hcomp
   cases hloop : compileOpsLoop numPub (allocCount ops) {} ops with
@@ -642,8 +673,9 @@ theorem compileOps_spec {numPub : Nat} {ops : List (Op F H)} {c : Compiled F H}
       by_cases hempty : st.outer.isEmpty = true
       · simp only [hempty, ↓reduceIte, Except.ok.injEq] at hcomp
         subst hcomp
-        obtain ⟨hwit, ha, hb, hc, hrange⟩ := compileOpsLoop_spec numPub (allocCount ops) {} st ops hloop
-        refine ⟨rfl, rfl, ?_, ?_, ?_, ?_, hrange⟩
+        obtain ⟨hwit, ha, hb, hc, hrange, hnf⟩ :=
+          compileOpsLoop_spec numPub (allocCount ops) {} st ops hloop
+        refine ⟨rfl, rfl, ?_, ?_, ?_, ?_, hrange, hnf⟩
         · simpa using hwit
         · simpa using ha
         · simpa using hb
@@ -693,12 +725,12 @@ theorem compileOps_isSat_iff_constraintsHold {numPub : Nat} {ops : List (Op F H)
     {aux pub : Array F} (haux : aux.size = c.shape.numAux) (hpub : pub.size = numPub) :
     c.shape.isSat (R1CS.assemble aux pub) = true ↔
       ConstraintsHold (Env.ofArrays pub aux) ops := by
-  obtain ⟨_, hnumAux, _, ha, hb, hc, hrange⟩ := compileOps_spec hcomp
+  obtain ⟨_, hnumAux, _, ha, hb, hc, hrange, hnf⟩ := compileOps_spec hcomp
   have haux' : aux.size = allocCount ops := haux.trans hnumAux
   have hlen : c.shape.numConstraints = (extractConstraints ops).length := by
     unfold R1CS.numConstraints
     rw [← Array.length_toList, ha, List.length_map]
-  rw [R1CS.isSat_eq_true_iff, constraintsHold_iff_extractConstraints, hlen]
+  rw [R1CS.isSat_eq_true_iff, constraintsHold_iff_extractConstraints (Env.ofArrays pub aux) hnf, hlen]
   constructor
   · intro hsat t ht
     obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp ht

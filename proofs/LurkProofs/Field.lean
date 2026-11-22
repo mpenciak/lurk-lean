@@ -53,12 +53,16 @@ class FieldModel (F : Type) extends Field F where
   decEq : DecidableEq F
 
 instance (F : Type) [FieldModel F] : PrimeField F where
+  modulus := FieldModel.modulus F
   toNat := FieldModel.toNat
   decEq := FieldModel.decEq
 
 namespace FieldModel
 
 variable {F : Type} [FieldModel F]
+
+/-- Bridge lemma rewriting the runtime projection `PrimeField.modulus` to `FieldModel.modulus`. -/
+@[simp] theorem primeField_modulus : PrimeField.modulus F = FieldModel.modulus F := rfl
 
 /-- Bridge lemma rewriting the runtime projection `PrimeField.toNat` to `FieldModel.toNat`. -/
 @[simp] theorem primeField_toNat (x : F) : PrimeField.toNat x = FieldModel.toNat x := rfl

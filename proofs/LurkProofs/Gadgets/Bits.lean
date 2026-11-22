@@ -225,23 +225,23 @@ private theorem assertBitsBoolPrefix_constraintsHold {k : Nat} (env : Env F) (bi
     · intro hall
       exact ⟨fun i hi => hall i (Nat.lt_succ_of_lt hi), hall m (Nat.lt_succ_self m)⟩
 
-/-! ## `toBits` -/
+/-! ## `toBitsUnchecked` and `toBits` -/
 
-/-- General (modular) spec of `toBits k`: unconditionally enforces that the `k` output wires are
-boolean and recompose modulo `p` to `x`. Completeness requires `toNat x < 2 ^ k`.
+/-- General (modular) spec of `toBitsUnchecked k` / `toBits k`: unconditionally enforces that the
+`k` output wires are boolean and recompose modulo `p` to `x`. Completeness requires `toNat x < 2 ^ k`.
 
-This modular spec holds for ANY width `k` (even when `2 ^ k > p`), allowing `toBitsStrict` to
-compose over `toBits` before adding the `< p` check. -/
+This modular spec holds for ANY width `k` on `toBitsUnchecked` (even when `2 ^ k > p`), allowing
+`toBitsStrict` to compose over `toBitsUnchecked` before adding the `< bound` check. -/
 def toBitsSpec (k : Nat) : Spec F H Single (Vec k) where
   advice _ x := FieldModel.toNat x < 2 ^ k
   post x bits := (∀ i : Fin k, IsBool bits[i]) ∧ ((bitsToNat bits : Nat) : F) = x
 
-theorem toBits_sound (k : Nat) :
-    Sound (Out := Vec k) (toBits (F := F) (H := H) k) (toBitsSpec k) := by
+theorem toBitsUnchecked_sound (k : Nat) :
+    Sound (Out := Vec k) (toBitsUnchecked (F := F) (H := H) k) (toBitsSpec k) := by
   intro n env x _ hc
-  circuit_simp [toBits, assertBitsBoolPrefix_constraintsHold, assertEq, eq_constraint_iff] at hc
+  circuit_simp [toBitsUnchecked, assertBitsBoolPrefix_constraintsHold, assertEq, eq_constraint_iff] at hc
   rcases hc with ⟨hbitsBool, hrecomp⟩
-  circuit_simp [toBitsSpec, toBits]
+  circuit_simp [toBitsSpec, toBitsUnchecked]
   set rawBits : Vector (Lin F) k := Vector.ofFn fun i : Fin k => .var (.aux (n + i))
   have hbool : ∀ i : Fin k, IsBool (rawBits[i].eval env) := by
     intro i
@@ -252,13 +252,13 @@ theorem toBits_sound (k : Nat) :
   rw [← heval]
   exact hrecomp
 
-theorem toBits_complete (k : Nat) :
-    Complete (Out := Vec k) (toBits (F := F) (H := H) k) (toBitsSpec k) := by
+theorem toBitsUnchecked_complete (k : Nat) :
+    Complete (Out := Vec k) (toBitsUnchecked (F := F) (H := H) k) (toBitsSpec k) := by
   intro n h env x _ hadv hh
   simp only [toBitsSpec, evalShape_single] at hadv
-  circuit_simp [toBits] at hh
+  circuit_simp [toBitsUnchecked] at hh
   rcases hh with ⟨hgen, _⟩
-  circuit_simp [toBits, assertBitsBoolPrefix_constraintsHold, assertEq, eq_constraint_iff]
+  circuit_simp [toBitsUnchecked, assertBitsBoolPrefix_constraintsHold, assertEq, eq_constraint_iff]
   set rawBits : Vector (Lin F) k := Vector.ofFn fun i : Fin k => .var (.aux (n + i))
   have hbitVal : ∀ i (hi : i < k),
       (rawBits.map (Lin.eval env))[i] = if (FieldModel.toNat (x.eval env)).testBit i then 1 else 0 := by
@@ -276,9 +276,27 @@ theorem toBits_complete (k : Nat) :
   rw [bitsToNat_of_testBit (FieldModel.toNat (x.eval env)) hadv (rawBits.map (Lin.eval env)) hbitVal]
   exact FieldModel.cast_toNat (x.eval env)
 
-theorem toBits_implements (k : Nat) :
+theorem toBitsUnchecked_implements (k : Nat) :
+    Implements (Out := Vec k) (toBitsUnchecked (F := F) (H := H) k) (toBitsSpec k) :=
+  ⟨toBitsUnchecked_sound k, toBitsUnchecked_complete k⟩
+
+theorem toBits_sound (k : Nat) :
+    Sound (Out := Vec k) (toBits (F := F) (H := H) k) (toBitsSpec k) := by
+  intro n env x _ hc
+  by_cases hk : 2 ^ k ≤ FieldModel.modulus F
+  · circuit_simp [toBits, decide_eq_true hk] at hc ⊢
+    exact toBitsUnchecked_sound k n env x trivial hc
+  · circuit_simp [toBits, decide_eq_false hk] at hc
+
+theorem toBits_complete (k : Nat) (hk : 2 ^ k ≤ FieldModel.modulus F) :
+    Complete (Out := Vec k) (toBits (F := F) (H := H) k) (toBitsSpec k) := by
+  intro n h env x _ hadv hh
+  circuit_simp [toBits, decide_eq_true hk] at hh ⊢
+  exact toBitsUnchecked_complete k n h env x trivial hadv hh
+
+theorem toBits_implements (k : Nat) (hk : 2 ^ k ≤ FieldModel.modulus F) :
     Implements (Out := Vec k) (toBits (F := F) (H := H) k) (toBitsSpec k) :=
-  ⟨toBits_sound k, toBits_complete k⟩
+  ⟨toBits_sound k, toBits_complete k hk⟩
 
 /-- Canonical bit-decomposition spec for `toBits k` when `2 ^ k ≤ p`: guarantees range check
 `toNat x < 2 ^ k`, exact integer recovery `bitsToNat bits = toNat x`, and unique canonical bits. -/
@@ -308,7 +326,7 @@ theorem toBits_sound_canonical (k : Nat) (hk : 2 ^ k ≤ FieldModel.modulus F) :
 
 theorem toBits_implements_canonical (k : Nat) (hk : 2 ^ k ≤ FieldModel.modulus F) :
     Implements (Out := Vec k) (toBits (F := F) (H := H) k) (toBitsCanonicalSpec k) :=
-  ⟨toBits_sound_canonical k hk, toBits_complete k⟩
+  ⟨toBits_sound_canonical k hk, toBits_complete k hk⟩
 
 /-! ## `lessThanConst` and `assertLessThanConst` -/
 
@@ -539,41 +557,41 @@ theorem toBitsStrict_sound (k bound : Nat) (hbound : bound ≤ FieldModel.modulu
     Sound (Out := Vec k) (toBitsStrict (F := F) (H := H) k bound)
       (toBitsStrictSpec k bound) := by
   intro n env x _ hc
-  circuit_simp [toBitsStrict] at hc
+  circuit_simp [toBitsStrict, decide_eq_true hbound] at hc ⊢
   rcases hc with ⟨hc_bits, hc_lt⟩
-  have hbits := toBits_sound (H := H) k n env x trivial hc_bits
+  have hbits := toBitsUnchecked_sound (H := H) k n env x trivial hc_bits
   simp only [toBitsSpec, evalShape_single, evalShape_vec] at hbits
   rcases hbits with ⟨hbool, hcast⟩
-  set outBits := (toBits (H := H) k x).output n
-  have hlt := assertLessThanConst_sound (H := H) k bound (n + (toBits (H := H) k x).size n) env
-    outBits hbool hc_lt
+  set outBits := (toBitsUnchecked (H := H) k x).output n
+  have hlt := assertLessThanConst_sound (H := H) k bound
+    (n + (toBitsUnchecked (H := H) k x).size n) env outBits hbool hc_lt
   simp only [assertLessThanConstSpec, evalShape_vec] at hlt
   have hlt_p : bitsToNat (outBits.map (Lin.eval env)) < FieldModel.modulus F :=
     Nat.lt_of_lt_of_le hlt hbound
   have hnat : bitsToNat (outBits.map (Lin.eval env)) = FieldModel.toNat (x.eval env) := by
     rw [← hcast, FieldModel.toNat_natCast_of_lt hlt_p]
-  circuit_simp [toBitsStrictSpec, toBitsStrict]
+  circuit_simp [toBitsStrictSpec]
   refine ⟨hbool, hlt, hnat, fun i => ?_⟩
   rw [← hnat]
   exact bits_eq_testBit_of_bitsToNat (outBits.map (Lin.eval env)) hbool i
 
-theorem toBitsStrict_complete (k bound : Nat) :
+theorem toBitsStrict_complete (k bound : Nat) (hbound : bound ≤ FieldModel.modulus F) :
     Complete (Out := Vec k) (toBitsStrict (F := F) (H := H) k bound)
       (toBitsStrictSpec k bound) := by
   intro n h env x _ hadv hh
   simp only [toBitsStrictSpec, evalShape_single] at hadv
-  circuit_simp [toBitsStrict] at hh ⊢
+  circuit_simp [toBitsStrict, decide_eq_true hbound] at hh ⊢
   rcases hh with ⟨hh_bits, hh_lt⟩
-  have hc_bits := toBits_complete (H := H) k n h env x trivial hadv.2 hh_bits
-  have hbits_sound := toBits_sound (H := H) k n env x trivial hc_bits
+  have hc_bits := toBitsUnchecked_complete (H := H) k n h env x trivial hadv.2 hh_bits
+  have hbits_sound := toBitsUnchecked_sound (H := H) k n env x trivial hc_bits
   simp only [toBitsSpec, evalShape_single, evalShape_vec] at hbits_sound
-  set outBits := (toBits (H := H) k x).output n
+  set outBits := (toBitsUnchecked (H := H) k x).output n
   have hnat : bitsToNat (outBits.map (Lin.eval env)) = FieldModel.toNat (x.eval env) := by
-    circuit_simp [toBits] at hh_bits
+    circuit_simp [toBitsUnchecked] at hh_bits
     have hbitVal : ∀ i (hi : i < k),
         (outBits.map (Lin.eval env))[i] = if (FieldModel.toNat (x.eval env)).testBit i then 1 else 0 := by
       intro i hi
-      simpa [outBits, toBits] using hh_bits.1 i hi
+      simpa [outBits, toBitsUnchecked] using hh_bits.1 i hi
     exact bitsToNat_of_testBit (FieldModel.toNat (x.eval env)) hadv.2 _ hbitVal
   have hadv_lt : bitsToNat (outBits.map (Lin.eval env)) < bound := hnat ▸ hadv.1
   have hc_lt := assertLessThanConst_complete (H := H) k bound _ h env outBits
@@ -583,11 +601,11 @@ theorem toBitsStrict_complete (k bound : Nat) :
 theorem toBitsStrict_implements (k bound : Nat) (hbound : bound ≤ FieldModel.modulus F) :
     Implements (Out := Vec k) (toBitsStrict (F := F) (H := H) k bound)
       (toBitsStrictSpec k bound) :=
-  ⟨toBitsStrict_sound k bound hbound, toBitsStrict_complete k bound⟩
+  ⟨toBitsStrict_sound k bound hbound, toBitsStrict_complete k bound hbound⟩
 
-/-- Full-width modulus spec for `toBitsStrict k (FieldModel.modulus F)` when
-`FieldModel.modulus F ≤ 2 ^ k`: total completeness (`advice := True`) for EVERY field element `x`,
-and unconditional soundness guaranteeing unique canonical bits strictly below `modulus`. -/
+/-- Full-width modulus spec for `toBitsStrict k (FieldModel.modulus F)` and `toBitsCanonical k`
+when `FieldModel.modulus F ≤ 2 ^ k`: total completeness (`advice := True`) for EVERY field element
+`x`, and unconditional soundness guaranteeing unique canonical bits strictly below `modulus`. -/
 def toBitsStrictModulusSpec (k : Nat) : Spec F H Single (Vec k) where
   post x bits :=
     (∀ i : Fin k, IsBool bits[i]) ∧
@@ -605,8 +623,24 @@ theorem toBitsStrict_implements_modulus (k : Nat) (hk : FieldModel.modulus F ≤
     intro n h env x _ _ hh
     have hlt_p : FieldModel.toNat (x.eval env) < FieldModel.modulus F :=
       FieldModel.toNat_lt (x.eval env)
-    exact toBitsStrict_complete (H := H) k (FieldModel.modulus F) n h env x
+    exact toBitsStrict_complete (H := H) k (FieldModel.modulus F) (Nat.le_refl _) n h env x
       trivial ⟨hlt_p, Nat.lt_of_lt_of_le hlt_p hk⟩ hh
+
+theorem toBitsCanonical_sound (k : Nat) (hk : FieldModel.modulus F ≤ 2 ^ k) :
+    Sound (Out := Vec k) (toBitsCanonical (F := F) (H := H) k) (toBitsStrictModulusSpec k) := by
+  intro n env x hpre hc
+  circuit_simp [toBitsCanonical, decide_eq_true hk] at hc ⊢
+  exact (toBitsStrict_implements_modulus k hk).sound n env x hpre hc
+
+theorem toBitsCanonical_complete (k : Nat) (hk : FieldModel.modulus F ≤ 2 ^ k) :
+    Complete (Out := Vec k) (toBitsCanonical (F := F) (H := H) k) (toBitsStrictModulusSpec k) := by
+  intro n h env x hpre hadv hh
+  circuit_simp [toBitsCanonical, decide_eq_true hk] at hh ⊢
+  exact (toBitsStrict_implements_modulus k hk).complete n h env x hpre hadv hh
+
+theorem toBitsCanonical_implements (k : Nat) (hk : FieldModel.modulus F ≤ 2 ^ k) :
+    Implements (Out := Vec k) (toBitsCanonical (F := F) (H := H) k) (toBitsStrictModulusSpec k) :=
+  ⟨toBitsCanonical_sound k hk, toBitsCanonical_complete k hk⟩
 
 /-! ## `lessThan` (comparing two `k`-bit field elements) -/
 
@@ -642,7 +676,7 @@ theorem lessThan_sound (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
   simp only [lessThanSpec, evalShape_both, evalShape_single] at hpre
   set d : Lin F := xy.1 + .const (pow2 k) - xy.2
   have hc' : ConstraintsHold env ((toBits (H := H) (k + 1) d).ops n) := by
-    simpa [lessThan, d, lurk_circuit] using hc
+    simpa [lessThan, d, decide_eq_true hk, lurk_circuit] using hc
   have hbits := toBits_sound_canonical (H := H) (k + 1) hk n env d trivial hc'
   simp only [toBitsCanonicalSpec, evalShape_single, evalShape_vec] at hbits
   have ⟨hD_toNat, hD_lt⟩ := lessThan_diff_toNat k hk hpre.1 hpre.2
@@ -670,7 +704,7 @@ theorem lessThan_sound (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
       simp [hlt, hdiv1]
   have hout : ((lessThan (H := H) k xy.1 xy.2).output n).eval env =
       1 - ((toBits (H := H) (k + 1) d).output n)[k].eval env := by
-    simp [lessThan, d, lurk_circuit]
+    simp [lessThan, d, decide_eq_true hk, lurk_circuit]
   simp only [lessThanSpec, evalShape_both, evalShape_single]
   rw [hout, hbitk, htb]
   by_cases hlt : FieldModel.toNat (xy.1.eval env) < FieldModel.toNat (xy.2.eval env) <;>
@@ -683,14 +717,14 @@ theorem lessThan_complete (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) 
   simp only [lessThanSpec, evalShape_both, evalShape_single] at hpre
   set d : Lin F := xy.1 + .const (pow2 k) - xy.2
   have hh' : Honest h env n ((toBits (H := H) (k + 1) d).ops n) := by
-    simpa [lessThan, d, lurk_circuit] using hh
+    simpa [lessThan, d, decide_eq_true hk, lurk_circuit] using hh
   have ⟨hD_toNat, hD_lt⟩ := lessThan_diff_toNat k hk hpre.1 hpre.2
   have hadv : FieldModel.toNat (d.eval env) < 2 ^ (k + 1) := by
     simp only [d, Lin.eval_sub, Lin.eval_add, Lin.eval_const]
     rw [hD_toNat]
     exact hD_lt
-  have hc' := toBits_complete (H := H) (k + 1) n h env d trivial hadv hh'
-  simpa [lessThan, d, lurk_circuit] using hc'
+  have hc' := toBits_complete (H := H) (k + 1) hk n h env d trivial hadv hh'
+  simpa [lessThan, d, decide_eq_true hk, lurk_circuit] using hc'
 
 theorem lessThan_implements (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modulus F) :
     Implements (fun (xy : Both Single Single (Lin F)) => lessThan (H := H) k xy.1 xy.2)

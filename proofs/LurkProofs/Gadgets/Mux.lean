@@ -264,41 +264,48 @@ private theorem assertListBool_constraintsHold (env : Env F) :
       assertListBool_constraintsHold env xs]
     simp only [IsBool, List.mem_cons, forall_eq_or_imp]
 
-/-- Spec of `assertOneHotStrict`: unconditionally enforces both booleanity of every wire and
-`conds.sum = 1`. -/
+/-- Spec of `assertOneHotStrict`: unconditionally enforces booleanity of every wire,
+`conds.sum = 1`, and `conds.length ≤ FieldModel.modulus F` (guarded at compile time so `p + 1`
+ones cannot wrap to `1 mod p`). -/
 def assertOneHotStrictSpec : AssertSpec F H (ListOf Single) where
-  prop conds := (∀ x ∈ conds, IsBool x) ∧ conds.sum = 1
+  prop conds := (∀ x ∈ conds, IsBool x) ∧ conds.sum = 1 ∧ conds.length ≤ FieldModel.modulus F
 
 theorem assertOneHotStrict_implements :
     (assertOneHotStrictSpec (F := F) (H := H)).Implements
       (assertOneHotStrict (F := F) (H := H)) where
   sound := by
     intro n env conds _ hc
-    circuit_simp [assertOneHotStrict, assertListBool_constraintsHold, assertEq,
-      eq_constraint_iff] at hc
-    rcases hc with ⟨hbool, hsum⟩
-    rw [lin_sum_eval] at hsum
-    simp only [assertOneHotStrictSpec, evalShape_listOf, map_evalShape_single, List.mem_map]
-    refine ⟨?_, hsum⟩
-    rintro _ ⟨w, hw, rfl⟩
-    exact hbool w hw
+    by_cases hlen : conds.length ≤ FieldModel.modulus F
+    · circuit_simp [assertOneHotStrict, decide_eq_true hlen, assertListBool_constraintsHold,
+        assertEq, eq_constraint_iff] at hc
+      rcases hc with ⟨hbool, hsum⟩
+      rw [lin_sum_eval] at hsum
+      simp only [assertOneHotStrictSpec, evalShape_listOf, map_evalShape_single, List.mem_map,
+        List.length_map]
+      refine ⟨?_, hsum, hlen⟩
+      rintro _ ⟨w, hw, rfl⟩
+      exact hbool w hw
+    · circuit_simp [assertOneHotStrict, decide_eq_false hlen] at hc
   complete := by
     intro n h env conds _ hprop _ _
-    simp only [assertOneHotStrictSpec, evalShape_listOf, map_evalShape_single, List.mem_map] at hprop
-    rcases hprop with ⟨hbool, hsum⟩
-    circuit_simp [assertOneHotStrict, assertListBool_constraintsHold, assertEq, eq_constraint_iff]
+    simp only [assertOneHotStrictSpec, evalShape_listOf, map_evalShape_single, List.mem_map,
+      List.length_map] at hprop
+    rcases hprop with ⟨hbool, hsum, hlen⟩
+    circuit_simp [assertOneHotStrict, decide_eq_true hlen, assertListBool_constraintsHold,
+      assertEq, eq_constraint_iff]
     rw [lin_sum_eval]
     exact ⟨fun w hw => hbool (w.eval env) ⟨w, hw, rfl⟩, hsum⟩
 
-/-- Unconditional one-hot soundness corollary for `assertOneHotStrict` when
-`conds.length ≤ FieldModel.modulus F`. -/
+/-- Unconditional one-hot soundness corollary for `assertOneHotStrict`.
+Because `assertOneHotStrict` guards `conds.length ≤ PrimeField.modulus F` at compile time, no
+caller length hypothesis is needed. -/
 theorem assertOneHotStrict_sound_oneHot (n : Nat) (env : Env F) (conds : List (Lin F))
-    (hlen : conds.length ≤ FieldModel.modulus F)
     (hc : ConstraintsHold env ((assertOneHotStrict (H := H) conds).ops n)) :
     IsOneHot (conds.map (Lin.eval env)) := by
   have hprop := assertOneHotStrict_implements.sound n env conds trivial hc
   simp only [assertOneHotStrictSpec] at hprop
-  exact (isOneHot_iff_bool_sum_one _ (by simpa using hlen)).mp hprop
+  dsimp only [evalShape, Shape.map] at hprop
+  exact (isOneHot_iff_bool_sum_one _ hprop.2.2).mp ⟨hprop.1, hprop.2.1⟩
 
 /-! ## `caseSelect` and `caseSelectOneHot` -/
 

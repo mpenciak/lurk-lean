@@ -41,6 +41,8 @@ inductive Op (F H : Type) where
   | enter (name : String)
   /-- Close the innermost open scope. -/
   | exit
+  /-- Reject invalid compile-time parameters (`compile` returns `.error msg`, `ConstraintsHold` is `False`). -/
+  | fail (msg : String)
 
 variable {F H α β : Type}
 
@@ -48,7 +50,7 @@ variable {F H α β : Type}
 def Op.allocCount : Op F H → Nat
   | .alloc _ => 1
   | .allocN n _ => n
-  | .enforce .. | .enter _ | .exit => 0
+  | .enforce .. | .enter _ | .exit | .fail _ => 0
 
 /-- The number of auxiliary variables a list of operations allocates. -/
 def allocCount : List (Op F H) → Nat
@@ -155,6 +157,14 @@ def allocN (k : Nat) (gen : H → Env F → Vector F k) : Circuit F H (Vector (L
 /-- Add the rank-1 constraint `a * b = c`. -/
 def enforce (a b c : Lin F) (label : String := "") : Circuit F H Unit := fun _ =>
   ((), [.enforce a b c label])
+
+/-- Emit a compile-time failure op (causes `compile` to fail with `msg`, `ConstraintsHold = False`). -/
+def fail (msg : String) : Circuit F H Unit := fun _ =>
+  ((), [.fail msg])
+
+/-- Require compile-time condition `cond` to be `true`; otherwise fail compilation with `msg`. -/
+def guard (cond : Bool) (msg : String) : Circuit F H Unit :=
+  if cond then pure () else fail msg
 
 /-- Run `c` inside a named scope. A scope is the unit of naming, of size reporting and of proof. -/
 def scope (name : String) (c : Circuit F H α) : Circuit F H α := fun n =>

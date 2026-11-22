@@ -47,10 +47,11 @@ variable {F H α β : Type}
     (Op.enforce a b c l : Op F H).allocCount = 0 := rfl
 @[simp] theorem Op.allocCount_enter (s : String) : (Op.enter s : Op F H).allocCount = 0 := rfl
 @[simp] theorem Op.allocCount_exit : (Op.exit : Op F H).allocCount = 0 := rfl
+@[simp] theorem Op.allocCount_fail (msg : String) : (Op.fail msg : Op F H).allocCount = 0 := rfl
 
 /-! ## Satisfaction of constraints -/
 
-/-- The assignment `env` satisfies every constraint in the list. -/
+/-- The assignment `env` satisfies every constraint in the list (and no `.fail` op is present). -/
 def ConstraintsHold [PrimeField F] (env : Env F) : List (Op F H) → Prop
   | [] => True
   | .enforce a b c _ :: ops => a.eval env * b.eval env = c.eval env ∧ ConstraintsHold env ops
@@ -58,6 +59,7 @@ def ConstraintsHold [PrimeField F] (env : Env F) : List (Op F H) → Prop
   | .allocN _ _ :: ops => ConstraintsHold env ops
   | .enter _ :: ops => ConstraintsHold env ops
   | .exit :: ops => ConstraintsHold env ops
+  | .fail _ :: _ => False
 
 section ConstraintsHold
 variable [PrimeField F] (env : Env F)
@@ -81,6 +83,9 @@ variable [PrimeField F] (env : Env F)
 @[simp] theorem constraintsHold_exit (ops : List (Op F H)) :
     ConstraintsHold env (.exit :: ops) ↔ ConstraintsHold env ops := Iff.rfl
 
+@[simp] theorem constraintsHold_fail (msg : String) (ops : List (Op F H)) :
+    ConstraintsHold env (.fail msg :: ops) ↔ False := Iff.rfl
+
 @[simp] theorem constraintsHold_append (as bs : List (Op F H)) :
     ConstraintsHold env (as ++ bs) ↔ ConstraintsHold env as ∧ ConstraintsHold env bs := by
   induction as with
@@ -101,6 +106,7 @@ def Honest (h : H) (env : Env F) : Nat → List (Op F H) → Prop
   | n, .enforce .. :: ops => Honest h env n ops
   | n, .enter _ :: ops => Honest h env n ops
   | n, .exit :: ops => Honest h env n ops
+  | n, .fail _ :: ops => Honest h env n ops
 
 section Honest
 variable (h : H) (env : Env F) (n : Nat)
@@ -127,6 +133,10 @@ variable (h : H) (env : Env F) (n : Nat)
 
 @[simp] theorem honest_exit (ops : List (Op F H)) :
     Honest h env n (.exit :: ops) ↔ Honest h env n ops := by
+  rw [Honest]
+
+@[simp] theorem honest_fail (msg : String) (ops : List (Op F H)) :
+    Honest h env n (.fail msg :: ops) ↔ Honest h env n ops := by
   rw [Honest]
 
 @[simp] theorem honest_append (as bs : List (Op F H)) :
@@ -258,6 +268,18 @@ theorem eval_allocN_get_of_honest [PrimeField F] (h : H) (env : Env F) (k : Nat)
     (enforce a b c l : Circuit F H Unit).ops n = [.enforce a b c l] := rfl
 @[simp] theorem size_enforce (a b c : Lin F) (l : String) :
     (enforce a b c l : Circuit F H Unit).size n = 0 := rfl
+
+@[simp] theorem output_fail (msg : String) :
+    (fail msg : Circuit F H Unit).output n = () := rfl
+@[simp] theorem ops_fail (msg : String) :
+    (fail msg : Circuit F H Unit).ops n = [.fail msg] := rfl
+@[simp] theorem size_fail (msg : String) :
+    (fail msg : Circuit F H Unit).size n = 0 := rfl
+
+@[simp] theorem guard_true (msg : String) :
+    (guard true msg : Circuit F H Unit) = pure () := rfl
+@[simp] theorem guard_false (msg : String) :
+    (guard false msg : Circuit F H Unit) = fail msg := rfl
 
 @[simp] theorem output_scope (s : String) (c : Circuit F H α) :
     (scope s c).output n = c.output n := rfl

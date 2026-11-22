@@ -281,10 +281,10 @@ private theorem assertBitsBoolPrefix_causal {k : Nat} (bits : Vector (Lin F) k) 
         opsCausal_enforce_circuit, size_enforce, and_true, Nat.add_zero]
       exact ih n
 
-theorem toBits_causal (k : Nat) :
-    GadgetCausal (F := F) (H := H) (In := Single) (Out := Vec k) (toBits k) := by
+theorem toBitsUnchecked_causal (k : Nat) :
+    GadgetCausal (F := F) (H := H) (In := Single) (Out := Vec k) (toBitsUnchecked k) := by
   intro n x hx
-  simp only [toBits, allWires_single, allWires_vecOf] at hx ⊢
+  simp only [toBitsUnchecked, allWires_single, allWires_vecOf] at hx ⊢
   refine ⟨?_, ?_⟩
   · simp only [opsCausal_scope, opsCausal_bind, opsCausal_allocN_circuit, size_allocN,
       assertEq, opsCausal_enforce_circuit, opsCausal_pure, and_true]
@@ -298,6 +298,30 @@ theorem toBits_causal (k : Nat) :
       output_allocN, size_allocN, assertEq, size_enforce, Circuit.output_pure,
       Circuit.size_pure, hsz, Nat.add_zero, Vector.getElem_ofFn, Lin.auxBelow_var_aux]
     omega
+
+omit [PrimeField F] in
+@[simp] private theorem opsCausal_bind_guard {α : Type} {n : Nat} {cond : Bool} {msg : String}
+    {c : Circuit F H α} :
+    OpsCausal n ((Bind.bind (guard cond msg) fun _ => c).ops n) ↔ OpsCausal n (c.ops n) := by
+  cases cond <;> simp
+
+omit [PrimeField F] in
+@[simp] private theorem output_bind_guard {α : Type} {n : Nat} {cond : Bool} {msg : String}
+    {c : Circuit F H α} :
+    (Bind.bind (guard cond msg) fun _ => c).output n = c.output n := by
+  cases cond <;> simp
+
+omit [PrimeField F] in
+@[simp] private theorem size_bind_guard {α : Type} {n : Nat} {cond : Bool} {msg : String}
+    {c : Circuit F H α} :
+    (Bind.bind (guard cond msg) fun _ => c).size n = c.size n := by
+  cases cond <;> simp
+
+theorem toBits_causal (k : Nat) :
+    GadgetCausal (F := F) (H := H) (In := Single) (Out := Vec k) (toBits k) := by
+  intro n x hx
+  simp only [toBits, opsCausal_bind_guard, output_bind_guard, size_bind_guard]
+  exact toBitsUnchecked_causal k n x hx
 
 private theorem lessThanConstAux_causal {k : Nat} (bound : Nat) (bits : Vector (Lin F) k)
     (m n : Nat) (hb : ∀ (i : Nat) (hi : i < k), bits[i].auxBelow n) :
@@ -372,8 +396,8 @@ theorem toBitsStrict_causal (k bound : Nat) :
     GadgetCausal (F := F) (H := H) (In := Single) (Out := Vec k) (toBitsStrict k bound) := by
   intro n x hx
   simp only [toBitsStrict, allWires_single, allWires_vecOf, opsCausal_scope, output_scope,
-    size_scope] at hx ⊢
-  have htb := toBits_causal (F := F) (H := H) k n x hx
+    size_scope, opsCausal_bind_guard, output_bind_guard, size_bind_guard] at hx ⊢
+  have htb := toBitsUnchecked_causal (F := F) (H := H) k n x hx
   refine causal_bind_vec (Q := fun m (v : Vector (Lin F) k) => ∀ (i : Nat) (hi : i < k), v[i].auxBelow m)
     htb fun m bits _ hbits => ?_
   have hlt := assertLessThanConst_causal (F := F) (H := H) k bound m bits hbits
@@ -381,13 +405,19 @@ theorem toBitsStrict_causal (k bound : Nat) :
     hlt.1 fun m' hmm' => ?_
   exact ⟨trivial, fun i hi => (hbits i hi).mono hmm'⟩
 
+theorem toBitsCanonical_causal (k : Nat) :
+    GadgetCausal (F := F) (H := H) (In := Single) (Out := Vec k) (toBitsCanonical k) := by
+  intro n x hx
+  simp only [toBitsCanonical, opsCausal_bind_guard, output_bind_guard, size_bind_guard]
+  exact toBitsStrict_causal k (PrimeField.modulus F) n x hx
+
 theorem lessThan_causal (k : Nat) :
     GadgetCausal (F := F) (H := H) (In := Pair) (Out := Single)
       (fun xy => lessThan k xy.1 xy.2) := by
   intro n xy hxy
   simp only [lessThan, allWires_both, allWires_single, opsCausal_scope, output_scope,
-    size_scope] at hxy ⊢
-  have harg : (xy.1 + .const (pow2 k) - xy.2).auxBelow n := ⟨⟨hxy.1, trivial⟩, hxy.2⟩
+    size_scope, opsCausal_bind_guard, output_bind_guard, size_bind_guard] at hxy ⊢
+  have harg : (xy.1 + Lin.const (pow2 k) - xy.2).auxBelow n := ⟨⟨hxy.1, trivial⟩, hxy.2⟩
   have htb := toBits_causal (F := F) (H := H) (k + 1) n _ harg
   refine causal_bind_vec (Q := fun m (w : Lin F) => w.auxBelow m) htb fun m bits _ hbits => ?_
   exact ⟨trivial, ⟨trivial, hbits k (by omega)⟩⟩

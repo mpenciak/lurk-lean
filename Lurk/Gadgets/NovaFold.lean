@@ -306,15 +306,15 @@ def novaNIFSVerifyGadgetWith {rate : Nat} (hr : 0 < rate) (domainTag : F)
     novaFoldWith scalarMul' add' ⟨inp.running, inp.fresh, inp.commT, rLo, rBits⟩
 
 /-- Concrete end-to-end Nova NIFS verifier backed by zero-extra-constraint `Lin.compact` Poseidon
-(`poseidonPermCompactGadget`), `toBitsStrict fullBits bound`, `scalarMulBitsGadget`, and
+(`poseidonPermCompactGadget`), canonical `toBitsCanonical fullBits`, `scalarMulBitsGadget`, and
 `pointAddGadget`. -/
 def novaNIFSVerifyCompact {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (domainTag : F)
-    (fullBits bound challBits : Nat) (hle : challBits ≤ fullBits)
+    (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (inp : NovaNIFSInput (Lin F)) : Circuit F H (RelaxedR1CSInstance (Lin F)) :=
   novaNIFSVerifyGadgetWith hr domainTag fullBits challBits hle
     (poseidonPermCompactGadget params)
-    (toBitsStrict fullBits bound)
+    (toBitsCanonical fullBits)
     scalarMulBitsGadget
     pointAddGadget
     inp

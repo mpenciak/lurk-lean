@@ -32,6 +32,10 @@ private def expect (failed : IO.Ref Nat) (name : String) (ok : Bool) : IO Unit :
     failed.modify (· + 1)
     IO.println s!"FAIL  {name}"
 
+private def isCompileError {α : Type} : Except String α → Bool
+  | .error _ => true
+  | .ok _ => false
+
 private def compile! {H α : Type} (numPub : Nat) (c : Circuit F H α) : IO (Compiled F H) :=
   match c.compile numPub with
   | .ok compiled => pure compiled
@@ -231,8 +235,14 @@ def run : IO Nat := do
     (!ltc173.shape.isSat (R1CS.assemble forged173Wit ((bitsOf 8 173).push 1)))
 
   -- toBitsStrict (full-width 255-bit Pallas scalar modulus Pasta.q)
-  let raw255C ← compile! (H := Unit) 1 (toBits 255 (pubInput 0))
+  -- `toBits 255` is now rejected at compile time because `2 ^ 255 > Pasta.q`.
+  expect "toBits(255): rejected at compile time when 2^255 > Pasta.q"
+    (isCompileError ((toBits (F := F) (H := Unit) 255 (pubInput 0)).compile 1))
+  let raw255C ← compile! (H := Unit) 1 (toBitsUnchecked 255 (pubInput 0))
   let strict255C ← compile! (H := Unit) 1 (toBitsStrict 255 Pasta.q (pubInput 0))
+  let canon255C ← compile! (H := Unit) 1 (toBitsCanonical 255 (pubInput 0))
+  expect "toBitsCanonical(255): 511 constraints, 509 allocs"
+    (canon255C.shape.numConstraints == 511 && canon255C.shape.numAux == 509)
   expect "toBitsStrict(255, q): 511 constraints (256 + 255), 509 allocs"
     (strict255C.shape.numConstraints == 511 && strict255C.shape.numAux == 509)
   expect "toBitsStrict(255, q): x = 0 passes" (strict255C.check () #[0]).isEmpty
@@ -242,9 +252,9 @@ def run : IO Nat := do
   expect "toBitsStrict(255, q): x = q - 1 (max field element) passes"
     (strict255C.check () #[-(1 : F)]).isEmpty
   -- Forged overflow attack: 1 + q < 2^255 recomposes to 1 mod q.
-  -- Plain `toBits 255` accepts this non-canonical representation, while `toBitsStrict` rejects it!
+  -- `toBitsUnchecked 255` accepts this non-canonical representation, while `toBitsStrict`/`toBitsCanonical` rejects it!
   let forgedOverflowBits := bitsOf 255 (1 + Pasta.q)
-  expect "toBits(255): accepts forged non-canonical 1 + q (shows why B6 is needed)"
+  expect "toBitsUnchecked(255): accepts forged non-canonical 1 + q (shows why B6 is needed)"
     (raw255C.shape.isSat (R1CS.assemble forgedOverflowBits #[1]))
   -- Build a full witness for `strict255C` starting from the forged `1 + q` bits and running
   -- `lessThanConst` honestly on those bits (which yields lt = 0, failing `lt = 1`).
@@ -255,6 +265,9 @@ def run : IO Nat := do
     ((strictForgedCheck.check () forgedOverflowBits).size == 1)
   expect "toBitsStrict(255, q): rejects forged 1 + q witness"
     (!strict255C.shape.isSat
+      (R1CS.assemble (forgedOverflowBits ++ strictForgedCheck.witgen () forgedOverflowBits) #[1]))
+  expect "toBitsCanonical(255): rejects forged 1 + q witness"
+    (!canon255C.shape.isSat
       (R1CS.assemble (forgedOverflowBits ++ strictForgedCheck.witgen () forgedOverflowBits) #[1]))
 
   -- lessThan (k-bit comparison, k + 2 constraints)
@@ -339,6 +352,35 @@ def run : IO Nat := do
     ((ohStrictC.check () #[1, 1, 0, 0]).size == 1)
   expect "assertOneHotStrict(4): rejects non-boolean [2, -1, 0, 0] summing to 1"
     ((ohStrictC.check () #[f 2, -(1 : F), 0, 0]).size == 2)
+
+  -- AUD-4 / D16 compile-time parameter guard regression tests (including Fp 13 reproduction)
+  expect "AUD-4 (Fp 13): toBitsStrict 4 16 fails compilation (16 > 13)"
+    (isCompileError ((toBitsStrict (F := Fp 13) (H := Unit) 4 16 (pubInput 0)).compile 1))
+  expect "AUD-4 (Fp 13): toBits 4 fails compilation (2^4 = 16 > 13)"
+    (isCompileError ((toBits (F := Fp 13) (H := Unit) 4 (pubInput 0)).compile 1))
+  expect "AUD-4 (Fp 13): toBitsCanonical 3 fails compilation (13 > 2^3 = 8)"
+    (isCompileError ((toBitsCanonical (F := Fp 13) (H := Unit) 3 (pubInput 0)).compile 1))
+  expect "AUD-4 (Fp 13): lessThan 3 fails compilation (2^4 = 16 > 13)"
+    (isCompileError ((lessThan (F := Fp 13) (H := Unit) 3 (pubInput 0) (pubInput 1)).compile 2))
+  expect "AUD-4 (Fp 5): assertOneHotStrict with 6 selectors fails compilation (6 > 5)"
+    (isCompileError ((assertOneHotStrict (F := Fp 5) (H := Unit)
+      (List.replicate 6 (pubInput 0))).compile 1))
+  let fp13CanonOk := (toBitsCanonical (F := Fp 13) (H := Unit) 4 (pubInput 0)).compile 1
+  expect "AUD-4 (Fp 13): toBitsCanonical 4 compiles cleanly" (!isCompileError fp13CanonOk)
+  if let .ok c13 := fp13CanonOk then
+    let fp13ForgeRes := (do
+      let bits : Vector (Lin (Fp 13)) 4 := Vector.ofFn fun i : Fin 4 => pubInput i.val
+      assertLessThanConst (H := Unit) 4 13 bits).compile 4
+    if let .ok fp13ForgeCheck := fp13ForgeRes then
+      let bits14 : Vector (Fp 13) 4 := #v[0, 1, 1, 1] -- 14 = 1 + 13 ≡ 1 (mod 13)
+      expect "AUD-4 (Fp 13): toBitsCanonical 4 accepts canonical 1"
+        (c13.check () #[((1 : Nat) : Fp 13)]).isEmpty
+      expect "AUD-4 (Fp 13): toBitsCanonical 4 rejects forged 14 = 1 + 13"
+        (!c13.shape.isSat
+          (R1CS.assemble (bits14.toArray ++ fp13ForgeCheck.witgen () bits14.toArray)
+            #[((1 : Nat) : Fp 13)]))
+    else
+      expect "AUD-4 (Fp 13): assertLessThanConst 4 13 compiles" false
 
   -- caseSelect (4 cases: 4 constraints, 4 allocs)
   let caseC ← compile! (H := Unit) 9 (do

@@ -565,19 +565,19 @@ theorem novaNIFSVerifyGadgetWith_implements {rate : Nat} (hr : 0 < rate) (domain
       hperm hbits hsm hadd⟩
 
 /-- Concrete end-to-end verification theorem for `novaNIFSVerifyCompact` backed by zero-constraint
-`Lin.compact` Poseidon, canonical `toBitsStrict fullBits (FieldModel.modulus F)`,
-`scalarMulBitsGadget`, and `pointAddGadget`. -/
+`Lin.compact` Poseidon, canonical `toBitsCanonical fullBits`, `scalarMulBitsGadget`, and
+`pointAddGadget`. -/
 theorem novaNIFSVerifyCompact_implements {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (domainTag : F)
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (hmod : FieldModel.modulus F ≤ 2 ^ fullBits) :
     Implements
       (novaNIFSVerifyCompact (F := F) (H := H) hr params domainTag
-        fullBits (FieldModel.modulus F) challBits hle)
+        fullBits challBits hle)
       (novaNIFSVerifySpec hr (poseidonPerm params) domainTag challBits) :=
   novaNIFSVerifyGadgetWith_implements hr domainTag fullBits challBits hle
     (poseidonPermCompactGadget_implements params)
-    (toBitsStrict_implements_modulus fullBits hmod)
+    (toBitsCanonical_implements fullBits hmod)
     scalarMulBitsGadget_implements
     pointAddGadget_implements
 

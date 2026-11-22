@@ -145,10 +145,12 @@ def rangeBitsBoolAux {w : Nat} (bits : Vector (Lin F) w) :
     rangeBitsBoolAux bits m (Nat.le_of_succ_le hm)
     assertBool bits[m] "range bit is boolean"
 
-/-- Constrain `x` to represent a natural number strictly less than `2 ^ w` (when `2 ^ w ≤ p`).
-Allocates `w` bit witnesses and enforces booleanity + recomposition.
-`w + 1` constraints, `w` allocations. -/
+/-- Constrain `x` to represent a natural number strictly less than `2 ^ w`.
+Guards `2 ^ w ≤ PrimeField.modulus F`. Allocates `w` bit witnesses and enforces booleanity +
+recomposition. `w + 1` constraints, `w` allocations. -/
 def assertRangeBits (w : Nat) (x : Lin F) : Circuit F H Unit := scope "assertRangeBits" do
+  guard (2 ^ w ≤ PrimeField.modulus F)
+    s!"assertRangeBits: 2^{w} exceeds field modulus {PrimeField.modulus F}"
   let bits ← allocN w fun _ env =>
     let n := PrimeField.toNat (x.eval env)
     Vector.ofFn fun i : Fin w => if n.testBit i.val then 1 else 0
@@ -204,10 +206,12 @@ def limbsAddAux (w : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
     pure (prevLimbs.push s, cOut)
 
 /-- Multi-limb addition with carry propagation for `k` limbs of width `w`.
-Soundness requires `2 ^ (w + 1) ≤ modulus F` and `limbsBounded w` on both inputs.
+Guards `2 ^ (w + 1) ≤ PrimeField.modulus F`; soundness requires `limbsBounded w` on both inputs.
 `k * (w + 3)` constraints, `k * (w + 2)` allocations. -/
 def limbsAdd (w : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
     Circuit F H (LimbsAddOut k (Lin F)) := scope "limbsAdd" do
+  guard (2 ^ (w + 1) ≤ PrimeField.modulus F)
+    s!"limbsAdd: 2^{w + 1} exceeds field modulus {PrimeField.modulus F}"
   let (sumVec, carry) ← limbsAddAux w ab.1 ab.2 k (Nat.le_refl k)
   pure ⟨⟨sumVec⟩, carry⟩
 
@@ -251,10 +255,12 @@ def limbsMulCarryAux (w cw : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
 
 /-- Exact `k × k → 2k` multi-limb multiplication gadget using schoolbook convolution and
 non-negative `cw`-bit carry propagation.
-Soundness and completeness require `1 ≤ w`, `k * 2 ^ w ≤ 2 ^ cw`, `2 ^ (w + cw) ≤ modulus F`,
-and `limbsBounded w` on both inputs. -/
+Guards `1 ≤ w`, `k * 2 ^ w ≤ 2 ^ cw`, and `2 ^ (w + cw) ≤ PrimeField.modulus F`; soundness and
+completeness require `limbsBounded w` on both inputs. -/
 def limbsMul (w cw : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
     Circuit F H (Limbs (2 * k) (Lin F)) := scope "limbsMul" do
+  guard (1 ≤ w && k * 2 ^ w ≤ 2 ^ cw && 2 ^ (w + cw) ≤ PrimeField.modulus F)
+    s!"limbsMul: invalid parameters (w={w}, cw={cw}, k={k}, modulus={PrimeField.modulus F})"
   let (prodLimbs, finalCarry) ← limbsMulCarryAux w cw ab.1 ab.2 (2 * k) (Nat.le_refl (2 * k))
   assertEq finalCarry 0 "mul final carry is zero"
   pure ⟨prodLimbs⟩
@@ -262,14 +268,17 @@ def limbsMul (w cw : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
 /-- Non-native modular multiplication gadget verifying `val(a) * val(b) = val(q) * val(m) + val(r)`
 with `w`-bit limb range checks on the witness-hinted quotient `q` and remainder `r`.
 
-Parameterized by `mul'` and `add'` gadgets (docs/decisions.md, D12) so its proof composes purely
-through `limbsMulSpec` and `limbsAddSpec`. -/
+Guards that every limb of `mLimbs` is `< 2 ^ w` and `limbsToNat w mLimbs ≠ 0`. Parameterized by
+`mul'` and `add'` gadgets (docs/decisions.md, D12) so its proof composes purely through
+`limbsMulSpec` and `limbsAddSpec`. -/
 def limbsMulModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F)))
     (add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
       Circuit F H (LimbsAddOut (2 * k) (Lin F)))
     (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
   scope "limbsMulMod" do
+    guard ((mLimbs.limbs.all fun l => PrimeField.toNat l < 2 ^ w) && limbsToNat w mLimbs != 0)
+      s!"limbsMulMod: modulus limbs must be < 2^{w} and non-zero"
     let mNat := limbsToNat w mLimbs
     let qVec ← allocN k fun _ env =>
       let aVal := limbsToNat w (evalShape (In := Limbs k) env ab.1)

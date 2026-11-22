@@ -29,6 +29,10 @@ private def expect (failed : IO.Ref Nat) (name : String) (ok : Bool) : IO Unit :
     failed.modify (· + 1)
     IO.println s!"FAIL  {name}"
 
+private def isCompileError {α : Type} : Except String α → Bool
+  | .error _ => true
+  | .ok _ => false
+
 private def compile! {F H α : Type} [PrimeField F] (numPub : Nat) (c : Circuit F H α) :
     IO (Compiled F H) :=
   match c.compile numPub with
@@ -148,7 +152,7 @@ private def runNovaFoldTests {F : Type} [PrimeField F] (fieldName : String)
   expect s!"{fieldName}: novaFoldStrict(8) rejects non-boolean rBits"
     (!(strictC.check () (mkFoldPub badBitInp (novaFold badBitInp))).isEmpty)
 
-private def runNovaNIFSTests {F : Type} [PrimeField F] (fieldName : String) (bound : Nat)
+private def runNovaNIFSTests {F : Type} [PrimeField F] (fieldName : String)
     (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
   let b : F := pastaB
@@ -175,7 +179,7 @@ private def runNovaNIFSTests {F : Type} [PrimeField F] (fieldName : String) (bou
     let commT := pubPoint 12
     let inp : NovaNIFSInput (Lin F) := ⟨running, fresh, commT⟩
     let out ← novaNIFSVerifyCompact (rate := 2) (by omega) params domainTag
-      fullBits bound challBits (by omega) inp
+      fullBits challBits (by omega) inp
     assertRelaxedEq out (pubRelaxed 15))
 
   -- Non-trivial end-to-end NIFS fold.
@@ -475,24 +479,53 @@ def run : IO Nat := do
   runNovaFoldTests (F := Pasta.VestaScalar) "Pallas (𝔽_p)" failed
   runNovaFoldTests (F := Pasta.PallasScalar) "Vesta (𝔽_q)" failed
 
-  -- End-to-end Nova NIFS verifier tests (Transcript + Poseidon Compact + toBitsStrict + novaFold)
-  -- on both Pallas (𝔽_p, bound = Pasta.p) and Vesta (𝔽_q, bound = Pasta.q).
-  runNovaNIFSTests (F := Pasta.VestaScalar) "Pallas (𝔽_p)" Pasta.p failed
-  runNovaNIFSTests (F := Pasta.PallasScalar) "Vesta (𝔽_q)" Pasta.q failed
+  -- End-to-end Nova NIFS verifier tests (Transcript + Poseidon Compact + toBitsCanonical + novaFold)
+  -- on both Pallas (𝔽_p) and Vesta (𝔽_q).
+  runNovaNIFSTests (F := Pasta.VestaScalar) "Pallas (𝔽_p)" failed
+  runNovaNIFSTests (F := Pasta.PallasScalar) "Vesta (𝔽_q)" failed
 
   -- Non-native multi-limb & 256-bit Pasta modular multiplication tests.
   runNonNativeTests failed
+
+  -- AUD-4 / D16 compile-time guard tests for NonNative and NovaNIFSVerifyCompact
+  expect "AUD-4 (Fp 13): assertRangeBits 4 fails compilation (2^4 = 16 > 13)"
+    (isCompileError ((assertRangeBits (F := Fp 13) (H := Unit) 4 (pubInput 0)).compile 1))
+  expect "AUD-4 (Fp 13): limbsAdd 3 fails compilation (2^4 = 16 > 13)"
+    (isCompileError ((limbsAdd (F := Fp 13) (H := Unit) (k := 2) 3
+      (pubLimbs 2 0, pubLimbs 2 2)).compile 4))
+  expect "AUD-4 (Fp 13): limbsMul 2 3 fails compilation (2^(2+3) = 32 > 13)"
+    (isCompileError ((limbsMul (F := Fp 13) (H := Unit) (k := 2) 2 3
+      (pubLimbs 2 0, pubLimbs 2 2)).compile 4))
+  expect "AUD-4 (Fp 13): limbsMul 0 2 fails compilation (w = 0 < 1)"
+    (isCompileError ((limbsMul (F := Fp 13) (H := Unit) (k := 2) 0 2
+      (pubLimbs 2 0, pubLimbs 2 2)).compile 4))
+  expect "AUD-4 (Fp 13): limbsMul 2 2 fails compilation (k * 2^w = 8 > 2^cw = 4)"
+    (isCompileError ((limbsMul (F := Fp 13) (H := Unit) (k := 2) 2 2
+      (pubLimbs 2 0, pubLimbs 2 2)).compile 4))
+  expect "AUD-4 (Fp 101): limbsMulModWith w=2 zero modulus fails compilation"
+    (isCompileError ((limbsMulModWith (F := Fp 101) (H := Unit) (k := 2) 2 ⟨#v[0, 0]⟩
+      (limbsMul 2 4) (limbsAdd 2) (pubLimbs 2 0, pubLimbs 2 2)).compile 4))
+  expect "AUD-4 (Fp 101): limbsMulModWith w=2 out-of-range modulus limb fails compilation"
+    (isCompileError ((limbsMulModWith (F := Fp 101) (H := Unit) (k := 2) 2
+      ⟨#v[((5 : Nat) : Fp 101), 0]⟩
+      (limbsMul 2 4) (limbsAdd 2) (pubLimbs 2 0, pubLimbs 2 2)).compile 4))
 
   -- Full Pasta end-to-end Nova NIFS verifier metrics (compact vs materialized Poseidon,
   -- t=3, RF=8, RP=56, α=5, fullBits=255, challBits=128).
   let nifsParams : PoseidonParams Pasta.VestaScalar 3 :=
     PoseidonParams.mkBenchParams 3 .pow5 4 56
   let nifsDomain : Pasta.VestaScalar := ((0x4e6f7661 : Nat) : Pasta.VestaScalar)
+  expect "AUD-4 (VestaScalar): novaNIFSVerifyCompact fullBits=254 fails compilation (Pasta.p > 2^254)"
+    (isCompileError ((do
+      let inp : NovaNIFSInput (Lin Pasta.VestaScalar) :=
+        ⟨pubRelaxed 0, ⟨pubPoint 8, pubInput 11⟩, pubPoint 12⟩
+      novaNIFSVerifyCompact (H := Unit) (rate := 2) (by omega) nifsParams nifsDomain
+        254 128 (by omega) inp).compile 15))
   let nifsCompactC ← compile! (F := Pasta.VestaScalar) (H := Unit) 15 (do
     let inp : NovaNIFSInput (Lin Pasta.VestaScalar) :=
       ⟨pubRelaxed 0, ⟨pubPoint 8, pubInput 11⟩, pubPoint 12⟩
     let _ ← novaNIFSVerifyCompact (rate := 2) (by omega) nifsParams nifsDomain
-      255 Pasta.p 128 (by omega) inp
+      255 128 (by omega) inp
     pure ())
   let nifsMatC ← compile! (F := Pasta.VestaScalar) (H := Unit) 15 (do
     let inp : NovaNIFSInput (Lin Pasta.VestaScalar) :=
@@ -500,7 +533,7 @@ def run : IO Nat := do
     let _ ← novaNIFSVerifyGadgetWith (rate := 2) (by omega) nifsDomain
       255 128 (by omega)
       (fun s => poseidonPermGadget nifsParams s 1)
-      (toBitsStrict 255 Pasta.p)
+      (toBitsCanonical 255)
       scalarMulBitsGadget
       pointAddGadget
       inp

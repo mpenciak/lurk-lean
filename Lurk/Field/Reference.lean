@@ -45,9 +45,14 @@ def sub (a b : Fp p) : Fp p := ⟨(a.val + (p - b.val)) % p, Nat.mod_lt _ a.pos�
 def neg (a : Fp p) : Fp p := ⟨(p - a.val) % p, Nat.mod_lt _ a.pos⟩
 def mul (a b : Fp p) : Fp p := ⟨a.val * b.val % p, Nat.mod_lt _ a.pos⟩
 
-/-- Inverse by Fermat's little theorem, `a ^ (p - 2)`. Sends zero to zero. Correct only for prime `p`. -/
+/-- Inverse by Fermat's little theorem, `a ^ (p - 2) mod p`. Sends zero to zero for odd primes.
+Test-only: requires an odd prime `p` (`2 < p`); for `p = 2` (`0⁻¹ = 1 ≠ 0`) or composite `p`,
+inverses are wrong. -/
 def inv (a : Fp p) : Fp p := ⟨powMod p a.val (p - 2) % p, Nat.mod_lt _ a.pos⟩
 
+/-- `PrimeField` instance for `Fp p`. Test-only: requires an odd prime `p` (`2 < p`) for `Fp.inv`
+to compute true field inverses and satisfy `0⁻¹ = 0` (`p = 2` or composite `p` gives wrong
+inverses). -/
 instance [NeZero p] : PrimeField (Fp p) where
   zero := ofNat p 0
   one := ofNat p 1
@@ -57,6 +62,7 @@ instance [NeZero p] : PrimeField (Fp p) where
   mul := mul
   inv := inv
   natCast := ofNat p
+  modulus := p
   toNat := val
   decEq := inferInstance
 

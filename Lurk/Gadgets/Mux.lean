@@ -56,9 +56,11 @@ def assertListBool : List (Lin F) → Circuit F H Unit
     assertListBool xs
 
 /-- Unconditionally constrain `conds` to be boolean wires summing to `1`.
-`conds.length + 1` constraints, 0 allocations. When `conds.length ≤ p`, this guarantees that
-exactly one wire equals `1` and all others equal `0`. -/
+`conds.length + 1` constraints, 0 allocations. Guards `conds.length ≤ PrimeField.modulus F` so
+`p + 1` ones cannot wrap to `1 mod p`, guaranteeing exact one-hotness. -/
 def assertOneHotStrict (conds : List (Lin F)) : Circuit F H Unit := scope "assertOneHotStrict" do
+  guard (conds.length ≤ PrimeField.modulus F)
+    s!"assertOneHotStrict: {conds.length} selectors exceeds field modulus {PrimeField.modulus F}"
   assertListBool conds
   assertEq (Lin.sum conds) 1 "sum of one-hot selectors = 1"
 

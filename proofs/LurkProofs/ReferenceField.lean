@@ -191,6 +191,7 @@ theorem primeField_eq (p : Nat) [Fact (Nat.Prime p)] [Fact (2 < p)] :
          mul := Fp.mul
          inv := Fp.inv
          natCast := Fp.ofNat p
+         modulus := p
          toNat := Fp.val
          decEq := inferInstance } : PrimeField (Fp p)) := rfl
 

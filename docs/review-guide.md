@@ -29,6 +29,33 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-39] Add PrimeField.modulus, Op.fail, and runtime soundness guards (AUD-4) (2026-11-22)
+
+- **Field & DSL failure boundary** (`Lurk/Field/Basic.lean`, `PrimeField.modulus`;
+  `Lurk/Field/Reference.lean`, `Fp.inv` / `PrimeField (Fp p)` odd-prime warning;
+  `Lurk/Circuit/Basic.lean`, `Op.fail`, `fail`, `guard`; `Lurk/Circuit/Compile.lean`;
+  `Lurk/Circuit/Semantics.lean`; `proofs/LurkProofs/Field.lean`, `FieldModel.primeField_modulus`;
+  `proofs/LurkProofs/ReferenceField.lean`, `Fp.primeField_eq`; D16, AUD-4, AUD-16): Verify
+  `FieldModel.primeField_modulus : PrimeField.modulus F = FieldModel.modulus F := rfl` and
+  `Fp.primeField_from_fieldModel_eq_runtime : ... := rfl` (zero typeclass diamond), plus
+  `ConstraintsHold (.fail _ :: _) = False` vs `Honest (.fail _ :: ops) = Honest ops`.
+- **Compiler `NoFail` & witness causality** (`proofs/LurkProofs/Compiler.lean`, `NoFail`,
+  `compileOpsLoop_spec`, `constraintsHold_iff_extractConstraints`,
+  `compileOps_isSat_iff_constraintsHold`; `proofs/LurkProofs/Witness.lean`, `OpsCausal`,
+  `extractWitness`; `proofs/LurkProofs/Tactics.lean`; `proofs/LurkProofs/Tactics/Causality.lean`):
+  Verify `compileOps_isSat_iff_constraintsHold` remains an exact `↔` by proving `NoFail ops` from
+  `compileOps numPub ops = .ok c`.
+- **Runtime guards, canonical decomposition & specs** (`Lurk/Gadgets/Bits.lean`, `toBitsUnchecked`
+  vs `toBits`, `toBitsStrict`, `toBitsCanonical`, `lessThan`; `Lurk/Gadgets/Mux.lean`,
+  `assertOneHotStrict`; `Lurk/Gadgets/NonNative.lean`, `assertRangeBits`, `limbsAdd`, `limbsMul`,
+  `limbsMulModWith`; `Lurk/Gadgets/NovaFold.lean`, `novaNIFSVerifyCompact`;
+  `proofs/LurkProofs/Gadgets/{Bits,Mux,NonNative,NovaFold}.lean`; `proofs/LurkProofs/Causality.lean`;
+  `Tests/GadgetsBits.lean`; `Tests/GadgetsNova.lean`): Verify `toBitsUnchecked` has no modulus guard
+  (used inside `toBitsStrict 255 Pasta.p` where `2^255 > p`), `novaNIFSVerifyCompact` drops the free
+  `bound` parameter and uses `toBitsCanonical`, `assertOneHotStrict_sound_oneHot` needs no `hlen`
+  hypothesis, and all `Fp 13` / `Fp 5` / `Fp 101` / `VestaScalar` invalid-parameter circuits fail
+  compilation in `Tests/`.
+
 ## [RG-38] Record confirmed audit decisions D16–D21 and I15 (2026-11-22)
 
 - **Confirmed audit decisions (`D16`–`D21`)** (`docs/decisions.md`, `docs/open-questions.md`,
