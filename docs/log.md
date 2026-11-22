@@ -22,3 +22,5 @@ Chronological log of sessions that changed the design.
 - 2026-11-20. Matej introduced the per-commit review guide practice (D15): created
   `docs/review-guide.md` with sequential `RG` tags per commit, updated `AGENTS.md` with review-guide
   and response-blurb instructions, and linked it from `docs/README.md` and `README.md`.
+- 2026-11-22. Extended `FieldModel` directly with prime-field `modulus`/`toNat` laws and a `ZMod p`
+  reference instance (I11).

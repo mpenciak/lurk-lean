@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-4] Extend FieldModel with modulus/toNat laws and ZMod instance (2026-11-22)
+
+- **Prime-field `FieldModel` laws** (`proofs/LurkProofs/Field.lean`, `FieldModel`, `modulus`,
+  `toNat_lt`, `cast_toNat`, `toNat_natCast`; `docs/open-questions.md`, I6, I11): Verify that the
+  three `toNat` axioms suffice to derive `CharP F modulus`, `Nat.Prime modulus`, `toNat_injective`,
+  and modular arithmetic laws without assuming `p > 3` globally (`two_ne_zero`/`three_ne_zero` take
+  explicit bounds). Confirm the unreviewed implementation choice I11 placing these laws directly on
+  `FieldModel` rather than a separate subclass.
+- **Reference `ZMod p` instance** (`proofs/LurkProofs/Field.lean`, `instance : FieldModel (ZMod p)`):
+  Confirms consistency of the `FieldModel` axioms for any prime `p` (partial progress toward gap 3;
+  concrete Pasta instances still await primality proofs per Q4).
+- **Simp attribute registration** (`proofs/LurkProofs/Field.lean`, `lurk_circuit`): Declares the
+  dedicated `@[lurk_circuit]` simp attribute populated by `LurkProofs.Tactics`.
+
 ## [RG-3] Verify Cons gadgets and add tag-checked Ptr/cons combinators (2026-11-22)
 
 - **Compositional pointer & cons specs** (`proofs/LurkProofs/Gadgets/Cons.lean`, `ptrHashSpec`,

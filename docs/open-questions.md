@@ -42,6 +42,12 @@ and Matej has not yet seen them.
   bellpepper would panic.
 - **I10. The code does not use Lean's module system.** Mathlib now warns about importers that do
   not. Moving to it is a mechanical change we should make before the code base grows.
+- **I11. `modulus` and `toNat` laws live directly on `FieldModel` (2026-11-22).** Rather than
+  introducing a separate prime-field subclass on top of `FieldModel` (I6), `FieldModel` directly
+  requires `modulus : ℕ`, `toNat_lt`, `cast_toNat`, and `toNat_natCast`, from which `CharP F modulus`
+  and `Nat.Prime modulus` are derived (with a `ZMod p` reference instance). Every runtime field in
+  Lurk is a prime field matching `PrimeField`, so putting these laws on `FieldModel` avoids an extra
+  typeclass layer in bit-decomposition, range-check, and non-native arithmetic proofs.
 
 ## Open questions
 
