@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-73] Add Tonelli-Shanks sqrt and limb helpers to PallasFp and VestaFp (2026-11-22)
+
+- **Tonelli-Shanks square root & constants** (`Lurk/Field/Pasta.lean`): Verify the precomputed
+  2-adicity `S = 32` constants (`pTMinus1Div2Limbs`, `pRootOfUnityMont`, `qTMinus1Div2Limbs`,
+  `qRootOfUnityMont` and their `by decide` theorems), `sqrt` (zero-GMP `montPowLimbs4` + final
+  `sqr y == a` check), `sqrtCanonical` (even canonical representative `isEven`), `isSquare`, and
+  `toLimbs4`/`isEven`/`isOdd`/`sqr`/`double`/`powLimbs4` on `PallasFp` and `VestaFp`.
+- **Tests** (`Tests/FieldPasta.lean`): Verify coverage of `0`, `1`, `2`, `-1`, non-residue `5`,
+  32 powers of `rootOfUnity` (multi-step Tonelli-Shanks loop), and 64 random elements per field.
+
 ## [RG-72] Record design decisions D42–D45 for native Pasta curves & MSM (E2–E3) (2026-11-22)
 
 - **Native curve & MSM design decisions** (`docs/decisions.md` D42–D45): Verify D42 (Jacobian $a = 0$

@@ -191,6 +191,62 @@ def run : IO Nat := do
     (poseidonHash4 vestaScalarT5 0 1 (2 : Nat) (3 : Nat) == expVesT5_03 &&
      poseidonHash4 vestaScalarT5 1 (17 : Nat) (2 : Nat) (200 : Nat) == expVesT5_17)
 
+  -- 5. Tonelli-Shanks square root, canonical parity, quadratic non-residues, and toLimbs4
+  let checkSqrtPallas (x : PallasFp) : Bool :=
+    let sq := x.sqr
+    let okSq := match sq.sqrt with
+      | some y => y.sqr == sq && (y == x || y == -x)
+      | none => false
+    let okCanon := match sq.sqrtCanonical with
+      | some y => y.sqr == sq && y.isEven && (!y.isOdd) && (y == x || y == -x)
+      | none => false
+    let okIsSq := sq.isSquare
+    -- 5 is a quadratic non-residue mod Pasta.p, so 5 * x^2 is non-square whenever x ≠ 0
+    let nonSq := PallasFp.ofNat 5 * sq
+    let okNonSq := if x == 0 then nonSq.sqrt == some 0 else nonSq.sqrt == none && !nonSq.isSquare
+    let okLimbs := x.toLimbs4.toNat == x.toNat && (x.isOdd == (x.toNat % 2 == 1))
+    okSq && okCanon && okIsSq && okNonSq && okLimbs
+
+  let checkSqrtVesta (x : VestaFp) : Bool :=
+    let sq := x.sqr
+    let okSq := match sq.sqrt with
+      | some y => y.sqr == sq && (y == x || y == -x)
+      | none => false
+    let okCanon := match sq.sqrtCanonical with
+      | some y => y.sqr == sq && y.isEven && (!y.isOdd) && (y == x || y == -x)
+      | none => false
+    let okIsSq := sq.isSquare
+    -- 5 is a quadratic non-residue mod Pasta.q, so 5 * x^2 is non-square whenever x ≠ 0
+    let nonSq := VestaFp.ofNat 5 * sq
+    let okNonSq := if x == 0 then nonSq.sqrt == some 0 else nonSq.sqrt == none && !nonSq.isSquare
+    let okLimbs := x.toLimbs4.toNat == x.toNat && (x.isOdd == (x.toNat % 2 == 1))
+    okSq && okCanon && okIsSq && okNonSq && okLimbs
+
+  let mut pSqrtOk := checkSqrtPallas 0 && checkSqrtPallas 1 && checkSqrtPallas (PallasFp.ofNat 2) &&
+    checkSqrtPallas (-(1 : PallasFp)) && (PallasFp.ofNat 5).sqrt == none &&
+    PallasFp.rootOfUnity.sqr == PallasFp.rootOfUnity * PallasFp.rootOfUnity
+  let mut qSqrtOk := checkSqrtVesta 0 && checkSqrtVesta 1 && checkSqrtVesta (VestaFp.ofNat 2) &&
+    checkSqrtVesta (-(1 : VestaFp)) && (VestaFp.ofNat 5).sqrt == none &&
+    VestaFp.rootOfUnity.sqr == VestaFp.rootOfUnity * VestaFp.rootOfUnity
+  -- Also test high-2-adicity powers of rootOfUnity (exercises multi-step Tonelli-Shanks loop)
+  let mut rP := PallasFp.rootOfUnity
+  let mut rQ := VestaFp.rootOfUnity
+  for _ in [:32] do
+    if !checkSqrtPallas rP then pSqrtOk := false
+    if !checkSqrtVesta rQ then qSqrtOk := false
+    rP := rP.sqr
+    rQ := rQ.sqr
+  -- And 64 pseudorandom field elements
+  let mut stSqrt : UInt64 := 0x5351525454455354
+  for _ in [:64] do
+    let (st1, a) := nextNat256 stSqrt
+    let (st2, b) := nextNat256 st1
+    stSqrt := st2
+    if !checkSqrtPallas (PallasFp.ofNat a) then pSqrtOk := false
+    if !checkSqrtVesta (VestaFp.ofNat b) then qSqrtOk := false
+  expect "PallasFp: Tonelli-Shanks sqrt, sqrtCanonical, non-residues, 2-adic roots, toLimbs4" pSqrtOk
+  expect "VestaFp: Tonelli-Shanks sqrt, sqrtCanonical, non-residues, 2-adic roots, toLimbs4" qSqrtOk
+
   failed.get
 
 end Tests.FieldPasta
