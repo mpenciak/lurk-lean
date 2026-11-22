@@ -29,6 +29,25 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-8] Add Poseidon hash gadgets and B7/B8 benchmarks (2026-11-22)
+
+- **Poseidon specification & Pasta S-box bijections** (`Lurk/Gadgets/Poseidon.lean`, `SboxExp`,
+  `PoseidonParams`, `poseidonPerm`, `poseidonHash2`, `poseidonHash4`, `poseidonSponge`,
+  `poseidonHashPtrs`; E1): Verify domain-separation layout (capacity lane 0 = `2`/`4`/custom
+  `domainTag`, output squeezed from lane 1), support for `α = 5` (3c) and `α = 7` (4c) — both
+  confirmed bijections on `Pasta.p`/`Pasta.q` (`gcd = 1`, whereas `gcd(3, p-1) = 3`) — and note
+  Poseidon gadgets are tested only here (proofs follow in Batch 3).
+- **Partial-round materialization & benchmark parameters** (`Lurk/Gadgets/Poseidon.lean`,
+  `partialRoundGadget`, `materializePeriod`, `mkCauchyMDS`, `mkBenchParams`; D9, B7, B8): Verify
+  `materializePeriod` default (`1`, materializing lanes `1..t-1` to avoid `Ω((t-1)^R_P)` `Lin`
+  blow-up before `Lin.compact` lands) and confirm `mkBenchParams` SplitMix64 constants are strictly
+  for testing/benchmarking, not audited Grain-LFSR production constants.
+- **B7/B8 benchmark results & test wiring** (`Tests/GadgetsPoseidon.lean`, `Lurk.lean`,
+  `Tests/Main.lean`): Wires `Lurk.Gadgets.Poseidon` and `Lurk.Tests.Poseidon.runTests` (35 checks
+  across Pallas & Vesta, `t = 3, 5`, `R_F = 8, R_P = 56`, `α = 5, 7`), confirming ~7.5 ms compile /
+  ~1.0 ms witgen with `mat=1` (352 perm constraints) and documenting `Ω(2^R_P)` `Lin` blow-up +
+  `Array.qsort` slowdown when `mat=0`.
+
 ## [RG-7] Add and verify boolean, non-zero, and condSwap gadgets (2026-11-22)
 
 - **Boolean, non-zero & conditional-swap gadgets** (`Lurk/Gadgets/Bool.lean`,

@@ -1,6 +1,7 @@
 import Lurk
 import Std.Data.HashMap
 import Tests.GadgetsBits
+import Tests.GadgetsPoseidon
 
 /-!
 # Tests for the circuit DSL
@@ -161,6 +162,9 @@ def main : IO UInt32 := do
 
   let bitsFailed ← Tests.GadgetsBits.run
   failed.modify (· + bitsFailed)
+
+  let poseidonFailed ← Lurk.Tests.Poseidon.runTests
+  failed.modify (· + poseidonFailed)
 
   let n ← failed.get
   IO.println (if n == 0 then "\nall tests passed" else s!"\n{n} test(s) failed")
