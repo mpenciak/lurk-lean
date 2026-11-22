@@ -29,6 +29,15 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-33] Prove GadgetCausal for core gadgets and end-to-end Fp p R1CS theorems (2026-11-22)
+
+- **Compositional causality & zero-gap end-to-end runtime `Fp p` R1CS theorems**
+  (`proofs/LurkProofs/Causality.lean`, `proofs/LurkProofs.lean`): Verify compositional `GadgetCausal`
+  proofs across 34 landed gadgets (`Basic`/`Bool`/`Bits`/`Cons`/`Poseidon`) and the 6 end-to-end
+  compiled `R1CS.isSat` theorems on runtime `Fp p` (`isEqual`, `toBitsStrict` for `p ≤ 2^k`, and
+  `poseidonHash2Gadget` — malicious-prover `R1CS.isSat` soundness + executable `Compiled.witgen`
+  completeness with zero gaps). Wires `LurkProofs.Causality` into `LurkProofs`.
+
 ## [RG-32] Add FieldModel instance for runtime reference field Fp p (2026-11-22)
 
 - **Concrete runtime `FieldModel (Fp p)` & `p = 2` edge case**
