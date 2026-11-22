@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-75] Add parallel signed-bucket Pippenger MSM for Pallas and Vesta (E3, D43, D45) (2026-11-22)
+
+- **Signed-bucket Pippenger MSM** (`Lurk/Curve/MSM.lean`, wired into `Lurk.lean`): Verify:
+  - Signed-digit window recoding (`extractWindow`, `carryIntoWindow`, `signedWindowDigit`,
+    `numWindows c = (255 + c) / c`) covering any 255-bit scalar with guaranteed zero top-window
+    carry and half bucket count `2^(c - 1)`.
+  - `Pallas.{msm, msmWithWindow, msmSeqWithWindow, msmNaive}` and
+    `Vesta.{msm, msmWithWindow, msmSeqWithWindow, msmNaive}` using mixed Jacobian+Affine bucket
+    accumulation (`addMixed`), triangular bucket reduction, `Task.spawn` window parallelism (for
+    `n ≥ 64`), and `MSM.optimalWindowBits` heuristic.
+- **Differential tests** (`Tests/CurveMSM.lean`, wired into `Tests/Main.lean`): Verify signed-digit
+  recoding identity across `c ∈ {2, 3, 4, 5, 7, 8, 12, 15, 16}` and 72 scalars, parallel &
+  sequential MSM agreement with `msmNaive` across sizes `{0, 1, 2, 3, 17, 64, 129, 256}` and all 9
+  window widths, plus edge cases (`∞` bases, `0/1/max` scalars, duplicate & opposite bases).
+
 ## [RG-74] Add native Pallas and Vesta Jacobian curve arithmetic (E2, D42, D45) (2026-11-22)
 
 - **Native Pasta curves** (`Lurk/Curve/Pasta.lean`, wired into `Lurk.lean`): Verify `Pallas.{Affine,Jacobian}`

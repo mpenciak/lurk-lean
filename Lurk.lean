@@ -5,6 +5,7 @@ public import Lurk.Field.Reference
 public import Lurk.Field.Limbs4
 public import Lurk.Field.Pasta
 public import Lurk.Curve.Pasta
+public import Lurk.Curve.MSM
 public import Lurk.Circuit.Lin
 public import Lurk.Circuit.Basic
 public import Lurk.Circuit.Semantics
