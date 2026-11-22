@@ -29,6 +29,14 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-18] Add and verify assertTag and compositional isPtrEqual pointer gadgets (2026-11-22)
+
+- **Pointer tag assertion & boolean equality** (`Lurk/Gadgets/Cons.lean`, `assertTag`,
+  `isPtrEqualWith`, `isPtrEqual`; `proofs/LurkProofs/Gadgets/Cons.lean`, `assertTag_sound`/
+  `complete`, `isPtrEqualSpec`, `isPtrEqualWith_implements`; D12): Verify `assertTag_sound` is
+  unconditional (1c/0a) and `isPtrEqualWith` composes `isEqualSpec` + `boolAnd` (5c/5a) without
+  unfolding `isEq`.
+
 ## [RG-17] Recommend lean-beam for interactive Lean iteration in AGENTS.md (2026-11-22)
 
 - **Build & iteration workflow** (`AGENTS.md`, "Build and test"): Recommends using the `lean-beam`

@@ -1,4 +1,5 @@
 import Lurk.Gadgets.Basic
+import Lurk.Gadgets.Bool
 import Lurk.Circuit.Spec
 
 /-!
@@ -36,6 +37,12 @@ def consTag : F := ((1 : Nat) : F)
 class HasConsPreimage (H F : Type) where
   consPreimage : H → F → Option (Ptr F × Ptr F)
 
+/-- Constrain a pointer's tag to equal `expectedTag`. One constraint, zero allocations. -/
+def assertTag (p : Ptr (Lin F)) (expectedTag : F) (label : String := "pointer tag") :
+    Circuit F H Unit :=
+  scope "assertTag" do
+    assertEq p.tag (.const expectedTag) label
+
 /-- Constrain two pointers to have equal tags and equal hashes. Two constraints. -/
 def assertPtrEq (p q : Ptr (Lin F)) (label : String := "") : Circuit F H Unit :=
   scope "assertPtrEq" do
@@ -43,6 +50,20 @@ def assertPtrEq (p q : Ptr (Lin F)) (label : String := "") : Circuit F H Unit :=
     let hashLabel := if label.isEmpty then "hash eq" else s!"{label} (hash)"
     assertEq p.tag q.tag tagLabel
     assertEq p.hash q.hash hashLabel
+
+/-- Return `1` if two pointers have equal tags and equal hashes, and `0` otherwise, given any
+equality gadget `isEq` implementing `isEqualSpec` (docs/decisions.md, D12).
+Five constraints when instantiated with `isEqual` (two per equality test plus one `boolAnd`). -/
+def isPtrEqualWith (isEq : Lin F × Lin F → Circuit F H (Lin F))
+    (pq : Ptr (Lin F) × Ptr (Lin F)) : Circuit F H (Lin F) :=
+  scope "isPtrEqual" do
+    let tagEq ← isEq (pq.1.tag, pq.2.tag)
+    let hashEq ← isEq (pq.1.hash, pq.2.hash)
+    boolAnd tagEq hashEq
+
+/-- Return `1` if two pointers are equal and `0` otherwise. Five constraints. -/
+def isPtrEqual (p q : Ptr (Lin F)) : Circuit F H (Lin F) :=
+  isPtrEqualWith (fun xy => isEqual xy.1 xy.2) (p, q)
 
 /-- Select pointer `a` if `cond = 1` and `b` if `cond = 0`. Two constraints.
 `cond` must already be constrained to `{0, 1}`. -/

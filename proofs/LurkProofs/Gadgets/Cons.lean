@@ -1,4 +1,7 @@
 import LurkProofs.Field
+import LurkProofs.Tactics
+import LurkProofs.Gadgets.IsEqual
+import LurkProofs.Gadgets.Bool
 import Lurk.Circuit.Spec
 import Lurk.Gadgets.Cons
 
@@ -22,7 +25,25 @@ namespace Lurk
 
 variable {F H : Type} [FieldModel F]
 
-/-! ## Pointer equality assertion -/
+/-! ## Pointer tag assertion and equality -/
+
+/-- Unconditional soundness of `assertTag`: satisfied constraints force `p.tag = expectedTag`. -/
+theorem assertTag_sound (n : Nat) (env : Env F) (p : Ptr (Lin F)) (expectedTag : F)
+    (label : String := "pointer tag")
+    (hc : ConstraintsHold env ((assertTag (H := H) p expectedTag label).ops n)) :
+    (evalShape (In := Ptr) env p).tag = expectedTag := by
+  circuit_simp [assertTag, assertEq] at hc
+  exact sub_eq_zero.mp (by simpa using hc)
+
+/-- Completeness of `assertTag`: a pointer with `p.tag = expectedTag` satisfies the constraint. -/
+theorem assertTag_complete (n : Nat) (h : H) (env : Env F) (p : Ptr (Lin F)) (expectedTag : F)
+    (label : String := "pointer tag")
+    (htag : (evalShape (In := Ptr) env p).tag = expectedTag)
+    (_hh : Honest h env n ((assertTag (H := H) p expectedTag label).ops n)) :
+    ConstraintsHold env ((assertTag (H := H) p expectedTag label).ops n) := by
+  simp only [evalShape_ptr] at htag
+  circuit_simp [assertTag, assertEq, htag]
+  ring
 
 /-- Unconditional soundness of `assertPtrEq`: satisfied constraints force equal tags and hashes. -/
 theorem assertPtrEq_sound (n : Nat) (env : Env F) (p q : Ptr (Lin F)) (label : String := "")
@@ -43,6 +64,71 @@ theorem assertPtrEq_complete (n : Nat) (h : H) (env : Env F) (p q : Ptr (Lin F))
   simp only [evalShape_ptr, Ptr.mk.injEq] at heq
   obtain ⟨htag, hhash⟩ := heq
   simp [assertPtrEq, assertEq, htag, hhash]
+
+/-- Specification for `isPtrEqualWith` / `isPtrEqual`: returns `1` iff `p = q`, else `0`. -/
+def isPtrEqualSpec : Spec F H (Both Ptr Ptr) Single where
+  post pq b := b = if pq.1 = pq.2 then 1 else 0
+
+theorem isPtrEqualWith_sound {isEq : Lin F × Lin F → Circuit F H (Lin F)}
+    (hs : Sound (In := Both Single Single) (Out := Single) isEq isEqualSpec) :
+    Sound (In := Both Ptr Ptr) (Out := Single) (isPtrEqualWith isEq) isPtrEqualSpec := by
+  intro n env ⟨p, q⟩ _ hc
+  circuit_simp [isPtrEqualWith] at hc
+  obtain ⟨htagC, hhashC, handC⟩ := hc
+  let tagW := (isEq (p.tag, q.tag)).output n
+  let n1 := n + (isEq (p.tag, q.tag)).size n
+  let hashW := (isEq (p.hash, q.hash)).output n1
+  let n2 := n1 + (isEq (p.hash, q.hash)).size n1
+  have htag := hs n env (p.tag, q.tag) trivial htagC
+  have hhash := hs n1 env (p.hash, q.hash) trivial hhashC
+  simp only [isEqualSpec, evalShape_both, evalShape_single] at htag hhash
+  have htagBool : IsBool (tagW.eval env) := by
+    simp only [IsBool, tagW, htag]; split_ifs <;> simp
+  have hhashBool : IsBool (hashW.eval env) := by
+    simp only [IsBool, hashW, hhash]; split_ifs <;> simp
+  have hand := boolAnd_sound (F := F) (H := H) n2 env (tagW, hashW) ⟨htagBool, hhashBool⟩ handC
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hand
+  simp only [isPtrEqualSpec, evalShape_both, evalShape_single, evalShape_ptr, isPtrEqualWith]
+  circuit_simp
+  rw [show ((boolAnd tagW hashW).output n2).eval env =
+      (if tagW.eval env = 1 ∧ hashW.eval env = 1 then 1 else 0) from hand]
+  simp only [tagW, hashW, htag, hhash, Ptr.mk.injEq]
+  by_cases h1 : p.tag.eval env = q.tag.eval env <;>
+    by_cases h2 : p.hash.eval env = q.hash.eval env <;>
+    simp [h1, h2]
+
+theorem isPtrEqualWith_complete {isEq : Lin F × Lin F → Circuit F H (Lin F)}
+    (hi : Implements (In := Both Single Single) (Out := Single) isEq isEqualSpec) :
+    Complete (In := Both Ptr Ptr) (Out := Single) (isPtrEqualWith isEq) isPtrEqualSpec := by
+  intro n h env ⟨p, q⟩ _ _ hh
+  circuit_simp [isPtrEqualWith] at hh ⊢
+  obtain ⟨htagH, hhashH, handH⟩ := hh
+  have htagC := hi.complete n h env (p.tag, q.tag) trivial trivial htagH
+  have htag := hi.sound n env (p.tag, q.tag) trivial htagC
+  let n1 := n + (isEq (p.tag, q.tag)).size n
+  have hhashC := hi.complete n1 h env (p.hash, q.hash) trivial trivial hhashH
+  have hhash := hi.sound n1 env (p.hash, q.hash) trivial hhashC
+  simp only [isEqualSpec, evalShape_both, evalShape_single] at htag hhash
+  have htagBool : IsBool (((isEq (p.tag, q.tag)).output n).eval env) := by
+    simp only [IsBool, htag]; split_ifs <;> simp
+  have hhashBool : IsBool (((isEq (p.hash, q.hash)).output n1).eval env) := by
+    simp only [IsBool, hhash]; split_ifs <;> simp
+  exact ⟨htagC, hhashC,
+    boolAnd_complete (F := F) (H := H) _ h env (_, _) ⟨htagBool, hhashBool⟩ trivial handH⟩
+
+theorem isPtrEqualWith_implements {isEq : Lin F × Lin F → Circuit F H (Lin F)}
+    (hi : Implements (In := Both Single Single) (Out := Single) isEq isEqualSpec) :
+    Implements (In := Both Ptr Ptr) (Out := Single) (isPtrEqualWith isEq) isPtrEqualSpec :=
+  ⟨isPtrEqualWith_sound hi.sound, isPtrEqualWith_complete hi⟩
+
+theorem isPtrEqual_implements :
+    Implements (In := Both Ptr Ptr) (Out := Single)
+      (fun pq => isPtrEqual (F := F) (H := H) pq.1 pq.2) isPtrEqualSpec := by
+  have heq : Implements (In := Both Single Single) (Out := Single)
+      (fun xy => isEqual (F := F) (H := H) xy.1 xy.2) isEqualSpec := by
+    have hi := isEqualWith_implements (F := F) (H := H) isZero_implements
+    exact ⟨fun n env xy => hi.sound n env xy, fun n h env xy => hi.complete n h env xy⟩
+  exact isPtrEqualWith_implements heq
 
 /-! ## Conditional pointer selection -/
 
