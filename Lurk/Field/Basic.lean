@@ -2,8 +2,9 @@
 # The field interface that circuits are written against
 
 `PrimeField` is the operational interface the runtime uses. It carries no laws: it lists the
-operations a prover needs and nothing else, so that nothing here depends on Mathlib (docs/decisions.md, D4).
-The laws live in the proofs package, which builds a `PrimeField` instance out of a Mathlib `Field`.
+operations a prover needs and nothing else, so that nothing here depends on Mathlib
+(docs/decisions.md, D4). The algebraic and `toNat`/modulus laws live in `proofs/LurkProofs/Field.lean`
+(`FieldModel`), which builds a `PrimeField` instance out of a Mathlib `Field`.
 -/
 
 namespace Lurk

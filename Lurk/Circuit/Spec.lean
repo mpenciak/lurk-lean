@@ -4,14 +4,25 @@ import Lurk.Circuit.Semantics
 # Specifications of gadgets
 
 A gadget is a function from input wires to a circuit that returns output wires. Its meaning is a
-`Spec`: a relation between the values of its inputs and the values of its outputs. A gadget
-implements a spec when it is `Sound` and `Complete` for it (docs/decisions.md, D12).
+`Spec` (for value-returning gadgets) or an `AssertSpec` (for `Unit`-returning assertion gadgets
+where the enforced property is concluded by `Sound` and assumed by `Complete`). A gadget implements
+a spec when it is `Sound` and `Complete` for it (docs/decisions.md, D12).
 
 A parent gadget is proved against the specs of its children, never against their constraints. Two
 gadgets that implement the same spec are therefore interchangeable in every parent's proof. That is
 the refinement workflow of docs/requirements.md, R4.
 
-This file only states the definitions. The proofs are in the proofs package.
+This file provides:
+- `Shape` and standard wire containers (`Single`, `Const`, `UnitShape`, `Both`, `Pair`, `Triple`,
+  `Quad`, `VecOf`, `Vec`, `ListOf`, `ArrayOf`) with `@[simp]` `evalShape` lemmas.
+- `Spec`, `Sound`, `Complete`, `Implements`, spec-first dot-notation `Spec.{Sound,Complete,Implements}`,
+  `Spec.ofFun`, and compositional `scope`/`weaken`/`comp` combinators.
+- `AssertSpec`, `AssertSpec.ofProp`, `AssertSpec.{Sound,Complete,Implements}`, `scope`/`weaken`/
+  `apply`, and `AssertSpec.toSpec`.
+
+For a practical walkthrough of writing and verifying gadgets, see `docs/gadget-guide.md`.
+This file only states the definitions and generic combinators; concrete gadget proofs live in
+`proofs/LurkProofs/`.
 -/
 
 namespace Lurk
@@ -140,6 +151,15 @@ def Spec.ofFun (f : In F → Out F) (pre : In F → Prop := fun _ => True)
   pre := pre
   advice := advice
   post x out := out = f x
+
+@[simp] theorem Spec.ofFun_pre (f : In F → Out F) (pre : In F → Prop)
+    (advice : H → In F → Prop) : (Spec.ofFun f pre advice).pre = pre := rfl
+
+@[simp] theorem Spec.ofFun_advice (f : In F → Out F) (pre : In F → Prop)
+    (advice : H → In F → Prop) : (Spec.ofFun f pre advice).advice = advice := rfl
+
+@[simp] theorem Spec.ofFun_post (f : In F → Out F) (pre : In F → Prop)
+    (advice : H → In F → Prop) : (Spec.ofFun f pre advice).post = fun x out => out = f x := rfl
 
 /-- Soundness: under any assignment that satisfies the gadget's constraints, the outputs are related
 to the inputs as the spec says. The assignment is arbitrary, so this holds against any prover. -/
@@ -307,6 +327,15 @@ def AssertSpec.ofProp (prop : In F → Prop) (pre : In F → Prop := fun _ => Tr
   advice := advice
   prop := prop
 
+@[simp] theorem AssertSpec.ofProp_pre (prop : In F → Prop) (pre : In F → Prop)
+    (advice : H → In F → Prop) : (AssertSpec.ofProp prop pre advice).pre = pre := rfl
+
+@[simp] theorem AssertSpec.ofProp_advice (prop : In F → Prop) (pre : In F → Prop)
+    (advice : H → In F → Prop) : (AssertSpec.ofProp prop pre advice).advice = advice := rfl
+
+@[simp] theorem AssertSpec.ofProp_prop (prop : In F → Prop) (pre : In F → Prop)
+    (advice : H → In F → Prop) : (AssertSpec.ofProp prop pre advice).prop = prop := rfl
+
 /-- Soundness of an assertion gadget: under `S.pre`, satisfied constraints imply `S.prop`. -/
 def AssertSpec.Sound [PrimeField F] [Shape In]
     (S : AssertSpec F H In) (main : In (Lin F) → Circuit F H Unit) : Prop :=
@@ -332,6 +361,23 @@ structure AssertSpec.Implements [PrimeField F] [Shape In]
   sound : S.Sound main
   complete : S.Complete main
 
+/-- Apply a child assertion gadget's `Sound` proof directly to an arbitrary index and environment. -/
+theorem AssertSpec.Sound.apply [PrimeField F] [Shape In]
+    {S : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}
+    (hs : S.Sound main) {n : Nat} {env : Env F} {x : In (Lin F)}
+    (hpre : S.pre (evalShape env x)) (hc : ConstraintsHold env ((main x).ops n)) :
+    S.prop (evalShape env x) :=
+  hs n env x hpre hc
+
+/-- Apply a child assertion gadget's `Complete` proof directly. -/
+theorem AssertSpec.Complete.apply [PrimeField F] [Shape In]
+    {S : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}
+    (hc : S.Complete main) {n : Nat} {h : H} {env : Env F} {x : In (Lin F)}
+    (hpre : S.pre (evalShape env x)) (hprop : S.prop (evalShape env x))
+    (hadv : S.advice h (evalShape env x)) (hh : Honest h env n ((main x).ops n)) :
+    ConstraintsHold env ((main x).ops n) :=
+  hc n h env x hpre hprop hadv hh
+
 theorem AssertSpec.Sound.scope [PrimeField F] [Shape In]
     {S : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}
     (hs : S.Sound main) (name : String) :
@@ -354,12 +400,50 @@ theorem AssertSpec.Implements.scope [PrimeField F] [Shape In]
     S.Implements (fun x => Lurk.scope name (main x)) :=
   ⟨hi.sound.scope name, hi.complete.scope name⟩
 
+theorem AssertSpec.Sound.weaken [PrimeField F] [Shape In]
+    {S₁ S₂ : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}
+    (hs : S₁.Sound main)
+    (hpre : ∀ x, S₂.pre x → S₁.pre x)
+    (hprop : ∀ x, S₂.pre x → S₁.prop x → S₂.prop x) :
+    S₂.Sound main := by
+  intro n env x hpre2 hc
+  exact hprop _ hpre2 (hs n env x (hpre _ hpre2) hc)
+
+theorem AssertSpec.Complete.weaken [PrimeField F] [Shape In]
+    {S₁ S₂ : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}
+    (hc : S₁.Complete main)
+    (hpre : ∀ x, S₂.pre x → S₁.pre x)
+    (hprop : ∀ x, S₂.pre x → S₂.prop x → S₁.prop x)
+    (hadv : ∀ h x, S₂.pre x → S₂.prop x → S₂.advice h x → S₁.advice h x) :
+    S₂.Complete main := by
+  intro n h env x hpre2 hprop2 hadv2 hh
+  exact hc n h env x (hpre _ hpre2) (hprop _ hpre2 hprop2) (hadv h _ hpre2 hprop2 hadv2) hh
+
+theorem AssertSpec.Implements.weaken [PrimeField F] [Shape In]
+    {S₁ S₂ : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}
+    (hi : S₁.Implements main)
+    (hpre : ∀ x, S₂.pre x → S₁.pre x)
+    (hprop_out : ∀ x, S₂.pre x → S₁.prop x → S₂.prop x)
+    (hprop_in : ∀ x, S₂.pre x → S₂.prop x → S₁.prop x)
+    (hadv : ∀ h x, S₂.pre x → S₂.prop x → S₂.advice h x → S₁.advice h x) :
+    S₂.Implements main :=
+  ⟨hi.sound.weaken hpre hprop_out, hi.complete.weaken hpre hprop_in hadv⟩
+
 /-- Embed an `AssertSpec` into a regular `Spec` over `UnitShape`, placing `prop` in the
 completeness-only `advice` field so soundness remains non-vacuous. -/
 def AssertSpec.toSpec (S : AssertSpec F H In) : Spec F H In UnitShape where
   pre := S.pre
   advice h x := S.prop x ∧ S.advice h x
   post x _ := S.prop x
+
+@[simp] theorem AssertSpec.toSpec_pre (S : AssertSpec F H In) :
+    S.toSpec.pre = S.pre := rfl
+
+@[simp] theorem AssertSpec.toSpec_advice (S : AssertSpec F H In) :
+    S.toSpec.advice = fun h x => S.prop x ∧ S.advice h x := rfl
+
+@[simp] theorem AssertSpec.toSpec_post (S : AssertSpec F H In) :
+    S.toSpec.post = fun x _ => S.prop x := rfl
 
 theorem AssertSpec.Implements.toSpec [PrimeField F] [Shape In]
     {S : AssertSpec F H In} {main : In (Lin F) → Circuit F H Unit}

@@ -6,6 +6,12 @@ import Lurk.Field.Basic
 A wire in a circuit is a linear combination of variables, `Lin F`. It is kept as an expression tree
 because a tree has a structurally recursive `eval` that is easy to reason about (docs/decisions.md, D9).
 The compiler turns each tree into a sparse row.
+
+Provides:
+- `Var`, `Var.lt`, `Env`, and `Env.get`.
+- `Lin F` with `Add`, `Sub`, `Neg`, `Zero`, `One`, `NatCast`, and `Coe F`.
+- Combinators `Lin.sum`, `Lin.dot`, `Lin.comb`, `Lin.sumVec`, and `Lin.dotVec`.
+- Zero-constraint tree compaction `Lin.compact` and `Lin.compactIfLarge` (docs/TODO.md, B8).
 -/
 
 namespace Lurk
@@ -202,6 +208,7 @@ section SizeLemmas
 @[simp] theorem size_const (c : F) : (const c).size = 1 := rfl
 @[simp] theorem size_zero [Zero F] : (0 : Lin F).size = 1 := rfl
 @[simp] theorem size_one [One F] : (1 : Lin F).size = 1 := rfl
+@[simp] theorem size_natCast [NatCast F] (n : Nat) : ((n : Lin F)).size = 1 := rfl
 @[simp] theorem size_add (a b : Lin F) : (a + b).size = a.size + b.size + 1 := rfl
 @[simp] theorem size_sub (a b : Lin F) : (a - b).size = a.size + b.size + 1 := rfl
 @[simp] theorem size_neg (a : Lin F) : (-a).size = a.size + 1 := rfl

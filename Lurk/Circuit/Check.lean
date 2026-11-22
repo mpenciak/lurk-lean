@@ -1,10 +1,16 @@
 import Lurk.Circuit.Compile
 
 /-!
-# Finding unsatisfied constraints and reporting sizes
+# Finding unsatisfied constraints, reporting sizes, and diagnosing `Lin` blow-up
 
-These are the developer-facing tools of docs/decisions.md, D11. `Compiled.check` runs the witness program
-and names every constraint that fails. `Compiled.report` prints the size of every scope.
+These are the developer-facing tools of docs/decisions.md, D11 and docs/TODO.md, B8:
+- `Compiled.check` / `Compiled.failures`: run the witness program (or check an arbitrary vector `z`)
+  and report every unsatisfied constraint with its scope path, local index, label, and evaluated sides.
+- `Compiled.report` / `Compiled.reportWith`: print a per-scope table of constraints, allocations,
+  non-zeros (`A`, `B`, `C`), and `Lin` tree nodes, appending `BlowupWarning`s whenever a scope's
+  `linNodes` exceeds `ratio * max 1 nnz` (default `ratio := 4`, `minNodes := 64`).
+- `Compiled.blowupWarnings` / `ScopeNode.blowupWarnings`: inspect `Lin` tree blow-up warnings
+  programmatically (e.g. in tests and CI regressions).
 -/
 
 namespace Lurk

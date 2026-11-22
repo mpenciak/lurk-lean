@@ -182,7 +182,7 @@ def run : IO Nat := do
     let v ← materialize (H := Unit) (pubInput 0 + pubInput 1)
     assertEq v (pubInput 2))
   expect "materialize: 2 constraints (materialize + assertEq), 1 alloc"
-    (matC.shape.numConstraints == 2 && matC.shape.numAux == 1)
+    (matC.numConstraints == 2 && matC.numAux == 1 && matC.numPub == 3 && matC.nnz == matC.shape.nnz)
   expect "materialize: satisfied for 10 + 11 = 21" (matC.isSat () #[f 10, f 11, f 21])
   expect "materialize: rejects forged witness"
     (!matC.shape.isSat (R1CS.assemble #[f 99] #[f 10, f 11, f 99]))

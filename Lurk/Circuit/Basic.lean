@@ -9,6 +9,15 @@ witness generators may read (docs/decisions.md, D6).
 
 The builder never sees a witness value, so the list of operations cannot depend on one. Every run of
 the same circuit therefore has the same shape, which is what Nova requires.
+
+Core primitives:
+- `alloc` / `allocN`: allocate witness variables with total witness-generator closures.
+- `enforce`: emit a single rank-1 constraint `a * b = c` with an optional diagnostic label.
+- `scope`: mark a named gadget boundary for error paths and per-scope metrics.
+- `materialize` / `materializeIfLarge`: allocate a fresh wire equal to a linear combination (B8).
+- `Circuit.forList` / `forVec` / `forFin`, `mapList` / `mapVec`, `foldList` / `foldVec` / `foldFin`:
+  structurally recursive collection combinators with compositional proof lemmas in
+  `Lurk.Circuit.Semantics`.
 -/
 
 namespace Lurk

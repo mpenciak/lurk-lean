@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-23] Polish Circuit DSL docstrings, Compiled accessors, and Spec/AssertSpec lemmas (2026-11-22)
+
+- **API polish, `Compiled` accessors & `AssertSpec.weaken`** (`Lurk/Circuit/Spec.lean`,
+  `AssertSpec.{Sound,Complete}.apply`, `AssertSpec.{Sound,Complete,Implements}.weaken`,
+  `Spec.ofFun_*`, `AssertSpec.ofProp_*`, `AssertSpec.toSpec_*`; `Lurk/Circuit/Compile.lean`,
+  `Compiled.{numConstraints,numAux,numPub,nnz}`; `Lurk/Field/Basic.lean`, `Lurk/Circuit/*.lean`;
+  B2): Verify `AssertSpec.Sound.weaken` preserves non-vacuous soundness (covariant in `prop`,
+  contravariant in `pre`, never assuming `prop`) and `AssertSpec.Complete.weaken` is contravariant
+  in `pre`/`prop`/`advice`.
+
 ## [RG-22] Add and verify multi-way mux and one-hot dispatch gadgets (2026-11-22)
 
 - **One-hot wrap-around soundness boundary** (`proofs/LurkProofs/Gadgets/Mux.lean`, `IsOneHot`,

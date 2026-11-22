@@ -5,11 +5,14 @@ import Lurk.Circuit.Basic
 
 `compile` turns the operations of a circuit into the three things a prover and a developer need:
 
-* the R1CS shape, as three sparse matrices;
-* the witness program, the allocation generators in order;
+* the R1CS shape, as three sparse matrices (`Lin.toRow` uses `List.mergeSort` + `mergeRowAux`
+  for `O(n log n)` normalization and permutation-based compiler verification);
+* the witness program, the allocation generators in order (`Compiled.witgen`);
 * debugging data: where each constraint came from, and the size of every scope (docs/decisions.md, D11).
 
-The variable vector is laid out as in Nova: `z = (aux, 1, pub)`.
+The variable vector is laid out as in Nova: `z = (aux, 1, pub)`. The compilation state machine
+(`Frame`, `CompileState`, `compileStep`, `compileOpsLoop`) is public so `proofs/LurkProofs/Compiler.lean`
+and `Witness.lean` can verify compilation and witness generation by structural induction on `ops`.
 -/
 
 namespace Lurk
@@ -289,6 +292,18 @@ def Circuit.compile [PrimeField F] (numPub : Nat) (circuit : Circuit F H α) :
   compileOps numPub (circuit.ops 0)
 
 namespace Compiled
+
+/-- Number of R1CS constraints in the compiled circuit. -/
+def numConstraints (c : Compiled F H) : Nat := c.shape.numConstraints
+
+/-- Number of auxiliary (witness) variables in the compiled circuit. -/
+def numAux (c : Compiled F H) : Nat := c.shape.numAux
+
+/-- Number of public inputs in the compiled circuit. -/
+def numPub (c : Compiled F H) : Nat := c.shape.numPub
+
+/-- Total number of non-zero matrix entries across `A`, `B`, and `C`. -/
+def nnz (c : Compiled F H) : Nat := c.shape.nnz
 
 /-- Run the witness program: compute the value of every auxiliary variable, in allocation order,
 from the advice and the public inputs. -/

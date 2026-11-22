@@ -12,8 +12,10 @@ Two predicates on a list of operations give a circuit its meaning:
 Soundness of a gadget is a statement about `ConstraintsHold` alone. Completeness says that `Honest`
 implies `ConstraintsHold`. Both are defined in `Lurk.Circuit.Spec`.
 
-The lemmas here rewrite both predicates through the builder's combinators. They are tagged `simp`
-so that `simp` reduces a statement about a composed circuit to statements about its parts. Nothing
+This file provides `LawfulMonad (Circuit F H)`, `@[simp]` lemmas rewriting `output`/`ops`/`size`/
+`ConstraintsHold`/`Honest` through builder primitives (`alloc`, `allocN`, `enforce`, `scope`,
+`materialize`, `materializeIfLarge`), and index-free compositional lifting lemmas for the
+collection combinators (`forList`, `forVec`, `mapList`, `mapVec`, `foldList`, `foldVec`). Nothing
 in this file needs Mathlib.
 -/
 
@@ -270,6 +272,17 @@ theorem eval_allocN_get_of_honest [PrimeField F] (h : H) (env : Env F) (k : Nat)
 
 @[simp] theorem size_materialize [PrimeField F] (x : Lin F) (l : String) :
     (materialize (H := H) x l).size n = 1 := rfl
+
+theorem materializeIfLarge_of_le [PrimeField F] {threshold : Nat} {x : Lin F} {l : String}
+    (h : x.size ≤ threshold) :
+    materializeIfLarge (H := H) threshold x l = pure x := by
+  simp [materializeIfLarge, h]
+
+theorem materializeIfLarge_of_gt [PrimeField F] {threshold : Nat} {x : Lin F} {l : String}
+    (h : threshold < x.size) :
+    materializeIfLarge (H := H) threshold x l = materialize x l := by
+  have hnot : ¬ x.size ≤ threshold := Nat.not_le.mpr h
+  simp [materializeIfLarge, hnot]
 
 end Primitives
 
