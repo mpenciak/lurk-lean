@@ -29,6 +29,15 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-6] Verify basic gadgets (assertEq, assertBool, mul, square, select) (2026-11-22)
+
+- **Basic gadget specs & non-vacuous assertions** (`proofs/LurkProofs/Gadgets/Basic.lean`, `IsBool`,
+  `assertEqSpec`, `assertBoolSpec`, `mulSpec`, `squareSpec`, `selectSpec`; B6/gap 4): Verify that
+  `assertEqSpec` and `assertBoolSpec` place the asserted condition in `Spec.advice`
+  (completeness-only, keeping `Sound` unconditional against a malicious prover) using scoped
+  `BasicUnit.Shape UnitOut` until `AssertSpec`/`UnitShape` lands, `selectSpec` guards booleanity
+  `IsBool cond` in `pre`, and `square` composes over `mul`.
+
 ## [RG-5] Add circuit proof automation and grind helpers in Tactics.lean (2026-11-22)
 
 - **Circuit simp set and opening/closing tactics** (`proofs/LurkProofs/Tactics.lean`,
