@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-32] Add FieldModel instance for runtime reference field Fp p (2026-11-22)
+
+- **Concrete runtime `FieldModel (Fp p)` & `p = 2` edge case**
+  (`proofs/LurkProofs/ReferenceField.lean`, `powMod_eq`, `Fp.instFieldModel`,
+  `Fp.primeField_from_fieldModel_eq_runtime`; `docs/poc-results.md`, gap 3): Verify that
+  `Fp.instFieldModel` requires `[Fact (Nat.Prime p)] [Fact (2 < p)]` — formal verification caught
+  that `Fp.inv (0 : Fp 2) = powMod 2 0 0 % 2 = 1 ≠ 0` in `Lurk/Field/Reference.lean:45` (harmless
+  for odd primes including Pasta `p`/`q`, worth noting) — and confirm `powMod_eq` and
+  `Fp.primeField_from_fieldModel_eq_runtime : ... := rfl` (zero typeclass diamond between runtime
+  `PrimeField (Fp p)` and proof-side `FieldModel (Fp p)`).
+- **Wiring & gap 3 update** (`proofs/LurkProofs.lean`, `docs/poc-results.md`): Wires
+  `LurkProofs.ReferenceField` into `LurkProofs` and updates PoC gap 3 status (Pasta primality
+  proofs / fast field remain per Q4).
+
 ## [RG-31] Add witness-causality automation (circuit_causal, circuit_gen_causal, circuit_aux_below) (2026-11-22)
 
 - **Witness-causality lemmas & meta tactics** (`proofs/LurkProofs/Tactics/Causality.lean`,

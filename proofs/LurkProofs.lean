@@ -1,4 +1,5 @@
 import LurkProofs.Field
+import LurkProofs.ReferenceField
 import LurkProofs.Tactics
 import LurkProofs.Witness
 import LurkProofs.Compiler

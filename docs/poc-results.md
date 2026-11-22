@@ -40,9 +40,12 @@ Finished 2026-11-19.
 2. **The compiler is not verified (closed 2026-11-22).** `proofs/LurkProofs/Compiler.lean` proves
    `Lin.eval_compact`, `Row.eval_toRow`, `compileOps_witgen_honest`,
    `compileOps_isSat_iff_constraintsHold`, and end-to-end `Circuit`/`AssertSpec.compile_{sound,complete}_isSat`.
-3. **No concrete field has a `FieldModel` instance.** The theorems hold for every `FieldModel`.
-   Applying them to the reference field or the fast field needs a proof that the field is a field,
-   which needs primality of the Pasta moduli. CompPoly has those proofs.
+3. **No concrete field has a `FieldModel` instance (partially closed 2026-11-22).**
+   `proofs/LurkProofs/ReferenceField.lean` provides `FieldModel (Fp p)` for every odd prime `p`
+   (`[Fact (Nat.Prime p)] [Fact (2 < p)]`) definitionally matching runtime `PrimeField (Fp p)`
+   (note: `Fp.inv (0 : Fp 2) = 1 ≠ 0` excludes `p = 2`). Applying theorems directly to
+   `Pasta.PallasScalar`/`VestaScalar` or the future fast field still needs primality proofs for
+   `Pasta.p`/`Pasta.q` (directly or via CompPoly, Q4).
 4. **Only `isZero` and the equality test are verified (closed 2026-11-22).** `assertEq`,
    `assertBool`, `mul`, `square`, `select`, `uncons`/`car`, `toBits`, and full-width `toBitsStrict`
    (with `< modulus` range check) are now all verified in `proofs/LurkProofs/Gadgets/`.
