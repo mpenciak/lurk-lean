@@ -8,6 +8,9 @@ autoImplicit = false
 [[lean_lib]]
 name = "Lurk"
 
+[[lean_lib]]
+name = "Tests"
+
 [[lean_exe]]
 name = "tests"
 root = "Tests.Main"

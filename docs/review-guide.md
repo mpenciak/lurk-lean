@@ -29,6 +29,22 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-7] Add and verify boolean, non-zero, and condSwap gadgets (2026-11-22)
+
+- **Boolean, non-zero & conditional-swap gadgets** (`Lurk/Gadgets/Bool.lean`,
+  `proofs/LurkProofs/Gadgets/Bool.lean`, `boolNot`/`boolAnd`/`boolOr`/`boolXor`/`assertNotZero`/
+  `isNonZeroWith`/`condSwap`): Verify `IsBool` preconditions on boolean ops and `condSwap`,
+  unconditional soundness of `assertNotZero` (total `0⁻¹ = 0` hint), characteristic-independence
+  of `boolXor` (`2 * a * b = a + b - r` holds even in char 2), fresh output allocations preventing
+  `Lin` blow-up in `boolOr`/`boolXor`, and D12 composition in `boolAnd` (over `mul`) and
+  `isNonZeroWith` (over any `isZeroSpec`).
+- **Runtime tests, wiring & circuit metrics** (`lakefile.toml`, `Tests/GadgetsBits.lean`,
+  `Lurk.lean`, `proofs/LurkProofs.lean`, `Tests/Main.lean`): Adds `[[lean_lib]] name = "Tests"` in
+  `lakefile.toml` so modular `Tests.*` suites build under `lake test` without changing default build
+  targets, and wires `Lurk.Gadgets.Bool`, `LurkProofs.Gadgets.Bool`, and `Tests.GadgetsBits.run`
+  (36 checks covering truth tables, forged witnesses, and `boolSuite` at 7 constraints, 7 allocs,
+  36 `linNodes`).
+
 ## [RG-6] Verify basic gadgets (assertEq, assertBool, mul, square, select) (2026-11-22)
 
 - **Basic gadget specs & non-vacuous assertions** (`proofs/LurkProofs/Gadgets/Basic.lean`, `IsBool`,

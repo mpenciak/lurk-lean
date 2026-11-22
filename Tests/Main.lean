@@ -1,5 +1,6 @@
 import Lurk
 import Std.Data.HashMap
+import Tests.GadgetsBits
 
 /-!
 # Tests for the circuit DSL
@@ -157,6 +158,9 @@ def main : IO UInt32 := do
       "circuit/demo/uncons#0 (hash of components = hash of cell)")
   -- The shape does not depend on the advice or the inputs: it was compiled once, above.
   expect "demo: shape" (demoC.shape.numConstraints == 18 && demoC.shape.numAux == 18)
+
+  let bitsFailed ← Tests.GadgetsBits.run
+  failed.modify (· + bitsFailed)
 
   let n ← failed.get
   IO.println (if n == 0 then "\nall tests passed" else s!"\n{n} test(s) failed")
