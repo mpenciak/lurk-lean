@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-67] Prove Pasta primality and discharge PoseidonParams.Valid for Neptune Pasta sets (C5, D4) (2026-11-22)
+
+- **Kernel-checked Pasta primality** (`proofs/LurkProofs/PastaPrime.lean`, `Pasta.p_prime`,
+  `Pasta.q_prime`, `Pasta.{p,q}_prime_fact`, `Pasta.two_lt_{p,q}_fact`): Verify the self-contained
+  Lucas/Pratt certificate checker (`lucas_cert`, built on Mathlib's `lucas_primality` +
+  `reduce_mod_char` + `norm_num`, standard axioms `[propext, Classical.choice, Quot.sound]`, no
+  `native_decide`) and that `FieldModel Pasta.PallasScalar` / `FieldModel Pasta.VestaScalar`
+  synthesize and match runtime `PrimeField` definitionally (`rfl`).
+- **Concrete `PoseidonParams.Valid` & bijectivity** (`proofs/LurkProofs/Gadgets/PoseidonPasta.lean`,
+  wired into `proofs/LurkProofs.lean`): Verify the generic Cauchy MDS bijectivity theorems
+  `mdsMul_mkNeptuneMDS_bijective_three` (`7 < modulus F`) and `mdsMul_mkNeptuneMDS_bijective_five`
+  (`13 < modulus F`) via explicit integer inverses, `mkNeptuneParams_valid_t3`/`_t5`, and the four
+  concrete `neptune{Pallas,Vesta}{T3,T5}_{valid,bijective}` theorems.
+
 ## [RG-66] Add fast 4-limb UInt64 Montgomery Pasta fields (D1, D40) (2026-11-22)
 
 - **Single `@[extern]` primitive boundary** (`Lurk/Field/Limbs4.lean`, `Lurk.Limbs4.mulHi`): Verify

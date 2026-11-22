@@ -2,6 +2,7 @@ module
 
 public import LurkProofs.Field
 public import LurkProofs.ReferenceField
+public import LurkProofs.PastaPrime
 public import LurkProofs.Tactics
 public import LurkProofs.Witness
 public import LurkProofs.Compiler
@@ -26,6 +27,7 @@ public import LurkProofs.Gadgets.IsZero
 public import LurkProofs.Gadgets.IsEqual
 public import LurkProofs.Gadgets.Cons
 public import LurkProofs.Gadgets.Poseidon
+public import LurkProofs.Gadgets.PoseidonPasta
 public import LurkProofs.Gadgets.Merkle
 public import LurkProofs.Gadgets.Curve
 public import LurkProofs.Gadgets.CurveGroup
