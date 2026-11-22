@@ -11,9 +11,9 @@ public import Lurk.Gadgets.Curve
 Proves:
 1. Algebraic invariants of native curve operations (`onCurve` preservation for `pointNeg`,
    `pointDouble`, `pointAdd`, `scalarMulBits`; identity, negation, doubling, and commutativity).
-2. `Sound`, `Complete`, and `Implements` for `assertOnCurve`, `selectPointIn`, `pointDoubleWith`,
-   `pointAddWith`, and `scalarMulBitsWith` (and their default instantiations), compositionally
-   through child specs alone (docs/decisions.md, D12).
+2. `AssertSpec.Implements` for `assertOnCurve`, and `Sound`, `Complete`, and `Implements` for
+   `selectPointIn`, `pointDoubleWith`, `pointAddWith`, and `scalarMulBitsWith` (and their default
+   instantiations), compositionally through child specs alone (docs/decisions.md, D12).
 -/
 
 @[expose] public section
@@ -29,16 +29,44 @@ section NativeLaws
 variable {F : Type} [FieldModel F]
 
 theorem onCurve_inf (b : F) : onCurve b (CurvePoint.inf (F := F)) := by
-  refine ⟨Or.inr rfl, ?_⟩
-  intro h
-  exact absurd h one_ne_zero
+  refine ⟨Or.inr rfl, ?_, ?_⟩
+  · intro h
+    exact absurd h one_ne_zero
+  · intro _
+    exact ⟨rfl, rfl⟩
+
+theorem onCurve.eq_inf_of_isInf_ne_zero {b : F} {p : CurvePoint F}
+    (hp : onCurve b p) (h : p.isInf ≠ 0) : p = CurvePoint.inf := by
+  have h1 : p.isInf = 1 := hp.1.resolve_left h
+  have ⟨hx, hy⟩ := hp.2.2 h1
+  exact CurvePoint.ext hx hy h1
+
+theorem isOnCurve_eq_true_iff {b : F} {p : CurvePoint F} :
+    isOnCurve b p = true ↔ onCurve b p := by
+  simp only [isOnCurve, onCurve, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq]
+  constructor
+  · rintro ⟨⟨hbool, haff⟩, hinf⟩
+    refine ⟨hbool, fun h0 => ?_, fun h1 => ?_⟩
+    · simpa [h0] using haff
+    · simpa [h1] using hinf
+  · rintro ⟨hbool, haff, hinf⟩
+    refine ⟨⟨hbool, ?_⟩, ?_⟩
+    · split_ifs with h0
+      · exact beq_iff_eq.mpr (haff h0)
+      · rfl
+    · split_ifs with h1
+      · simp [(hinf h1).1, (hinf h1).2]
+      · rfl
 
 theorem onCurve_pointNeg {b : F} {p : CurvePoint F} (hp : onCurve b p) :
     onCurve b (pointNeg p) := by
-  refine ⟨hp.1, ?_⟩
-  intro hinf
-  have h := hp.2 hinf
-  simpa [pointNeg] using h
+  refine ⟨hp.1, ?_, ?_⟩
+  · intro hinf
+    have h := hp.2.1 hinf
+    simpa [pointNeg] using h
+  · intro hinf
+    have ⟨hx, hy⟩ := hp.2.2 hinf
+    simp [pointNeg, hx, hy]
 
 theorem isInf_bool_pointDouble (p : CurvePoint F) :
     (pointDouble p).isInf = 0 ∨ (pointDouble p).isInf = 1 := by
@@ -62,9 +90,9 @@ theorem onCurve_pointDouble {b : F} {p : CurvePoint F} (hp : onCurve b p) :
   split_ifs with hinf h2y
   · exact onCurve_inf b
   · exact onCurve_inf b
-  · refine ⟨Or.inl rfl, fun _ => ?_⟩
+  · refine ⟨Or.inl rfl, fun _ => ?_, fun h => absurd h zero_ne_one⟩
     have hinf0 : p.isInf = 0 := Classical.not_not.mp hinf
-    have hcurve : p.y * p.y = p.x * p.x * p.x + b := hp.2 hinf0
+    have hcurve : p.y * p.y = p.x * p.x * p.x + b := hp.2.1 hinf0
     set lam : F := ((3 : Nat) : F) * p.x * p.x * (p.y + p.y)⁻¹
     set x3 : F := lam * lam - p.x - p.x
     set y3 : F := lam * (p.x - x3) - p.y
@@ -94,9 +122,9 @@ theorem onCurve_pointAdd {b : F} {p1 p2 : CurvePoint F}
   · exact hp1
   · exact onCurve_inf b
   · -- Doubling case: `p1.x = p2.x` and `p1.y + p2.y ≠ 0`, so `p1.y = p2.y` on curve.
-    refine ⟨Or.inl rfl, fun _ => ?_⟩
-    have hc1 : p1.y * p1.y = p1.x * p1.x * p1.x + b := hp1.2 (Classical.not_not.mp hinf1)
-    have hc2 : p2.y * p2.y = p2.x * p2.x * p2.x + b := hp2.2 (Classical.not_not.mp hinf2)
+    refine ⟨Or.inl rfl, fun _ => ?_, fun h => absurd h zero_ne_one⟩
+    have hc1 : p1.y * p1.y = p1.x * p1.x * p1.x + b := hp1.2.1 (Classical.not_not.mp hinf1)
+    have hc2 : p2.y * p2.y = p2.x * p2.x * p2.x + b := hp2.2.1 (Classical.not_not.mp hinf2)
     have hy_sq : (p1.y - p2.y) * (p1.y + p2.y) = 0 := by
       rw [← hx] at hc2
       linear_combination hc1 - hc2
@@ -122,9 +150,9 @@ theorem onCurve_pointAdd {b : F} {p1 p2 : CurvePoint F}
       linear_combination hc1
     exact sub_eq_zero.mp hdiff
   · -- Distinct x-coordinates: `p1.x ≠ p2.x`.
-    refine ⟨Or.inl rfl, fun _ => ?_⟩
-    have hc1 : p1.y * p1.y = p1.x * p1.x * p1.x + b := hp1.2 (Classical.not_not.mp hinf1)
-    have hc2 : p2.y * p2.y = p2.x * p2.x * p2.x + b := hp2.2 (Classical.not_not.mp hinf2)
+    refine ⟨Or.inl rfl, fun _ => ?_, fun h => absurd h zero_ne_one⟩
+    have hc1 : p1.y * p1.y = p1.x * p1.x * p1.x + b := hp1.2.1 (Classical.not_not.mp hinf1)
+    have hc2 : p2.y * p2.y = p2.x * p2.x * p2.x + b := hp2.2.1 (Classical.not_not.mp hinf2)
     have hdx : p2.x - p1.x ≠ 0 := sub_ne_zero.mpr (Ne.symm hx)
     set lam : F := (p2.y - p1.y) * (p2.x - p1.x)⁻¹
     set x3 : F := lam * lam - p1.x - p2.x
@@ -158,13 +186,11 @@ theorem pointAdd_neg {p : CurvePoint F} (hp : p.isInf = 0) :
   simp [pointAdd, pointNeg, hp]
 
 theorem pointAdd_comm {b : F} {p1 p2 : CurvePoint F}
-    (hp1 : onCurve b p1) (hp2 : onCurve b p2)
-    (hc1 : p1.isInf ≠ 0 → p1 = CurvePoint.inf)
-    (hc2 : p2.isInf ≠ 0 → p2 = CurvePoint.inf) :
+    (hp1 : onCurve b p1) (hp2 : onCurve b p2) :
     pointAdd p1 p2 = pointAdd p2 p1 := by
   unfold pointAdd
   by_cases h1 : p1.isInf ≠ 0 <;> by_cases h2 : p2.isInf ≠ 0
-  · simp [hc1 h1, hc2 h2]
+  · simp [hp1.eq_inf_of_isInf_ne_zero h1, hp2.eq_inf_of_isInf_ne_zero h2]
   · simp [h1, h2]
   · simp [h1, h2]
   · simp only [h1, h2, ↓reduceIte]
@@ -178,8 +204,8 @@ theorem pointAdd_comm {b : F} {p1 p2 : CurvePoint F}
         simp only [hy, hy', ↓reduceIte]
       · have hy' : p2.y + p1.y ≠ 0 := by rw [← hysum_comm]; exact hy
         simp only [hy, hy', ↓reduceIte]
-        have hcur1 := hp1.2 hinf1
-        have hcur2 := hp2.2 hinf2
+        have hcur1 := hp1.2.1 hinf1
+        have hcur2 := hp2.2.1 hinf2
         have hysq : (p1.y - p2.y) * (p1.y + p2.y) = 0 := by
           rw [← hx] at hcur2; linear_combination hcur1 - hcur2
         have hy_eq : p1.y = p2.y := sub_eq_zero.mp ((mul_eq_zero.mp hysq).resolve_right hy)
@@ -247,45 +273,59 @@ variable {F H : Type} [FieldModel F]
 
 /-! ## `assertOnCurve` -/
 
+/-- Specification of `assertOnCurve b`: enforces `onCurve b p` (boolean `isInf`, curve equation
+when `isInf = 0`, and canonical `(0, 0, 1)` when `isInf = 1`). -/
+def assertOnCurveSpec (b : F) : AssertSpec F H CurvePoint where
+  prop p := onCurve b p
+
 theorem assertOnCurve_sound (b : F) :
-    ∀ (n : Nat) (env : Env F) (p : CurvePoint (Lin F)),
-      ConstraintsHold env ((assertOnCurve (H := H) b p).ops n) →
-      onCurve b (evalShape (In := CurvePoint) env p) := by
-  intro n env p hc
+    (assertOnCurveSpec (F := F) (H := H) b).Sound (assertOnCurve (H := H) b) := by
+  intro n env p _ hc
   simp [assertOnCurve, assertBool, square, mul] at hc
-  obtain ⟨hbool, hx2, hx3, hy2, hcurve⟩ := hc
-  refine ⟨?_, ?_⟩
-  · rcases hbool with h0 | h1
+  obtain ⟨hbool, hx2, hx3, hy2, hcurve, hinfX, hinfY⟩ := hc
+  have hIsInf : p.isInf.eval env = 0 ∨ p.isInf.eval env = 1 := by
+    rcases hbool with h0 | h1
     · exact Or.inl h0
     · exact Or.inr (sub_eq_zero.mp h1).symm
+  refine ⟨hIsInf, ?_, ?_⟩
   · intro hinf
     simp only [evalShape_curvePoint] at hinf ⊢
     rw [hinf, sub_zero] at hcurve
     have hEq := hcurve.resolve_left one_ne_zero
     linear_combination hEq + hy2 - hx3 - p.x.eval env * hx2
+  · intro hinf
+    simp only [evalShape_curvePoint] at hinf ⊢
+    rw [hinf] at hinfX hinfY
+    exact ⟨hinfX.resolve_left one_ne_zero, hinfY.resolve_left one_ne_zero⟩
 
 theorem assertOnCurve_complete (b : F) :
-    ∀ (n : Nat) (h : H) (env : Env F) (p : CurvePoint (Lin F)),
-      onCurve b (evalShape (In := CurvePoint) env p) →
-      Honest h env n ((assertOnCurve (H := H) b p).ops n) →
-      ConstraintsHold env ((assertOnCurve (H := H) b p).ops n) := by
-  intro n h env p hp hh
+    (assertOnCurveSpec (F := F) (H := H) b).Complete (assertOnCurve (H := H) b) := by
+  intro n h env p _ hprop _ hh
+  simp only [assertOnCurveSpec, evalShape_curvePoint] at hprop
   simp [assertOnCurve, assertBool, square, mul] at hh ⊢
   obtain ⟨hx2, hx3, hy2⟩ := hh
-  refine ⟨?_, hx2.symm, ?_, hy2.symm, ?_⟩
-  · rcases hp.1 with h0 | h1
+  refine ⟨?_, hx2.symm, ?_, hy2.symm, ?_, ?_, ?_⟩
+  · rcases hprop.1 with h0 | h1
     · exact Or.inl h0
     · exact Or.inr (sub_eq_zero.mpr h1.symm)
   · rw [hx3, hx2]
   · rw [hy2, hx3, hx2]
-    rcases hp.1 with h0 | h1
-    · have hcur := hp.2 h0
-      simp only [evalShape_curvePoint] at h0 hcur
+    rcases hprop.1 with h0 | h1
+    · have hcur := hprop.2.1 h0
       right
       linear_combination hcur
-    · simp only [evalShape_curvePoint] at h1
-      left
+    · left
       exact sub_eq_zero.mpr h1.symm
+  · rcases hprop.1 with h0 | h1
+    · left; exact h0
+    · right; exact (hprop.2.2 h1).1
+  · rcases hprop.1 with h0 | h1
+    · left; exact h0
+    · right; exact (hprop.2.2 h1).2
+
+theorem assertOnCurve_implements (b : F) :
+    (assertOnCurveSpec (F := F) (H := H) b).Implements (assertOnCurve (H := H) b) :=
+  ⟨assertOnCurve_sound b, assertOnCurve_complete b⟩
 
 /-! ## `selectPoint` -/
 

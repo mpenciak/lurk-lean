@@ -64,14 +64,18 @@ def CurvePoint.infLin : CurvePoint (Lin F) := ⟨0, 0, 1⟩
 @[simp] theorem evalShape_curvePoint_infLin (env : Env F) :
     evalShape (In := CurvePoint) env (CurvePoint.infLin (F := F)) = CurvePoint.inf := rfl
 
-/-- Predicate: `p` has boolean `isInf`, and when affine (`isInf = 0`) lies on `y² = x³ + b`. -/
+/-- Predicate: `p` has boolean `isInf`, lies on `y² = x³ + b` when affine (`isInf = 0`), and
+uses the canonical infinity representation `(0, 0, 1)` when `isInf = 1`. -/
 def onCurve (b : F) (p : CurvePoint F) : Prop :=
-  (p.isInf = 0 ∨ p.isInf = 1) ∧ (p.isInf = 0 → p.y * p.y = p.x * p.x * p.x + b)
+  (p.isInf = 0 ∨ p.isInf = 1) ∧
+  (p.isInf = 0 → p.y * p.y = p.x * p.x * p.x + b) ∧
+  (p.isInf = 1 → p.x = 0 ∧ p.y = 0)
 
 /-- Decidable runtime check for `onCurve`. -/
 def isOnCurve (b : F) (p : CurvePoint F) : Bool :=
   (p.isInf == 0 || p.isInf == 1) &&
-    (if p.isInf == 0 then p.y * p.y == p.x * p.x * p.x + b else true)
+    (if p.isInf == 0 then p.y * p.y == p.x * p.x * p.x + b else true) &&
+    (if p.isInf == 1 then p.x == 0 && p.y == 0 else true)
 
 /-- Point negation `-(x, y) = (x, -y)`, leaving `isInf` unchanged. -/
 def pointNeg (p : CurvePoint F) : CurvePoint F :=
@@ -130,14 +134,16 @@ variable {F H : Type} [PrimeField F]
 def pointNegGadget (p : CurvePoint (Lin F)) : CurvePoint (Lin F) :=
   ⟨p.x, -p.y, p.isInf⟩
 
-/-- Constrain `p` to lie on `y² = x³ + b` (or be infinity), and constrain `p.isInf` to be boolean.
-5 constraints, 3 allocations. -/
+/-- Constrain `p` to lie on `y² = x³ + b` (or be canonical infinity `(0, 0, 1)`), and constrain
+`p.isInf` to be boolean. 7 constraints, 3 allocations. -/
 def assertOnCurve (b : F) (p : CurvePoint (Lin F)) : Circuit F H Unit := scope "assertOnCurve" do
   assertBool p.isInf "isInf is boolean"
   let x2 ← square p.x
   let x3 ← mul x2 p.x
   let y2 ← square p.y
   enforce (1 - p.isInf) (y2 - x3 - .const b) 0 "(1 - isInf) * (y^2 - x^3 - b) = 0"
+  enforce p.isInf p.x 0 "inf x = 0"
+  enforce p.isInf p.y 0 "inf y = 0"
 
 /-- Conditional selection between two curve points: `p1` when `cond = 1`, `p2` when `cond = 0`.
 `cond` must already be boolean (`0` or `1`). 3 constraints, 3 allocations. -/

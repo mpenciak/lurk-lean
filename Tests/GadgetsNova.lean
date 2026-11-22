@@ -360,14 +360,25 @@ private def runCurveFieldTests {F : Type} [PrimeField F] (fieldName : String)
     (isOnCurve b g5 && g5 == pointAdd g3 g2)
   expect s!"{fieldName}: G + (-G) = O natively" (pointAdd g gNeg == inf)
   expect s!"{fieldName}: G + G = 2G natively" (pointAdd g g == g2)
+  expect s!"{fieldName}: canonical infinity (0, 0, 1) accepted by isOnCurve"
+    (isOnCurve b ⟨0, 0, 1⟩)
+  expect s!"{fieldName}: non-canonical infinity (1, 0, 1) rejected by isOnCurve"
+    (!isOnCurve b ⟨1, 0, 1⟩)
+  expect s!"{fieldName}: non-canonical infinity (0, 5, 1) rejected by isOnCurve"
+    (!isOnCurve b ⟨0, ((5 : Nat) : F), 1⟩)
 
-  -- assertOnCurve (5 constraints, 3 allocs)
+  -- assertOnCurve (7 constraints, 3 allocs)
   let onCurveC ← compile! (F := F) (H := Unit) 3 (assertOnCurve b (pubPoint 0))
-  expect s!"{fieldName}: assertOnCurve shape (5c, 3a)"
-    (onCurveC.shape.numConstraints == 5 && onCurveC.shape.numAux == 3)
+  expect s!"{fieldName}: assertOnCurve shape (7c, 3a)"
+    (onCurveC.shape.numConstraints == 7 && onCurveC.shape.numAux == 3)
   expect s!"{fieldName}: assertOnCurve accepts G" (onCurveC.check () (pointArr g)).isEmpty
   expect s!"{fieldName}: assertOnCurve accepts 2G" (onCurveC.check () (pointArr g2)).isEmpty
-  expect s!"{fieldName}: assertOnCurve accepts O" (onCurveC.check () (pointArr inf)).isEmpty
+  expect s!"{fieldName}: assertOnCurve accepts O = (0, 0, 1)"
+    (onCurveC.check () (pointArr inf)).isEmpty
+  expect s!"{fieldName}: assertOnCurve rejects non-canonical infinity (1, 0, 1)"
+    (!(onCurveC.check () #[1, 0, 1]).isEmpty)
+  expect s!"{fieldName}: assertOnCurve rejects non-canonical infinity (0, 5, 1)"
+    (!(onCurveC.check () #[0, ((5 : Nat) : F), 1]).isEmpty)
   expect s!"{fieldName}: assertOnCurve rejects off-curve (1, 1, 0)"
     (!(onCurveC.check () #[1, 1, 0]).isEmpty)
   expect s!"{fieldName}: assertOnCurve rejects non-boolean isInf = 2"

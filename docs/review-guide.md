@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-45] Enforce canonical infinity and AssertSpec for assertOnCurve (AUD-6, AUD-12) (2026-11-22)
+
+- **Canonical infinity & runtime check** (`Lurk/Gadgets/Curve.lean`, `onCurve`, `isOnCurve`,
+  `assertOnCurve`): Verify `assertOnCurve` adds `enforce p.isInf p.x 0 "inf x = 0"` and
+  `enforce p.isInf p.y 0 "inf y = 0"` (7 constraints, 3 allocations), and `onCurve` / `isOnCurve`
+  enforce `(p.isInf = 1 → p.x = 0 ∧ p.y = 0)` alongside boolean `isInf` and the curve equation.
+- **`AssertSpec` & algebraic closure** (`proofs/LurkProofs/Gadgets/Curve.lean`, `assertOnCurveSpec`,
+  `assertOnCurve_implements`, `isOnCurve_eq_true_iff`, `onCurve_pointNeg`, `onCurve_pointDouble`,
+  `onCurve_pointAdd`, `onCurve_scalarMulBits`, `pointAdd_comm`): Verify `assertOnCurveSpec` wraps
+  `onCurve b` in `AssertSpec` (non-vacuous `Sound` without `advice`) and `pointAdd_comm` drops its
+  redundant canonicality side-hypotheses `hc1, hc2`.
+- **Tests** (`Tests/GadgetsNova.lean`, `runCurveFieldTests`): Verify Pallas and Vesta check
+  `assertOnCurve` shape `(7c, 3a)`, accept `(0, 0, 1)`, and reject non-canonical infinity
+  `(1, 0, 1)` and `(0, 5, 1)` in both `isOnCurve` and `assertOnCurve`.
+
 ## [RG-44] Make unqualified uncons safe and hash-parameterized; mark toy/unchecked variants (AUD-5) (2026-11-22)
 
 - **Safe `Cons` defaults & naming** (`Lurk/Gadgets/Cons.lean`, `uncons`, `unconsUnchecked`,
