@@ -1,6 +1,7 @@
 import Lurk.Field.Reference
 import Lurk.Circuit.Check
 import Lurk.Gadgets.Poseidon
+import Lurk.Gadgets.Transcript
 import Std.Data.HashMap
 
 /-!
@@ -212,6 +213,75 @@ def runTests : IO Nat := do
   expect "unconsCheckedPoseidon: missing advice rejected"
     (!(unconsChkC.check (∅ : PStore)
       #[cellV.tag, cellV.hash, carV.tag, carV.hash, cdrV.tag, cdrV.hash]).isEmpty)
+
+  -- 7. Pointer tag assertion (`assertTag`) and boolean pointer equality (`isPtrEqual`).
+  let tagC ← compile! 2 (assertTag (H := Unit) (F := F) ⟨pubInput 0, pubInput 1⟩ consTag)
+  expect "assertTag: 1 constraint, 0 allocs"
+    (tagC.shape.numConstraints == 1 && tagC.shape.numAux == 0)
+  expect "assertTag: matching tag accepted" (tagC.check () #[consTag, f 42]).isEmpty
+  expect "assertTag: non-matching tag rejected" (!(tagC.check () #[f 7, f 42]).isEmpty)
+
+  let ptrEqBoolC ← compile! 5 (do
+    let b ← isPtrEqual (H := Unit) (F := F) ⟨pubInput 0, pubInput 1⟩ ⟨pubInput 2, pubInput 3⟩
+    assertEq b (pubInput 4) "isPtrEqual result")
+  expect "isPtrEqual: 6 constraints (5 gadget + 1 eq), 5 allocs"
+    (ptrEqBoolC.shape.numConstraints == 6 && ptrEqBoolC.shape.numAux == 5)
+  expect "isPtrEqual: equal pointers -> 1"
+    (ptrEqBoolC.check () #[f 1, f 77, f 1, f 77, 1]).isEmpty
+  expect "isPtrEqual: differing tag -> 0"
+    (ptrEqBoolC.check () #[f 1, f 77, f 2, f 77, 0]).isEmpty
+  expect "isPtrEqual: differing hash -> 0"
+    (ptrEqBoolC.check () #[f 1, f 77, f 1, f 78, 0]).isEmpty
+  expect "isPtrEqual: forged 1 on unequal pointers rejected"
+    (!(ptrEqBoolC.check () #[f 1, f 77, f 2, f 77, 1]).isEmpty)
+
+  -- 8. Nova Poseidon-Sponge Fiat-Shamir Transcript (`Lurk.Gadgets.Transcript`).
+  -- Exercise rate=2 (t=3): absorb CurvePoint (3 elems, crosses rate boundary),
+  -- absorb Ptr (2 elems), squeeze 3 challenges (crosses squeeze boundary), then
+  -- duplex absorb another field element and squeeze final challenge.
+  let hr2 : 0 < 2 := by omega
+  let ptV : CurvePoint F := ⟨-(1 : F), f 2, 0⟩
+  let ptrV : Ptr F := ⟨consTag, f 999⟩
+  let st0N := Transcript.init (F := F) (rate := 2) (f 42)
+  let st1N := Transcript.absorbPoint hr2 p3_small st0N ptV
+  let st2N := Transcript.absorbPtr hr2 p3_small st1N ptrV
+  let (chalsN, st3N) := Transcript.squeezeFields hr2 p3_small 3 st2N
+  let st4N := Transcript.absorbField hr2 p3_small st3N (f 777)
+  let (finalChalN, _) := Transcript.squeezeField hr2 p3_small st4N
+
+  let trC ← compile! 10 (scope "novaTranscript" do
+    let pt : CurvePoint (Lin F) := ⟨pubInput 0, pubInput 1, pubInput 2⟩
+    let ptr : Ptr (Lin F) := ⟨pubInput 3, pubInput 4⟩
+    let extra : Lin F := pubInput 5
+    let st0 := Transcript.initLin (F := F) (rate := 2) (f 42)
+    let st1 ← Transcript.absorbPointGadget (H := Unit) hr2 p3_small st0 pt
+    let st2 ← Transcript.absorbPtrGadget (H := Unit) hr2 p3_small st1 ptr
+    let (chals, st3) ← Transcript.squeezeFieldsGadget (H := Unit) hr2 p3_small 3 st2
+    let st4 ← Transcript.absorbFieldGadget (H := Unit) hr2 p3_small st3 extra
+    let (finalChal, _) ← Transcript.squeezeFieldGadget (H := Unit) hr2 p3_small st4
+    assertEq chals[0] (pubInput 6) "challenge 0"
+    assertEq chals[1] (pubInput 7) "challenge 1"
+    assertEq chals[2] (pubInput 8) "challenge 2"
+    assertEq finalChal (pubInput 9) "duplex final challenge")
+  let trPub : Array F :=
+    #[ptV.x, ptV.y, ptV.isInf, ptrV.tag, ptrV.hash, f 777,
+      chalsN[0], chalsN[1], chalsN[2], finalChalN]
+  expect "transcript: Nova absorbPoint + absorbPtr + multi-squeeze + duplex matches native"
+    (trC.check () trPub).isEmpty
+  expect "transcript: forged challenge rejected"
+    (!(trC.check () (trPub.set! 6 (chalsN[0] + 1))).isEmpty)
+  expect "transcript: forged duplex challenge rejected"
+    (!(trC.check () (trPub.set! 9 (finalChalN + 1))).isEmpty)
+  -- Also test absorbing the point at infinity (0, 0, 1).
+  let infV : CurvePoint F := CurvePoint.inf
+  let infSt1 := Transcript.absorbPoint hr2 p3_small st0N infV
+  let infSt2 := Transcript.absorbPtr hr2 p3_small infSt1 ptrV
+  let (infChals, infSt3) := Transcript.squeezeFields hr2 p3_small 3 infSt2
+  let infSt4 := Transcript.absorbField hr2 p3_small infSt3 (f 777)
+  let (infFinal, _) := Transcript.squeezeField hr2 p3_small infSt4
+  expect "transcript: point at infinity matches native"
+    (trC.check () #[infV.x, infV.y, infV.isInf, ptrV.tag, ptrV.hash, f 777,
+      infChals[0], infChals[1], infChals[2], infFinal]).isEmpty
 
   failed.get
 

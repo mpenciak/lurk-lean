@@ -29,6 +29,22 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-19] Add and verify Poseidon-sponge Fiat-Shamir Transcript gadgets for Nova (2026-11-22)
+
+- **Duplex Poseidon Fiat-Shamir Transcript** (`Lurk/Gadgets/Transcript.lean`, `TranscriptState`,
+  `absorbFieldWith`/`absorbFieldsWith`/`absorbPointWith`/`absorbPtrWith`/`squeezeFieldWith`/
+  `squeezeFieldsWith`, `*GadgetWith`; `proofs/LurkProofs/Gadgets/Transcript.lean`, `permSpec`,
+  `*_implements`; D7, D12): Verify cursor `pos` and phase `squeezing` are strictly compile-time
+  static (witness-independent R1CS shape per D7), capacity lane `0` is never overwritten/squeezed
+  (`hr : 0 < rate`), `absorbPoint` absorbs `(x, y, isInf)` matching `CurvePoint`, and every
+  `*GadgetWith` proof abstracts over `permSpec` (allowing zero-proof swap to `Lin.compact`
+  Poseidon).
+- **Runtime tests & wiring** (`Tests/GadgetsPoseidon.lean`, `Lurk.lean`, `proofs/LurkProofs.lean`):
+  Wires `Lurk.Gadgets.Transcript` and `LurkProofs.Gadgets.Transcript`, and adds 15 checks
+  exercising `assertTag`, `isPtrEqual`, and Nova-style duplex Transcript (affine + infinity
+  `CurvePoint`, `Ptr`, multi-squeeze across rate boundary, duplex absorb-after-squeeze, forged
+  challenge rejection).
+
 ## [RG-18] Add and verify assertTag and compositional isPtrEqual pointer gadgets (2026-11-22)
 
 - **Pointer tag assertion & boolean equality** (`Lurk/Gadgets/Cons.lean`, `assertTag`,
