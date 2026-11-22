@@ -16,6 +16,10 @@ A practical guide to building, testing, profiling, and formally verifying R1CS g
 - **Uniform circuit shape (D7)**: `Circuit F H α` builds a static `List (Op F H)` without ever
   seeing witness values. Control flow (`if`, loops, recursion) may branch only on compile-time
   parameters (such as bit-width `k`, round counts, or sponge cursor `pos`), never on wire values.
+- **Lean `module` encapsulation**: keep internal representations and proof-carrying builders in a
+  plain `public section` (without `@[expose]`) and expose a minimal `public theorem` equational API
+  (`output_*`, `ops_*`, `size_*`) so downstream modules and linters never unfold internal `run` or
+  `Array` accumulator steps during `whnf`.
 
 ## 2. Building a gadget
 
@@ -213,12 +217,17 @@ gap to the compiled R1CS artifact:
    (`Lurk/Field/Reference.lean`), test happy paths, edge cases (zero, infinity, boundary bits),
    **forged witnesses** (`!compiled.shape.isSat ...`), missing advice, `compiled.blowupWarnings.isEmpty`,
    and print or check constraint/`linNodes` counts via `Compiled.report`.
-2. **Fast iteration**: use `lean-beam` for inner-loop Lean/proof probes (see `AGENTS.md`), and
-   drop workspaces before running batch builds.
+2. **Fast iteration (`lean-beam` default)**: use `lean-beam` (MCP tools `lean_update`/`lean_goals`/
+   `lean_run_at`/`lean_sync`/`lean_save`/`lean_refresh`, or the CLI wrapper `elan run v4.36.0 lean-beam`)
+   as the mandatory default inner-loop for editing, tactic probing, and profiling (`--profile`). For
+   multi-module edits, checkpoint upstream changes with `lean_save` and reload downstream files via
+   `lean_refresh` + `lean_sync`. Do **not** run repeated batch `lake build`s or cold
+   `lake env lean --stdin` / scratch-file probes while iterating; call `lean_drop_workspace` (or stop
+   CLI daemons) only before the final pre-commit `lake build --wfail`.
 3. **Final verification**:
    - Zero `Mathlib` imports anywhere in `Lurk/` (D4).
    - `lake build --wfail` and `lake test` pass with zero warnings.
-   - `cd proofs && lake build` passes with zero `sorry` / `admit`.
+   - `cd proofs && lake build --wfail` passes with zero `sorry` / `admit` and zero warnings.
    - `#print axioms` on every top-level theorem shows only standard Lean axioms
      (`[propext, Classical.choice, Quot.sound]`).
    - Record a review-guide entry (`RG-<n>`) in `docs/review-guide.md` highlighting top-level specs,

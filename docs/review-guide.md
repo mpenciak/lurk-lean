@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-42] Emphasize lean-beam-first workflow and module encapsulation (2026-11-22)
+
+- **Agent build/iteration guidance** (`AGENTS.md`, "Build and test"): Verify `lean-beam` (`lean_update`,
+  `lean_goals`, `lean_run_at`, `lean_hover`, `lean_sync`, `lean_save`, `lean_refresh`, plus CLI
+  fallback) is documented as the mandatory default inner-loop workflow (including multi-module
+  `lean_save` → `lean_refresh` + `lean_sync`), forbidding repeated batch `lake build`s and cold
+  `lake env lean --stdin` probes during iteration and reserving `lake build --wfail` / `lake test` /
+  `cd proofs && lake build --wfail` for pre-commit verification after `lean_drop_workspace`.
+- **Module encapsulation guidance & gadget guide** (`AGENTS.md`, `docs/gadget-guide.md` §1 and §6):
+  Verify §1 records Lean `module` encapsulation (`public section` without `@[expose]` + minimal
+  `public theorem` equational API) to prevent downstream `whnf` blow-ups, and §6 aligns fast-iteration
+  and `cd proofs && lake build --wfail` pre-commit checks with `AGENTS.md`.
+
 ## [RG-41] Harden R1CS.isSat variable length check and scope-name validation (AUD-16) (2026-11-22)
 
 - **Compiler & R1CS checks** (`Lurk/Circuit/Compile.lean`, `R1CS.isSat`, `compileStep`,

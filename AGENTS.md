@@ -26,14 +26,22 @@ is in the code but Matej has not confirmed it. An **Open** entry has no answer y
 
 ## Build and test
 
-- Runtime package (repository root): `lake build`, then `lake test`.
-- Proofs package: `cd proofs && lake build`. The first build needs `lake exe cache get` to download
-  Mathlib's build cache.
-- Interactive Lean/proof iteration (`lean-beam`): when available, load the `lean-beam` skill and
-  use its MCP tools (`lean_update`, `lean_goals`, `lean_run_at`, `lean_sync`, `lean_hover`,
-  `lean_save`) for fast inner-loop speculative checking instead of repeated batch `lake build`s.
-  Call `lean_drop_workspace` on the affected workspace before running batch `lake build`, and still
-  use `lake build` / `lake test` and `cd proofs && lake build` for final pre-commit verification.
+- **Default inner-loop workflow (`lean-beam`)**: load the `lean-beam` skill and use its MCP tools
+  (`lean_update`, `lean_goals`, `lean_run_at`, `lean_hover`, `lean_sync`, `lean_save`, `lean_refresh`)—or
+  the installed CLI wrapper (`elan run v4.36.0 lean-beam ...`) when MCP tools are not wired in—as the
+  default workflow for all Lean editing, tactic probing, profiling (`--profile`), and error checking.
+  For multi-module changes, run `lean_save` on edited upstream modules and then `lean_refresh` +
+  `lean_sync` on downstream importers. Do **not** run repeated batch `lake build`s or cold
+  `lake env lean --stdin` / scratch-file probes during inner-loop iteration (cold processes reload
+  Mathlib and stall).
+- **Final pre-commit verification only**: call `lean_drop_workspace` on affected workspace(s) (or
+  stop any CLI `lean-beam` daemon and verify cleanup), then run `lake build --wfail && lake test`
+  (runtime package at repository root) and `cd proofs && lake build --wfail` (proofs package; first
+  build needs `lake exe cache get` to fetch Mathlib's cache).
+- **Lean `module` encapsulation**: keep internal or proof-carrying structures whose reduction causes
+  `whnf` or elaboration blow-ups (such as `Circuit`'s `Array` accumulator and `wf` field) in a
+  plain `public section` (without `@[expose]`) and expose only a minimal `public theorem` equational
+  API, expanding it only when a downstream module genuinely needs another lemma.
 
 The runtime package must not import Mathlib or depend on any package. Proofs go in `proofs/`.
 
