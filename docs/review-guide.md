@@ -29,6 +29,15 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-57] Add Curve causality and Verified proofs (AUD-8 Wave 4B) (2026-11-22)
+
+- **Curve causality & `Verified` bundles** (`proofs/LurkProofs/Causality/Curve.lean`, wired into
+  `proofs/LurkProofs/Causality.lean` and `proofs/LurkProofs.lean`): Verify `GadgetCausal` and
+  `Verified` / `AssertSpec.Verified` coverage across all curve gadgets (`assertOnCurve`,
+  `selectPoint` / `selectPointIn`, `pointDoubleWith` / `pointDoubleGadget`, `pointAddWith` /
+  `pointAddGadget`, and `scalarMulBitsWith` / `scalarMulBitsGadget`), matching every `Implements`
+  theorem in `proofs/LurkProofs/Gadgets/Curve.lean` (plus `curvePoint_auxBelow_mono`).
+
 ## [RG-56] Add `Verified` bundles, all `AllWires` instances, and split core causality modules (AUD-8 Wave 4A) (2026-11-22)
 
 - **Bundled `Verified` / `AssertSpec.Verified` specifications & R1CS lifting**

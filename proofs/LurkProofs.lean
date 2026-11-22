@@ -11,6 +11,7 @@ public import LurkProofs.Causality.Bool
 public import LurkProofs.Causality.Bits
 public import LurkProofs.Causality.Mux
 public import LurkProofs.Causality.Cons
+public import LurkProofs.Causality.Curve
 public import LurkProofs.Causality
 public import LurkProofs.Gadgets.Basic
 public import LurkProofs.Gadgets.Bool
