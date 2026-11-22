@@ -29,6 +29,13 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-17] Recommend lean-beam for interactive Lean iteration in AGENTS.md (2026-11-22)
+
+- **Build & iteration workflow** (`AGENTS.md`, "Build and test"): Recommends using the `lean-beam`
+  skill and MCP tools for inner-loop speculative Lean/proof checking, calling `lean_drop_workspace`
+  before batch `lake build`, and keeping `lake build` / `lake test` / `cd proofs && lake build` as
+  the final pre-commit verification gate.
+
 ## [RG-16] Implement and verify bit decomposition, constant comparison, toBitsStrict, and lessThan gadgets (2026-11-22)
 
 - **Bit-width & modulus soundness boundaries** (`proofs/LurkProofs/Gadgets/Bits.lean`,

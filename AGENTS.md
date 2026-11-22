@@ -29,6 +29,11 @@ is in the code but Matej has not confirmed it. An **Open** entry has no answer y
 - Runtime package (repository root): `lake build`, then `lake test`.
 - Proofs package: `cd proofs && lake build`. The first build needs `lake exe cache get` to download
   Mathlib's build cache.
+- Interactive Lean/proof iteration (`lean-beam`): when available, load the `lean-beam` skill and
+  use its MCP tools (`lean_update`, `lean_goals`, `lean_run_at`, `lean_sync`, `lean_hover`,
+  `lean_save`) for fast inner-loop speculative checking instead of repeated batch `lake build`s.
+  Call `lean_drop_workspace` on the affected workspace before running batch `lake build`, and still
+  use `lake build` / `lake test` and `cd proofs && lake build` for final pre-commit verification.
 
 The runtime package must not import Mathlib or depend on any package. Proofs go in `proofs/`.
 
