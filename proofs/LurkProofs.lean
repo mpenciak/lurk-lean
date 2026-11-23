@@ -20,6 +20,7 @@ public import LurkProofs.Causality.Poseidon
 public import LurkProofs.Causality.Merkle
 public import LurkProofs.Causality.NonNative
 public import LurkProofs.Causality.NovaFold
+public import LurkProofs.Causality.NovaAugmented
 public import LurkProofs.Causality
 public import LurkProofs.Gadgets.Basic
 public import LurkProofs.Gadgets.Bool
@@ -35,5 +36,6 @@ public import LurkProofs.Gadgets.Curve
 public import LurkProofs.Gadgets.CurveGroup
 public import LurkProofs.Gadgets.NonNative
 public import LurkProofs.Gadgets.NovaFold
+public import LurkProofs.Gadgets.NovaAugmented
 public import LurkProofs.Gadgets.Transcript
 public import LurkProofs.Examples.Refinement

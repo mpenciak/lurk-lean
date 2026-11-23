@@ -29,6 +29,30 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-86] Verify Nova augmented-circuit helper gadgets (2026-11-22)
+
+- **Structural equality & selector specs** (`proofs/LurkProofs/Gadgets/NovaAugmented.lean` —
+  `condAssert*Spec`, `assert*Spec`, `select*Spec`): Verify conditional assertion `AssertSpec`
+  (`prop := c = 0 ∨ a = b` with `eq_of_cond_one` for `c = 1`), unconditional equality
+  `AssertSpec`s, and `select*Spec` (`pre := IsBool cond`,
+  `post := out = if cond = 1 then a else b`, RG-55).
+- **IVC state hash correctness** (`proofs/LurkProofs/Gadgets/NovaAugmented.lean` —
+  `ivcStateHashFullSpec`, `ivcStateHashSpec`, `ivcStateHashGadgetWith_sound`/`_implements`,
+  `ivcStateHashCompact_sound`/`_implements`): Verify `ivcStateHashSpec` guarantees both `hNative`
+  and `hLimbs` match the truncated low `hashBits` of SAFE Poseidon (`out = ivcStateHashWith ...`),
+  `limbsBounded w out.hLimbs`, and `limbsToNat w out.hLimbs = toNat out.hNative < 2 ^ hashBits`,
+  with unconditional `Sound` via D16 `guard` (requiring only `modulus F ≤ 2 ^ 255` for
+  `ivcStateHashCompact_sound`).
+- **Native-to-limbs bridge correctness** (`proofs/LurkProofs/Gadgets/NovaAugmented.lean` —
+  `assertNativeMatchesLimbsSpec`, `assertNativeMatchesLimbsWith_sound`/`_implements`,
+  `assertNativeMatchesLimbs_sound`/`_implements`): Verify non-vacuous `AssertSpec` enforcing
+  `toNat x < 2 ^ hashBits ∧ limbsBounded w l ∧ limbsToNat w l = toNat x` with zero parameter
+  hypotheses in `Sound` (D16 `guard`).
+- **Causality & verified bundles** (`proofs/LurkProofs/Causality/NovaAugmented.lean`): Verify
+  `AllWires` instances (`IVCStateHashInput`, `IVCHashOut`),
+  `defaultCycleRelaxedInstanceLin_auxBelow`, and all 17 `GadgetCausal` + `Verified` /
+  `AssertSpec.Verified` bundles (zero `sorry`, standard Lean axioms only, D31, D52).
+
 ## [RG-85] Add Nova public-parameter digest (`ppDigest`) over Pallas/Vesta shapes (2026-11-22)
 
 - **Dual-shape SAFE Poseidon digest** (`Lurk/Nova/Digest.lean` — `PPDigest`, `poseidonT5Vesta`/

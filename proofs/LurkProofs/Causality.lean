@@ -15,13 +15,14 @@ public import LurkProofs.Causality.Poseidon
 public import LurkProofs.Causality.Merkle
 public import LurkProofs.Causality.NonNative
 public import LurkProofs.Causality.NovaFold
+public import LurkProofs.Causality.NovaAugmented
 
 /-!
 # Compositional causality proofs and end-to-end `Fp p` R1CS verification
 
 Re-exports the split causality modules (`Causality.{Helpers,Basic,Bool,Bits,Mux,Cons,Curve,
-Transcript,Poseidon,Merkle,NonNative,NovaFold}`) and holds the core end-to-end `Fp p` R1CS
-verification examples.
+Transcript,Poseidon,Merkle,NonNative,NovaFold,NovaAugmented}`) and holds the core end-to-end
+`Fp p` R1CS verification examples.
 -/
 
 @[expose] public section
