@@ -29,6 +29,14 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-89] Add Nova `RecursiveSNARK` (IVC) end-to-end benchmark (2026-11-22)
+
+- **Nova IVC benchmark** (`Tests/NovaBench.lean`, `Tests/BenchMain.lean`): Verify the end-to-end
+  Nova `RecursiveSNARK` benchmark (`cubicStep`, arity 1) reports Primary/Secondary R1CS metrics and
+  setup/prove/verify latencies, asserts zero `blowupWarnings`, asserts `RecursiveSNARK.verify`
+  succeeds and matches `cubicIter` on 5-step, 6-step, and zero-blinded 2-step proofs, folds
+  anti-DCE checksums, and stays `module`-structured with zero Mathlib (D4, D31).
+
 ## [RG-88] Add Nova `RecursiveSNARK` (IVC) prover and verifier on the Pallas/Vesta cycle (2026-11-22)
 
 - **Public parameters & standalone step evaluation** (`Lurk/Nova/IVC.lean` — `PublicParams`,
