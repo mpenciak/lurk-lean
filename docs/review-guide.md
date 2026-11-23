@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-108] Parallelize RecursiveSNARK.proveStep DAG, Twin-MSM, and verify (F3 part 2) (2026-11-23)
+
+- **Fused Primary cross-term + satisfaction check** (`Lurk/Nova/RelaxedR1CS.lean`): Verify
+  `Pallas.computeCrossTermAndSatFast` checks `(A z2) ∘ (B z2) = C z2` inside the single-pass
+  cross-term loop, preserving exact soundness of Primary witness satisfaction.
+- **Intra-step DAG parallelism, Twin-MSM, and `verify`** (`Lurk/Nova/IVC.lean`): Verify
+  `proveStep`'s parallel `Task.spawn` dependency graph (optional untrusted `zNext?` hint
+  constrained in-circuit by `hOut == pub1[0]`, `pp.evalStep` overlapped with Secondary NIFS,
+  Primary `u1.commW` MSM overlapped with `computeCrossTermAndSatFast` + `commT1` Twin-MSM, async
+  `rW2'`/`rW1'` folding during witgen, and Secondary `isSatConstraintsFast` overlapped with
+  `commitWitness`), plus 3-way parallel `isSat*` checks in `RecursiveSNARK.verify` preserving
+  error ordering. Cuts Nova `cubicStep` recursive proving from `222.9 ms → 126.9 ms` (zero-blinded
+  `207.1 ms → 101.9 ms`, **2.03×**) and Lurk end-to-end proving from `~362 ms → ~180–199 ms/step`
+  (**~1.9×**).
+
 ## [RG-107] Accelerate Nova SpMV, NIFS cross-term, witness fold, and witgen (F3 part 1) (2026-11-23)
 
 - **Zero-RC register-unboxed 4-limb SpMV & parallel NIFS kernels** (`Lurk/Nova/RelaxedR1CS.lean`,

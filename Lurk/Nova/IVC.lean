@@ -225,7 +225,8 @@ def proveStep {arity : Nat} {UserH : Type}
     (prev : Option (RecursiveSNARK arity))
     (z0 : Vector VestaFp arity)
     (userAdvice : UserH)
-    (blinding : BlindingSchedule := {}) :
+    (blinding : BlindingSchedule := {})
+    (zNext? : Option (Vector VestaFp arity) := none) :
     Except String (RecursiveSNARK arity) := do
   match prev with
   | none =>
@@ -234,30 +235,44 @@ def proveStep {arity : Nat} {UserH : Type}
     let rW1 := RelaxedR1CSWitness.default (F := VestaFp) pp.shapePrimary
     let rU2 := Lurk.Nova.Vesta.RelaxedR1CSInstance.default 2
     let rW2 := RelaxedR1CSWitness.default (F := PallasFp) pp.shapeSecondary
-    let zNext := pp.evalStep userAdvice z0
+    let zNext := match zNext? with
+      | some z => z
+      | none => pp.evalStep userAdvice z0
     let h1Out := ivcHashPrimary pp.digest.primary 1 z0 zNext rU2.toCycleInstance
     let pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, VestaFp.zero]
     let adv1 : PrimaryAdvice arity UserH := PrimaryAdvice.mkBase userAdvice pp.digest.primary z0
     let W1 := pp.compiledPrimary.witgen adv1 pub1
-    if !isSatConstraints pp.shapePrimary W1 pub1 then
-      throw "RecursiveSNARK.proveStep (base): Primary augmented circuit not satisfied"
     let w1 : R1CSWitness VestaFp := ⟨W1, blinding.rW1⟩
+    -- Overlap Primary sat check with Pallas witness commitment
+    let ok1Task : Task Bool :=
+      Task.spawn fun _ => Lurk.Nova.Pallas.isSatConstraintsFast pp.shapePrimary W1 pub1
     let u1 := Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1
-    let (proof1, rU1', rW1') := Lurk.Nova.Pallas.NIFS.prove
-      pp.digest.secondary pp.shapePrimary pp.ckPrimary rU1 rW1 u1 w1 blinding.rT1
+    if !ok1Task.get then
+      throw "RecursiveSNARK.proveStep (base): Primary augmented circuit not satisfied"
+    -- Base Primary fold: rU1/rW1 are identically zero so T1 = 0 and commT1 = [rT1] * H
+    let (T1, commT1) := Lurk.Nova.Pallas.commitT
+      pp.shapePrimary pp.ckPrimary rU1 rW1 u1 w1 blinding.rT1
+    let r1 := Lurk.Nova.Pallas.NIFS.challenge pp.digest.secondary rU1 u1 commT1
+    let rU1' := Lurk.Nova.Pallas.RelaxedR1CSInstance.fold rU1 u1 commT1 r1
+    -- Fold Primary witness asynchronously while Secondary runs
+    let rW1Task : Task (RelaxedR1CSWitness VestaFp) :=
+      Task.spawn fun _ => RelaxedR1CSWitness.fold rW1 w1 T1 blinding.rT1 r1
     let h2Out := ivcHashSecondary pp.digest.secondary 1 rU1'.toCycleInstance
     let pub2 : Array PallasFp :=
       PubShape.encodePub (T := Vec 2) #v[PallasFp.ofNat h1Out.toNat, h2Out]
     let adv2 : SecondaryAdvice :=
-      SecondaryAdvice.mkBase pp.digest.secondary u1.toCycleInstance proof1.commT.toCurvePoint
+      SecondaryAdvice.mkBase pp.digest.secondary u1.toCycleInstance commT1.toCurvePoint
     let W2 := pp.compiledSecondary.witgen adv2 pub2
-    if !isSatConstraints pp.shapeSecondary W2 pub2 then
-      throw "RecursiveSNARK.proveStep (base): Secondary augmented circuit not satisfied"
     let l_w2 : R1CSWitness PallasFp := ⟨W2, blinding.rW2⟩
+    -- Overlap Secondary sat check with Vesta witness commitment
+    let ok2Task : Task Bool :=
+      Task.spawn fun _ => Lurk.Nova.Vesta.isSatConstraintsFast pp.shapeSecondary W2 pub2
     let l_u2 := Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2
+    if !ok2Task.get then
+      throw "RecursiveSNARK.proveStep (base): Secondary augmented circuit not satisfied"
     pure {
       rU1 := rU1'
-      rW1 := rW1'
+      rW1 := rW1Task.get
       rU2
       rW2
       l_u2
@@ -272,9 +287,23 @@ def proveStep {arity : Nat} {UserH : Type}
       throw "RecursiveSNARK.proveStep: previous RecursiveSNARK has invalid step count i = 0"
     if s.z0 != z0 then
       throw "RecursiveSNARK.proveStep: z0 does not match previous RecursiveSNARK"
-    let (proof2, rU2', rW2') := Lurk.Nova.Vesta.NIFS.prove
-      pp.digest.primary pp.shapeSecondary pp.ckSecondary s.rU2 s.rW2 s.l_u2 s.l_w2 blinding.rT2
-    let zNext := pp.evalStep userAdvice s.zi
+    -- Overlap evalStep (when zNext? not supplied) with Secondary NIFS cross-term + commitT
+    let zNextTask? : Option (Task (Vector VestaFp arity)) :=
+      match zNext? with
+      | some _ => none
+      | none => some (Task.spawn fun _ => pp.evalStep userAdvice s.zi)
+    let (T2, commT2) := Lurk.Nova.Vesta.commitT
+      pp.shapeSecondary pp.ckSecondary s.rU2 s.rW2 s.l_u2 s.l_w2 blinding.rT2
+    let r2 := Lurk.Nova.Vesta.NIFS.challenge pp.digest.primary s.rU2 s.l_u2 commT2
+    let rU2' := Lurk.Nova.Vesta.RelaxedR1CSInstance.fold s.rU2 s.l_u2 commT2 r2
+    -- Fold Secondary witness asynchronously while Primary runs
+    let rW2Task : Task (RelaxedR1CSWitness PallasFp) :=
+      Task.spawn fun _ => RelaxedR1CSWitness.fold s.rW2 s.l_w2 T2 blinding.rT2 r2
+    let zNext := match zNext? with
+      | some z => z
+      | none => match zNextTask? with
+        | some t => t.get
+        | none => pp.evalStep userAdvice s.zi
     let h1Out := ivcHashPrimary pp.digest.primary (s.i + 1) s.z0 zNext rU2'.toCycleInstance
     let secFwd : VestaFp := VestaFp.ofNat (s.l_u2.x.getD 1 PallasFp.zero).toNat
     let pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, secFwd]
@@ -286,15 +315,29 @@ def proveStep {arity : Nat} {UserH : Type}
       zi := s.zi
       U2 := s.rU2.toCycleInstance
       u2 := s.l_u2.toCycleInstance
-      commT2 := proof2.commT.toCurvePoint
+      commT2 := commT2.toCurvePoint
     }
     let W1 := pp.compiledPrimary.witgen adv1 pub1
-    if !isSatConstraints pp.shapePrimary W1 pub1 then
+    if !pp.shapePrimary.isWellFormed ||
+        W1.size != pp.shapePrimary.numAux || pub1.size != pp.shapePrimary.numPub then
       throw s!"RecursiveSNARK.proveStep (step {s.i}): Primary augmented circuit not satisfied"
     let w1 : R1CSWitness VestaFp := ⟨W1, blinding.rW1⟩
-    let u1 := Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1
-    let (proof1, rU1', rW1') := Lurk.Nova.Pallas.NIFS.prove
-      pp.digest.secondary pp.shapePrimary pp.ckPrimary s.rU1 s.rW1 u1 w1 blinding.rT1
+    -- Twin-MSM + fused sat/cross-term: u1.commW depends only on W1, while T1/ok1/commT1 depend
+    -- only on (s.rW1, s.rU1, W1, pub1) — run both Pallas commitments concurrently!
+    let u1Task : Task Lurk.Nova.Pallas.R1CSInstance :=
+      Task.spawn fun _ => Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1
+    let z1 := R1CSShape.assembleRelaxed s.rW1.W s.rU1.u s.rU1.x
+    let z2 := R1CSShape.assemble W1 pub1
+    let (T1, ok1) := Lurk.Nova.Pallas.computeCrossTermAndSatFast pp.shapePrimary s.rU1.u z1 z2
+    if !ok1 then
+      throw s!"RecursiveSNARK.proveStep (step {s.i}): Primary augmented circuit not satisfied"
+    let commT1 := Lurk.Pallas.commitBlindedAffine pp.ckPrimary T1 blinding.rT1
+    let u1 := u1Task.get
+    let r1 := Lurk.Nova.Pallas.NIFS.challenge pp.digest.secondary s.rU1 u1 commT1
+    let rU1' := Lurk.Nova.Pallas.RelaxedR1CSInstance.fold s.rU1 u1 commT1 r1
+    -- Fold Primary witness asynchronously while Secondary runs
+    let rW1Task : Task (RelaxedR1CSWitness VestaFp) :=
+      Task.spawn fun _ => RelaxedR1CSWitness.fold s.rW1 w1 T1 blinding.rT1 r1
     let h2Out := ivcHashSecondary pp.digest.secondary (s.i + 1) rU1'.toCycleInstance
     let pub2 : Array PallasFp :=
       PubShape.encodePub (T := Vec 2) #v[PallasFp.ofNat h1Out.toNat, h2Out]
@@ -303,18 +346,21 @@ def proveStep {arity : Nat} {UserH : Type}
       i := PallasFp.ofNat s.i
       U1 := s.rU1.toCycleInstance
       u1 := u1.toCycleInstance
-      commT1 := proof1.commT.toCurvePoint
+      commT1 := commT1.toCurvePoint
     }
     let W2 := pp.compiledSecondary.witgen adv2 pub2
-    if !isSatConstraints pp.shapeSecondary W2 pub2 then
-      throw s!"RecursiveSNARK.proveStep (step {s.i}): Secondary augmented circuit not satisfied"
     let l_w2 : R1CSWitness PallasFp := ⟨W2, blinding.rW2⟩
+    -- Overlap Secondary sat check with Vesta witness commitment
+    let ok2Task : Task Bool :=
+      Task.spawn fun _ => Lurk.Nova.Vesta.isSatConstraintsFast pp.shapeSecondary W2 pub2
     let l_u2 := Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2
+    if !ok2Task.get then
+      throw s!"RecursiveSNARK.proveStep (step {s.i}): Secondary augmented circuit not satisfied"
     pure {
       rU1 := rU1'
-      rW1 := rW1'
+      rW1 := rW1Task.get
       rU2 := rU2'
-      rW2 := rW2'
+      rW2 := rW2Task.get
       l_u2
       l_w2
       z0 := s.z0
@@ -325,16 +371,18 @@ def proveStep {arity : Nat} {UserH : Type}
 /-- Prove the base IVC step (`i = 0 → 1`) starting from `z0`. -/
 def init {arity : Nat} {UserH : Type}
     (pp : PublicParams arity UserH) (z0 : Vector VestaFp arity)
-    (userAdvice : UserH) (blinding : BlindingSchedule := {}) :
+    (userAdvice : UserH) (blinding : BlindingSchedule := {})
+    (zNext? : Option (Vector VestaFp arity) := none) :
     Except String (RecursiveSNARK arity) :=
-  proveStep pp none z0 userAdvice blinding
+  proveStep pp none z0 userAdvice blinding zNext?
 
 /-- Extend an existing `RecursiveSNARK` by one additional step (`snark.i → snark.i + 1`). -/
 def step {arity : Nat} {UserH : Type}
     (pp : PublicParams arity UserH) (snark : RecursiveSNARK arity)
-    (userAdvice : UserH) (blinding : BlindingSchedule := {}) :
+    (userAdvice : UserH) (blinding : BlindingSchedule := {})
+    (zNext? : Option (Vector VestaFp arity) := none) :
     Except String (RecursiveSNARK arity) :=
-  proveStep pp (some snark) snark.z0 userAdvice blinding
+  proveStep pp (some snark) snark.z0 userAdvice blinding zNext?
 
 /-- Verify a Nova `RecursiveSNARK` claiming `numSteps` valid iterations starting from `z0`.
 
@@ -384,11 +432,16 @@ def verify {arity : Nat} {UserH : Type}
     throw "RecursiveSNARK.verify: Primary IVC state hash mismatch"
   if snark.l_u2.x[1]! != expectedH2 then
     throw "RecursiveSNARK.verify: Secondary IVC state hash mismatch"
-  if !Lurk.Nova.Pallas.isSatRelaxed pp.shapePrimary pp.ckPrimary snark.rU1 snark.rW1 then
+  let satPrimTask : Task Bool :=
+    Task.spawn fun _ => Lurk.Nova.Pallas.isSatRelaxed pp.shapePrimary pp.ckPrimary snark.rU1 snark.rW1
+  let satSecRelaxedTask : Task Bool :=
+    Task.spawn fun _ => Lurk.Nova.Vesta.isSatRelaxed pp.shapeSecondary pp.ckSecondary snark.rU2 snark.rW2
+  let satSecFresh := Lurk.Nova.Vesta.isSat pp.shapeSecondary pp.ckSecondary snark.l_u2 snark.l_w2
+  if !satPrimTask.get then
     throw "RecursiveSNARK.verify: Primary relaxed R1CS witness is not satisfied"
-  if !Lurk.Nova.Vesta.isSatRelaxed pp.shapeSecondary pp.ckSecondary snark.rU2 snark.rW2 then
+  if !satSecRelaxedTask.get then
     throw "RecursiveSNARK.verify: Secondary relaxed R1CS witness is not satisfied"
-  if !Lurk.Nova.Vesta.isSat pp.shapeSecondary pp.ckSecondary snark.l_u2 snark.l_w2 then
+  if !satSecFresh then
     throw "RecursiveSNARK.verify: Secondary fresh R1CS witness is not satisfied"
   pure snark.zi
 

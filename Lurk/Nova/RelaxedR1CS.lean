@@ -718,6 +718,57 @@ def computeCrossTermFast (shape : R1CSShape VestaFp) (u1 : VestaFp)
   T := T ++ lastChunk
   return T
 
+/-- Fused unboxed parallel `computeCrossTermFast` + standard R1CS satisfiability check for `z2`
+(`(A z2) ∘ (B z2) = C z2`) in a single pass over `(A, B, C)` rows. Returns `(T, isSat2)`. -/
+def computeCrossTermAndSatFast (shape : R1CSShape VestaFp) (u1 : VestaFp)
+    (z1 z2 : Array VestaFp) : Array VestaFp × Bool := Id.run do
+  let m := shape.numCons
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let negOne := (-VestaFp.one).val
+  let computeRange := fun (lo hi : Nat) => Id.run do
+    let mut chunk := Array.emptyWithCapacity (hi - lo)
+    let mut ok := true
+    for i in [lo:hi] do
+      let (az1, az2) :=
+        if ha : i < aSz then evalRowDualVestaLoop matA[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+        else (VestaFp.zero, VestaFp.zero)
+      let (bz1, bz2) :=
+        if hb : i < bSz then evalRowDualVestaLoop matB[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+        else (VestaFp.zero, VestaFp.zero)
+      let (cz1, cz2) :=
+        if hc : i < cSz then evalRowDualVestaLoop matC[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+        else (VestaFp.zero, VestaFp.zero)
+      if az2 * bz2 != cz2 then ok := false
+      let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
+      chunk := chunk.push term
+    return (chunk, ok)
+  if m < 512 then
+    return computeRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task (Array VestaFp × Bool)) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let (lastChunk, lastOk) := computeRange lastLo lastHi
+  let mut T := Array.emptyWithCapacity m
+  let mut allOk := lastOk
+  for task in tasks do
+    let (ch, ok) := task.get
+    T := T ++ ch
+    if !ok then allOk := false
+  T := T ++ lastChunk
+  return (T, allOk)
+
 /-- Fast unboxed parallel `isSatConstraints` specialized for `VestaFp` (Primary circuits). -/
 def isSatConstraintsFast (shape : R1CSShape VestaFp) (W X : Array VestaFp) : Bool := Id.run do
   if !shape.isWellFormed then return false

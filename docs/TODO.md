@@ -116,15 +116,14 @@ theorems (`R4`).
     CEK rules (instead of dedicated per-branch `poseidonHashPtrsCompact` / `condUnconsPair`
     allocations), share `U64` bit decompositions across `stepOp1`/`stepOp2`, and tighten
     `caseSelectOneHot` / `selectPtr` muxes. Preserve compiled `R1CS.isSat` soundness & completeness.
-- **F3. Accelerate Nova prover execution: witness gen, SpMV, and NIFS cross-term (pairs with `E6`).**
-  - *Scope*: `Lurk/Circuit/Compile.lean`, `Lurk/Nova/{RelaxedR1CS,NIFS,IVC}.lean` (disjoint from
-    `E6` in `Lurk/Field/` and `Lurk/Curve/`).
-  - *Baseline*: `362.4 ms/cycle` vs. `29.0 ms/cycle` (`12.48×`), of which `~2×` remains beyond the
-    `2.31×` circuit-size gap and `~2.5×` parallel MSM gap (`E6`).
-  - *Levers*: profile `RecursiveSNARK.step` to split time across `witgen`, `R1CSShape.mulVec`,
-    `NIFS.computeCrossTerm`, and `Pedersen.commit*`; parallelize sparse matrix-vector products
-    (`Az`, `Bz`, `Cz`), cross-term computation, and witness/error-vector folding via `Task.spawn`;
-    reduce allocation/boxing overhead in `Compiled.witgen`.
+- **F3. ~~Accelerate Nova prover execution: witness gen, SpMV, and NIFS cross-term~~ (DONE, `RG-107`–`RG-108`):**
+  parallelized zero-RC unboxed 4-limb SpMV / fused cross-term / `isSat` / `vecAddScaled` (`198.89 ms
+  → 21.14 ms`, **9.4×**), specialized `witgen` / `Lin.eval`, and parallelized `RecursiveSNARK.proveStep`
+  DAG (Twin-MSM `commW`+`commT`, async witness folds, overlapped `evalStep`, parallel `verify`),
+  cutting Nova `cubicStep` recursive proving `222.9 ms → 126.9 ms` (`207.1 ms → 101.9 ms`
+  zero-blinded) and Lurk proving `~362 ms → ~180–199 ms/step` (**~1.9×**). *(Note: streaming
+  `PointerStep`/`Store` ahead of Nova was evaluated and rejected as NO-GO because `ptrRun` takes
+  only `0.02%` of prove time.)*
 - **F4. Multi-frame batching (`rc > 1` Lurk steps per Nova fold cycle).**
   - *Scope*: `Lurk/VM/StepCircuit.lean`, `Lurk/Nova/{Augmented,IVC}.lean`, `Tests/LurkBench.lean`,
     and `proofs/LurkProofs/VM/StepSoundness.lean` *(coordinate with `F2`)*.
