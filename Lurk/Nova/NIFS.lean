@@ -121,9 +121,10 @@ def prove (ppDigest : PallasFp) (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.Ge
     NIFSProof × RelaxedR1CSInstance × RelaxedR1CSWitness VestaFp :=
   let (T, commT) := commitT shape ck U1 W1 u2 W2 rT
   let r := challenge ppDigest U1 u2 commT
-  let U' := RelaxedR1CSInstance.fold U1 u2 commT r
+  let uTask : Task RelaxedR1CSInstance :=
+    Task.spawn fun _ => RelaxedR1CSInstance.fold U1 u2 commT r
   let W' := RelaxedR1CSWitness.fold W1 W2 T rT r
-  ({ commT }, U', W')
+  ({ commT }, uTask.get, W')
 
 /-- Verify a NIFS folding proof on the Pallas side.
 Checks:
@@ -211,9 +212,10 @@ def prove (ppDigest : VestaFp) (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.Gen
     NIFSProof × RelaxedR1CSInstance × RelaxedR1CSWitness PallasFp :=
   let (T, commT) := commitT shape ck U1 W1 u2 W2 rT
   let r := challenge ppDigest U1 u2 commT
-  let U' := RelaxedR1CSInstance.fold U1 u2 commT r
+  let uTask : Task RelaxedR1CSInstance :=
+    Task.spawn fun _ => RelaxedR1CSInstance.fold U1 u2 commT r
   let W' := RelaxedR1CSWitness.fold W1 W2 T rT r
-  ({ commT }, U', W')
+  ({ commT }, uTask.get, W')
 
 /-- Verify a NIFS folding proof on the Vesta side.
 Checks:

@@ -81,85 +81,308 @@ variable {F H : Type}
 @[inline] def assemble [PrimeField F] (W : Array F) (X : Array F) : Array F :=
   assembleRelaxed W 1 X
 
-/-- Sparse matrix-vector product `M · z`. -/
-def mulVec [PrimeField F] (M : Array (Row F)) (z : Array F) : Array F :=
-  M.map fun row => row.eval z
+/-- Tail-recursive inner loop for `evalRowFast`, avoiding `Range.forIn'` overhead. -/
+@[specialize] def evalRowLoop [PrimeField F] (row : Row F) (z : Array F) (negOne : F)
+    (k : Nat) (acc : F) : F :=
+  if hk : k < row.size then
+    let (j, c) := row[k]
+    let acc' :=
+      if hj : j < z.size then
+        let v := z[j]
+        if c == 1 then acc + v
+        else if c == negOne then acc - v
+        else if v != 0 then acc + c * v
+        else acc
+      else acc
+    evalRowLoop row z negOne (k + 1) acc'
+  else
+    acc
+termination_by row.size - k
+
+/-- Fast specialized dot product of a sparse row with `z`, avoiding field multiplication for
+unit coefficients `±1` and zero witness entries. -/
+@[specialize, inline] def evalRowFast [PrimeField F] (row : Row F) (z : Array F) : F :=
+  evalRowLoop row z (-(1 : F)) 0 0
+
+/-- Tail-recursive inner loop for `evalRowDualFast`, passing `acc1` and `acc2` as separate
+registers to avoid per-nonzero `Prod` heap allocation. -/
+@[specialize] def evalRowDualLoop [PrimeField F] (row : Row F) (z1 z2 : Array F) (negOne : F)
+    (k : Nat) (acc1 acc2 : F) : F × F :=
+  if hk : k < row.size then
+    let (j, c) := row[k]
+    if c == 1 then
+      let acc1' := if hj1 : j < z1.size then acc1 + z1[j] else acc1
+      let acc2' := if hj2 : j < z2.size then acc2 + z2[j] else acc2
+      evalRowDualLoop row z1 z2 negOne (k + 1) acc1' acc2'
+    else if c == negOne then
+      let acc1' := if hj1 : j < z1.size then acc1 - z1[j] else acc1
+      let acc2' := if hj2 : j < z2.size then acc2 - z2[j] else acc2
+      evalRowDualLoop row z1 z2 negOne (k + 1) acc1' acc2'
+    else
+      let acc1' :=
+        if hj1 : j < z1.size then
+          let v1 := z1[j]
+          if v1 != 0 then acc1 + c * v1 else acc1
+        else acc1
+      let acc2' :=
+        if hj2 : j < z2.size then
+          let v2 := z2[j]
+          if v2 != 0 then acc2 + c * v2 else acc2
+        else acc2
+      evalRowDualLoop row z1 z2 negOne (k + 1) acc1' acc2'
+  else
+    (acc1, acc2)
+termination_by row.size - k
+
+/-- Fast specialized simultaneous dot product `(row · z1, row · z2)` in a single pass over `row`,
+halving sparse matrix memory traffic and amortizing coefficient classification across both vectors. -/
+@[specialize, inline] def evalRowDualFast [PrimeField F] (row : Row F)
+    (z1 z2 : Array F) : F × F :=
+  evalRowDualLoop row z1 z2 (-(1 : F)) 0 0 0
+
+/-- Sparse matrix-vector product `M · z`, parallelized over row chunks via `Task.spawn`. -/
+@[specialize] def mulVec [PrimeField F] (M : Array (Row F)) (z : Array F) : Array F := Id.run do
+  let m := M.size
+  if m < 512 then
+    let mut out := Array.emptyWithCapacity m
+    for h : i in [:m] do
+      out := out.push (evalRowFast M[i] z)
+    return out
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task (Array F)) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => Id.run do
+        let mut chunk := Array.emptyWithCapacity (hi - lo)
+        for i in [lo:hi] do
+          if hiM : i < M.size then
+            chunk := chunk.push (evalRowFast M[i] z)
+        return chunk)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let lastChunk : Array F := Id.run do
+    let mut chunk := Array.emptyWithCapacity (lastHi - lastLo)
+    for i in [lastLo:lastHi] do
+      if hiM : i < M.size then
+        chunk := chunk.push (evalRowFast M[i] z)
+    return chunk
+  let mut out := Array.emptyWithCapacity m
+  for task in tasks do
+    out := out ++ task.get
+  out := out ++ lastChunk
+  return out
 
 /-- Compute `(A · z, B · z, C · z)` for the shape's three sparse constraint matrices. -/
-def mulVecABC [PrimeField F] (s : R1CSShape F) (z : Array F) :
+@[specialize] def mulVecABC [PrimeField F] (s : R1CSShape F) (z : Array F) :
     Array F × Array F × Array F :=
   (mulVec s.r1cs.a z, mulVec s.r1cs.b z, mulVec s.r1cs.c z)
 
 end R1CSShape
 
-/-- Vector linear combination `a + r · b` (elementwise over `max a.size b.size`, zero-padded). -/
-def vecAddScaled {F : Type} [PrimeField F] (a b : Array F) (r : F) : Array F := Id.run do
-  let n := max a.size b.size
-  let mut out := Array.emptyWithCapacity n
-  for i in [:n] do
-    out := out.push (a.getD i 0 + r * b.getD i 0)
-  return out
+/-- Vector linear combination `a + r · b` (elementwise over `max a.size b.size`, zero-padded),
+skipping multiplication on zero entries of `b` and parallelized over moderate chunks to avoid
+allocator contention on boxed field elements. -/
+@[specialize] def vecAddScaled {F : Type} [PrimeField F] (a b : Array F) (r : F) : Array F :=
+  Id.run do
+    let n := max a.size b.size
+    let asz := a.size
+    let bsz := b.size
+    let runRange := fun (lo hi : Nat) => Id.run do
+      let mut chunk := Array.emptyWithCapacity (hi - lo)
+      for i in [lo:hi] do
+        let ai := if ha : i < asz then a[i] else 0
+        let bi := if hb : i < bsz then b[i] else 0
+        chunk := chunk.push (if bi == 0 then ai else ai + r * bi)
+      return chunk
+    if n < 16384 then
+      return runRange 0 n
+    let numTasks := 4
+    let chunkSize := (n + numTasks - 1) / numTasks
+    let mut tasks : Array (Task (Array F)) := Array.emptyWithCapacity (numTasks - 1)
+    for t in [:numTasks - 1] do
+      let lo := t * chunkSize
+      let hi := min n (lo + chunkSize)
+      if lo < hi then
+        tasks := tasks.push (Task.spawn fun _ => runRange lo hi)
+    let lastLo := (numTasks - 1) * chunkSize
+    let lastHi := min n (lastLo + chunkSize)
+    let lastChunk := runRange lastLo lastHi
+    let mut out := Array.emptyWithCapacity n
+    for task in tasks do
+      out := out ++ task.get
+    out := out ++ lastChunk
+    return out
 
 /-- General Nova cross-term vector `T` for folding two relaxed instances with scalars `u1, u2`:
-`T[i] = (A z1)[i] * (B z2)[i] + (A z2)[i] * (B z1)[i] - u1 * (C z2)[i] - u2 * (C z1)[i]`. -/
-def computeCrossTermGeneral {F : Type} [PrimeField F] (shape : R1CSShape F)
+`T[i] = (A z1)[i] * (B z2)[i] + (A z2)[i] * (B z1)[i] - u1 * (C z2)[i] - u2 * (C z1)[i]`.
+Fuses all 6 sparse matrix-vector products into a single parallel pass over rows. -/
+@[specialize] def computeCrossTermGeneral {F : Type} [PrimeField F] (shape : R1CSShape F)
     (u1 u2 : F) (z1 z2 : Array F) : Array F := Id.run do
-  let (az1, bz1, cz1) := shape.mulVecABC z1
-  let (az2, bz2, cz2) := shape.mulVecABC z2
   let m := shape.numCons
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let computeRange := fun (lo hi : Nat) => Id.run do
+    let mut chunk := Array.emptyWithCapacity (hi - lo)
+    for i in [lo:hi] do
+      let (az1, az2) :=
+        if ha : i < aSz then R1CSShape.evalRowDualFast matA[i] z1 z2 else (0, 0)
+      let (bz1, bz2) :=
+        if hb : i < bSz then R1CSShape.evalRowDualFast matB[i] z1 z2 else (0, 0)
+      let (cz1, cz2) :=
+        if hc : i < cSz then R1CSShape.evalRowDualFast matC[i] z1 z2 else (0, 0)
+      let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - u2 * cz1
+      chunk := chunk.push term
+    return chunk
+  if m < 512 then
+    return computeRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task (Array F)) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let lastChunk := computeRange lastLo lastHi
   let mut T := Array.emptyWithCapacity m
-  for i in [:m] do
-    let term := az1.getD i 0 * bz2.getD i 0 + az2.getD i 0 * bz1.getD i 0
-      - u1 * cz2.getD i 0 - u2 * cz1.getD i 0
-    T := T.push term
+  for task in tasks do
+    T := T ++ task.get
+  T := T ++ lastChunk
   return T
 
 /-- Nova cross-term vector `T` for folding a fresh standard instance (`u2 = 1`) into a running
 relaxed instance (`u1`):
-`T[i] = (A z1)[i] * (B z2)[i] + (A z2)[i] * (B z1)[i] - u1 * (C z2)[i] - (C z1)[i]`. -/
-def computeCrossTerm {F : Type} [PrimeField F] (shape : R1CSShape F)
+`T[i] = (A z1)[i] * (B z2)[i] + (A z2)[i] * (B z1)[i] - u1 * (C z2)[i] - (C z1)[i]`.
+Fuses all 6 sparse matrix-vector products into a single parallel pass over rows. -/
+@[specialize] def computeCrossTerm {F : Type} [PrimeField F] (shape : R1CSShape F)
     (u1 : F) (z1 z2 : Array F) : Array F := Id.run do
-  let (az1, bz1, cz1) := shape.mulVecABC z1
-  let (az2, bz2, cz2) := shape.mulVecABC z2
   let m := shape.numCons
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let computeRange := fun (lo hi : Nat) => Id.run do
+    let mut chunk := Array.emptyWithCapacity (hi - lo)
+    for i in [lo:hi] do
+      let (az1, az2) :=
+        if ha : i < aSz then R1CSShape.evalRowDualFast matA[i] z1 z2 else (0, 0)
+      let (bz1, bz2) :=
+        if hb : i < bSz then R1CSShape.evalRowDualFast matB[i] z1 z2 else (0, 0)
+      let (cz1, cz2) :=
+        if hc : i < cSz then R1CSShape.evalRowDualFast matC[i] z1 z2 else (0, 0)
+      let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
+      chunk := chunk.push term
+    return chunk
+  if m < 512 then
+    return computeRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task (Array F)) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let lastChunk := computeRange lastLo lastHi
   let mut T := Array.emptyWithCapacity m
-  for i in [:m] do
-    let term := az1.getD i 0 * bz2.getD i 0 + az2.getD i 0 * bz1.getD i 0
-      - u1 * cz2.getD i 0 - cz1.getD i 0
-    T := T.push term
+  for task in tasks do
+    T := T ++ task.get
+  T := T ++ lastChunk
   return T
 
 /-- Check algebraic standard R1CS satisfiability `(A z) ∘ (B z) = C z` for `z = (W, 1, X)` and
-exact vector lengths (`W.size == numAux`, `X.size == numPub`, well-formed shape). -/
-def isSatConstraints {F : Type} [PrimeField F] (shape : R1CSShape F)
+exact vector lengths (`W.size == numAux`, `X.size == numPub`, well-formed shape).
+Parallelized over row chunks via `Task.spawn`. -/
+@[specialize] def isSatConstraints {F : Type} [PrimeField F] (shape : R1CSShape F)
     (W X : Array F) : Bool := Id.run do
   if !shape.isWellFormed then return false
   if W.size != shape.numAux || X.size != shape.numPub then return false
   let z := R1CSShape.assemble W X
   let m := shape.numCons
-  for i in [:m] do
-    let aVal := (shape.r1cs.a.getD i #[]).eval z
-    let bVal := (shape.r1cs.b.getD i #[]).eval z
-    let cVal := (shape.r1cs.c.getD i #[]).eval z
-    if aVal * bVal != cVal then return false
-  return true
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let checkRange := fun (lo hi : Nat) => Id.run do
+    for i in [lo:hi] do
+      let aVal := if ha : i < aSz then R1CSShape.evalRowFast matA[i] z else 0
+      let bVal := if hb : i < bSz then R1CSShape.evalRowFast matB[i] z else 0
+      let cVal := if hc : i < cSz then R1CSShape.evalRowFast matC[i] z else 0
+      if aVal * bVal != cVal then return false
+    return true
+  if m < 512 then
+    return checkRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let mut ok := checkRange lastLo lastHi
+  for task in tasks do
+    if !task.get then ok := false
+  return ok
 
 /-- Check algebraic relaxed R1CS satisfiability `(A z) ∘ (B z) = u · (C z) + E` for
 `z = (W, u, X)` and exact vector lengths (`W.size == numAux`, `E.size == numCons`,
-`X.size == numPub`, well-formed shape). -/
-def isSatRelaxedConstraints {F : Type} [PrimeField F] (shape : R1CSShape F)
+`X.size == numPub`, well-formed shape). Parallelized over row chunks via `Task.spawn`. -/
+@[specialize] def isSatRelaxedConstraints {F : Type} [PrimeField F] (shape : R1CSShape F)
     (W E : Array F) (u : F) (X : Array F) : Bool := Id.run do
   if !shape.isWellFormed then return false
   if W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub then
     return false
   let z := R1CSShape.assembleRelaxed W u X
   let m := shape.numCons
-  for i in [:m] do
-    let aVal := (shape.r1cs.a.getD i #[]).eval z
-    let bVal := (shape.r1cs.b.getD i #[]).eval z
-    let cVal := (shape.r1cs.c.getD i #[]).eval z
-    if aVal * bVal != u * cVal + E.getD i 0 then return false
-  return true
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let eSz := E.size
+  let checkRange := fun (lo hi : Nat) => Id.run do
+    for i in [lo:hi] do
+      let aVal := if ha : i < aSz then R1CSShape.evalRowFast matA[i] z else 0
+      let bVal := if hb : i < bSz then R1CSShape.evalRowFast matB[i] z else 0
+      let cVal := if hc : i < cSz then R1CSShape.evalRowFast matC[i] z else 0
+      let eVal := if he : i < eSz then E[i] else 0
+      if aVal * bVal != u * cVal + eVal then return false
+    return true
+  if m < 512 then
+    return checkRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let mut ok := checkRange lastLo lastHi
+  for task in tasks do
+    if !task.get then ok := false
+  return ok
 
 /-- Witness for a standard (non-relaxed) R1CS instance: auxiliary vector `W` and Pedersen blinding
 scalar `rW` (D50). -/
@@ -214,12 +437,20 @@ cross-term blinding `rT`, and folding challenge `r` (D50):
 - `E'  = E1 + r · T`
 - `rW' = rW1 + r · rW2`
 - `rE' = rE1 + r · rT` -/
-def fold {F : Type} [PrimeField F] (U1 : RelaxedR1CSWitness F) (u2 : R1CSWitness F)
-    (T : Array F) (rT : F) (r : F) : RelaxedR1CSWitness F where
-  W := vecAddScaled U1.W u2.W r
-  E := vecAddScaled U1.E T r
-  rW := U1.rW + r * u2.rW
-  rE := U1.rE + r * rT
+@[specialize] def fold {F : Type} [PrimeField F] (U1 : RelaxedR1CSWitness F) (u2 : R1CSWitness F)
+    (T : Array F) (rT : F) (r : F) : RelaxedR1CSWitness F :=
+  if max U1.W.size u2.W.size < 4096 then
+    { W := vecAddScaled U1.W u2.W r
+      E := vecAddScaled U1.E T r
+      rW := U1.rW + r * u2.rW
+      rE := U1.rE + r * rT }
+  else
+    let wTask : Task (Array F) := Task.spawn fun _ => vecAddScaled U1.W u2.W r
+    let e' := vecAddScaled U1.E T r
+    { W := wTask.get
+      E := e'
+      rW := U1.rW + r * u2.rW
+      rE := U1.rE + r * rT }
 
 end RelaxedR1CSWitness
 
@@ -341,17 +572,247 @@ def commitRelaxedWitness (ck : Lurk.Pallas.GeneratorParams) (w : RelaxedR1CSWitn
   u := u
   x := x
 
+/-! ### Zero-RC, register-unboxed `VestaFp` SpMV kernels -/
+
+@[inline] def toVestaFp (l : Limbs4) : VestaFp :=
+  if h : Limbs4.lt l Pasta.qLimbs = true then
+    ⟨l, Pasta.qLimbs_toNat ▸ (Limbs4.lt_iff l Pasta.qLimbs).mp h⟩
+  else VestaFp.zero
+
+/-- Unboxed 4-limb register loop for `row · z` over `VestaFp`: reads `z[j].val.l{0..3}`
+borrowed (zero cross-thread atomic RC traffic) and keeps the accumulator in 4 `UInt64` registers
+(zero per-nonzero heap allocation). -/
+def evalRowVestaLoop (row : Row VestaFp) (z : Array VestaFp) (negOne : Limbs4)
+    (k : Nat) (a0 a1 a2 a3 : UInt64) : VestaFp :=
+  if hk : k < row.size then
+    let entry := row[k]
+    let j := entry.1
+    if hj : j < z.size then
+      let c := entry.2.val
+      let c0 := c.l0; let c1 := c.l1; let c2 := c.l2; let c3 := c.l3
+      let v := z[j].val
+      let v0 := v.l0; let v1 := v.l1; let v2 := v.l2; let v3 := v.l3
+      let acc : Limbs4 := ⟨a0, a1, a2, a3⟩
+      let one := Pasta.qRMod
+      let acc' :=
+        if c0 == one.l0 && c1 == one.l1 && c2 == one.l2 && c3 == one.l3 then
+          Limbs4.addMod Pasta.qLimbs acc ⟨v0, v1, v2, v3⟩
+        else if c0 == negOne.l0 && c1 == negOne.l1 && c2 == negOne.l2 && c3 == negOne.l3 then
+          Limbs4.subMod Pasta.qLimbs acc ⟨v0, v1, v2, v3⟩
+        else if (v0 ||| v1 ||| v2 ||| v3) != 0 then
+          Limbs4.addMod Pasta.qLimbs acc
+            (Limbs4.montMul Pasta.qLimbs Pasta.qNegInv ⟨c0, c1, c2, c3⟩ ⟨v0, v1, v2, v3⟩)
+        else acc
+      evalRowVestaLoop row z negOne (k + 1) acc'.l0 acc'.l1 acc'.l2 acc'.l3
+    else
+      evalRowVestaLoop row z negOne (k + 1) a0 a1 a2 a3
+  else
+    toVestaFp ⟨a0, a1, a2, a3⟩
+termination_by row.size - k
+
+/-- Unboxed 8-limb register loop for simultaneous `(row · z1, row · z2)` over `VestaFp` with zero
+cross-thread atomic RC traffic and zero per-nonzero heap allocation. -/
+def evalRowDualVestaLoop (row : Row VestaFp) (z1 z2 : Array VestaFp) (negOne : Limbs4)
+    (k : Nat) (a0 a1 a2 a3 b0 b1 b2 b3 : UInt64) : VestaFp × VestaFp :=
+  if hk : k < row.size then
+    let entry := row[k]
+    let j := entry.1
+    let c := entry.2.val
+    let c0 := c.l0; let c1 := c.l1; let c2 := c.l2; let c3 := c.l3
+    let acc1 : Limbs4 := ⟨a0, a1, a2, a3⟩
+    let acc2 : Limbs4 := ⟨b0, b1, b2, b3⟩
+    let one := Pasta.qRMod
+    if c0 == one.l0 && c1 == one.l1 && c2 == one.l2 && c3 == one.l3 then
+      let acc1' :=
+        if hj1 : j < z1.size then
+          let v := z1[j].val
+          Limbs4.addMod Pasta.qLimbs acc1 ⟨v.l0, v.l1, v.l2, v.l3⟩
+        else acc1
+      let acc2' :=
+        if hj2 : j < z2.size then
+          let v := z2[j].val
+          Limbs4.addMod Pasta.qLimbs acc2 ⟨v.l0, v.l1, v.l2, v.l3⟩
+        else acc2
+      evalRowDualVestaLoop row z1 z2 negOne (k + 1)
+        acc1'.l0 acc1'.l1 acc1'.l2 acc1'.l3 acc2'.l0 acc2'.l1 acc2'.l2 acc2'.l3
+    else if c0 == negOne.l0 && c1 == negOne.l1 && c2 == negOne.l2 && c3 == negOne.l3 then
+      let acc1' :=
+        if hj1 : j < z1.size then
+          let v := z1[j].val
+          Limbs4.subMod Pasta.qLimbs acc1 ⟨v.l0, v.l1, v.l2, v.l3⟩
+        else acc1
+      let acc2' :=
+        if hj2 : j < z2.size then
+          let v := z2[j].val
+          Limbs4.subMod Pasta.qLimbs acc2 ⟨v.l0, v.l1, v.l2, v.l3⟩
+        else acc2
+      evalRowDualVestaLoop row z1 z2 negOne (k + 1)
+        acc1'.l0 acc1'.l1 acc1'.l2 acc1'.l3 acc2'.l0 acc2'.l1 acc2'.l2 acc2'.l3
+    else
+      let acc1' :=
+        if hj1 : j < z1.size then
+          let v := z1[j].val
+          let v0 := v.l0; let v1 := v.l1; let v2 := v.l2; let v3 := v.l3
+          if (v0 ||| v1 ||| v2 ||| v3) != 0 then
+            Limbs4.addMod Pasta.qLimbs acc1
+              (Limbs4.montMul Pasta.qLimbs Pasta.qNegInv ⟨c0, c1, c2, c3⟩ ⟨v0, v1, v2, v3⟩)
+          else acc1
+        else acc1
+      let acc2' :=
+        if hj2 : j < z2.size then
+          let v := z2[j].val
+          let v0 := v.l0; let v1 := v.l1; let v2 := v.l2; let v3 := v.l3
+          if (v0 ||| v1 ||| v2 ||| v3) != 0 then
+            Limbs4.addMod Pasta.qLimbs acc2
+              (Limbs4.montMul Pasta.qLimbs Pasta.qNegInv ⟨c0, c1, c2, c3⟩ ⟨v0, v1, v2, v3⟩)
+          else acc2
+        else acc2
+      evalRowDualVestaLoop row z1 z2 negOne (k + 1)
+        acc1'.l0 acc1'.l1 acc1'.l2 acc1'.l3 acc2'.l0 acc2'.l1 acc2'.l2 acc2'.l3
+  else
+    (toVestaFp ⟨a0, a1, a2, a3⟩, toVestaFp ⟨b0, b1, b2, b3⟩)
+termination_by row.size - k
+
+/-- Fast unboxed parallel `computeCrossTerm` specialized for `VestaFp` (Primary circuits). -/
+def computeCrossTermFast (shape : R1CSShape VestaFp) (u1 : VestaFp)
+    (z1 z2 : Array VestaFp) : Array VestaFp := Id.run do
+  let m := shape.numCons
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let negOne := (-VestaFp.one).val
+  let computeRange := fun (lo hi : Nat) => Id.run do
+    let mut chunk := Array.emptyWithCapacity (hi - lo)
+    for i in [lo:hi] do
+      let (az1, az2) :=
+        if ha : i < aSz then evalRowDualVestaLoop matA[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+        else (VestaFp.zero, VestaFp.zero)
+      let (bz1, bz2) :=
+        if hb : i < bSz then evalRowDualVestaLoop matB[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+        else (VestaFp.zero, VestaFp.zero)
+      let (cz1, cz2) :=
+        if hc : i < cSz then evalRowDualVestaLoop matC[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+        else (VestaFp.zero, VestaFp.zero)
+      let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
+      chunk := chunk.push term
+    return chunk
+  if m < 512 then
+    return computeRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task (Array VestaFp)) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let lastChunk := computeRange lastLo lastHi
+  let mut T := Array.emptyWithCapacity m
+  for task in tasks do
+    T := T ++ task.get
+  T := T ++ lastChunk
+  return T
+
+/-- Fast unboxed parallel `isSatConstraints` specialized for `VestaFp` (Primary circuits). -/
+def isSatConstraintsFast (shape : R1CSShape VestaFp) (W X : Array VestaFp) : Bool := Id.run do
+  if !shape.isWellFormed then return false
+  if W.size != shape.numAux || X.size != shape.numPub then return false
+  let z := R1CSShape.assemble W X
+  let m := shape.numCons
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let negOne := (-VestaFp.one).val
+  let checkRange := fun (lo hi : Nat) => Id.run do
+    for i in [lo:hi] do
+      let aVal := if ha : i < aSz then evalRowVestaLoop matA[i] z negOne 0 0 0 0 0 else VestaFp.zero
+      let bVal := if hb : i < bSz then evalRowVestaLoop matB[i] z negOne 0 0 0 0 0 else VestaFp.zero
+      let cVal := if hc : i < cSz then evalRowVestaLoop matC[i] z negOne 0 0 0 0 0 else VestaFp.zero
+      if aVal * bVal != cVal then return false
+    return true
+  if m < 512 then
+    return checkRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let mut ok := checkRange lastLo lastHi
+  for task in tasks do
+    if !task.get then ok := false
+  return ok
+
+/-- Fast unboxed parallel `isSatRelaxedConstraints` specialized for `VestaFp` (Primary circuits). -/
+def isSatRelaxedConstraintsFast (shape : R1CSShape VestaFp) (W E : Array VestaFp)
+    (u : VestaFp) (X : Array VestaFp) : Bool := Id.run do
+  if !shape.isWellFormed then return false
+  if W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub then
+    return false
+  let z := R1CSShape.assembleRelaxed W u X
+  let m := shape.numCons
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let eSz := E.size
+  let negOne := (-VestaFp.one).val
+  let checkRange := fun (lo hi : Nat) => Id.run do
+    for i in [lo:hi] do
+      let aVal := if ha : i < aSz then evalRowVestaLoop matA[i] z negOne 0 0 0 0 0 else VestaFp.zero
+      let bVal := if hb : i < bSz then evalRowVestaLoop matB[i] z negOne 0 0 0 0 0 else VestaFp.zero
+      let cVal := if hc : i < cSz then evalRowVestaLoop matC[i] z negOne 0 0 0 0 0 else VestaFp.zero
+      let eVal := if he : i < eSz then E[i] else VestaFp.zero
+      if aVal * bVal != u * cVal + eVal then return false
+    return true
+  if m < 512 then
+    return checkRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let mut ok := checkRange lastLo lastHi
+  for task in tasks do
+    if !task.get then ok := false
+  return ok
+
 /-- Compute the cross-term vector `T` and its blinded Pallas Pedersen commitment `commT` for
-folding a fresh instance-witness pair `(U2, W2)` into a running relaxed pair `(U1, W1)`. -/
+folding a fresh instance-witness pair `(U2, W2)` into a running relaxed pair `(U1, W1)`.
+Fast-paths the trivial base-fold case where `(W1.W, U1.u, U1.x)` is identically zero (`T = 0`). -/
 def commitT (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
     (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness VestaFp)
     (U2 : R1CSInstance) (W2 : R1CSWitness VestaFp)
     (rT : VestaFp := 0) : Array VestaFp × Lurk.Pallas.Affine :=
-  let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
-  let z2 := R1CSShape.assemble W2.W U2.x
-  let T := computeCrossTerm shape U1.u z1 z2
-  let commT := Lurk.Pallas.commitBlindedAffine ck T rT
-  (T, commT)
+  if U1.u == VestaFp.zero && U1.x.all (· == VestaFp.zero) && W1.W.all (· == VestaFp.zero) then
+    let T := Array.replicate shape.numCons VestaFp.zero
+    let commT := (ck.h.scalarMul rT).toAffine
+    (T, commT)
+  else
+    let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
+    let z2 := R1CSShape.assemble W2.W U2.x
+    let T := computeCrossTermFast shape U1.u z1 z2
+    let commT := Lurk.Pallas.commitBlindedAffine ck T rT
+    (T, commT)
 
 /-- Verify that `(inst, wit)` is a satisfying Pallas-committed standard R1CS pair:
 checks shape well-formedness, generator sufficiency (`shape.numAux ≤ ck.gens.size`), vector sizes,
@@ -359,7 +820,7 @@ checks shape well-formedness, generator sufficiency (`shape.numAux ≤ ck.gens.s
 def isSat (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
     (inst : R1CSInstance) (wit : R1CSWitness VestaFp) : Bool :=
   shape.numAux ≤ ck.gens.size &&
-  isSatConstraints shape wit.W inst.x &&
+  isSatConstraintsFast shape wit.W inst.x &&
   inst.commW == Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW
 
 /-- Verify that `(inst, wit)` is a satisfying Pallas-committed Relaxed R1CS pair:
@@ -369,7 +830,7 @@ and `inst.commE == commitBlindedAffine ck wit.E wit.rE`. -/
 def isSatRelaxed (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
     (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness VestaFp) : Bool :=
   shape.minGenerators ≤ ck.gens.size &&
-  isSatRelaxedConstraints shape wit.W wit.E inst.u inst.x &&
+  isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x &&
   inst.commW == Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW &&
   inst.commE == Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE
 
@@ -493,17 +954,247 @@ def commitRelaxedWitness (ck : Lurk.Vesta.GeneratorParams) (w : RelaxedR1CSWitne
   u := u
   x := x
 
+/-! ### Zero-RC, register-unboxed `PallasFp` SpMV kernels -/
+
+@[inline] def toPallasFp (l : Limbs4) : PallasFp :=
+  if h : Limbs4.lt l Pasta.pLimbs = true then
+    ⟨l, Pasta.pLimbs_toNat ▸ (Limbs4.lt_iff l Pasta.pLimbs).mp h⟩
+  else PallasFp.zero
+
+/-- Unboxed 4-limb register loop for `row · z` over `PallasFp`: reads `z[j].val.l{0..3}`
+borrowed (zero cross-thread atomic RC traffic) and keeps the accumulator in 4 `UInt64` registers
+(zero per-nonzero heap allocation). -/
+def evalRowPallasLoop (row : Row PallasFp) (z : Array PallasFp) (negOne : Limbs4)
+    (k : Nat) (a0 a1 a2 a3 : UInt64) : PallasFp :=
+  if hk : k < row.size then
+    let entry := row[k]
+    let j := entry.1
+    if hj : j < z.size then
+      let c := entry.2.val
+      let c0 := c.l0; let c1 := c.l1; let c2 := c.l2; let c3 := c.l3
+      let v := z[j].val
+      let v0 := v.l0; let v1 := v.l1; let v2 := v.l2; let v3 := v.l3
+      let acc : Limbs4 := ⟨a0, a1, a2, a3⟩
+      let one := Pasta.pRMod
+      let acc' :=
+        if c0 == one.l0 && c1 == one.l1 && c2 == one.l2 && c3 == one.l3 then
+          Limbs4.addMod Pasta.pLimbs acc ⟨v0, v1, v2, v3⟩
+        else if c0 == negOne.l0 && c1 == negOne.l1 && c2 == negOne.l2 && c3 == negOne.l3 then
+          Limbs4.subMod Pasta.pLimbs acc ⟨v0, v1, v2, v3⟩
+        else if (v0 ||| v1 ||| v2 ||| v3) != 0 then
+          Limbs4.addMod Pasta.pLimbs acc
+            (Limbs4.montMul Pasta.pLimbs Pasta.pNegInv ⟨c0, c1, c2, c3⟩ ⟨v0, v1, v2, v3⟩)
+        else acc
+      evalRowPallasLoop row z negOne (k + 1) acc'.l0 acc'.l1 acc'.l2 acc'.l3
+    else
+      evalRowPallasLoop row z negOne (k + 1) a0 a1 a2 a3
+  else
+    toPallasFp ⟨a0, a1, a2, a3⟩
+termination_by row.size - k
+
+/-- Unboxed 8-limb register loop for simultaneous `(row · z1, row · z2)` over `PallasFp` with zero
+cross-thread atomic RC traffic and zero per-nonzero heap allocation. -/
+def evalRowDualPallasLoop (row : Row PallasFp) (z1 z2 : Array PallasFp) (negOne : Limbs4)
+    (k : Nat) (a0 a1 a2 a3 b0 b1 b2 b3 : UInt64) : PallasFp × PallasFp :=
+  if hk : k < row.size then
+    let entry := row[k]
+    let j := entry.1
+    let c := entry.2.val
+    let c0 := c.l0; let c1 := c.l1; let c2 := c.l2; let c3 := c.l3
+    let acc1 : Limbs4 := ⟨a0, a1, a2, a3⟩
+    let acc2 : Limbs4 := ⟨b0, b1, b2, b3⟩
+    let one := Pasta.pRMod
+    if c0 == one.l0 && c1 == one.l1 && c2 == one.l2 && c3 == one.l3 then
+      let acc1' :=
+        if hj1 : j < z1.size then
+          let v := z1[j].val
+          Limbs4.addMod Pasta.pLimbs acc1 ⟨v.l0, v.l1, v.l2, v.l3⟩
+        else acc1
+      let acc2' :=
+        if hj2 : j < z2.size then
+          let v := z2[j].val
+          Limbs4.addMod Pasta.pLimbs acc2 ⟨v.l0, v.l1, v.l2, v.l3⟩
+        else acc2
+      evalRowDualPallasLoop row z1 z2 negOne (k + 1)
+        acc1'.l0 acc1'.l1 acc1'.l2 acc1'.l3 acc2'.l0 acc2'.l1 acc2'.l2 acc2'.l3
+    else if c0 == negOne.l0 && c1 == negOne.l1 && c2 == negOne.l2 && c3 == negOne.l3 then
+      let acc1' :=
+        if hj1 : j < z1.size then
+          let v := z1[j].val
+          Limbs4.subMod Pasta.pLimbs acc1 ⟨v.l0, v.l1, v.l2, v.l3⟩
+        else acc1
+      let acc2' :=
+        if hj2 : j < z2.size then
+          let v := z2[j].val
+          Limbs4.subMod Pasta.pLimbs acc2 ⟨v.l0, v.l1, v.l2, v.l3⟩
+        else acc2
+      evalRowDualPallasLoop row z1 z2 negOne (k + 1)
+        acc1'.l0 acc1'.l1 acc1'.l2 acc1'.l3 acc2'.l0 acc2'.l1 acc2'.l2 acc2'.l3
+    else
+      let acc1' :=
+        if hj1 : j < z1.size then
+          let v := z1[j].val
+          let v0 := v.l0; let v1 := v.l1; let v2 := v.l2; let v3 := v.l3
+          if (v0 ||| v1 ||| v2 ||| v3) != 0 then
+            Limbs4.addMod Pasta.pLimbs acc1
+              (Limbs4.montMul Pasta.pLimbs Pasta.pNegInv ⟨c0, c1, c2, c3⟩ ⟨v0, v1, v2, v3⟩)
+          else acc1
+        else acc1
+      let acc2' :=
+        if hj2 : j < z2.size then
+          let v := z2[j].val
+          let v0 := v.l0; let v1 := v.l1; let v2 := v.l2; let v3 := v.l3
+          if (v0 ||| v1 ||| v2 ||| v3) != 0 then
+            Limbs4.addMod Pasta.pLimbs acc2
+              (Limbs4.montMul Pasta.pLimbs Pasta.pNegInv ⟨c0, c1, c2, c3⟩ ⟨v0, v1, v2, v3⟩)
+          else acc2
+        else acc2
+      evalRowDualPallasLoop row z1 z2 negOne (k + 1)
+        acc1'.l0 acc1'.l1 acc1'.l2 acc1'.l3 acc2'.l0 acc2'.l1 acc2'.l2 acc2'.l3
+  else
+    (toPallasFp ⟨a0, a1, a2, a3⟩, toPallasFp ⟨b0, b1, b2, b3⟩)
+termination_by row.size - k
+
+/-- Fast unboxed parallel `computeCrossTerm` specialized for `PallasFp` (Secondary circuits). -/
+def computeCrossTermFast (shape : R1CSShape PallasFp) (u1 : PallasFp)
+    (z1 z2 : Array PallasFp) : Array PallasFp := Id.run do
+  let m := shape.numCons
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let negOne := (-PallasFp.one).val
+  let computeRange := fun (lo hi : Nat) => Id.run do
+    let mut chunk := Array.emptyWithCapacity (hi - lo)
+    for i in [lo:hi] do
+      let (az1, az2) :=
+        if ha : i < aSz then evalRowDualPallasLoop matA[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+        else (PallasFp.zero, PallasFp.zero)
+      let (bz1, bz2) :=
+        if hb : i < bSz then evalRowDualPallasLoop matB[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+        else (PallasFp.zero, PallasFp.zero)
+      let (cz1, cz2) :=
+        if hc : i < cSz then evalRowDualPallasLoop matC[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+        else (PallasFp.zero, PallasFp.zero)
+      let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
+      chunk := chunk.push term
+    return chunk
+  if m < 512 then
+    return computeRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task (Array PallasFp)) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let lastChunk := computeRange lastLo lastHi
+  let mut T := Array.emptyWithCapacity m
+  for task in tasks do
+    T := T ++ task.get
+  T := T ++ lastChunk
+  return T
+
+/-- Fast unboxed parallel `isSatConstraints` specialized for `PallasFp` (Secondary circuits). -/
+def isSatConstraintsFast (shape : R1CSShape PallasFp) (W X : Array PallasFp) : Bool := Id.run do
+  if !shape.isWellFormed then return false
+  if W.size != shape.numAux || X.size != shape.numPub then return false
+  let z := R1CSShape.assemble W X
+  let m := shape.numCons
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let negOne := (-PallasFp.one).val
+  let checkRange := fun (lo hi : Nat) => Id.run do
+    for i in [lo:hi] do
+      let aVal := if ha : i < aSz then evalRowPallasLoop matA[i] z negOne 0 0 0 0 0 else PallasFp.zero
+      let bVal := if hb : i < bSz then evalRowPallasLoop matB[i] z negOne 0 0 0 0 0 else PallasFp.zero
+      let cVal := if hc : i < cSz then evalRowPallasLoop matC[i] z negOne 0 0 0 0 0 else PallasFp.zero
+      if aVal * bVal != cVal then return false
+    return true
+  if m < 512 then
+    return checkRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let mut ok := checkRange lastLo lastHi
+  for task in tasks do
+    if !task.get then ok := false
+  return ok
+
+/-- Fast unboxed parallel `isSatRelaxedConstraints` specialized for `PallasFp` (Secondary circuits). -/
+def isSatRelaxedConstraintsFast (shape : R1CSShape PallasFp) (W E : Array PallasFp)
+    (u : PallasFp) (X : Array PallasFp) : Bool := Id.run do
+  if !shape.isWellFormed then return false
+  if W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub then
+    return false
+  let z := R1CSShape.assembleRelaxed W u X
+  let m := shape.numCons
+  let matA := shape.r1cs.a
+  let matB := shape.r1cs.b
+  let matC := shape.r1cs.c
+  let aSz := matA.size
+  let bSz := matB.size
+  let cSz := matC.size
+  let eSz := E.size
+  let negOne := (-PallasFp.one).val
+  let checkRange := fun (lo hi : Nat) => Id.run do
+    for i in [lo:hi] do
+      let aVal := if ha : i < aSz then evalRowPallasLoop matA[i] z negOne 0 0 0 0 0 else PallasFp.zero
+      let bVal := if hb : i < bSz then evalRowPallasLoop matB[i] z negOne 0 0 0 0 0 else PallasFp.zero
+      let cVal := if hc : i < cSz then evalRowPallasLoop matC[i] z negOne 0 0 0 0 0 else PallasFp.zero
+      let eVal := if he : i < eSz then E[i] else PallasFp.zero
+      if aVal * bVal != u * cVal + eVal then return false
+    return true
+  if m < 512 then
+    return checkRange 0 m
+  let numTasks := min 16 ((m + 255) / 256)
+  let chunkSize := (m + numTasks - 1) / numTasks
+  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
+  for t in [:numTasks - 1] do
+    let lo := t * chunkSize
+    let hi := min m (lo + chunkSize)
+    if lo < hi then
+      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
+  let lastLo := (numTasks - 1) * chunkSize
+  let lastHi := min m (lastLo + chunkSize)
+  let mut ok := checkRange lastLo lastHi
+  for task in tasks do
+    if !task.get then ok := false
+  return ok
+
 /-- Compute the cross-term vector `T` and its blinded Vesta Pedersen commitment `commT` for
-folding a fresh instance-witness pair `(U2, W2)` into a running relaxed pair `(U1, W1)`. -/
+folding a fresh instance-witness pair `(U2, W2)` into a running relaxed pair `(U1, W1)`.
+Fast-paths the trivial base-fold case where `(W1.W, U1.u, U1.x)` is identically zero (`T = 0`). -/
 def commitT (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
     (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness PallasFp)
     (U2 : R1CSInstance) (W2 : R1CSWitness PallasFp)
     (rT : PallasFp := 0) : Array PallasFp × Lurk.Vesta.Affine :=
-  let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
-  let z2 := R1CSShape.assemble W2.W U2.x
-  let T := computeCrossTerm shape U1.u z1 z2
-  let commT := Lurk.Vesta.commitBlindedAffine ck T rT
-  (T, commT)
+  if U1.u == PallasFp.zero && U1.x.all (· == PallasFp.zero) && W1.W.all (· == PallasFp.zero) then
+    let T := Array.replicate shape.numCons PallasFp.zero
+    let commT := (ck.h.scalarMul rT).toAffine
+    (T, commT)
+  else
+    let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
+    let z2 := R1CSShape.assemble W2.W U2.x
+    let T := computeCrossTermFast shape U1.u z1 z2
+    let commT := Lurk.Vesta.commitBlindedAffine ck T rT
+    (T, commT)
 
 /-- Verify that `(inst, wit)` is a satisfying Vesta-committed standard R1CS pair:
 checks shape well-formedness, generator sufficiency (`shape.numAux ≤ ck.gens.size`), vector sizes,
@@ -511,7 +1202,7 @@ checks shape well-formedness, generator sufficiency (`shape.numAux ≤ ck.gens.s
 def isSat (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
     (inst : R1CSInstance) (wit : R1CSWitness PallasFp) : Bool :=
   shape.numAux ≤ ck.gens.size &&
-  isSatConstraints shape wit.W inst.x &&
+  isSatConstraintsFast shape wit.W inst.x &&
   inst.commW == Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW
 
 /-- Verify that `(inst, wit)` is a satisfying Vesta-committed Relaxed R1CS pair:
@@ -521,7 +1212,7 @@ and `inst.commE == commitBlindedAffine ck wit.E wit.rE`. -/
 def isSatRelaxed (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
     (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness PallasFp) : Bool :=
   shape.minGenerators ≤ ck.gens.size &&
-  isSatRelaxedConstraints shape wit.W wit.E inst.u inst.x &&
+  isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x &&
   inst.commW == Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW &&
   inst.commE == Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE
 

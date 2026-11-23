@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-107] Accelerate Nova SpMV, NIFS cross-term, witness fold, and witgen (F3 part 1) (2026-11-23)
+
+- **Zero-RC register-unboxed 4-limb SpMV & parallel NIFS kernels** (`Lurk/Nova/RelaxedR1CS.lean`,
+  `Lurk/Nova/NIFS.lean`): Verify algebraic equivalence of `evalRow{Vesta,Pallas}Loop` /
+  `evalRowDual{Vesta,Pallas}Loop` (`±1` and zero-entry fast-paths, `Limbs4.lt` canonical bounds in
+  `toVestaFp`/`toPallasFp`), fused single-pass `computeCrossTermFast` / `isSatConstraintsFast` /
+  `isSatRelaxedConstraintsFast`, all-zero `U1` fast-path in `Pallas.commitT`/`Vesta.commitT`, and
+  parallel `vecAddScaled` / overlapped `W`/`E` and `U'`/`W'` folding (**SpMV `198.89 ms → 21.14 ms`,
+  9.4× faster**).
+- **Witness-generation specialization** (`Lurk/Circuit/Compile.lean`, `Lurk/Circuit/Lin.lean`,
+  `Lurk/Circuit/Basic.lean`, `Lurk/Gadgets/Basic.lean`): Verify `@[specialize]` annotations and
+  `Compiled.witgen` `pubFn` hoisting preserve definitional equality (`Witness.lean`
+  `Compiled.witgen_eq_foldl` still closes by `rfl`).
+
 ## [RG-106] Switch computePPDigest to parallel SHA-256 tree hash and encapsulate PublicParams (D63 / F6 / AUD-19 / AUD-24) (2026-11-23)
 
 - **Pure-Lean FIPS 180-4 SHA-256 & domain-separated `computePPDigest`** (`Lurk/Nova/Digest.lean`):

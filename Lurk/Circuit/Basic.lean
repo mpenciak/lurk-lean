@@ -410,7 +410,7 @@ def guard (cond : Bool) (msg : String) : Circuit F H Unit :=
 Use this when a dense linear combination is reused across many constraints and you want to reduce
 total `nnz` at the cost of one constraint, or use `Lin.compact` for zero-constraint tree
 normalization (docs/decisions.md, D9; docs/TODO.md, B8). -/
-def materialize [PrimeField F] (x : Lin F) (label : String := "materialize") :
+@[specialize] def materialize [PrimeField F] (x : Lin F) (label : String := "materialize") :
     Circuit F H (Lin F) := do
   let v ← alloc fun _ env => x.eval env
   enforce x 1 v label
@@ -418,7 +418,7 @@ def materialize [PrimeField F] (x : Lin F) (label : String := "materialize") :
 
 /-- Materialize `x` only when its `Lin` tree size exceeds `threshold`.
 When `x.size ≤ threshold`, returns `x` unchanged with zero constraints and zero allocations. -/
-def materializeIfLarge [PrimeField F] (threshold : Nat) (x : Lin F)
+@[specialize] def materializeIfLarge [PrimeField F] (threshold : Nat) (x : Lin F)
     (label : String := "materialize") : Circuit F H (Lin F) :=
   if x.size ≤ threshold then pure x else materialize x label
 

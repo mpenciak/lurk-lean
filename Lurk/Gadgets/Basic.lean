@@ -33,19 +33,19 @@ def assertBool (b : Lin F) (label : String := "") : Circuit F H Unit :=
   enforce b (1 - b) 0 label
 
 /-- The product of two wires. One constraint. -/
-def mul (x y : Lin F) : Circuit F H (Lin F) := do
+@[specialize] def mul (x y : Lin F) : Circuit F H (Lin F) := do
   let z ← alloc fun _ env => x.eval env * y.eval env
   enforce x y z
   pure z
 
 /-- The square of a wire. One constraint. -/
-def square (x : Lin F) : Circuit F H (Lin F) := mul x x
+@[specialize] def square (x : Lin F) : Circuit F H (Lin F) := mul x x
 
 /-- `1` if `x` is zero and `0` otherwise. Two constraints.
 
 The prover supplies an inverse of `x` as a hint. If `x` is non-zero, the first constraint forces
 `b = 0` only when `inv` really is the inverse, and the second forces `b = 0` regardless. -/
-def isZero (x : Lin F) : Circuit F H (Lin F) := scope "isZero" do
+@[specialize] def isZero (x : Lin F) : Circuit F H (Lin F) := scope "isZero" do
   let inv ← alloc fun _ env => (x.eval env)⁻¹
   let b ← alloc fun _ env => if x.eval env = 0 then 1 else 0
   enforce x inv (1 - b) "x * inv = 1 - b"
@@ -55,16 +55,16 @@ def isZero (x : Lin F) : Circuit F H (Lin F) := scope "isZero" do
 /-- `1` if the two wires are equal and `0` otherwise, given any gadget `isZero'` that tests for
 zero. The proof of this gadget uses only the spec of `isZero'`, so any implementation of that spec
 can be passed in. -/
-def isEqualWith (isZero' : Lin F → Circuit F H (Lin F)) (xy : Lin F × Lin F) :
+@[specialize] def isEqualWith (isZero' : Lin F → Circuit F H (Lin F)) (xy : Lin F × Lin F) :
     Circuit F H (Lin F) :=
   scope "isEqual" (isZero' (xy.1 - xy.2))
 
 /-- `1` if the two wires are equal and `0` otherwise. -/
-def isEqual (x y : Lin F) : Circuit F H (Lin F) := isEqualWith isZero (x, y)
+@[specialize] def isEqual (x y : Lin F) : Circuit F H (Lin F) := isEqualWith isZero (x, y)
 
 /-- `a` if `cond` is one and `b` if `cond` is zero. One constraint. `cond` must already be known to
 be zero or one. -/
-def select (cond a b : Lin F) : Circuit F H (Lin F) := scope "select" do
+@[specialize] def select (cond a b : Lin F) : Circuit F H (Lin F) := scope "select" do
   let r ← alloc fun _ env => if cond.eval env = 0 then b.eval env else a.eval env
   enforce cond (a - b) (r - b) "cond * (a - b) = r - b"
   pure r

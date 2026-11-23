@@ -69,7 +69,7 @@ instance : Coe F (Lin F) := ⟨const⟩
 instance [Zero F] : Inhabited (Lin F) := ⟨0⟩
 
 /-- The value of a linear combination under an assignment. -/
-def eval [PrimeField F] (env : Env F) : Lin F → F
+@[specialize] def eval [PrimeField F] (env : Env F) : Lin F → F
   | var v => env.get v
   | const c => c
   | add a b => eval env a + eval env b

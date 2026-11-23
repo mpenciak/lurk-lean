@@ -77,7 +77,7 @@ def Lin.toRow [PrimeField F] (numAux : Nat) (l : Lin F) : Row F :=
   (mergeRowAux [] sorted).toArray
 
 /-- The dot product of a sparse row with the variable vector. -/
-def Row.eval [PrimeField F] (row : Row F) (z : Array F) : F :=
+@[specialize] def Row.eval [PrimeField F] (row : Row F) (z : Array F) : F :=
   row.foldl (init := 0) fun acc (j, c) => acc + c * z.getD j 0
 
 /-! ## The R1CS shape -/
@@ -180,7 +180,7 @@ inductive WitStep (F H : Type) where
   | many (n : Nat) (gen : H → Env F → Vector F n)
 
 /-- The assignment that reads from arrays of values. Indices past the end read as zero. -/
-def Env.ofArrays [PrimeField F] (pub aux : Array F) : Env F where
+@[inline, specialize] def Env.ofArrays [PrimeField F] (pub aux : Array F) : Env F where
   pub i := pub.getD i 0
   aux i := aux.getD i 0
 
@@ -320,11 +320,12 @@ def nnz (c : Compiled F H) : Nat := c.shape.nnz
 
 /-- Run the witness program: compute the value of every auxiliary variable, in allocation order,
 from the advice and the public inputs. -/
-def witgen [PrimeField F] (c : Compiled F H) (h : H) (pub : Array F) : Array F :=
+@[specialize] def witgen [PrimeField F] (c : Compiled F H) (h : H) (pub : Array F) : Array F :=
+  let pubFn : Nat → F := fun i => pub.getD i 0
   c.witness.foldl (init := Array.emptyWithCapacity c.shape.numAux) fun aux step =>
     match step with
-    | .one gen => aux.push (gen h (Env.ofArrays pub aux))
-    | .many _ gen => aux ++ (gen h (Env.ofArrays pub aux)).toArray
+    | .one gen => aux.push (gen h { pub := pubFn, aux := fun i => aux.getD i 0 })
+    | .many _ gen => aux ++ (gen h { pub := pubFn, aux := fun i => aux.getD i 0 }).toArray
 
 /-- Run the witness program and assemble the full variable vector. -/
 def assignment [PrimeField F] (c : Compiled F H) (h : H) (pub : Array F) : Array F :=
