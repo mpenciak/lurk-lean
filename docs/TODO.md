@@ -106,16 +106,11 @@ theorems (`R4`).
     incomplete-addition optimizations), `limbsMulMod` / `limbsReduce` (tighter carry & range checks),
     and `ivcStateHashCompact` (avoid redundant bit decompositions / consider rate-4 `t = 5` sponge).
     Maintain all `Spec` and `Verified` proofs.
-- **F2. Shrink Lurk step circuit (`1.50×` gap: `16,452`c vs. `10,973`c; `R11` → `R4`).**
-  - *Scope*: `Lurk/VM/{StepCircuit,CircuitGadgets}.lean` and
-    `proofs/LurkProofs/VM/{CircuitGadgets,StepOps,StepRules,StepSoundness}.lean`.
-  - *Baseline*: `16,452`c total (`stepValCont` `9,351`c / `56.8%` incl. `stepOp1` `1,449`c &
-    `stepOp2` `1,152`c; `stepCompoundExpr` `6,064`c / `36.9%`; `stepVarLookup` `890`c / `5.4%`;
-    top-level dispatch `147`c).
-  - *Levers*: share a small pool of Poseidon hash/uncons slots multiplexed across mutually exclusive
-    CEK rules (instead of dedicated per-branch `poseidonHashPtrsCompact` / `condUnconsPair`
-    allocations), share `U64` bit decompositions across `stepOp1`/`stepOp2`, and tighten
-    `caseSelectOneHot` / `selectPtr` muxes. Preserve compiled `R1CS.isSat` soundness & completeness.
+- **F2. ~~Shrink Lurk step circuit~~ (DONE, `RG-110`, `I30`):** pooled 52 dedicated Poseidon
+  permutations → 14 and 7 `U64` `toBits` → 3 across mutually exclusive CEK rules, shrinking
+  `lurkStepCircuit` from **`16,452c → 5,234c`** (**3.14× smaller, -11,218c**, >2× below
+  `lurk-beta`'s `10,973c`, `0 blowupWarnings`) with full `lurkStep_compile_sound`/
+  `lurkStep_compile_complete`/`BigStep` proofs preserved.
 - **F3. ~~Accelerate Nova prover execution: witness gen, SpMV, and NIFS cross-term~~ (DONE, `RG-107`–`RG-108`):**
   parallelized zero-RC unboxed 4-limb SpMV / fused cross-term / `isSat` / `vecAddScaled` (`198.89 ms
   → 21.14 ms`, **9.4×**), specialized `witgen` / `Lin.eval`, and parallelized `RecursiveSNARK.proveStep`

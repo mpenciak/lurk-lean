@@ -583,6 +583,103 @@ private theorem bind_condUnconsPair_honest_both {H : Type} (proj : H → Store)
   rw [Circuit.constraintsHold_bind_eq, Circuit.output_bind_eq]
   exact ⟨⟨hc1, hc2⟩, hp⟩
 
+private theorem bind_condUnconsHash_honest_both {H : Type} (proj : H → Store)
+    {β : Type} {f : Ptr (Lin VestaFp) × Ptr (Lin VestaFp) → Circuit VestaFp H β} {P : β → Prop}
+    {n : Nat} {h : H} {env : Env VestaFp} {active pHash : Lin VestaFp}
+    (hh : Honest h env n
+      ((Bind.bind (condUnconsHash proj Lang.poseidonT5Params active pHash) f).ops n))
+    (hadv : active.eval env = 0 ∨
+      (active.eval env = 1 ∧
+        ∃ a b, (proj h).pairs[pHash.eval env]? = some (a, b) ∧
+          Lang.hashPair a b = pHash.eval env))
+    (hcont : ∀ (out : Ptr (Lin VestaFp) × Ptr (Lin VestaFp)) (m : Nat),
+      (∀ a b, active.eval env = 1 → (proj h).pairs[pHash.eval env]? = some (a, b) →
+        evalShape (In := Ptr) env out.1 = a ∧ evalShape (In := Ptr) env out.2 = b) →
+      Honest h env m ((f out).ops m) →
+      ConstraintsHold env ((f out).ops m) ∧ P ((f out).output m)) :
+    ConstraintsHold env
+      ((Bind.bind (condUnconsHash proj Lang.poseidonT5Params active pHash) f).ops n) ∧
+      P ((Bind.bind (condUnconsHash proj Lang.poseidonT5Params active pHash) f).output n) := by
+  rw [Circuit.honest_bind_eq] at hh
+  have hadv' : (condUnconsHashSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).advice h
+      (evalShape (In := Pair) env (active, pHash)) := by
+    simpa [condUnconsHashSpec, evalShape_both, evalShape_single,
+      HasConsPreimage.consPreimage, Lang.hashPair] using hadv
+  have hc1 := condUnconsHash_complete (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+    n h env (active, pHash) trivial hadv' hh.1
+  have hout : ∀ a b, active.eval env = 1 → (proj h).pairs[pHash.eval env]? = some (a, b) →
+      evalShape (In := Ptr) env
+        ((condUnconsHash proj Lang.poseidonT5Params active pHash).output n).1 = a ∧
+      evalShape (In := Ptr) env
+        ((condUnconsHash proj Lang.poseidonT5Params active pHash).output n).2 = b := by
+    intro a b h1 hpre
+    have heq := condUnconsHash_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      n h env active pHash a b h1 hpre hh.1
+    simpa [evalShape_both, Prod.ext_iff] using heq
+  have ⟨hc2, hp⟩ := hcont _ _ hout hh.2
+  rw [Circuit.constraintsHold_bind_eq, Circuit.output_bind_eq]
+  exact ⟨⟨hc1, hc2⟩, hp⟩
+
+private theorem isBool_valCont_sub_outermost (x : VestaFp) :
+    IsBool (
+      ((if x = Tag.outermost then (1 : VestaFp) else 0) +
+       (if x = Tag.argCont then 1 else 0) +
+       (if x = Tag.funcCont then 1 else 0) +
+       (if x = Tag.letCont then 1 else 0) +
+       (if x = Tag.ifCont then 1 else 0) +
+       (if x = Tag.unopCont then 1 else 0) +
+       (if x = Tag.binop1Cont then 1 else 0) +
+       (if x = Tag.binop2Cont then 1 else 0)) -
+      (if x = Tag.outermost then 1 else 0)) := by
+  by_cases h0 : x = Tag.outermost
+  · subst h0; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h1 : x = Tag.argCont
+  · subst h1; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h2 : x = Tag.funcCont
+  · subst h2; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h3 : x = Tag.letCont
+  · subst h3; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h4 : x = Tag.ifCont
+  · subst h4; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h5 : x = Tag.unopCont
+  · subst h5; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h6 : x = Tag.binop1Cont
+  · subst h6; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h7 : x = Tag.binop2Cont
+  · subst h7; simp [tag_ne_of_toNat_ne, IsBool]
+  simp [h0, h1, h2, h3, h4, h5, h6, h7, IsBool]
+
+private theorem isBool_valCont_pairK1_add_func (x : VestaFp) {f : VestaFp} (hf : IsBool f) :
+    IsBool (
+      (if x = Tag.argCont then (1 : VestaFp) else 0) +
+      (if x = Tag.letCont then 1 else 0) +
+      (if x = Tag.ifCont then 1 else 0) +
+      (if x = Tag.binop1Cont then 1 else 0) +
+      (if x = Tag.binop2Cont then 1 else 0) +
+      (if (if x = Tag.funcCont then (1 : VestaFp) else 0) = 1 ∧ f = 1 then 1 else 0)) := by
+  by_cases h1 : x = Tag.argCont
+  · subst h1; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h2 : x = Tag.funcCont
+  · subst h2; rcases hf with rfl | rfl <;> simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h3 : x = Tag.letCont
+  · subst h3; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h4 : x = Tag.ifCont
+  · subst h4; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h6 : x = Tag.binop1Cont
+  · subst h6; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h7 : x = Tag.binop2Cont
+  · subst h7; simp [tag_ne_of_toNat_ne, IsBool]
+  simp [h1, h2, h3, h4, h6, h7, IsBool]
+
+private theorem isBool_valCont_if_or_b1 (x : VestaFp) :
+    IsBool ((if x = Tag.ifCont then (1 : VestaFp) else 0) +
+      (if x = Tag.binop1Cont then 1 else 0)) := by
+  by_cases h4 : x = Tag.ifCont
+  · subst h4; simp [tag_ne_of_toNat_ne, IsBool]
+  by_cases h6 : x = Tag.binop1Cont
+  · subst h6; simp [tag_ne_of_toNat_ne, IsBool]
+  simp [h4, h6, IsBool]
+
 private theorem encodeVal_u64_bound' (val : Lang.Val) :
     (Lang.encodeVal val).tag = Tag.u64 → (Lang.encodeVal val).hash.toNat < 2 ^ 64 := by
   intro htag
@@ -745,94 +842,106 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     (materialize_sound (F := VestaFp) (H := H) "knownValCont") hc trivial
     fun knownCont _ hknownCont hc => ?_
   simp only [materializeSpec, evalShape_single, Lin.eval_add] at hknownCont
-  -- argCont
-  refine bind_sound_step (P := P) (x := (active, isArgCont)) hAnd hc ⟨hactB, hArgB⟩ fun activeArg _ hactiveArg hc => ?_
-  refine bind_sound_step (P := P) (x := (activeArg, cont))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.argCont) hc trivial fun argP1 _ hargP1 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeArg, argP1.1))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc trivial fun argP2 _ hargP2 hc => ?_
-  refine bind_sound_step (P := P) (x := (vPtr, argP1.2)) hHash hc trivial fun funcKH _ hfuncKH hc => ?_
-  -- funcCont
-  refine bind_sound_step (P := P) (x := (active, isFuncCont)) hAnd hc ⟨hactB, hFuncB⟩ fun activeFunc _ hactiveFunc hc => ?_
-  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveFunc
-  have hactFuncB : IsBool (activeFunc.eval env) := by rw [hactiveFunc]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (activeFunc, cont))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.funcCont) hc trivial fun fnP _ hfnP hc => ?_
-  refine bind_sound_step (P := P) (x := (fnP.1.tag, .const Tag.closure)) hisEq hc trivial fun fnIsClos _ hfnIsClos hc => ?_
-  refine bind_sound_step (P := P) (x := (fnP.1.tag, .const Tag.recClosure)) hisEq hc trivial fun fnIsRecClos _ hfnIsRecClos hc => ?_
+  -- Shared opening #1: cont -> (k1, k2)
+  have hNonOutB : IsBool ((knownCont - isOutermost).eval env) := by
+    simp only [Lin.eval_sub, hknownCont, hisOutermost, hisArgCont, hisFuncCont, hisLetCont,
+      hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont]
+    exact isBool_valCont_sub_outermost (cont.tag.eval env)
+  refine bind_sound_step (P := P) (x := (active, knownCont - isOutermost)) hAnd hc
+    ⟨hactB, hNonOutB⟩ fun activeUnconsCont _ hactiveUnconsCont hc => ?_
+  refine bind_sound_step (P := P) (x := (activeUnconsCont, cont.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
+    fun kPair _ hkPair hc => ?_
+  -- Function value tag checks
+  refine bind_sound_step (P := P) (x := (kPair.1.tag, .const Tag.closure)) hisEq hc trivial
+    fun fnIsClos _ hfnIsClos hc => ?_
+  refine bind_sound_step (P := P) (x := (kPair.1.tag, .const Tag.recClosure)) hisEq hc trivial
+    fun fnIsRecClos _ hfnIsRecClos hc => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hfnIsClos hfnIsRecClos
   have hfnClosB : IsBool (fnIsClos.eval env) := by rw [hfnIsClos]; exact isBool_ite_eq _ _
   have hfnRecClosB : IsBool (fnIsRecClos.eval env) := by rw [hfnIsRecClos]; exact isBool_ite_eq _ _
-  refine bind_sound_step (P := P) (x := (activeFunc, fnIsClos)) hAnd hc ⟨hactFuncB, hfnClosB⟩ fun activeClos _ hactiveClos hc => ?_
-  refine bind_sound_step (P := P) (x := (activeFunc, fnIsRecClos)) hAnd hc ⟨hactFuncB, hfnRecClosB⟩ fun activeRecClos _ hactiveRecClos hc => ?_
-  refine bind_sound_step (P := P) (x := (activeClos, fnP.1))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.closure) hc trivial fun closP _ hclosP hc => ?_
-  refine bind_sound_step (P := P) (x := (vPtr, closP.2)) hHash hc trivial fun cNewEnvH _ hcNewEnvH hc => ?_
-  refine bind_sound_step (P := P) (x := (activeRecClos, fnP.1))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.recClosure) hc trivial fun recP _ hrecP hc => ?_
-  refine bind_sound_step (P := P) (x := (fnP.1, recP.2)) hHash hc trivial fun rEnv1H _ hrEnv1H hc => ?_
-  refine bind_sound_step (P := P) (x := (vPtr, ⟨.const Tag.envCons, rEnv1H⟩)) hHash hc trivial fun rEnv2H _ hrEnv2H hc => ?_
-  refine bind_sound_step (P := P) (x := (fnIsClos, closP.1, recP.1)) (selectPtr_sound (H := H)) hc hfnClosB fun fnBody _ hfnBody hc => ?_
-  refine bind_sound_step (P := P) (x := (fnIsClos, ⟨.const Tag.envCons, cNewEnvH⟩, ⟨.const Tag.envCons, rEnv2H⟩))
-    (selectPtr_sound (H := H)) hc hfnClosB fun fnNewEnv _ hfnNewEnv hc => ?_
-  -- letCont
-  refine bind_sound_step (P := P) (x := (active, isLetCont)) hAnd hc ⟨hactB, hLetB⟩ fun activeLet _ hactiveLet hc => ?_
-  refine bind_sound_step (P := P) (x := (activeLet, cont))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.letCont) hc trivial fun letP1 _ hletP1 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeLet, letP1.1))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc trivial fun letP2 _ hletP2 hc => ?_
-  refine bind_sound_step (P := P) (x := (vPtr, letP2.2)) hHash hc trivial fun letNewEnvH _ hletNewEnvH hc => ?_
-  -- ifCont
-  refine bind_sound_step (P := P) (x := (active, isIfCont)) hAnd hc ⟨hactB, hIfB⟩ fun activeIf _ hactiveIf hc => ?_
-  refine bind_sound_step (P := P) (x := (activeIf, cont))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.ifCont) hc trivial fun ifP1 _ hifP1 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeIf, ifP1.1))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc trivial fun ifP2 _ hifP2 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeIf, ifP2.1))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc trivial fun ifP3 _ hifP3 hc => ?_
-  refine bind_sound_step (P := P) (x := (vPtr.tag, .const Tag.nil)) hisEq hc trivial fun vIsNil _ hvIsNil hc => ?_
+  have hClosSumB : IsBool ((fnIsClos + fnIsRecClos).eval env) := by
+    simp only [Lin.eval_add, hfnIsClos, hfnIsRecClos]; exact isBool_closSum _
+  refine bind_sound_step (P := P) (x := (isFuncCont, fnIsClos + fnIsRecClos)) hAnd hc
+    ⟨hFuncB, hClosSumB⟩ fun funcClosOrRec _ hfuncClosOrRec hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_add] at hfuncClosOrRec
+  -- Shared opening #2: k1 -> (u2A, u2B)
+  have hU2SelB : IsBool (((isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont) +
+      funcClosOrRec).eval env) := by
+    simp only [Lin.eval_add, hisArgCont, hisLetCont, hisIfCont, hisBinop1Cont, hisBinop2Cont,
+      hfuncClosOrRec, hisFuncCont]
+    exact isBool_valCont_pairK1_add_func (cont.tag.eval env) hClosSumB
+  refine bind_sound_step (P := P)
+    (x := (active, (isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont) + funcClosOrRec))
+    hAnd hc ⟨hactB, hU2SelB⟩ fun activeU2 _ hactiveU2 hc => ?_
+  refine bind_sound_step (P := P) (x := (activeU2, kPair.1.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
+    fun u2Pair _ hu2Pair hc => ?_
+  -- Shared opening #3: u3Target -> (u3A, u3B)
+  have hU3SelB : IsBool ((isIfCont + isBinop1Cont).eval env) := by
+    simp only [Lin.eval_add, hisIfCont, hisBinop1Cont]
+    exact isBool_valCont_if_or_b1 (cont.tag.eval env)
+  refine bind_sound_step (P := P) (x := (active, isIfCont + isBinop1Cont)) hAnd hc
+    ⟨hactB, hU3SelB⟩ fun activeU3 _ hactiveU3 hc => ?_
+  refine bind_sound_step (P := P) (x := (isBinop1Cont, kPair.2, u2Pair.1))
+    (selectPtr_sound (H := H)) hc hB1B fun u3Target _ hu3Target hc => ?_
+  refine bind_sound_step (P := P) (x := (activeU3, u3Target.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
+    fun u3Pair _ hu3Pair hc => ?_
+  -- ifCont branch
+  refine bind_sound_step (P := P) (x := (vPtr.tag, .const Tag.nil)) hisEq hc trivial
+    fun vIsNil _ hvIsNil hc => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hvIsNil
   have hvIsNilB : IsBool (vIsNil.eval env) := by rw [hvIsNil]; exact isBool_ite_eq _ _
-  refine bind_sound_step (P := P) (x := (vIsNil, ifP3.2, ifP3.1)) (selectPtr_sound (H := H)) hc hvIsNilB fun branch _ hbranch hc => ?_
-  -- unopCont
-  refine bind_sound_step (P := P) (x := (active, isUnopCont)) hAnd hc ⟨hactB, hUnopB⟩ fun activeUnop _ hactiveUnop hc => ?_
-  refine bind_sound_step (P := P) (x := (activeUnop, cont))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.unopCont) hc trivial fun unopP _ hunopP hc => ?_
+  refine bind_sound_step (P := P) (x := (vIsNil, u3Pair.2, u3Pair.1))
+    (selectPtr_sound (H := H)) hc hvIsNilB fun branch _ hbranch hc => ?_
+  -- unopCont and binop2Cont
+  refine bind_sound_step (P := P) (x := (active, isUnopCont)) hAnd hc ⟨hactB, hUnopB⟩
+    fun activeUnop _ hactiveUnop hc => ?_
   rw [Circuit.constraintsHold_bind_eq] at hc
   rw [Circuit.output_bind_eq]
   obtain ⟨hcOp1, hc⟩ := hc
-  set op1Res := (stepOp1 proj activeUnop unopP.1 vPtr).output _
-  -- binop1Cont
-  refine bind_sound_step (P := P) (x := (active, isBinop1Cont)) hAnd hc ⟨hactB, hB1B⟩ fun activeB1 _ hactiveB1 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeB1, cont))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.binop1Cont) hc trivial fun b1P1 _ hb1P1 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeB1, b1P1.1))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc trivial fun b1P2 _ hb1P2 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeB1, b1P1.2))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc trivial fun b1P3 _ hb1P3 hc => ?_
-  refine bind_sound_step (P := P) (x := (b1P2.1, vPtr)) hHash hc trivial fun pOpV1H _ hpOpV1H hc => ?_
-  refine bind_sound_step (P := P) (x := (⟨.const Tag.pair, pOpV1H⟩, b1P3.2)) hHash hc trivial fun b2KH _ hb2KH hc => ?_
-  -- binop2Cont
-  refine bind_sound_step (P := P) (x := (active, isBinop2Cont)) hAnd hc ⟨hactB, hB2B⟩ fun activeB2 _ hactiveB2 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeB2, cont))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.binop2Cont) hc trivial fun b2P1 _ hb2P1 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeB2, b2P1.1))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc trivial fun b2P2 _ hb2P2 hc => ?_
+  set op1Res := (stepOp1 proj activeUnop kPair.1 vPtr).output _
+  refine bind_sound_step (P := P) (x := (active, isBinop2Cont)) hAnd hc ⟨hactB, hB2B⟩
+    fun activeB2 _ hactiveB2 hc => ?_
   rw [Circuit.constraintsHold_bind_eq] at hc
   rw [Circuit.output_bind_eq]
   obtain ⟨hcOp2, hc⟩ := hc
-  set op2Res := (stepOp2 activeB2 b2P2.1 b2P2.2 vPtr).output _
+  set op2Res := (stepOp2 activeB2 u2Pair.1 u2Pair.2 vPtr).output _
+  -- Shared hash #1
+  refine bind_sound_step (P := P) (x := (isFuncCont, fnIsRecClos)) hAnd hc
+    ⟨hFuncB, hfnRecClosB⟩ fun funcRecClos _ hfuncRecClos hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hfuncRecClos
+  have hFuncRecB : IsBool (funcRecClos.eval env) := by rw [hfuncRecClos]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (funcRecClos, kPair.1, vPtr))
+    (selectPtr_sound (H := H)) hc hFuncRecB fun h1A0 _ hh1A0 hc => ?_
+  refine bind_sound_step (P := P) (x := (isBinop1Cont, u2Pair.1, h1A0))
+    (selectPtr_sound (H := H)) hc hB1B fun h1A _ hh1A hc => ?_
+  refine bind_sound_step (P := P) (x := (isArgCont, kPair.2, u2Pair.2))
+    (selectPtr_sound (H := H)) hc hArgB fun h1B0 _ hh1B0 hc => ?_
+  refine bind_sound_step (P := P) (x := (isBinop1Cont, vPtr, h1B0))
+    (selectPtr_sound (H := H)) hc hB1B fun h1B _ hh1B hc => ?_
+  refine bind_sound_step (P := P) (x := (h1A, h1B)) hHash hc trivial fun h1 _ hh1 hc => ?_
+  -- Shared hash #2
+  refine bind_sound_step (P := P) (x := (isBinop1Cont, ⟨.const Tag.pair, h1⟩, vPtr))
+    (selectPtr_sound (H := H)) hc hB1B fun h2A _ hh2A hc => ?_
+  refine bind_sound_step (P := P) (x := (isBinop1Cont, u3Pair.2, ⟨.const Tag.envCons, h1⟩))
+    (selectPtr_sound (H := H)) hc hB1B fun h2B _ hh2B hc => ?_
+  refine bind_sound_step (P := P) (x := (h2A, h2B)) hHash hc trivial fun h2 _ hh2 hc => ?_
+  -- funcCont new env hash
+  refine bind_sound_step (P := P) (x := (fnIsClos, h1, h2))
+    (select_sound (F := VestaFp) (H := H)) hc hfnClosB fun fnNewEnvH _ hfnNewEnvH hc => ?_
   -- final caseSelectOneHotStepOut
   have hsum1 := valCont_cases_sum_one (H := H) env
     isOutermost isArgCont isFuncCont isLetCont isIfCont isUnopCont isBinop1Cont isBinop2Cont knownCont
     ⟨vPtr, envEmptyPtrLin, terminalPtrLin, 0⟩
-    ⟨argP2.1, argP2.2, ⟨.const Tag.funcCont, funcKH⟩, 0⟩
-    ⟨fnBody, fnNewEnv, fnP.2, 1 - (fnIsClos + fnIsRecClos)⟩
-    ⟨letP2.1, ⟨.const Tag.envCons, letNewEnvH⟩, letP1.2, 0⟩
-    ⟨branch, ifP2.2, ifP1.2, 0⟩
-    ⟨op1Res.1, envPtr, unopP.2, op1Res.2⟩
-    ⟨b1P2.2, b1P3.1, ⟨.const Tag.binop2Cont, b2KH⟩, 0⟩
-    ⟨op2Res.1, envPtr, b2P1.2, op2Res.2⟩
+    ⟨u2Pair.1, u2Pair.2, ⟨.const Tag.funcCont, h1⟩, 0⟩
+    ⟨u2Pair.1, ⟨.const Tag.envCons, fnNewEnvH⟩, kPair.2, 1 - (fnIsClos + fnIsRecClos)⟩
+    ⟨u2Pair.1, ⟨.const Tag.envCons, h1⟩, kPair.2, 0⟩
+    ⟨branch, u2Pair.2, kPair.2, 0⟩
+    ⟨op1Res.1, envPtr, kPair.2, op1Res.2⟩
+    ⟨u2Pair.2, u3Pair.1, ⟨.const Tag.binop2Cont, h2⟩, 0⟩
+    ⟨op2Res.1, envPtr, kPair.2, op2Res.2⟩
     errorStepOut hknownCont
   have hsel := caseSelectOneHotStepOut_sound (H := H) _ env _ hsum1 hc
   simp only [caseSelectOneHotStepOutSpec] at hsel
@@ -841,12 +950,11 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   simp only [evalShape_listOf, evalShape_both, evalShape_single, List.map_cons, List.map_nil,
     Lin.eval_sub, Lin.eval_one]
   -- Simplify all intermediate specs
-  simp only [boolAndSpec, condUnconsPairSpec, poseidonHashPtrsCompactSpec, selectPtrSpec,
-    evalShape_both, evalShape_single, evalShape_ptr, Lin.eval_const]
-    at hactiveArg hargP1 hargP2 hfuncKH hfnP hactiveClos hactiveRecClos hclosP hcNewEnvH hrecP
-      hrEnv1H hrEnv2H hfnBody hfnNewEnv hactiveLet hletP1 hletP2 hletNewEnvH hactiveIf hifP1
-      hifP2 hifP3 hbranch hactiveUnop hunopP hactiveB1 hb1P1 hb1P2 hb1P3 hpOpV1H hb2KH
-      hactiveB2 hb2P1 hb2P2
+  simp only [boolAndSpec, condUnconsHashSpec, poseidonHashPtrsCompactSpec, selectPtrSpec,
+    selectSpec, evalShape_both, evalShape_single, evalShape_ptr, Lin.eval_const, Lin.eval_add,
+    Lin.eval_sub]
+    at hactiveUnconsCont hkPair hactiveU2 hu2Pair hactiveU3 hu3Target hu3Pair hbranch hactiveUnop
+      hactiveB2 hh1A0 hh1A hh1B0 hh1B hh1 hh2A hh2B hh2 hfnNewEnvH
   have hvTag : vPtr.tag.eval env = (Lang.encodeVal v).tag := congrArg Ptr.tag hv
   have hcontTag : cont.tag.eval env = (Lang.encodeCont st.cont).tag := congrArg Ptr.tag hcont
   have hcontHash : cont.hash.eval env = (Lang.encodeCont st.cont).hash := congrArg Ptr.hash hcont
@@ -859,15 +967,15 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   | outermost =>
     have htag : cont.tag.eval env = Tag.outermost := by simpa [Lang.encodeCont, outermostPtr] using hcontTag
     have h0 : isOutermost.eval env = 1 := by simp [hisOutermost, htag]
-    have h1 : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
-    have h2 : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
     have h3 : isLetCont.eval env = 0 := by simp [hisLetCont, htag, tag_ne_of_toNat_ne]
     have h4 : isIfCont.eval env = 0 := by simp [hisIfCont, htag, tag_ne_of_toNat_ne]
     have h5 : isUnopCont.eval env = 0 := by simp [hisUnopCont, htag, tag_ne_of_toNat_ne]
     have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, htag, tag_ne_of_toNat_ne]
     have h7 : isBinop2Cont.eval env = 0 := by simp [hisBinop2Cont, htag, tag_ne_of_toNat_ne]
-    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1, h2, h3, h4, h5, h6, h7]
-    rw [h0, h1, h2, h3, h4, h5, h6, h7, hk, sub_self, weightedSumStepOut_cons_one _ _ (by simp)]
+    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1', h2', h3, h4, h5, h6, h7]
+    rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self, weightedSumStepOut_cons_one _ _ (by simp)]
     refine Or.inr ⟨⟨.expr (.val v), [], .terminal⟩, rfl, ?_⟩
     refine ⟨Or.inl (by simp), ?_⟩
     simp only [evalShape_stepOut, evalShape_envEmptyPtrLin, evalShape_terminalPtrLin,
@@ -877,15 +985,15 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   | lookup _ _ =>
     have htag : cont.tag.eval env = Tag.lookupCont := by simpa [Lang.encodeCont] using hcontTag
     have h0 : isOutermost.eval env = 0 := by simp [hisOutermost, htag, tag_ne_of_toNat_ne]
-    have h1 : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
-    have h2 : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
     have h3 : isLetCont.eval env = 0 := by simp [hisLetCont, htag, tag_ne_of_toNat_ne]
     have h4 : isIfCont.eval env = 0 := by simp [hisIfCont, htag, tag_ne_of_toNat_ne]
     have h5 : isUnopCont.eval env = 0 := by simp [hisUnopCont, htag, tag_ne_of_toNat_ne]
     have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, htag, tag_ne_of_toNat_ne]
     have h7 : isBinop2Cont.eval env = 0 := by simp [hisBinop2Cont, htag, tag_ne_of_toNat_ne]
-    have hk : knownCont.eval env = 0 := by simp [hknownCont, h0, h1, h2, h3, h4, h5, h6, h7]
-    rw [h0, h1, h2, h3, h4, h5, h6, h7, hk, sub_zero]
+    have hk : knownCont.eval env = 0 := by simp [hknownCont, h0, h1', h2', h3, h4, h5, h6, h7]
+    rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_zero]
     simp only [weightedSumStepOut_cons_zero]
     rw [weightedSumStepOut_cons_one _ _ (by simp)]
     refine Or.inr ⟨Lang.State.errorState, rfl, ?_⟩
@@ -893,80 +1001,90 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   | arg argE savedEnv k' =>
     have htag : cont.tag.eval env = Tag.argCont := by simpa [Lang.encodeCont] using hcontTag
     have h0 : isOutermost.eval env = 0 := by simp [hisOutermost, htag, tag_ne_of_toNat_ne]
-    have h1 : isArgCont.eval env = 1 := by simp [hisArgCont, htag]
-    have h2 : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
+    have h1' : isArgCont.eval env = 1 := by simp [hisArgCont, htag]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
     have h3 : isLetCont.eval env = 0 := by simp [hisLetCont, htag, tag_ne_of_toNat_ne]
     have h4 : isIfCont.eval env = 0 := by simp [hisIfCont, htag, tag_ne_of_toNat_ne]
     have h5 : isUnopCont.eval env = 0 := by simp [hisUnopCont, htag, tag_ne_of_toNat_ne]
     have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, htag, tag_ne_of_toNat_ne]
     have h7 : isBinop2Cont.eval env = 0 := by simp [hisBinop2Cont, htag, tag_ne_of_toNat_ne]
-    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1, h2, h3, h4, h5, h6, h7]
-    have hact1 : activeArg.eval env = 1 := by simp [hactiveArg, hact, h1]
-    have ⟨_, hp1⟩ := hargP1 hact1
+    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1', h2', h3, h4, h5, h6, h7]
+    have hactU1 : activeUnconsCont.eval env = 1 := by simp [hactiveUnconsCont, hact, hk, h0]
+    have hfc0 : funcClosOrRec.eval env = 0 := by simp [hfuncClosOrRec, h2']
+    have hactU2 : activeU2.eval env = 1 := by simp [hactiveU2, hact, h1', h3, h4, h6, h7, hfc0]
+    have hfr0 : funcRecClos.eval env = 0 := by simp [hfuncRecClos, h2']
+    have hp1 := hkPair hactU1
     rw [hcontHash] at hp1; simp only [Lang.encodeCont] at hp1
     rcases hashPair_eq_imp_eq_or_collision hp1 with ⟨hpArgEnv, hk'⟩ | hcol
-    · have ⟨_, hp2⟩ := hargP2 hact1
-      have hp2h : argP1.1.hash.eval env = Lang.hashPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv) := by
+    · have hp2 := hu2Pair hactU2
+      have hp2h : kPair.1.hash.eval env = Lang.hashPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv) := by
         simpa [Lang.mkPair] using congrArg Ptr.hash hpArgEnv
       rw [hp2h] at hp2
       rcases hashPair_eq_imp_eq_or_collision hp2 with ⟨hargE, hsaved⟩ | hcol
-      · rw [h0, h1, h2, h3, h4, h5, h6, h7, hk, sub_self]
+      · rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self]
         simp only [weightedSumStepOut_cons_zero]
         rw [weightedSumStepOut_cons_one _ _ (by simp)]
         refine Or.inr ⟨⟨.expr argE, savedEnv, .func v k'⟩, rfl, ?_⟩
         refine ⟨Or.inl (by simp), ?_⟩
         simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_zero, Lin.eval_const, zero_ne_one,
-          ↓reduceIte, hfuncKH, Lang.encodeControl, Lang.encodeCont, Lang.hashPair]
+          ↓reduceIte, hh1, hh1A, hh1A0, hh1B, hh1B0, hfr0, h1', h6,
+          Lang.encodeControl, Lang.encodeCont, Lang.hashPair]
         exact ⟨hargE, hsaved, by rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv, hk']⟩
       · exact Or.inl hcol
     · exact Or.inl hcol
   | func fnVal k' =>
     have htag : cont.tag.eval env = Tag.funcCont := by simpa [Lang.encodeCont] using hcontTag
     have h0 : isOutermost.eval env = 0 := by simp [hisOutermost, htag, tag_ne_of_toNat_ne]
-    have h1 : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
-    have h2 : isFuncCont.eval env = 1 := by simp [hisFuncCont, htag]
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 1 := by simp [hisFuncCont, htag]
     have h3 : isLetCont.eval env = 0 := by simp [hisLetCont, htag, tag_ne_of_toNat_ne]
     have h4 : isIfCont.eval env = 0 := by simp [hisIfCont, htag, tag_ne_of_toNat_ne]
     have h5 : isUnopCont.eval env = 0 := by simp [hisUnopCont, htag, tag_ne_of_toNat_ne]
     have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, htag, tag_ne_of_toNat_ne]
     have h7 : isBinop2Cont.eval env = 0 := by simp [hisBinop2Cont, htag, tag_ne_of_toNat_ne]
-    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1, h2, h3, h4, h5, h6, h7]
-    have hact1 : activeFunc.eval env = 1 := by simp [hactiveFunc, hact, h2]
-    have ⟨_, hp1⟩ := hfnP hact1
+    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1', h2', h3, h4, h5, h6, h7]
+    have hactU1 : activeUnconsCont.eval env = 1 := by simp [hactiveUnconsCont, hact, hk, h0]
+    have hp1 := hkPair hactU1
     rw [hcontHash] at hp1; simp only [Lang.encodeCont] at hp1
     rcases hashPair_eq_imp_eq_or_collision hp1 with ⟨hfnEq, hk'⟩ | hcol
-    · have hfnTag : fnP.1.tag.eval env = (Lang.encodeVal fnVal).tag := congrArg Ptr.tag hfnEq
-      have hfnHash : fnP.1.hash.eval env = (Lang.encodeVal fnVal).hash := congrArg Ptr.hash hfnEq
-      rw [h0, h1, h2, h3, h4, h5, h6, h7, hk, sub_self]
+    · have hfnTag : kPair.1.tag.eval env = (Lang.encodeVal fnVal).tag := congrArg Ptr.tag hfnEq
+      have hfnHash : kPair.1.hash.eval env = (Lang.encodeVal fnVal).hash := congrArg Ptr.hash hfnEq
+      rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self]
       simp only [weightedSumStepOut_cons_zero]
       rw [weightedSumStepOut_cons_one _ _ (by simp)]
       cases fnVal with
       | closure body cEnv =>
         have hc1 : fnIsClos.eval env = 1 := by simp [hfnIsClos, hfnTag, Lang.encodeVal]
         have hr0 : fnIsRecClos.eval env = 0 := by simp [hfnIsRecClos, hfnTag, Lang.encodeVal, tag_closure_ne_recClosure]
-        have hac1 : activeClos.eval env = 1 := by simp [hactiveClos, hact1, hc1]
-        have ⟨_, hcp⟩ := hclosP hac1
+        have hfc1 : funcClosOrRec.eval env = 1 := by simp [hfuncClosOrRec, h2', hc1, hr0]
+        have hactU2 : activeU2.eval env = 1 := by simp [hactiveU2, hact, h1', h3, h4, h6, h7, hfc1]
+        have hfr0 : funcRecClos.eval env = 0 := by simp [hfuncRecClos, hr0]
+        have hcp := hu2Pair hactU2
         rw [hfnHash] at hcp; simp only [Lang.encodeVal] at hcp
         rcases hashPair_eq_imp_eq_or_collision hcp with ⟨hbody, hcenv⟩ | hcol
         · refine Or.inr ⟨⟨.expr body, v :: cEnv, k'⟩, rfl, ?_⟩
           refine ⟨by simp [hc1, hr0, IsBool], ?_⟩
           simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_sub, Lin.eval_add, Lin.eval_one,
-            hc1, hr0, add_zero, sub_self, zero_ne_one, ↓reduceIte, hfnBody, hfnNewEnv, hcNewEnvH,
+            Lin.eval_const, hc1, hr0, add_zero, sub_self, zero_ne_one, ↓reduceIte, hfnNewEnvH,
+            hh1, hh1A, hh1A0, hh1B, hh1B0, hfr0, h1', h6,
             Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
           exact ⟨hbody, by rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv, hcenv], hk'⟩
         · exact Or.inl hcol
       | recClosure fnBody cEnv =>
         have hc0 : fnIsClos.eval env = 0 := by simp [hfnIsClos, hfnTag, Lang.encodeVal, tag_closure_ne_recClosure.symm]
         have hr1 : fnIsRecClos.eval env = 1 := by simp [hfnIsRecClos, hfnTag, Lang.encodeVal]
-        have har1 : activeRecClos.eval env = 1 := by simp [hactiveRecClos, hact1, hr1]
-        have ⟨_, hrp⟩ := hrecP har1
+        have hfc1 : funcClosOrRec.eval env = 1 := by simp [hfuncClosOrRec, h2', hc0, hr1]
+        have hactU2 : activeU2.eval env = 1 := by simp [hactiveU2, hact, h1', h3, h4, h6, h7, hfc1]
+        have hfr1 : funcRecClos.eval env = 1 := by simp [hfuncRecClos, h2', hr1]
+        have hrp := hu2Pair hactU2
         rw [hfnHash] at hrp; simp only [Lang.encodeVal] at hrp
         rcases hashPair_eq_imp_eq_or_collision hrp with ⟨hbody, hrenv⟩ | hcol
         · refine Or.inr ⟨⟨.expr fnBody, v :: .recClosure fnBody cEnv :: cEnv, k'⟩, rfl, ?_⟩
           refine ⟨by simp [hc0, hr1, IsBool], ?_⟩
           simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_sub, Lin.eval_add, Lin.eval_one,
-            hc0, hr1, zero_add, sub_self, zero_ne_one, ↓reduceIte, hfnBody, hfnNewEnv, hrEnv2H,
-            hrEnv1H, Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
+            Lin.eval_const, hc0, hr1, zero_add, sub_self, zero_ne_one, ↓reduceIte, hfnNewEnvH,
+            hh2, hh2A, hh2B, hh1, hh1A, hh1A0, hh1B, hh1B0, hfr1, h1', h6,
+            Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
           refine ⟨hbody, ?_, hk'⟩
           rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv,
             hfnEq, hrenv]
@@ -982,62 +1100,71 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   | let_ body savedEnv k' =>
     have htag : cont.tag.eval env = Tag.letCont := by simpa [Lang.encodeCont] using hcontTag
     have h0 : isOutermost.eval env = 0 := by simp [hisOutermost, htag, tag_ne_of_toNat_ne]
-    have h1 : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
-    have h2 : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
     have h3 : isLetCont.eval env = 1 := by simp [hisLetCont, htag]
     have h4 : isIfCont.eval env = 0 := by simp [hisIfCont, htag, tag_ne_of_toNat_ne]
     have h5 : isUnopCont.eval env = 0 := by simp [hisUnopCont, htag, tag_ne_of_toNat_ne]
     have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, htag, tag_ne_of_toNat_ne]
     have h7 : isBinop2Cont.eval env = 0 := by simp [hisBinop2Cont, htag, tag_ne_of_toNat_ne]
-    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1, h2, h3, h4, h5, h6, h7]
-    have hact1 : activeLet.eval env = 1 := by simp [hactiveLet, hact, h3]
-    have ⟨_, hp1⟩ := hletP1 hact1
+    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1', h2', h3, h4, h5, h6, h7]
+    have hactU1 : activeUnconsCont.eval env = 1 := by simp [hactiveUnconsCont, hact, hk, h0]
+    have hfc0 : funcClosOrRec.eval env = 0 := by simp [hfuncClosOrRec, h2']
+    have hactU2 : activeU2.eval env = 1 := by simp [hactiveU2, hact, h1', h3, h4, h6, h7, hfc0]
+    have hfr0 : funcRecClos.eval env = 0 := by simp [hfuncRecClos, h2']
+    have hp1 := hkPair hactU1
     rw [hcontHash] at hp1; simp only [Lang.encodeCont] at hp1
     rcases hashPair_eq_imp_eq_or_collision hp1 with ⟨hpBodyEnv, hk'⟩ | hcol
-    · have ⟨_, hp2⟩ := hletP2 hact1
-      have hp2h : letP1.1.hash.eval env = Lang.hashPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv) := by
+    · have hp2 := hu2Pair hactU2
+      have hp2h : kPair.1.hash.eval env = Lang.hashPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv) := by
         simpa [Lang.mkPair] using congrArg Ptr.hash hpBodyEnv
       rw [hp2h] at hp2
       rcases hashPair_eq_imp_eq_or_collision hp2 with ⟨hbody, hsaved⟩ | hcol
-      · rw [h0, h1, h2, h3, h4, h5, h6, h7, hk, sub_self]
+      · rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self]
         simp only [weightedSumStepOut_cons_zero]
         rw [weightedSumStepOut_cons_one _ _ (by simp)]
         refine Or.inr ⟨⟨.expr body, v :: savedEnv, k'⟩, rfl, ?_⟩
         refine ⟨Or.inl (by simp), ?_⟩
         simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_zero, Lin.eval_const, zero_ne_one,
-          ↓reduceIte, hletNewEnvH, Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
+          ↓reduceIte, hh1, hh1A, hh1A0, hh1B, hh1B0, hfr0, h1', h6,
+          Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
         exact ⟨hbody, by rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv, hsaved], hk'⟩
       · exact Or.inl hcol
     · exact Or.inl hcol
   | if_ thenE elseE savedEnv k' =>
     have htag : cont.tag.eval env = Tag.ifCont := by simpa [Lang.encodeCont] using hcontTag
     have h0 : isOutermost.eval env = 0 := by simp [hisOutermost, htag, tag_ne_of_toNat_ne]
-    have h1 : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
-    have h2 : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
     have h3 : isLetCont.eval env = 0 := by simp [hisLetCont, htag, tag_ne_of_toNat_ne]
     have h4 : isIfCont.eval env = 1 := by simp [hisIfCont, htag]
     have h5 : isUnopCont.eval env = 0 := by simp [hisUnopCont, htag, tag_ne_of_toNat_ne]
     have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, htag, tag_ne_of_toNat_ne]
     have h7 : isBinop2Cont.eval env = 0 := by simp [hisBinop2Cont, htag, tag_ne_of_toNat_ne]
-    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1, h2, h3, h4, h5, h6, h7]
-    have hact1 : activeIf.eval env = 1 := by simp [hactiveIf, hact, h4]
-    have ⟨_, hp1⟩ := hifP1 hact1
+    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1', h2', h3, h4, h5, h6, h7]
+    have hactU1 : activeUnconsCont.eval env = 1 := by simp [hactiveUnconsCont, hact, hk, h0]
+    have hfc0 : funcClosOrRec.eval env = 0 := by simp [hfuncClosOrRec, h2']
+    have hactU2 : activeU2.eval env = 1 := by simp [hactiveU2, hact, h1', h3, h4, h6, h7, hfc0]
+    have hactU3 : activeU3.eval env = 1 := by simp [hactiveU3, hact, h4, h6]
+    have hp1 := hkPair hactU1
     rw [hcontHash] at hp1; simp only [Lang.encodeCont] at hp1
     rcases hashPair_eq_imp_eq_or_collision hp1 with ⟨hpBEnv, hk'⟩ | hcol
-    · have ⟨_, hp2⟩ := hifP2 hact1
-      have hp2h : ifP1.1.hash.eval env =
+    · have hp2 := hu2Pair hactU2
+      have hp2h : kPair.1.hash.eval env =
           Lang.hashPair (Lang.mkPair (Lang.encodeExpr thenE) (Lang.encodeExpr elseE))
             (Lang.encodeEnv savedEnv) := by
         simpa [Lang.mkPair] using congrArg Ptr.hash hpBEnv
       rw [hp2h] at hp2
       rcases hashPair_eq_imp_eq_or_collision hp2 with ⟨hpBr, hsaved⟩ | hcol
-      · have ⟨_, hp3⟩ := hifP3 hact1
-        have hp3h : ifP2.1.hash.eval env =
+      · have hp3 := hu3Pair hactU3
+        have hu3h : u3Target.hash.eval env = u2Pair.1.hash.eval env := by
+          have := congrArg Ptr.hash hu3Target; simpa [h6] using this
+        have hp3h : u3Target.hash.eval env =
             Lang.hashPair (Lang.encodeExpr thenE) (Lang.encodeExpr elseE) := by
-          simpa [Lang.mkPair] using congrArg Ptr.hash hpBr
+          rw [hu3h]; simpa [Lang.mkPair] using congrArg Ptr.hash hpBr
         rw [hp3h] at hp3
         rcases hashPair_eq_imp_eq_or_collision hp3 with ⟨hthen, helse⟩ | hcol
-        · rw [h0, h1, h2, h3, h4, h5, h6, h7, hk, sub_self]
+        · rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self]
           simp only [weightedSumStepOut_cons_zero]
           rw [weightedSumStepOut_cons_one _ _ (by simp)]
           by_cases hvnil : v = .nil
@@ -1062,22 +1189,23 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   | unop op k' =>
     have htag : cont.tag.eval env = Tag.unopCont := by simpa [Lang.encodeCont] using hcontTag
     have h0 : isOutermost.eval env = 0 := by simp [hisOutermost, htag, tag_ne_of_toNat_ne]
-    have h1 : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
-    have h2 : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
     have h3 : isLetCont.eval env = 0 := by simp [hisLetCont, htag, tag_ne_of_toNat_ne]
     have h4 : isIfCont.eval env = 0 := by simp [hisIfCont, htag, tag_ne_of_toNat_ne]
     have h5 : isUnopCont.eval env = 1 := by simp [hisUnopCont, htag]
     have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, htag, tag_ne_of_toNat_ne]
     have h7 : isBinop2Cont.eval env = 0 := by simp [hisBinop2Cont, htag, tag_ne_of_toNat_ne]
-    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1, h2, h3, h4, h5, h6, h7]
+    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1', h2', h3, h4, h5, h6, h7]
+    have hactU1 : activeUnconsCont.eval env = 1 := by simp [hactiveUnconsCont, hact, hk, h0]
     have hact1 : activeUnop.eval env = 1 := by simp [hactiveUnop, hact, h5]
-    have ⟨_, hp1⟩ := hunopP hact1
+    have hp1 := hkPair hactU1
     rw [hcontHash] at hp1; simp only [Lang.encodeCont] at hp1
     rcases hashPair_eq_imp_eq_or_collision hp1 with ⟨hopEq, hk'⟩ | hcol
-    · rw [h0, h1, h2, h3, h4, h5, h6, h7, hk, sub_self]
+    · rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self]
       simp only [weightedSumStepOut_cons_zero]
       rw [weightedSumStepOut_cons_one _ _ (by simp)]
-      have hrel := stepOp1_sound proj _ env activeUnop unopP.1 vPtr op v hact1 hopEq hv hcOp1
+      have hrel := stepOp1_sound proj _ env activeUnop kPair.1 vPtr op v hact1 hopEq hv hcOp1
       dsimp only at hrel
       change StepOp1SoundRel op v (evalShape (In := Ptr) env op1Res.1) (op1Res.2.eval env) at hrel
       have finishOk : ∀ v' : Lang.Val, Lang.evalOp1 co op v = .ok v' →
@@ -1085,7 +1213,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
           PoseidonCollision ∨
             ∃ st', Lang.CEK.step? co ⟨.expr (.val v), sEnv, .unop op k'⟩ = some st' ∧
               stepOutMatchesState
-                (evalShape (In := StepOut) env ⟨op1Res.1, envPtr, unopP.2, op1Res.2⟩) st' := by
+                (evalShape (In := StepOut) env ⟨op1Res.1, envPtr, kPair.2, op1Res.2⟩) st' := by
         intro v' hop ⟨he0, hr⟩
         refine Or.inr ⟨⟨.expr (.val v'), sEnv, k'⟩, by simp [Lang.CEK.step?, hop], ?_⟩
         refine ⟨Or.inl he0, ?_⟩
@@ -1095,7 +1223,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
           PoseidonCollision ∨
             ∃ st', Lang.CEK.step? co ⟨.expr (.val v), sEnv, .unop op k'⟩ = some st' ∧
               stepOutMatchesState
-                (evalShape (In := StepOut) env ⟨op1Res.1, envPtr, unopP.2, op1Res.2⟩) st' := by
+                (evalShape (In := StepOut) env ⟨op1Res.1, envPtr, kPair.2, op1Res.2⟩) st' := by
         intro hop he1
         refine Or.inr ⟨Lang.State.errorState, by simp [Lang.CEK.step?, hop], ?_⟩
         simp [stepOutMatchesState, he1, IsBool]
@@ -1158,36 +1286,41 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   | binop1 op a2 savedEnv k' =>
     have htag : cont.tag.eval env = Tag.binop1Cont := by simpa [Lang.encodeCont] using hcontTag
     have h0 : isOutermost.eval env = 0 := by simp [hisOutermost, htag, tag_ne_of_toNat_ne]
-    have h1 : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
-    have h2 : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
     have h3 : isLetCont.eval env = 0 := by simp [hisLetCont, htag, tag_ne_of_toNat_ne]
     have h4 : isIfCont.eval env = 0 := by simp [hisIfCont, htag, tag_ne_of_toNat_ne]
     have h5 : isUnopCont.eval env = 0 := by simp [hisUnopCont, htag, tag_ne_of_toNat_ne]
     have h6 : isBinop1Cont.eval env = 1 := by simp [hisBinop1Cont, htag]
     have h7 : isBinop2Cont.eval env = 0 := by simp [hisBinop2Cont, htag, tag_ne_of_toNat_ne]
-    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1, h2, h3, h4, h5, h6, h7]
-    have hact1 : activeB1.eval env = 1 := by simp [hactiveB1, hact, h6]
-    have ⟨_, hp1⟩ := hb1P1 hact1
+    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1', h2', h3, h4, h5, h6, h7]
+    have hactU1 : activeUnconsCont.eval env = 1 := by simp [hactiveUnconsCont, hact, hk, h0]
+    have hfc0 : funcClosOrRec.eval env = 0 := by simp [hfuncClosOrRec, h2']
+    have hactU2 : activeU2.eval env = 1 := by simp [hactiveU2, hact, h1', h3, h4, h6, h7, hfc0]
+    have hactU3 : activeU3.eval env = 1 := by simp [hactiveU3, hact, h4, h6]
+    have hp1 := hkPair hactU1
     rw [hcontHash] at hp1; simp only [Lang.encodeCont] at hp1
     rcases hashPair_eq_imp_eq_or_collision hp1 with ⟨hpOpA2, hpEnvK⟩ | hcol
-    · have ⟨_, hp2⟩ := hb1P2 hact1
-      have hp2h : b1P1.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeExpr a2) := by
+    · have hp2 := hu2Pair hactU2
+      have hp2h : kPair.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeExpr a2) := by
         simpa [Lang.mkPair] using congrArg Ptr.hash hpOpA2
       rw [hp2h] at hp2
       rcases hashPair_eq_imp_eq_or_collision hp2 with ⟨hopEq, ha2⟩ | hcol
-      · have ⟨_, hp3⟩ := hb1P3 hact1
-        have hp3h : b1P1.2.hash.eval env = Lang.hashPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k') := by
-          simpa [Lang.mkPair] using congrArg Ptr.hash hpEnvK
+      · have hp3 := hu3Pair hactU3
+        have hu3h : u3Target.hash.eval env = kPair.2.hash.eval env := by
+          have := congrArg Ptr.hash hu3Target; simpa [h6] using this
+        have hp3h : u3Target.hash.eval env = Lang.hashPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k') := by
+          rw [hu3h]; simpa [Lang.mkPair] using congrArg Ptr.hash hpEnvK
         rw [hp3h] at hp3
         rcases hashPair_eq_imp_eq_or_collision hp3 with ⟨hsaved, hk'⟩ | hcol
-        · rw [h0, h1, h2, h3, h4, h5, h6, h7, hk, sub_self]
+        · rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self]
           simp only [weightedSumStepOut_cons_zero]
           rw [weightedSumStepOut_cons_one _ _ (by simp)]
           refine Or.inr ⟨⟨.expr a2, savedEnv, .binop2 op v k'⟩, rfl, ?_⟩
           refine ⟨Or.inl (by simp), ?_⟩
           simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_zero, Lin.eval_const, zero_ne_one,
-            ↓reduceIte, hb2KH, hpOpV1H, Lang.encodeControl, Lang.encodeCont, Lang.mkPair,
-            Lang.hashPair]
+            ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A, hh1B, h6,
+            Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair]
           refine ⟨ha2, hsaved, ?_⟩
           rw [hopEq, show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv, hk']
         · exact Or.inl hcol
@@ -1196,27 +1329,30 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   | binop2 op v1 k' =>
     have htag : cont.tag.eval env = Tag.binop2Cont := by simpa [Lang.encodeCont] using hcontTag
     have h0 : isOutermost.eval env = 0 := by simp [hisOutermost, htag, tag_ne_of_toNat_ne]
-    have h1 : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
-    have h2 : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, htag, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, htag, tag_ne_of_toNat_ne]
     have h3 : isLetCont.eval env = 0 := by simp [hisLetCont, htag, tag_ne_of_toNat_ne]
     have h4 : isIfCont.eval env = 0 := by simp [hisIfCont, htag, tag_ne_of_toNat_ne]
     have h5 : isUnopCont.eval env = 0 := by simp [hisUnopCont, htag, tag_ne_of_toNat_ne]
     have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, htag, tag_ne_of_toNat_ne]
     have h7 : isBinop2Cont.eval env = 1 := by simp [hisBinop2Cont, htag]
-    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1, h2, h3, h4, h5, h6, h7]
+    have hk : knownCont.eval env = 1 := by simp [hknownCont, h0, h1', h2', h3, h4, h5, h6, h7]
+    have hactU1 : activeUnconsCont.eval env = 1 := by simp [hactiveUnconsCont, hact, hk, h0]
+    have hfc0 : funcClosOrRec.eval env = 0 := by simp [hfuncClosOrRec, h2']
+    have hactU2 : activeU2.eval env = 1 := by simp [hactiveU2, hact, h1', h3, h4, h6, h7, hfc0]
     have hact1 : activeB2.eval env = 1 := by simp [hactiveB2, hact, h7]
-    have ⟨_, hp1⟩ := hb2P1 hact1
+    have hp1 := hkPair hactU1
     rw [hcontHash] at hp1; simp only [Lang.encodeCont] at hp1
     rcases hashPair_eq_imp_eq_or_collision hp1 with ⟨hpOpV1, hk'⟩ | hcol
-    · have ⟨_, hp2⟩ := hb2P2 hact1
-      have hp2h : b2P1.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeVal v1) := by
+    · have hp2 := hu2Pair hactU2
+      have hp2h : kPair.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeVal v1) := by
         simpa [Lang.mkPair] using congrArg Ptr.hash hpOpV1
       rw [hp2h] at hp2
       rcases hashPair_eq_imp_eq_or_collision hp2 with ⟨hopEq, hv1⟩ | hcol
-      · rw [h0, h1, h2, h3, h4, h5, h6, h7, hk, sub_self]
+      · rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self]
         simp only [weightedSumStepOut_cons_zero]
         rw [weightedSumStepOut_cons_one _ _ (by simp)]
-        have hrel := stepOp2_sound _ env activeB2 b2P2.1 b2P2.2 vPtr op v1 v
+        have hrel := stepOp2_sound _ env activeB2 u2Pair.1 u2Pair.2 vPtr op v1 v
           hwf.2.2.1 hwf.1 hss.2.2.1 hss.1 hact1 hopEq hv1 hv hcOp2
         dsimp only at hrel
         cases hop : Lang.evalOp2 op v1 v with
@@ -1262,96 +1398,98 @@ theorem stepValCont_complete_inactive (proj : H → Store) (n : Nat) (h : H) (en
     at hisOutermost hisArgCont hisFuncCont hisLetCont hisIfCont hisUnopCont hisBinop1Cont hisBinop2Cont
   have hArgB : IsBool (isArgCont.eval env) := by rw [hisArgCont]; exact isBool_ite_eq _ _
   have hFuncB : IsBool (isFuncCont.eval env) := by rw [hisFuncCont]; exact isBool_ite_eq _ _
-  have hLetB : IsBool (isLetCont.eval env) := by rw [hisLetCont]; exact isBool_ite_eq _ _
-  have hIfB : IsBool (isIfCont.eval env) := by rw [hisIfCont]; exact isBool_ite_eq _ _
   have hUnopB : IsBool (isUnopCont.eval env) := by rw [hisUnopCont]; exact isBool_ite_eq _ _
   have hB1B : IsBool (isBinop1Cont.eval env) := by rw [hisBinop1Cont]; exact isBool_ite_eq _ _
   have hB2B : IsBool (isBinop2Cont.eval env) := by rw [hisBinop2Cont]; exact isBool_ite_eq _ _
   refine bind_complete_step (materialize_implements (F := VestaFp) (H := H) "knownValCont") hh
     trivial trivial fun knownCont _ hknownCont hh => ?_
   simp only [materializeSpec, evalShape_single, Lin.eval_add] at hknownCont
-  -- argCont
-  refine bind_complete_step (x := (active, isArgCont)) hAnd hh ⟨Or.inl hact0, hArgB⟩ trivial fun activeArg _ hactiveArg hh => ?_
-  have harg0 : activeArg.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveArg; exact hactiveArg
-  refine bind_complete_step (x := (activeArg, cont))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.argCont) hh trivial (Or.inl harg0) fun argP1 _ _ hh => ?_
-  refine bind_complete_step (x := (activeArg, argP1.1))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hh trivial (Or.inl harg0) fun argP2 _ _ hh => ?_
-  refine bind_complete_step (x := (vPtr, argP1.2)) hHash hh trivial trivial fun funcKH _ _ hh => ?_
-  -- funcCont
-  refine bind_complete_step (x := (active, isFuncCont)) hAnd hh ⟨Or.inl hact0, hFuncB⟩ trivial fun activeFunc _ hactiveFunc hh => ?_
-  have hfunc0 : activeFunc.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveFunc; exact hactiveFunc
-  refine bind_complete_step (x := (activeFunc, cont))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.funcCont) hh trivial (Or.inl hfunc0) fun fnP _ _ hh => ?_
-  refine bind_complete_step (x := (fnP.1.tag, .const Tag.closure)) hisEq hh trivial trivial fun fnIsClos _ hfnIsClos hh => ?_
-  refine bind_complete_step (x := (fnP.1.tag, .const Tag.recClosure)) hisEq hh trivial trivial fun fnIsRecClos _ hfnIsRecClos hh => ?_
+  -- Shared opening #1
+  have hNonOutB : IsBool ((knownCont - isOutermost).eval env) := by
+    simp only [Lin.eval_sub, hknownCont, hisOutermost, hisArgCont, hisFuncCont, hisLetCont,
+      hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont]
+    exact isBool_valCont_sub_outermost (cont.tag.eval env)
+  refine bind_complete_step (x := (active, knownCont - isOutermost)) hAnd hh
+    ⟨Or.inl hact0, hNonOutB⟩ trivial fun activeUnconsCont _ hactiveUnconsCont hh => ?_
+  have hu10 : activeUnconsCont.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveUnconsCont; exact hactiveUnconsCont
+  refine bind_complete_step (x := (activeUnconsCont, cont.hash))
+    (condUnconsHash_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hh
+    trivial (Or.inl hu10) fun kPair _ _ hh => ?_
+  -- Function tag checks
+  refine bind_complete_step (x := (kPair.1.tag, .const Tag.closure)) hisEq hh trivial trivial fun fnIsClos _ hfnIsClos hh => ?_
+  refine bind_complete_step (x := (kPair.1.tag, .const Tag.recClosure)) hisEq hh trivial trivial fun fnIsRecClos _ hfnIsRecClos hh => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hfnIsClos hfnIsRecClos
   have hfnClosB : IsBool (fnIsClos.eval env) := by rw [hfnIsClos]; exact isBool_ite_eq _ _
   have hfnRecClosB : IsBool (fnIsRecClos.eval env) := by rw [hfnIsRecClos]; exact isBool_ite_eq _ _
-  refine bind_complete_step (x := (activeFunc, fnIsClos)) hAnd hh ⟨Or.inl hfunc0, hfnClosB⟩ trivial fun activeClos _ hactiveClos hh => ?_
-  have hclos0 : activeClos.eval env = 0 := by simp [boolAndSpec, hfunc0] at hactiveClos; exact hactiveClos
-  refine bind_complete_step (x := (activeFunc, fnIsRecClos)) hAnd hh ⟨Or.inl hfunc0, hfnRecClosB⟩ trivial fun activeRecClos _ hactiveRecClos hh => ?_
-  have hrclos0 : activeRecClos.eval env = 0 := by simp [boolAndSpec, hfunc0] at hactiveRecClos; exact hactiveRecClos
-  refine bind_complete_step (x := (activeClos, fnP.1))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.closure) hh trivial (Or.inl hclos0) fun closP _ _ hh => ?_
-  refine bind_complete_step (x := (vPtr, closP.2)) hHash hh trivial trivial fun cNewEnvH _ _ hh => ?_
-  refine bind_complete_step (x := (activeRecClos, fnP.1))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.recClosure) hh trivial (Or.inl hrclos0) fun recP _ _ hh => ?_
-  refine bind_complete_step (x := (fnP.1, recP.2)) hHash hh trivial trivial fun rEnv1H _ _ hh => ?_
-  refine bind_complete_step (x := (vPtr, ⟨.const Tag.envCons, rEnv1H⟩)) hHash hh trivial trivial fun rEnv2H _ _ hh => ?_
-  refine bind_complete_step (x := (fnIsClos, closP.1, recP.1)) (selectPtr_implements (H := H)) hh hfnClosB trivial fun fnBody _ _ hh => ?_
-  refine bind_complete_step (x := (fnIsClos, ⟨.const Tag.envCons, cNewEnvH⟩, ⟨.const Tag.envCons, rEnv2H⟩))
-    (selectPtr_implements (H := H)) hh hfnClosB trivial fun fnNewEnv _ _ hh => ?_
-  -- letCont
-  refine bind_complete_step (x := (active, isLetCont)) hAnd hh ⟨Or.inl hact0, hLetB⟩ trivial fun activeLet _ hactiveLet hh => ?_
-  have hlet0 : activeLet.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveLet; exact hactiveLet
-  refine bind_complete_step (x := (activeLet, cont))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.letCont) hh trivial (Or.inl hlet0) fun letP1 _ _ hh => ?_
-  refine bind_complete_step (x := (activeLet, letP1.1))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hh trivial (Or.inl hlet0) fun letP2 _ _ hh => ?_
-  refine bind_complete_step (x := (vPtr, letP2.2)) hHash hh trivial trivial fun letNewEnvH _ _ hh => ?_
-  -- ifCont
-  refine bind_complete_step (x := (active, isIfCont)) hAnd hh ⟨Or.inl hact0, hIfB⟩ trivial fun activeIf _ hactiveIf hh => ?_
-  have hif0 : activeIf.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveIf; exact hactiveIf
-  refine bind_complete_step (x := (activeIf, cont))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.ifCont) hh trivial (Or.inl hif0) fun ifP1 _ _ hh => ?_
-  refine bind_complete_step (x := (activeIf, ifP1.1))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hh trivial (Or.inl hif0) fun ifP2 _ _ hh => ?_
-  refine bind_complete_step (x := (activeIf, ifP2.1))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hh trivial (Or.inl hif0) fun ifP3 _ _ hh => ?_
+  have hClosSumB : IsBool ((fnIsClos + fnIsRecClos).eval env) := by
+    simp only [Lin.eval_add, hfnIsClos, hfnIsRecClos]; exact isBool_closSum _
+  refine bind_complete_step (x := (isFuncCont, fnIsClos + fnIsRecClos)) hAnd hh
+    ⟨hFuncB, hClosSumB⟩ trivial fun funcClosOrRec _ hfuncClosOrRec hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_add] at hfuncClosOrRec
+  -- Shared opening #2
+  have hU2SelB : IsBool (((isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont) +
+      funcClosOrRec).eval env) := by
+    simp only [Lin.eval_add, hisArgCont, hisLetCont, hisIfCont, hisBinop1Cont, hisBinop2Cont,
+      hfuncClosOrRec, hisFuncCont]
+    exact isBool_valCont_pairK1_add_func (cont.tag.eval env) hClosSumB
+  refine bind_complete_step
+    (x := (active, (isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont) + funcClosOrRec))
+    hAnd hh ⟨Or.inl hact0, hU2SelB⟩ trivial fun activeU2 _ hactiveU2 hh => ?_
+  have hu20 : activeU2.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveU2; exact hactiveU2
+  refine bind_complete_step (x := (activeU2, kPair.1.hash))
+    (condUnconsHash_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hh
+    trivial (Or.inl hu20) fun u2Pair _ _ hh => ?_
+  -- Shared opening #3
+  have hU3SelB : IsBool ((isIfCont + isBinop1Cont).eval env) := by
+    simp only [Lin.eval_add, hisIfCont, hisBinop1Cont]
+    exact isBool_valCont_if_or_b1 (cont.tag.eval env)
+  refine bind_complete_step (x := (active, isIfCont + isBinop1Cont)) hAnd hh
+    ⟨Or.inl hact0, hU3SelB⟩ trivial fun activeU3 _ hactiveU3 hh => ?_
+  have hu30 : activeU3.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveU3; exact hactiveU3
+  refine bind_complete_step (x := (isBinop1Cont, kPair.2, u2Pair.1))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun u3Target _ _ hh => ?_
+  refine bind_complete_step (x := (activeU3, u3Target.hash))
+    (condUnconsHash_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hh
+    trivial (Or.inl hu30) fun u3Pair _ _ hh => ?_
+  -- ifCont branch
   refine bind_complete_step (x := (vPtr.tag, .const Tag.nil)) hisEq hh trivial trivial fun vIsNil _ hvIsNil hh => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hvIsNil
   have hvIsNilB : IsBool (vIsNil.eval env) := by rw [hvIsNil]; exact isBool_ite_eq _ _
-  refine bind_complete_step (x := (vIsNil, ifP3.2, ifP3.1)) (selectPtr_implements (H := H)) hh hvIsNilB trivial fun branch _ _ hh => ?_
-  -- unopCont
+  refine bind_complete_step (x := (vIsNil, u3Pair.2, u3Pair.1))
+    (selectPtr_implements (H := H)) hh hvIsNilB trivial fun branch _ _ hh => ?_
+  -- unopCont and binop2Cont
   refine bind_complete_step (x := (active, isUnopCont)) hAnd hh ⟨Or.inl hact0, hUnopB⟩ trivial fun activeUnop _ hactiveUnop hh => ?_
   have hunop0 : activeUnop.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveUnop; exact hactiveUnop
-  refine bind_complete_step (x := (activeUnop, cont))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.unopCont) hh trivial (Or.inl hunop0) fun unopP _ _ hh => ?_
-  refine bind_complete_step (x := (activeUnop, unopP.1, vPtr))
+  refine bind_complete_step (x := (activeUnop, kPair.1, vPtr))
     (stepOp1Ptr_implements (H := H) proj) hh (by simp [stepOp1PtrSpec, hunop0, IsBool])
     (Or.inl hunop0) fun op1Res _ _ hh => ?_
-  -- binop1Cont
-  refine bind_complete_step (x := (active, isBinop1Cont)) hAnd hh ⟨Or.inl hact0, hB1B⟩ trivial fun activeB1 _ hactiveB1 hh => ?_
-  have hb10 : activeB1.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveB1; exact hactiveB1
-  refine bind_complete_step (x := (activeB1, cont))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.binop1Cont) hh trivial (Or.inl hb10) fun b1P1 _ _ hh => ?_
-  refine bind_complete_step (x := (activeB1, b1P1.1))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hh trivial (Or.inl hb10) fun b1P2 _ _ hh => ?_
-  refine bind_complete_step (x := (activeB1, b1P1.2))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hh trivial (Or.inl hb10) fun b1P3 _ _ hh => ?_
-  refine bind_complete_step (x := (b1P2.1, vPtr)) hHash hh trivial trivial fun pOpV1H _ _ hh => ?_
-  refine bind_complete_step (x := (⟨.const Tag.pair, pOpV1H⟩, b1P3.2)) hHash hh trivial trivial fun b2KH _ _ hh => ?_
-  -- binop2Cont
   refine bind_complete_step (x := (active, isBinop2Cont)) hAnd hh ⟨Or.inl hact0, hB2B⟩ trivial fun activeB2 _ hactiveB2 hh => ?_
   have hb20 : activeB2.eval env = 0 := by simp [boolAndSpec, hact0] at hactiveB2; exact hactiveB2
-  refine bind_complete_step (x := (activeB2, cont))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.binop2Cont) hh trivial (Or.inl hb20) fun b2P1 _ _ hh => ?_
-  refine bind_complete_step (x := (activeB2, b2P1.1))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hh trivial (Or.inl hb20) fun b2P2 _ _ hh => ?_
-  refine bind_complete_step (x := (activeB2, b2P2.1, b2P2.2, vPtr))
+  refine bind_complete_step (x := (activeB2, u2Pair.1, u2Pair.2, vPtr))
     (stepOp2Ptr_implements (H := H)) hh (by simp [stepOp2PtrSpec, stepOp2PtrPre, hb20, IsBool])
     trivial fun op2Res _ _ hh => ?_
+  -- Shared hash #1
+  refine bind_complete_step (x := (isFuncCont, fnIsRecClos)) hAnd hh ⟨hFuncB, hfnRecClosB⟩ trivial fun funcRecClos _ hfuncRecClos hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hfuncRecClos
+  have hFuncRecB : IsBool (funcRecClos.eval env) := by rw [hfuncRecClos]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (funcRecClos, kPair.1, vPtr))
+    (selectPtr_implements (H := H)) hh hFuncRecB trivial fun h1A0 _ _ hh => ?_
+  refine bind_complete_step (x := (isBinop1Cont, u2Pair.1, h1A0))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h1A _ _ hh => ?_
+  refine bind_complete_step (x := (isArgCont, kPair.2, u2Pair.2))
+    (selectPtr_implements (H := H)) hh hArgB trivial fun h1B0 _ _ hh => ?_
+  refine bind_complete_step (x := (isBinop1Cont, vPtr, h1B0))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h1B _ _ hh => ?_
+  refine bind_complete_step (x := (h1A, h1B)) hHash hh trivial trivial fun h1 _ _ hh => ?_
+  -- Shared hash #2
+  refine bind_complete_step (x := (isBinop1Cont, ⟨.const Tag.pair, h1⟩, vPtr))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h2A _ _ hh => ?_
+  refine bind_complete_step (x := (isBinop1Cont, u3Pair.2, ⟨.const Tag.envCons, h1⟩))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h2B _ _ hh => ?_
+  refine bind_complete_step (x := (h2A, h2B)) hHash hh trivial trivial fun h2 _ _ hh => ?_
+  -- funcCont new env hash
+  refine bind_complete_step (x := (fnIsClos, h1, h2))
+    (select_implements (F := VestaFp) (H := H)) hh hfnClosB trivial fun fnNewEnvH _ _ hh => ?_
   -- final caseSelectOneHotStepOut
   exact caseSelectOneHotStepOut_complete (H := H) _ h env _
     (valCont_cases_sum_one (H := H) env isOutermost isArgCont isFuncCont isLetCont isIfCont
@@ -1402,278 +1540,312 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
   refine bind_honest_both (P := P) (materialize_implements (F := VestaFp) (H := H) "knownValCont") hh
     trivial trivial fun knownCont _ hknownCont hh => ?_
   simp only [materializeSpec, evalShape_single, Lin.eval_add] at hknownCont
-  -- argCont
-  refine bind_honest_both (P := P) (x := (active, isArgCont)) hAnd hh ⟨Or.inr hact1, hArgB⟩ trivial fun activeArg _ hactiveArg hh => ?_
-  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveArg
-  have hargAdv1 : activeArg.eval env = 0 ∨
-      (activeArg.eval env = 1 ∧ cont.tag.eval env = Tag.argCont ∧
-        ∃ a b, (proj h).pairs[cont.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = cont.hash.eval env) := by
+  -- Shared opening #1: cont -> (k1, k2)
+  have hNonOutB : IsBool ((knownCont - isOutermost).eval env) := by
+    simp only [Lin.eval_sub, hknownCont, hisOutermost, hisArgCont, hisFuncCont, hisLetCont,
+      hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont]
+    exact isBool_valCont_sub_outermost (cont.tag.eval env)
+  refine bind_honest_both (P := P) (x := (active, knownCont - isOutermost)) hAnd hh
+    ⟨Or.inr hact1, hNonOutB⟩ trivial fun activeUnconsCont _ hactiveUnconsCont hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub] at hactiveUnconsCont
+  have hU1Adv : activeUnconsCont.eval env = 0 ∨
+      (activeUnconsCont.eval env = 1 ∧
+        ∃ a b, (proj h).pairs[cont.hash.eval env]? = some (a, b) ∧
+          Lang.hashPair a b = cont.hash.eval env) := by
     cases k with
+    | terminal => exact absurd rfl hk_ne.1
+    | error => exact absurd rfl hk_ne.2
+    | outermost =>
+      left
+      have ht : cont.tag.eval env = Tag.outermost := by simpa [Lang.encodeCont, outermostPtr] using hcontTag
+      simp [hactiveUnconsCont, hknownCont, hisOutermost, hisArgCont, hisFuncCont, hisLetCont,
+        hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+    | lookup _ _ =>
+      left
+      have ht : cont.tag.eval env = Tag.lookupCont := by simpa [Lang.encodeCont] using hcontTag
+      simp [hactiveUnconsCont, hknownCont, hisOutermost, hisArgCont, hisFuncCont, hisLetCont,
+        hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
     | arg argE savedEnv k' =>
       right
       have ht : cont.tag.eval env = Tag.argCont := by simpa [Lang.encodeCont] using hcontTag
-      refine ⟨by simp [hactiveArg, hact1, hisArgCont, ht], ht,
+      exact ⟨by simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
         Lang.mkPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv), Lang.encodeCont k',
         by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.argCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveArg, hisArgCont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.argCont hh hargAdv1 fun argP1 _ hargP1Out hh => ?_
-  have hargAdv2 : activeArg.eval env = 0 ∨
-      (activeArg.eval env = 1 ∧ argP1.1.tag.eval env = Tag.pair ∧
-        ∃ a b, (proj h).pairs[argP1.1.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = argP1.1.hash.eval env) := by
-    cases k with
-    | arg argE savedEnv k' =>
-      right
-      have ht : cont.tag.eval env = Tag.argCont := by simpa [Lang.encodeCont] using hcontTag
-      have h1 : activeArg.eval env = 1 := by simp [hactiveArg, hact1, hisArgCont, ht]
-      have ⟨hp1, _⟩ := hargP1Out (Lang.mkPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv))
-        (Lang.encodeCont k') h1 (by rw [hcontHash]; exact hstore.1)
-      have hp1t : argP1.1.tag.eval env = Tag.pair := congrArg Ptr.tag hp1
-      have hp1h : argP1.1.hash.eval env = Lang.hashPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv) :=
-        congrArg Ptr.hash hp1
-      exact ⟨h1, hp1t, Lang.encodeExpr argE, Lang.encodeEnv savedEnv, by rw [hp1h]; exact hstore.2, hp1h.symm⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.argCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveArg, hisArgCont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.pair hh hargAdv2 fun argP2 _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (vPtr, argP1.2)) hHash hh trivial trivial fun funcKH _ _ hh => ?_
-  -- funcCont
-  refine bind_honest_both (P := P) (x := (active, isFuncCont)) hAnd hh ⟨Or.inr hact1, hFuncB⟩ trivial fun activeFunc _ hactiveFunc hh => ?_
-  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveFunc
-  have hactFuncB : IsBool (activeFunc.eval env) := by rw [hactiveFunc]; split_ifs <;> simp [IsBool]
-  have hfuncAdv : activeFunc.eval env = 0 ∨
-      (activeFunc.eval env = 1 ∧ cont.tag.eval env = Tag.funcCont ∧
-        ∃ a b, (proj h).pairs[cont.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = cont.hash.eval env) := by
-    cases k with
     | func fnVal k' =>
       right
       have ht : cont.tag.eval env = Tag.funcCont := by simpa [Lang.encodeCont] using hcontTag
-      exact ⟨by simp [hactiveFunc, hact1, hisFuncCont, ht], ht,
-        Lang.encodeVal fnVal, Lang.encodeCont k', by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.funcCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveFunc, hisFuncCont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.funcCont hh hfuncAdv fun fnP _ hfnPOut hh => ?_
-  refine bind_honest_both (P := P) (x := (fnP.1.tag, .const Tag.closure)) hisEq hh trivial trivial fun fnIsClos _ hfnIsClos hh => ?_
-  refine bind_honest_both (P := P) (x := (fnP.1.tag, .const Tag.recClosure)) hisEq hh trivial trivial fun fnIsRecClos _ hfnIsRecClos hh => ?_
-  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hfnIsClos hfnIsRecClos
-  have hfnClosB : IsBool (fnIsClos.eval env) := by rw [hfnIsClos]; exact isBool_ite_eq _ _
-  have hfnRecClosB : IsBool (fnIsRecClos.eval env) := by rw [hfnIsRecClos]; exact isBool_ite_eq _ _
-  refine bind_honest_both (P := P) (x := (activeFunc, fnIsClos)) hAnd hh ⟨hactFuncB, hfnClosB⟩ trivial fun activeClos _ hactiveClos hh => ?_
-  refine bind_honest_both (P := P) (x := (activeFunc, fnIsRecClos)) hAnd hh ⟨hactFuncB, hfnRecClosB⟩ trivial fun activeRecClos _ hactiveRecClos hh => ?_
-  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveClos hactiveRecClos
-  have hclosAdv : activeClos.eval env = 0 ∨
-      (activeClos.eval env = 1 ∧ fnP.1.tag.eval env = Tag.closure ∧
-        ∃ a b, (proj h).pairs[fnP.1.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = fnP.1.hash.eval env) := by
-    cases k with
-    | func fnVal k' =>
-      have ht : cont.tag.eval env = Tag.funcCont := by simpa [Lang.encodeCont] using hcontTag
-      have hf1 : activeFunc.eval env = 1 := by simp [hactiveFunc, hact1, hisFuncCont, ht]
-      have ⟨hfnEq, _⟩ := hfnPOut (Lang.encodeVal fnVal) (Lang.encodeCont k') hf1 (by rw [hcontHash]; exact hstore.1)
-      have hft : fnP.1.tag.eval env = (Lang.encodeVal fnVal).tag := congrArg Ptr.tag hfnEq
-      have hfh : fnP.1.hash.eval env = (Lang.encodeVal fnVal).hash := congrArg Ptr.hash hfnEq
-      cases fnVal with
-      | closure body cEnv =>
-        right
-        exact ⟨by simp [hactiveClos, hf1, hfnIsClos, hft, Lang.encodeVal], by simpa [Lang.encodeVal] using hft,
-          Lang.encodeExpr body, Lang.encodeEnv cEnv,
-          by rw [hfh]; exact hstore.2.1 body cEnv rfl, by rw [hfh]; rfl⟩
-      | _ =>
-        left
-        have hne : fnP.1.tag.eval env ≠ Tag.closure := by
-          rw [hft]; simp [Lang.encodeVal, nilPtr, tag_ne_of_toNat_ne]
-        simp [hactiveClos, hfnIsClos, hne]
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.funcCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      have hf0 : activeFunc.eval env = 0 := by simp [hactiveFunc, hisFuncCont, ht]
-      simp [hactiveClos, hf0]
-  have hrecAdv : activeRecClos.eval env = 0 ∨
-      (activeRecClos.eval env = 1 ∧ fnP.1.tag.eval env = Tag.recClosure ∧
-        ∃ a b, (proj h).pairs[fnP.1.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = fnP.1.hash.eval env) := by
-    cases k with
-    | func fnVal k' =>
-      have ht : cont.tag.eval env = Tag.funcCont := by simpa [Lang.encodeCont] using hcontTag
-      have hf1 : activeFunc.eval env = 1 := by simp [hactiveFunc, hact1, hisFuncCont, ht]
-      have ⟨hfnEq, _⟩ := hfnPOut (Lang.encodeVal fnVal) (Lang.encodeCont k') hf1 (by rw [hcontHash]; exact hstore.1)
-      have hft : fnP.1.tag.eval env = (Lang.encodeVal fnVal).tag := congrArg Ptr.tag hfnEq
-      have hfh : fnP.1.hash.eval env = (Lang.encodeVal fnVal).hash := congrArg Ptr.hash hfnEq
-      cases fnVal with
-      | recClosure fnBody cEnv =>
-        right
-        exact ⟨by simp [hactiveRecClos, hf1, hfnIsRecClos, hft, Lang.encodeVal], by simpa [Lang.encodeVal] using hft,
-          Lang.encodeExpr fnBody, Lang.encodeEnv cEnv,
-          by rw [hfh]; exact hstore.2.2 fnBody cEnv rfl, by rw [hfh]; rfl⟩
-      | _ =>
-        left
-        have hne : fnP.1.tag.eval env ≠ Tag.recClosure := by
-          rw [hft]; simp [Lang.encodeVal, nilPtr, tag_ne_of_toNat_ne]
-        simp [hactiveRecClos, hfnIsRecClos, hne]
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.funcCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      have hf0 : activeFunc.eval env = 0 := by simp [hactiveFunc, hisFuncCont, ht]
-      simp [hactiveRecClos, hf0]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.closure hh hclosAdv fun closP _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (vPtr, closP.2)) hHash hh trivial trivial fun cNewEnvH _ _ hh => ?_
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.recClosure hh hrecAdv fun recP _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (fnP.1, recP.2)) hHash hh trivial trivial fun rEnv1H _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (vPtr, ⟨.const Tag.envCons, rEnv1H⟩)) hHash hh trivial trivial fun rEnv2H _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (fnIsClos, closP.1, recP.1)) (selectPtr_implements (H := H)) hh hfnClosB trivial fun fnBody _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (fnIsClos, ⟨.const Tag.envCons, cNewEnvH⟩, ⟨.const Tag.envCons, rEnv2H⟩))
-    (selectPtr_implements (H := H)) hh hfnClosB trivial fun fnNewEnv _ _ hh => ?_
-  -- letCont
-  refine bind_honest_both (P := P) (x := (active, isLetCont)) hAnd hh ⟨Or.inr hact1, hLetB⟩ trivial fun activeLet _ hactiveLet hh => ?_
-  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveLet
-  have hletAdv1 : activeLet.eval env = 0 ∨
-      (activeLet.eval env = 1 ∧ cont.tag.eval env = Tag.letCont ∧
-        ∃ a b, (proj h).pairs[cont.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = cont.hash.eval env) := by
-    cases k with
+      exact ⟨by simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
+        Lang.encodeVal fnVal, Lang.encodeCont k',
+        by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
     | let_ body savedEnv k' =>
       right
       have ht : cont.tag.eval env = Tag.letCont := by simpa [Lang.encodeCont] using hcontTag
-      exact ⟨by simp [hactiveLet, hact1, hisLetCont, ht], ht,
+      exact ⟨by simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
         Lang.mkPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv), Lang.encodeCont k',
         by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.letCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveLet, hisLetCont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.letCont hh hletAdv1 fun letP1 _ hletP1Out hh => ?_
-  have hletAdv2 : activeLet.eval env = 0 ∨
-      (activeLet.eval env = 1 ∧ letP1.1.tag.eval env = Tag.pair ∧
-        ∃ a b, (proj h).pairs[letP1.1.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = letP1.1.hash.eval env) := by
-    cases k with
-    | let_ body savedEnv k' =>
-      right
-      have ht : cont.tag.eval env = Tag.letCont := by simpa [Lang.encodeCont] using hcontTag
-      have h1 : activeLet.eval env = 1 := by simp [hactiveLet, hact1, hisLetCont, ht]
-      have ⟨hp1, _⟩ := hletP1Out (Lang.mkPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv))
-        (Lang.encodeCont k') h1 (by rw [hcontHash]; exact hstore.1)
-      have hp1t : letP1.1.tag.eval env = Tag.pair := congrArg Ptr.tag hp1
-      have hp1h : letP1.1.hash.eval env = Lang.hashPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv) :=
-        congrArg Ptr.hash hp1
-      exact ⟨h1, hp1t, Lang.encodeExpr body, Lang.encodeEnv savedEnv, by rw [hp1h]; exact hstore.2, hp1h.symm⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.letCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveLet, hisLetCont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.pair hh hletAdv2 fun letP2 _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (vPtr, letP2.2)) hHash hh trivial trivial fun letNewEnvH _ _ hh => ?_
-  -- ifCont
-  refine bind_honest_both (P := P) (x := (active, isIfCont)) hAnd hh ⟨Or.inr hact1, hIfB⟩ trivial fun activeIf _ hactiveIf hh => ?_
-  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveIf
-  have hifAdv1 : activeIf.eval env = 0 ∨
-      (activeIf.eval env = 1 ∧ cont.tag.eval env = Tag.ifCont ∧
-        ∃ a b, (proj h).pairs[cont.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = cont.hash.eval env) := by
-    cases k with
     | if_ t e savedEnv k' =>
       right
       have ht : cont.tag.eval env = Tag.ifCont := by simpa [Lang.encodeCont] using hcontTag
-      exact ⟨by simp [hactiveIf, hact1, hisIfCont, ht], ht,
+      exact ⟨by simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
         Lang.mkPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv),
         Lang.encodeCont k', by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.ifCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveIf, hisIfCont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.ifCont hh hifAdv1 fun ifP1 _ hifP1Out hh => ?_
-  have hifAdv2 : activeIf.eval env = 0 ∨
-      (activeIf.eval env = 1 ∧ ifP1.1.tag.eval env = Tag.pair ∧
-        ∃ a b, (proj h).pairs[ifP1.1.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = ifP1.1.hash.eval env) := by
-    cases k with
-    | if_ t e savedEnv k' =>
-      right
-      have ht : cont.tag.eval env = Tag.ifCont := by simpa [Lang.encodeCont] using hcontTag
-      have h1 : activeIf.eval env = 1 := by simp [hactiveIf, hact1, hisIfCont, ht]
-      have ⟨hp1, _⟩ := hifP1Out
-        (Lang.mkPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv))
-        (Lang.encodeCont k') h1 (by rw [hcontHash]; exact hstore.1)
-      have hp1t : ifP1.1.tag.eval env = Tag.pair := congrArg Ptr.tag hp1
-      have hp1h : ifP1.1.hash.eval env =
-          Lang.hashPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv) :=
-        congrArg Ptr.hash hp1
-      exact ⟨h1, hp1t, Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e), Lang.encodeEnv savedEnv,
-        by rw [hp1h]; exact hstore.2.1, hp1h.symm⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.ifCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveIf, hisIfCont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.pair hh hifAdv2 fun ifP2 _ hifP2Out hh => ?_
-  have hifAdv3 : activeIf.eval env = 0 ∨
-      (activeIf.eval env = 1 ∧ ifP2.1.tag.eval env = Tag.pair ∧
-        ∃ a b, (proj h).pairs[ifP2.1.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = ifP2.1.hash.eval env) := by
-    cases k with
-    | if_ t e savedEnv k' =>
-      right
-      have ht : cont.tag.eval env = Tag.ifCont := by simpa [Lang.encodeCont] using hcontTag
-      have h1 : activeIf.eval env = 1 := by simp [hactiveIf, hact1, hisIfCont, ht]
-      have ⟨hp1, _⟩ := hifP1Out
-        (Lang.mkPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv))
-        (Lang.encodeCont k') h1 (by rw [hcontHash]; exact hstore.1)
-      have hp1h : ifP1.1.hash.eval env =
-          Lang.hashPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv) :=
-        congrArg Ptr.hash hp1
-      have ⟨hp2, _⟩ := hifP2Out (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e))
-        (Lang.encodeEnv savedEnv) h1 (by rw [hp1h]; exact hstore.2.1)
-      have hp2t : ifP2.1.tag.eval env = Tag.pair := congrArg Ptr.tag hp2
-      have hp2h : ifP2.1.hash.eval env = Lang.hashPair (Lang.encodeExpr t) (Lang.encodeExpr e) :=
-        congrArg Ptr.hash hp2
-      exact ⟨h1, hp2t, Lang.encodeExpr t, Lang.encodeExpr e, by rw [hp2h]; exact hstore.2.2, hp2h.symm⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.ifCont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveIf, hisIfCont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.pair hh hifAdv3 fun ifP3 _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (vPtr.tag, .const Tag.nil)) hisEq hh trivial trivial fun vIsNil _ hvIsNil hh => ?_
-  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hvIsNil
-  have hvIsNilB : IsBool (vIsNil.eval env) := by rw [hvIsNil]; exact isBool_ite_eq _ _
-  refine bind_honest_both (P := P) (x := (vIsNil, ifP3.2, ifP3.1)) (selectPtr_implements (H := H)) hh hvIsNilB trivial fun branch _ _ hh => ?_
-  -- unopCont
-  refine bind_honest_both (P := P) (x := (active, isUnopCont)) hAnd hh ⟨Or.inr hact1, hUnopB⟩ trivial fun activeUnop _ hactiveUnop hh => ?_
-  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveUnop
-  have hunopAdv : activeUnop.eval env = 0 ∨
-      (activeUnop.eval env = 1 ∧ cont.tag.eval env = Tag.unopCont ∧
-        ∃ a b, (proj h).pairs[cont.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = cont.hash.eval env) := by
-    cases k with
     | unop op k' =>
       right
       have ht : cont.tag.eval env = Tag.unopCont := by simpa [Lang.encodeCont] using hcontTag
-      exact ⟨by simp [hactiveUnop, hact1, hisUnopCont, ht], ht,
-        op1Ptr op, Lang.encodeCont k', by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
+      exact ⟨by simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
+        op1Ptr op, Lang.encodeCont k',
+        by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
+    | binop1 op a2 savedEnv k' =>
+      right
+      have ht : cont.tag.eval env = Tag.binop1Cont := by simpa [Lang.encodeCont] using hcontTag
+      exact ⟨by simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
+        Lang.mkPair (op2Ptr op) (Lang.encodeExpr a2),
+        Lang.mkPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k'),
+        by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
+    | binop2 op v1 k' =>
+      right
+      have ht : cont.tag.eval env = Tag.binop2Cont := by simpa [Lang.encodeCont] using hcontTag
+      exact ⟨by simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
+        Lang.mkPair (op2Ptr op) (Lang.encodeVal v1), Lang.encodeCont k',
+        by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
+  refine bind_condUnconsHash_honest_both (P := P) proj hh hU1Adv fun kPair _ hkPairOut hh => ?_
+  -- Function value tag checks
+  refine bind_honest_both (P := P) (x := (kPair.1.tag, .const Tag.closure)) hisEq hh trivial trivial fun fnIsClos _ hfnIsClos hh => ?_
+  refine bind_honest_both (P := P) (x := (kPair.1.tag, .const Tag.recClosure)) hisEq hh trivial trivial fun fnIsRecClos _ hfnIsRecClos hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hfnIsClos hfnIsRecClos
+  have hfnClosB : IsBool (fnIsClos.eval env) := by rw [hfnIsClos]; exact isBool_ite_eq _ _
+  have hfnRecClosB : IsBool (fnIsRecClos.eval env) := by rw [hfnIsRecClos]; exact isBool_ite_eq _ _
+  have hClosSumB : IsBool ((fnIsClos + fnIsRecClos).eval env) := by
+    simp only [Lin.eval_add, hfnIsClos, hfnIsRecClos]; exact isBool_closSum _
+  refine bind_honest_both (P := P) (x := (isFuncCont, fnIsClos + fnIsRecClos)) hAnd hh
+    ⟨hFuncB, hClosSumB⟩ trivial fun funcClosOrRec _ hfuncClosOrRec hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_add] at hfuncClosOrRec
+  -- Shared opening #2: k1 -> (u2A, u2B)
+  have hU2SelB : IsBool (((isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont) +
+      funcClosOrRec).eval env) := by
+    simp only [Lin.eval_add, hisArgCont, hisLetCont, hisIfCont, hisBinop1Cont, hisBinop2Cont,
+      hfuncClosOrRec, hisFuncCont]
+    exact isBool_valCont_pairK1_add_func (cont.tag.eval env) hClosSumB
+  refine bind_honest_both (P := P)
+    (x := (active, (isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont) + funcClosOrRec))
+    hAnd hh ⟨Or.inr hact1, hU2SelB⟩ trivial fun activeU2 _ hactiveU2 hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_add] at hactiveU2
+  have hU2Adv : activeU2.eval env = 0 ∨
+      (activeU2.eval env = 1 ∧
+        ∃ a b, (proj h).pairs[kPair.1.hash.eval env]? = some (a, b) ∧
+          Lang.hashPair a b = kPair.1.hash.eval env) := by
+    cases k with
+    | terminal => exact absurd rfl hk_ne.1
+    | error => exact absurd rfl hk_ne.2
+    | outermost =>
+      left
+      have ht : cont.tag.eval env = Tag.outermost := by simpa [Lang.encodeCont, outermostPtr] using hcontTag
+      simp [hactiveU2, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont, hisIfCont,
+        hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+    | lookup _ _ =>
+      left
+      have ht : cont.tag.eval env = Tag.lookupCont := by simpa [Lang.encodeCont] using hcontTag
+      simp [hactiveU2, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont, hisIfCont,
+        hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+    | unop _ _ =>
+      left
+      have ht : cont.tag.eval env = Tag.unopCont := by simpa [Lang.encodeCont] using hcontTag
+      simp [hactiveU2, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont, hisIfCont,
+        hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+    | arg argE savedEnv k' =>
+      right
+      have ht : cont.tag.eval env = Tag.argCont := by simpa [Lang.encodeCont] using hcontTag
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨hp1, _⟩ := hkPairOut (Lang.mkPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv))
+        (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
+      have hp1h : kPair.1.hash.eval env = Lang.hashPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv) :=
+        congrArg Ptr.hash hp1
+      exact ⟨by simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+          hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
+        Lang.encodeExpr argE, Lang.encodeEnv savedEnv, by rw [hp1h]; exact hstore.2, hp1h.symm⟩
+    | func fnVal k' =>
+      have ht : cont.tag.eval env = Tag.funcCont := by simpa [Lang.encodeCont] using hcontTag
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨hfnEq, _⟩ := hkPairOut (Lang.encodeVal fnVal) (Lang.encodeCont k') hu1
+        (by rw [hcontHash]; exact hstore.1)
+      have hft : kPair.1.tag.eval env = (Lang.encodeVal fnVal).tag := congrArg Ptr.tag hfnEq
+      have hfh : kPair.1.hash.eval env = (Lang.encodeVal fnVal).hash := congrArg Ptr.hash hfnEq
+      cases fnVal with
+      | closure body cEnv =>
+        right
+        exact ⟨by simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+            hisIfCont, hisBinop1Cont, hisBinop2Cont, hfnIsClos, hfnIsRecClos, ht, hft,
+            Lang.encodeVal, tag_ne_of_toNat_ne],
+          Lang.encodeExpr body, Lang.encodeEnv cEnv,
+          by rw [hfh]; exact hstore.2.1 body cEnv rfl, by rw [hfh]; rfl⟩
+      | recClosure fnBody cEnv =>
+        right
+        exact ⟨by simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+            hisIfCont, hisBinop1Cont, hisBinop2Cont, hfnIsClos, hfnIsRecClos, ht, hft,
+            Lang.encodeVal, tag_ne_of_toNat_ne, tag_closure_ne_recClosure.symm],
+          Lang.encodeExpr fnBody, Lang.encodeEnv cEnv,
+          by rw [hfh]; exact hstore.2.2 fnBody cEnv rfl, by rw [hfh]; rfl⟩
+      | nil | cons _ _ | sym _ | num _ | u64 _ | comm _ =>
+        left
+        have hnc : kPair.1.tag.eval env ≠ Tag.closure := by
+          rw [hft]; simp [Lang.encodeVal, nilPtr, tag_ne_of_toNat_ne]
+        have hnr : kPair.1.tag.eval env ≠ Tag.recClosure := by
+          rw [hft]; simp [Lang.encodeVal, nilPtr, tag_ne_of_toNat_ne]
+        simp [hactiveU2, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont, hisIfCont,
+          hisBinop1Cont, hisBinop2Cont, hfnIsClos, hfnIsRecClos, ht, hnc, hnr, tag_ne_of_toNat_ne]
+    | let_ body savedEnv k' =>
+      right
+      have ht : cont.tag.eval env = Tag.letCont := by simpa [Lang.encodeCont] using hcontTag
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨hp1, _⟩ := hkPairOut (Lang.mkPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv))
+        (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
+      have hp1h : kPair.1.hash.eval env = Lang.hashPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv) :=
+        congrArg Ptr.hash hp1
+      exact ⟨by simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+          hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
+        Lang.encodeExpr body, Lang.encodeEnv savedEnv, by rw [hp1h]; exact hstore.2, hp1h.symm⟩
+    | if_ t e savedEnv k' =>
+      right
+      have ht : cont.tag.eval env = Tag.ifCont := by simpa [Lang.encodeCont] using hcontTag
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨hp1, _⟩ := hkPairOut
+        (Lang.mkPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv))
+        (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
+      have hp1h : kPair.1.hash.eval env =
+          Lang.hashPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv) :=
+        congrArg Ptr.hash hp1
+      exact ⟨by simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+          hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
+        Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e), Lang.encodeEnv savedEnv,
+        by rw [hp1h]; exact hstore.2.1, hp1h.symm⟩
+    | binop1 op a2 savedEnv k' =>
+      right
+      have ht : cont.tag.eval env = Tag.binop1Cont := by simpa [Lang.encodeCont] using hcontTag
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨hp1, _⟩ := hkPairOut (Lang.mkPair (op2Ptr op) (Lang.encodeExpr a2))
+        (Lang.mkPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k')) hu1 (by rw [hcontHash]; exact hstore.1)
+      have hp1h : kPair.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeExpr a2) :=
+        congrArg Ptr.hash hp1
+      exact ⟨by simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+          hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
+        op2Ptr op, Lang.encodeExpr a2, by rw [hp1h]; exact hstore.2.1, hp1h.symm⟩
+    | binop2 op v1 k' =>
+      right
+      have ht : cont.tag.eval env = Tag.binop2Cont := by simpa [Lang.encodeCont] using hcontTag
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨hp1, _⟩ := hkPairOut (Lang.mkPair (op2Ptr op) (Lang.encodeVal v1))
+        (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
+      have hp1h : kPair.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeVal v1) :=
+        congrArg Ptr.hash hp1
+      exact ⟨by simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+          hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne],
+        op2Ptr op, Lang.encodeVal v1, by rw [hp1h]; exact hstore.2, hp1h.symm⟩
+  refine bind_condUnconsHash_honest_both (P := P) proj hh hU2Adv fun u2Pair _ hu2PairOut hh => ?_
+  -- Shared opening #3: u3Target -> (u3A, u3B)
+  have hU3SelB : IsBool ((isIfCont + isBinop1Cont).eval env) := by
+    simp only [Lin.eval_add, hisIfCont, hisBinop1Cont]
+    exact isBool_valCont_if_or_b1 (cont.tag.eval env)
+  refine bind_honest_both (P := P) (x := (active, isIfCont + isBinop1Cont)) hAnd hh
+    ⟨Or.inr hact1, hU3SelB⟩ trivial fun activeU3 _ hactiveU3 hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_add] at hactiveU3
+  refine bind_honest_both (P := P) (x := (isBinop1Cont, kPair.2, u2Pair.1))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun u3Target _ hu3Target hh => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr] at hu3Target
+  have hU3Adv : activeU3.eval env = 0 ∨
+      (activeU3.eval env = 1 ∧
+        ∃ a b, (proj h).pairs[u3Target.hash.eval env]? = some (a, b) ∧
+          Lang.hashPair a b = u3Target.hash.eval env) := by
+    cases k with
+    | if_ t e savedEnv k' =>
+      right
+      have ht : cont.tag.eval env = Tag.ifCont := by simpa [Lang.encodeCont] using hcontTag
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have hu2 : activeU2.eval env = 1 := by
+        simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+          hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨hp1, _⟩ := hkPairOut
+        (Lang.mkPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv))
+        (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
+      have hp1h : kPair.1.hash.eval env =
+          Lang.hashPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv) :=
+        congrArg Ptr.hash hp1
+      have ⟨hp2, _⟩ := hu2PairOut (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e))
+        (Lang.encodeEnv savedEnv) hu2 (by rw [hp1h]; exact hstore.2.1)
+      have hb10 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, ht, tag_ne_of_toNat_ne]
+      have hu3h : u3Target.hash.eval env = Lang.hashPair (Lang.encodeExpr t) (Lang.encodeExpr e) := by
+        have := congrArg Ptr.hash hu3Target
+        simp only [hb10, zero_ne_one, ↓reduceIte] at this
+        rw [this]; exact congrArg Ptr.hash hp2
+      exact ⟨by simp [hactiveU3, hact1, hisIfCont, hisBinop1Cont, ht, tag_ne_of_toNat_ne],
+        Lang.encodeExpr t, Lang.encodeExpr e, by rw [hu3h]; exact hstore.2.2, hu3h.symm⟩
+    | binop1 op a2 savedEnv k' =>
+      right
+      have ht : cont.tag.eval env = Tag.binop1Cont := by simpa [Lang.encodeCont] using hcontTag
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨_, hp2⟩ := hkPairOut (Lang.mkPair (op2Ptr op) (Lang.encodeExpr a2))
+        (Lang.mkPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k')) hu1 (by rw [hcontHash]; exact hstore.1)
+      have hb11 : isBinop1Cont.eval env = 1 := by simp [hisBinop1Cont, ht]
+      have hu3h : u3Target.hash.eval env = Lang.hashPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k') := by
+        have := congrArg Ptr.hash hu3Target
+        simp only [hb11, ↓reduceIte] at this
+        rw [this]; exact congrArg Ptr.hash hp2
+      exact ⟨by simp [hactiveU3, hact1, hisIfCont, hisBinop1Cont, ht, tag_ne_of_toNat_ne],
+        Lang.encodeEnv savedEnv, Lang.encodeCont k', by rw [hu3h]; exact hstore.2.2, hu3h.symm⟩
     | _ =>
       left
-      have ht : cont.tag.eval env ≠ Tag.unopCont := by
+      have hni : cont.tag.eval env ≠ Tag.ifCont := by
         rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveUnop, hisUnopCont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.unopCont hh hunopAdv fun unopP _ hunopPOut hh => ?_
+      have hnb : cont.tag.eval env ≠ Tag.binop1Cont := by
+        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
+      simp [hactiveU3, hisIfCont, hisBinop1Cont, hni, hnb]
+  refine bind_condUnconsHash_honest_both (P := P) proj hh hU3Adv fun u3Pair _ _ hh => ?_
+  -- ifCont branch
+  refine bind_honest_both (P := P) (x := (vPtr.tag, .const Tag.nil)) hisEq hh trivial trivial fun vIsNil _ hvIsNil hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hvIsNil
+  have hvIsNilB : IsBool (vIsNil.eval env) := by rw [hvIsNil]; exact isBool_ite_eq _ _
+  refine bind_honest_both (P := P) (x := (vIsNil, u3Pair.2, u3Pair.1)) (selectPtr_implements (H := H)) hh hvIsNilB trivial fun branch _ _ hh => ?_
+  -- unopCont
+  refine bind_honest_both (P := P) (x := (active, isUnopCont)) hAnd hh ⟨Or.inr hact1, hUnopB⟩ trivial fun activeUnop _ hactiveUnop hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveUnop
   have hop1Pre : (stepOp1PtrSpec (H := H) proj).pre
-      (evalShape (In := Triple Single Ptr Ptr) env (activeUnop, unopP.1, vPtr)) := by
+      (evalShape (In := Triple Single Ptr Ptr) env (activeUnop, kPair.1, vPtr)) := by
     simp only [stepOp1PtrSpec, evalShape_both, evalShape_single]
     rw [hactiveUnop]; split_ifs <;> simp [IsBool]
   have hop1Adv : (stepOp1PtrSpec (H := H) proj).advice h
-      (evalShape (In := Triple Single Ptr Ptr) env (activeUnop, unopP.1, vPtr)) := by
+      (evalShape (In := Triple Single Ptr Ptr) env (activeUnop, kPair.1, vPtr)) := by
     simp only [stepOp1PtrSpec, stepOp1PtrAdvice, evalShape_both, evalShape_single]
     cases k with
     | unop op k' =>
       right
       have ht : cont.tag.eval env = Tag.unopCont := by simpa [Lang.encodeCont] using hcontTag
       have h1 : activeUnop.eval env = 1 := by simp [hactiveUnop, hact1, hisUnopCont, ht]
-      have ⟨hopEq, _⟩ := hunopPOut (op1Ptr op) (Lang.encodeCont k') h1 (by rw [hcontHash]; exact hstore.1)
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨hopEq, _⟩ := hkPairOut (op1Ptr op) (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
       rw [hopEq, hv]
       refine ⟨h1, ?_, ?_⟩
       · intro _ h01 hvcons
@@ -1715,121 +1887,30 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
       have ht : cont.tag.eval env ≠ Tag.unopCont := by
         rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
       simp [hactiveUnop, hisUnopCont, ht]
-  refine bind_honest_both (P := P) (x := (activeUnop, unopP.1, vPtr))
+  refine bind_honest_both (P := P) (x := (activeUnop, kPair.1, vPtr))
     (stepOp1Ptr_implements (H := H) proj) hh hop1Pre hop1Adv fun op1Res _ hop1Post hh => ?_
   have hop1ErrB : IsBool (op1Res.2.eval env) := hop1Post.1
-  -- binop1Cont
-  refine bind_honest_both (P := P) (x := (active, isBinop1Cont)) hAnd hh ⟨Or.inr hact1, hB1B⟩ trivial fun activeB1 _ hactiveB1 hh => ?_
-  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveB1
-  have hb1Adv1 : activeB1.eval env = 0 ∨
-      (activeB1.eval env = 1 ∧ cont.tag.eval env = Tag.binop1Cont ∧
-        ∃ a b, (proj h).pairs[cont.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = cont.hash.eval env) := by
-    cases k with
-    | binop1 op a2 savedEnv k' =>
-      right
-      have ht : cont.tag.eval env = Tag.binop1Cont := by simpa [Lang.encodeCont] using hcontTag
-      exact ⟨by simp [hactiveB1, hact1, hisBinop1Cont, ht], ht,
-        Lang.mkPair (op2Ptr op) (Lang.encodeExpr a2),
-        Lang.mkPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k'),
-        by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.binop1Cont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveB1, hisBinop1Cont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.binop1Cont hh hb1Adv1 fun b1P1 _ hb1P1Out hh => ?_
-  have hb1Adv2 : activeB1.eval env = 0 ∨
-      (activeB1.eval env = 1 ∧ b1P1.1.tag.eval env = Tag.pair ∧
-        ∃ a b, (proj h).pairs[b1P1.1.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = b1P1.1.hash.eval env) := by
-    cases k with
-    | binop1 op a2 savedEnv k' =>
-      right
-      have ht : cont.tag.eval env = Tag.binop1Cont := by simpa [Lang.encodeCont] using hcontTag
-      have h1 : activeB1.eval env = 1 := by simp [hactiveB1, hact1, hisBinop1Cont, ht]
-      have ⟨hp1, _⟩ := hb1P1Out (Lang.mkPair (op2Ptr op) (Lang.encodeExpr a2))
-        (Lang.mkPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k')) h1 (by rw [hcontHash]; exact hstore.1)
-      have hp1t : b1P1.1.tag.eval env = Tag.pair := congrArg Ptr.tag hp1
-      have hp1h : b1P1.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeExpr a2) :=
-        congrArg Ptr.hash hp1
-      exact ⟨h1, hp1t, op2Ptr op, Lang.encodeExpr a2, by rw [hp1h]; exact hstore.2.1, hp1h.symm⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.binop1Cont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveB1, hisBinop1Cont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.pair hh hb1Adv2 fun b1P2 _ _ hh => ?_
-  have hb1Adv3 : activeB1.eval env = 0 ∨
-      (activeB1.eval env = 1 ∧ b1P1.2.tag.eval env = Tag.pair ∧
-        ∃ a b, (proj h).pairs[b1P1.2.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = b1P1.2.hash.eval env) := by
-    cases k with
-    | binop1 op a2 savedEnv k' =>
-      right
-      have ht : cont.tag.eval env = Tag.binop1Cont := by simpa [Lang.encodeCont] using hcontTag
-      have h1 : activeB1.eval env = 1 := by simp [hactiveB1, hact1, hisBinop1Cont, ht]
-      have ⟨_, hp2⟩ := hb1P1Out (Lang.mkPair (op2Ptr op) (Lang.encodeExpr a2))
-        (Lang.mkPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k')) h1 (by rw [hcontHash]; exact hstore.1)
-      have hp2t : b1P1.2.tag.eval env = Tag.pair := congrArg Ptr.tag hp2
-      have hp2h : b1P1.2.hash.eval env = Lang.hashPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k') :=
-        congrArg Ptr.hash hp2
-      exact ⟨h1, hp2t, Lang.encodeEnv savedEnv, Lang.encodeCont k', by rw [hp2h]; exact hstore.2.2, hp2h.symm⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.binop1Cont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveB1, hisBinop1Cont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.pair hh hb1Adv3 fun b1P3 _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (b1P2.1, vPtr)) hHash hh trivial trivial fun pOpV1H _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (⟨.const Tag.pair, pOpV1H⟩, b1P3.2)) hHash hh trivial trivial fun b2KH _ _ hh => ?_
   -- binop2Cont
   refine bind_honest_both (P := P) (x := (active, isBinop2Cont)) hAnd hh ⟨Or.inr hact1, hB2B⟩ trivial fun activeB2 _ hactiveB2 hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveB2
-  have hb2Adv1 : activeB2.eval env = 0 ∨
-      (activeB2.eval env = 1 ∧ cont.tag.eval env = Tag.binop2Cont ∧
-        ∃ a b, (proj h).pairs[cont.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = cont.hash.eval env) := by
-    cases k with
-    | binop2 op v1 k' =>
-      right
-      have ht : cont.tag.eval env = Tag.binop2Cont := by simpa [Lang.encodeCont] using hcontTag
-      exact ⟨by simp [hactiveB2, hact1, hisBinop2Cont, ht], ht,
-        Lang.mkPair (op2Ptr op) (Lang.encodeVal v1), Lang.encodeCont k',
-        by rw [hcontHash]; exact hstore.1, by rw [hcontHash]; rfl⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.binop2Cont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveB2, hisBinop2Cont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.binop2Cont hh hb2Adv1 fun b2P1 _ hb2P1Out hh => ?_
-  have hb2Adv2 : activeB2.eval env = 0 ∨
-      (activeB2.eval env = 1 ∧ b2P1.1.tag.eval env = Tag.pair ∧
-        ∃ a b, (proj h).pairs[b2P1.1.hash.eval env]? = some (a, b) ∧ Lang.hashPair a b = b2P1.1.hash.eval env) := by
-    cases k with
-    | binop2 op v1 k' =>
-      right
-      have ht : cont.tag.eval env = Tag.binop2Cont := by simpa [Lang.encodeCont] using hcontTag
-      have h1 : activeB2.eval env = 1 := by simp [hactiveB2, hact1, hisBinop2Cont, ht]
-      have ⟨hp1, _⟩ := hb2P1Out (Lang.mkPair (op2Ptr op) (Lang.encodeVal v1))
-        (Lang.encodeCont k') h1 (by rw [hcontHash]; exact hstore.1)
-      have hp1t : b2P1.1.tag.eval env = Tag.pair := congrArg Ptr.tag hp1
-      have hp1h : b2P1.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeVal v1) :=
-        congrArg Ptr.hash hp1
-      exact ⟨h1, hp1t, op2Ptr op, Lang.encodeVal v1, by rw [hp1h]; exact hstore.2, hp1h.symm⟩
-    | _ =>
-      left
-      have ht : cont.tag.eval env ≠ Tag.binop2Cont := by
-        rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
-      simp [hactiveB2, hisBinop2Cont, ht]
-  refine bind_condUnconsPair_honest_both (P := P) proj Tag.pair hh hb2Adv2 fun b2P2 _ hb2P2Out hh => ?_
   have hop2Pre : (stepOp2PtrSpec (H := H)).pre
-      (evalShape (In := Quad Single Ptr Ptr Ptr) env (activeB2, b2P2.1, b2P2.2, vPtr)) := by
+      (evalShape (In := Quad Single Ptr Ptr Ptr) env (activeB2, u2Pair.1, u2Pair.2, vPtr)) := by
     simp only [stepOp2PtrSpec, stepOp2PtrPre, evalShape_both, evalShape_single]
     refine ⟨by rw [hactiveB2]; split_ifs <;> simp [IsBool], fun h1 => ?_⟩
     cases k with
     | binop2 op v1 k' =>
-      have ⟨hp1, _⟩ := hb2P1Out (Lang.mkPair (op2Ptr op) (Lang.encodeVal v1))
-        (Lang.encodeCont k') h1 (by rw [hcontHash]; exact hstore.1)
-      have hp1h : b2P1.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeVal v1) :=
+      have ht : cont.tag.eval env = Tag.binop2Cont := by simpa [Lang.encodeCont] using hcontTag
+      have hu1 : activeUnconsCont.eval env = 1 := by
+        simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+          hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have hu2 : activeU2.eval env = 1 := by
+        simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+          hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+      have ⟨hp1, _⟩ := hkPairOut (Lang.mkPair (op2Ptr op) (Lang.encodeVal v1))
+        (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
+      have hp1h : kPair.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeVal v1) :=
         congrArg Ptr.hash hp1
-      have ⟨_, hv1⟩ := hb2P2Out (op2Ptr op) (Lang.encodeVal v1) h1 (by rw [hp1h]; exact hstore.2)
+      have ⟨_, hv1⟩ := hu2PairOut (op2Ptr op) (Lang.encodeVal v1) hu2 (by rw [hp1h]; exact hstore.2)
       rw [hv1, hv]
       exact ⟨encodeVal_u64_bound' v1, encodeVal_u64_bound' v⟩
     | _ =>
@@ -1837,9 +1918,32 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
       have h0 : activeB2.eval env = 0 := by simp [hactiveB2, hisBinop2Cont, ht]
       exact absurd (h0.symm.trans h1) zero_ne_one
-  refine bind_honest_both (P := P) (x := (activeB2, b2P2.1, b2P2.2, vPtr))
+  refine bind_honest_both (P := P) (x := (activeB2, u2Pair.1, u2Pair.2, vPtr))
     (stepOp2Ptr_implements (H := H)) hh hop2Pre trivial fun op2Res _ hop2Post hh => ?_
   have hop2ErrB : IsBool (op2Res.2.eval env) := hop2Post.1
+  -- Shared hash #1
+  refine bind_honest_both (P := P) (x := (isFuncCont, fnIsRecClos)) hAnd hh
+    ⟨hFuncB, hfnRecClosB⟩ trivial fun funcRecClos _ hfuncRecClos hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hfuncRecClos
+  have hFuncRecB : IsBool (funcRecClos.eval env) := by rw [hfuncRecClos]; split_ifs <;> simp [IsBool]
+  refine bind_honest_both (P := P) (x := (funcRecClos, kPair.1, vPtr))
+    (selectPtr_implements (H := H)) hh hFuncRecB trivial fun h1A0 _ _ hh => ?_
+  refine bind_honest_both (P := P) (x := (isBinop1Cont, u2Pair.1, h1A0))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h1A _ _ hh => ?_
+  refine bind_honest_both (P := P) (x := (isArgCont, kPair.2, u2Pair.2))
+    (selectPtr_implements (H := H)) hh hArgB trivial fun h1B0 _ _ hh => ?_
+  refine bind_honest_both (P := P) (x := (isBinop1Cont, vPtr, h1B0))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h1B _ _ hh => ?_
+  refine bind_honest_both (P := P) (x := (h1A, h1B)) hHash hh trivial trivial fun h1 _ _ hh => ?_
+  -- Shared hash #2
+  refine bind_honest_both (P := P) (x := (isBinop1Cont, ⟨.const Tag.pair, h1⟩, vPtr))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h2A _ _ hh => ?_
+  refine bind_honest_both (P := P) (x := (isBinop1Cont, u3Pair.2, ⟨.const Tag.envCons, h1⟩))
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h2B _ _ hh => ?_
+  refine bind_honest_both (P := P) (x := (h2A, h2B)) hHash hh trivial trivial fun h2 _ _ hh => ?_
+  -- funcCont new env hash
+  refine bind_honest_both (P := P) (x := (fnIsClos, h1, h2))
+    (select_implements (F := VestaFp) (H := H)) hh hfnClosB trivial fun fnNewEnvH _ _ hh => ?_
   -- final caseSelectOneHotStepOut
   have ⟨hcSel, hSelPost⟩ := (caseSelectOneHotStepOut_implements (H := H)).ofHonest
     (valCont_cases_sum_one (H := H) env isOutermost isArgCont isFuncCont isLetCont
@@ -1912,66 +2016,56 @@ theorem stepValCont_causal (proj : H → Store) :
         hisIfCont.mono (by omega)⟩, hisUnopCont.mono (by omega)⟩,
         hisBinop1Cont.mono (by omega)⟩, hisBinop2Cont⟩)
     fun m9 knownCont h9 hknownCont => ?_
-  -- argCont
-  refine causal_bind_lin (Q := Qout) (hAnd m9 (active, isArgCont) ⟨hact.mono (by omega), hisArgCont.mono (by omega)⟩) fun m10 activeArg h10 hactiveArg => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.argCont m10 (activeArg, cont) ⟨hactiveArg, ptr_auxBelow_mono' hcont (by omega)⟩) fun m11 argP1 h11 hargP1 => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.pair m11 (activeArg, argP1.1) ⟨hactiveArg.mono (by omega), hargP1.1⟩) fun m12 argP2 h12 hargP2 => ?_
-  refine causal_bind_lin (Q := Qout) (hHash m12 (vPtr, argP1.2) ⟨ptr_auxBelow_mono' hv (by omega), ptr_auxBelow_mono' hargP1.2 (by omega)⟩) fun m13 funcKH h13 hfuncKH => ?_
-  -- funcCont
-  refine causal_bind_lin (Q := Qout) (hAnd m13 (active, isFuncCont) ⟨hact.mono (by omega), hisFuncCont.mono (by omega)⟩) fun m14 activeFunc h14 hactiveFunc => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.funcCont m14 (activeFunc, cont) ⟨hactiveFunc, ptr_auxBelow_mono' hcont (by omega)⟩) fun m15 fnP h15 hfnP => ?_
-  refine causal_bind_lin (Q := Qout) (hisEq m15 (fnP.1.tag, .const Tag.closure) ⟨hfnP.1.1, trivial⟩) fun m16 fnIsClos h16 hfnIsClos => ?_
-  refine causal_bind_lin (Q := Qout) (hisEq m16 (fnP.1.tag, .const Tag.recClosure) ⟨hfnP.1.1.mono (by omega), trivial⟩) fun m17 fnIsRecClos h17 hfnIsRecClos => ?_
-  refine causal_bind_lin (Q := Qout) (hAnd m17 (activeFunc, fnIsClos) ⟨hactiveFunc.mono (by omega), hfnIsClos.mono (by omega)⟩) fun m18 activeClos h18 hactiveClos => ?_
-  refine causal_bind_lin (Q := Qout) (hAnd m18 (activeFunc, fnIsRecClos) ⟨hactiveFunc.mono (by omega), hfnIsRecClos.mono (by omega)⟩) fun m19 activeRecClos h19 hactiveRecClos => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.closure m19 (activeClos, fnP.1) ⟨hactiveClos.mono (by omega), ptr_auxBelow_mono' hfnP.1 (by omega)⟩) fun m20 closP h20 hclosP => ?_
-  refine causal_bind_lin (Q := Qout) (hHash m20 (vPtr, closP.2) ⟨ptr_auxBelow_mono' hv (by omega), hclosP.2⟩) fun m21 cNewEnvH h21 hcNewEnvH => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.recClosure m21 (activeRecClos, fnP.1) ⟨hactiveRecClos.mono (by omega), ptr_auxBelow_mono' hfnP.1 (by omega)⟩) fun m22 recP h22 hrecP => ?_
-  refine causal_bind_lin (Q := Qout) (hHash m22 (fnP.1, recP.2) ⟨ptr_auxBelow_mono' hfnP.1 (by omega), hrecP.2⟩) fun m23 rEnv1H h23 hrEnv1H => ?_
-  refine causal_bind_lin (Q := Qout) (hHash m23 (vPtr, ⟨.const Tag.envCons, rEnv1H⟩) ⟨ptr_auxBelow_mono' hv (by omega), trivial, hrEnv1H⟩) fun m24 rEnv2H h24 hrEnv2H => ?_
-  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m24 (fnIsClos, closP.1, recP.1) ⟨hfnIsClos.mono (by omega), ptr_auxBelow_mono' hclosP.1 (by omega), ptr_auxBelow_mono' hrecP.1 (by omega)⟩) fun m25 fnBody h25 hfnBody => ?_
-  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m25 (fnIsClos, ⟨.const Tag.envCons, cNewEnvH⟩, ⟨.const Tag.envCons, rEnv2H⟩) ⟨hfnIsClos.mono (by omega), ⟨trivial, hcNewEnvH.mono (by omega)⟩, ⟨trivial, hrEnv2H.mono (by omega)⟩⟩) fun m26 fnNewEnv h26 hfnNewEnv => ?_
-  -- letCont
-  refine causal_bind_lin (Q := Qout) (hAnd m26 (active, isLetCont) ⟨hact.mono (by omega), hisLetCont.mono (by omega)⟩) fun m27 activeLet h27 hactiveLet => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.letCont m27 (activeLet, cont) ⟨hactiveLet, ptr_auxBelow_mono' hcont (by omega)⟩) fun m28 letP1 h28 hletP1 => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.pair m28 (activeLet, letP1.1) ⟨hactiveLet.mono (by omega), hletP1.1⟩) fun m29 letP2 h29 hletP2 => ?_
-  refine causal_bind_lin (Q := Qout) (hHash m29 (vPtr, letP2.2) ⟨ptr_auxBelow_mono' hv (by omega), hletP2.2⟩) fun m30 letNewEnvH h30 hletNewEnvH => ?_
-  -- ifCont
-  refine causal_bind_lin (Q := Qout) (hAnd m30 (active, isIfCont) ⟨hact.mono (by omega), hisIfCont.mono (by omega)⟩) fun m31 activeIf h31 hactiveIf => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.ifCont m31 (activeIf, cont) ⟨hactiveIf, ptr_auxBelow_mono' hcont (by omega)⟩) fun m32 ifP1 h32 hifP1 => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.pair m32 (activeIf, ifP1.1) ⟨hactiveIf.mono (by omega), hifP1.1⟩) fun m33 ifP2 h33 hifP2 => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.pair m33 (activeIf, ifP2.1) ⟨hactiveIf.mono (by omega), hifP2.1⟩) fun m34 ifP3 h34 hifP3 => ?_
-  refine causal_bind_lin (Q := Qout) (hisEq m34 (vPtr.tag, .const Tag.nil) ⟨hv.1.mono (by omega), trivial⟩) fun m35 vIsNil h35 hvIsNil => ?_
-  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m35 (vIsNil, ifP3.2, ifP3.1) ⟨hvIsNil, ptr_auxBelow_mono' hifP3.2 (by omega), ptr_auxBelow_mono' hifP3.1 (by omega)⟩) fun m36 branch h36 hbranch => ?_
-  -- unopCont
-  refine causal_bind_lin (Q := Qout) (hAnd m36 (active, isUnopCont) ⟨hact.mono (by omega), hisUnopCont.mono (by omega)⟩) fun m37 activeUnop h37 hactiveUnop => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.unopCont m37 (activeUnop, cont) ⟨hactiveUnop, ptr_auxBelow_mono' hcont (by omega)⟩) fun m38 unopP h38 hunopP => ?_
-  refine causal_bind_ptr_lin' (Q := Qout) (stepOp1_causal proj m38 (activeUnop, unopP.1, vPtr) ⟨hactiveUnop.mono (by omega), hunopP.1, ptr_auxBelow_mono' hv (by omega)⟩) fun m39 op1Res h39 hop1Res => ?_
-  -- binop1Cont
-  refine causal_bind_lin (Q := Qout) (hAnd m39 (active, isBinop1Cont) ⟨hact.mono (by omega), hisBinop1Cont.mono (by omega)⟩) fun m40 activeB1 h40 hactiveB1 => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.binop1Cont m40 (activeB1, cont) ⟨hactiveB1, ptr_auxBelow_mono' hcont (by omega)⟩) fun m41 b1P1 h41 hb1P1 => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.pair m41 (activeB1, b1P1.1) ⟨hactiveB1.mono (by omega), hb1P1.1⟩) fun m42 b1P2 h42 hb1P2 => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.pair m42 (activeB1, b1P1.2) ⟨hactiveB1.mono (by omega), ptr_auxBelow_mono' hb1P1.2 (by omega)⟩) fun m43 b1P3 h43 hb1P3 => ?_
-  refine causal_bind_lin (Q := Qout) (hHash m43 (b1P2.1, vPtr) ⟨ptr_auxBelow_mono' hb1P2.1 (by omega), ptr_auxBelow_mono' hv (by omega)⟩) fun m44 pOpV1H h44 hpOpV1H => ?_
-  refine causal_bind_lin (Q := Qout) (hHash m44 (⟨.const Tag.pair, pOpV1H⟩, b1P3.2) ⟨⟨trivial, hpOpV1H⟩, ptr_auxBelow_mono' hb1P3.2 (by omega)⟩) fun m45 b2KH h45 hb2KH => ?_
-  -- binop2Cont
-  refine causal_bind_lin (Q := Qout) (hAnd m45 (active, isBinop2Cont) ⟨hact.mono (by omega), hisBinop2Cont.mono (by omega)⟩) fun m46 activeB2 h46 hactiveB2 => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.binop2Cont m46 (activeB2, cont) ⟨hactiveB2, ptr_auxBelow_mono' hcont (by omega)⟩) fun m47 b2P1 h47 hb2P1 => ?_
-  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsPair_causal proj Lang.poseidonT5Params Tag.pair m47 (activeB2, b2P1.1) ⟨hactiveB2.mono (by omega), hb2P1.1⟩) fun m48 b2P2 h48 hb2P2 => ?_
-  refine causal_bind_ptr_lin' (Q := Qout) (stepOp2_causal m48 (activeB2, b2P2.1, b2P2.2, vPtr) ⟨hactiveB2.mono (by omega), hb2P2.1, hb2P2.2, ptr_auxBelow_mono' hv (by omega)⟩) fun m49 op2Res h49 hop2Res => ?_
+  -- Shared opening #1: cont -> (k1, k2)
+  refine causal_bind_lin (Q := Qout) (hAnd m9 (active, knownCont - isOutermost) ⟨hact.mono (by omega), ⟨hknownCont, hisOutermost.mono (by omega)⟩⟩) fun m10 activeUnconsCont h10 hactiveUnconsCont => ?_
+  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsHash_causal proj Lang.poseidonT5Params m10 (activeUnconsCont, cont.hash) ⟨hactiveUnconsCont, hcont.2.mono (by omega)⟩) fun m11 kPair h11 hkPair => ?_
+  -- Function tag checks
+  refine causal_bind_lin (Q := Qout) (hisEq m11 (kPair.1.tag, .const Tag.closure) ⟨hkPair.1.1, trivial⟩) fun m12 fnIsClos h12 hfnIsClos => ?_
+  refine causal_bind_lin (Q := Qout) (hisEq m12 (kPair.1.tag, .const Tag.recClosure) ⟨hkPair.1.1.mono (by omega), trivial⟩) fun m13 fnIsRecClos h13 hfnIsRecClos => ?_
+  refine causal_bind_lin (Q := Qout) (hAnd m13 (isFuncCont, fnIsClos + fnIsRecClos) ⟨hisFuncCont.mono (by omega), ⟨hfnIsClos.mono (by omega), hfnIsRecClos⟩⟩) fun m14 funcClosOrRec h14 hfuncClosOrRec => ?_
+  -- Shared opening #2: k1 -> (u2A, u2B)
+  refine causal_bind_lin (Q := Qout) (hAnd m14 (active, (isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont) + funcClosOrRec)
+    ⟨hact.mono (by omega), ⟨⟨⟨⟨⟨hisArgCont.mono (by omega), hisLetCont.mono (by omega)⟩, hisIfCont.mono (by omega)⟩, hisBinop1Cont.mono (by omega)⟩, hisBinop2Cont.mono (by omega)⟩, hfuncClosOrRec⟩⟩)
+    fun m15 activeU2 h15 hactiveU2 => ?_
+  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsHash_causal proj Lang.poseidonT5Params m15 (activeU2, kPair.1.hash) ⟨hactiveU2, hkPair.1.2.mono (by omega)⟩) fun m16 u2Pair h16 hu2Pair => ?_
+  -- Shared opening #3: u3Target -> (u3A, u3B)
+  refine causal_bind_lin (Q := Qout) (hAnd m16 (active, isIfCont + isBinop1Cont) ⟨hact.mono (by omega), ⟨hisIfCont.mono (by omega), hisBinop1Cont.mono (by omega)⟩⟩) fun m17 activeU3 h17 hactiveU3 => ?_
+  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m17 (isBinop1Cont, kPair.2, u2Pair.1) ⟨hisBinop1Cont.mono (by omega), ptr_auxBelow_mono' hkPair.2 (by omega), ptr_auxBelow_mono' hu2Pair.1 (by omega)⟩) fun m18 u3Target h18 hu3Target => ?_
+  refine causal_bind_ptr_pair' (Q := Qout) (condUnconsHash_causal proj Lang.poseidonT5Params m18 (activeU3, u3Target.hash) ⟨hactiveU3.mono (by omega), hu3Target.2⟩) fun m19 u3Pair h19 hu3Pair => ?_
+  -- ifCont branch
+  refine causal_bind_lin (Q := Qout) (hisEq m19 (vPtr.tag, .const Tag.nil) ⟨hv.1.mono (by omega), trivial⟩) fun m20 vIsNil h20 hvIsNil => ?_
+  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m20 (vIsNil, u3Pair.2, u3Pair.1) ⟨hvIsNil, ptr_auxBelow_mono' hu3Pair.2 (by omega), ptr_auxBelow_mono' hu3Pair.1 (by omega)⟩) fun m21 branch h21 hbranch => ?_
+  -- unopCont and binop2Cont
+  refine causal_bind_lin (Q := Qout) (hAnd m21 (active, isUnopCont) ⟨hact.mono (by omega), hisUnopCont.mono (by omega)⟩) fun m22 activeUnop h22 hactiveUnop => ?_
+  refine causal_bind_ptr_lin' (Q := Qout) (stepOp1_causal proj m22 (activeUnop, kPair.1, vPtr) ⟨hactiveUnop, ptr_auxBelow_mono' hkPair.1 (by omega), ptr_auxBelow_mono' hv (by omega)⟩) fun m23 op1Res h23 hop1Res => ?_
+  refine causal_bind_lin (Q := Qout) (hAnd m23 (active, isBinop2Cont) ⟨hact.mono (by omega), hisBinop2Cont.mono (by omega)⟩) fun m24 activeB2 h24 hactiveB2 => ?_
+  refine causal_bind_ptr_lin' (Q := Qout) (stepOp2_causal m24 (activeB2, u2Pair.1, u2Pair.2, vPtr) ⟨hactiveB2, ptr_auxBelow_mono' hu2Pair.1 (by omega), ptr_auxBelow_mono' hu2Pair.2 (by omega), ptr_auxBelow_mono' hv (by omega)⟩) fun m25 op2Res h25 hop2Res => ?_
+  -- Shared hash #1
+  refine causal_bind_lin (Q := Qout) (hAnd m25 (isFuncCont, fnIsRecClos) ⟨hisFuncCont.mono (by omega), hfnIsRecClos.mono (by omega)⟩) fun m26 funcRecClos h26 hfuncRecClos => ?_
+  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m26 (funcRecClos, kPair.1, vPtr) ⟨hfuncRecClos, ptr_auxBelow_mono' hkPair.1 (by omega), ptr_auxBelow_mono' hv (by omega)⟩) fun m27 h1A0 h27 hh1A0 => ?_
+  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m27 (isBinop1Cont, u2Pair.1, h1A0) ⟨hisBinop1Cont.mono (by omega), ptr_auxBelow_mono' hu2Pair.1 (by omega), hh1A0⟩) fun m28 h1A h28 hh1A => ?_
+  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m28 (isArgCont, kPair.2, u2Pair.2) ⟨hisArgCont.mono (by omega), ptr_auxBelow_mono' hkPair.2 (by omega), ptr_auxBelow_mono' hu2Pair.2 (by omega)⟩) fun m29 h1B0 h29 hh1B0 => ?_
+  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m29 (isBinop1Cont, vPtr, h1B0) ⟨hisBinop1Cont.mono (by omega), ptr_auxBelow_mono' hv (by omega), hh1B0⟩) fun m30 h1B h30 hh1B => ?_
+  refine causal_bind_lin (Q := Qout) (hHash m30 (h1A, h1B) ⟨ptr_auxBelow_mono' hh1A (by omega), hh1B⟩) fun m31 h1 h31 hh1 => ?_
+  -- Shared hash #2
+  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m31 (isBinop1Cont, ⟨.const Tag.pair, h1⟩, vPtr) ⟨hisBinop1Cont.mono (by omega), ⟨trivial, hh1⟩, ptr_auxBelow_mono' hv (by omega)⟩) fun m32 h2A h32 hh2A => ?_
+  refine causal_bind_ptr (Q := Qout) (selectPtr_causal (H := H) m32 (isBinop1Cont, u3Pair.2, ⟨.const Tag.envCons, h1⟩) ⟨hisBinop1Cont.mono (by omega), ptr_auxBelow_mono' hu3Pair.2 (by omega), ⟨trivial, hh1.mono (by omega)⟩⟩) fun m33 h2B h33 hh2B => ?_
+  refine causal_bind_lin (Q := Qout) (hHash m33 (h2A, h2B) ⟨ptr_auxBelow_mono' hh2A (by omega), hh2B⟩) fun m34 h2 h34 hh2 => ?_
+  -- funcCont new env hash
+  refine causal_bind_lin (Q := Qout) (select_causal (F := VestaFp) (H := H) m34 (fnIsClos, h1, h2) ⟨hfnIsClos.mono (by omega), hh1.mono (by omega), hh2⟩) fun m35 fnNewEnvH h35 hfnNewEnvH => ?_
   -- caseSelectOneHotStepOut
-  refine caseSelectOneHotStepOut_causal (H := H) m49 _ ?_
+  refine caseSelectOneHotStepOut_causal (H := H) m35 _ ?_
   intro p hp
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
   rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact ⟨hisOutermost.mono (by omega), ⟨ptr_auxBelow_mono' hv (by omega), ⟨trivial, trivial⟩, ⟨trivial, trivial⟩, trivial⟩⟩
-  · exact ⟨hisArgCont.mono (by omega), ⟨ptr_auxBelow_mono' hargP2.1 (by omega), ptr_auxBelow_mono' hargP2.2 (by omega), ⟨trivial, hfuncKH.mono (by omega)⟩, trivial⟩⟩
-  · exact ⟨hisFuncCont.mono (by omega), ⟨ptr_auxBelow_mono' hfnBody (by omega), ptr_auxBelow_mono' hfnNewEnv (by omega), ptr_auxBelow_mono' hfnP.2 (by omega), ⟨trivial, hfnIsClos.mono (by omega), hfnIsRecClos.mono (by omega)⟩⟩⟩
-  · exact ⟨hisLetCont.mono (by omega), ⟨ptr_auxBelow_mono' hletP2.1 (by omega), ⟨trivial, hletNewEnvH.mono (by omega)⟩, ptr_auxBelow_mono' hletP1.2 (by omega), trivial⟩⟩
-  · exact ⟨hisIfCont.mono (by omega), ⟨ptr_auxBelow_mono' hbranch (by omega), ptr_auxBelow_mono' hifP2.2 (by omega), ptr_auxBelow_mono' hifP1.2 (by omega), trivial⟩⟩
-  · exact ⟨hisUnopCont.mono (by omega), ⟨ptr_auxBelow_mono' hop1Res.1 (by omega), ptr_auxBelow_mono' henv (by omega), ptr_auxBelow_mono' hunopP.2 (by omega), hop1Res.2.mono (by omega)⟩⟩
-  · exact ⟨hisBinop1Cont.mono (by omega), ⟨ptr_auxBelow_mono' hb1P2.2 (by omega), ptr_auxBelow_mono' hb1P3.1 (by omega), ⟨trivial, hb2KH.mono (by omega)⟩, trivial⟩⟩
-  · exact ⟨hisBinop2Cont.mono (by omega), ⟨hop2Res.1, ptr_auxBelow_mono' henv (by omega), ptr_auxBelow_mono' hb2P1.2 (by omega), hop2Res.2⟩⟩
+  · exact ⟨hisArgCont.mono (by omega), ⟨ptr_auxBelow_mono' hu2Pair.1 (by omega), ptr_auxBelow_mono' hu2Pair.2 (by omega), ⟨trivial, hh1.mono (by omega)⟩, trivial⟩⟩
+  · exact ⟨hisFuncCont.mono (by omega), ⟨ptr_auxBelow_mono' hu2Pair.1 (by omega), ⟨trivial, hfnNewEnvH⟩, ptr_auxBelow_mono' hkPair.2 (by omega), ⟨trivial, hfnIsClos.mono (by omega), hfnIsRecClos.mono (by omega)⟩⟩⟩
+  · exact ⟨hisLetCont.mono (by omega), ⟨ptr_auxBelow_mono' hu2Pair.1 (by omega), ⟨trivial, hh1.mono (by omega)⟩, ptr_auxBelow_mono' hkPair.2 (by omega), trivial⟩⟩
+  · exact ⟨hisIfCont.mono (by omega), ⟨ptr_auxBelow_mono' hbranch (by omega), ptr_auxBelow_mono' hu2Pair.2 (by omega), ptr_auxBelow_mono' hkPair.2 (by omega), trivial⟩⟩
+  · exact ⟨hisUnopCont.mono (by omega), ⟨ptr_auxBelow_mono' hop1Res.1 (by omega), ptr_auxBelow_mono' henv (by omega), ptr_auxBelow_mono' hkPair.2 (by omega), hop1Res.2.mono (by omega)⟩⟩
+  · exact ⟨hisBinop1Cont.mono (by omega), ⟨ptr_auxBelow_mono' hu2Pair.2 (by omega), ptr_auxBelow_mono' hu3Pair.1 (by omega), ⟨trivial, hh2.mono (by omega)⟩, trivial⟩⟩
+  · exact ⟨hisBinop2Cont.mono (by omega), ⟨ptr_auxBelow_mono' hop2Res.1 (by omega), ptr_auxBelow_mono' henv (by omega), ptr_auxBelow_mono' hkPair.2 (by omega), hop2Res.2.mono (by omega)⟩⟩
   · exact ⟨⟨trivial, hknownCont.mono (by omega)⟩, ⟨⟨trivial, trivial⟩, ⟨trivial, trivial⟩, ⟨trivial, trivial⟩, trivial⟩⟩
 
 end StepValCont

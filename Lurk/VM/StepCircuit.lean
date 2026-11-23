@@ -136,21 +136,20 @@ def stepOp1 (proj : H → Store) (active : Lin VestaFp) (opPtr v : Ptr (Lin Vest
   let vIsCommOrNum  := vIsComm + vIsNum
   let vIsNumOrU64   := vIsNum + vIsU64
   let vIsNumU64Comm := vIsNum + vIsU64 + vIsComm
-  -- 0, 1: car / cdr (shared conditional cons unpack)
+  -- 0, 1, 3, 4, 5: shared 1-permutation Poseidon pool for car/cdr, commit, and open/secret
   let carOrCdrCons ← boolAnd (opCar + opCdr) vIsCons
   let activeConsUnpack ← boolAnd opValid carOrCdrCons
-  let (carPtr, cdrPtr) ← condUnconsPair proj params activeConsUnpack Tag.cons v
+  let openOrSecretValid ← boolAnd (opOpen + opSecret) vIsCommOrNum
+  let activeOpenComm ← boolAnd opValid openOrSecretValid
+  let (carPtr, cdrPtr, commitH, commSec, commPayload) ←
+    condOp1Poseidon proj params (opCar + opCdr) opCommit activeConsUnpack activeOpenComm v
   let carRes ← selectPtr vIsCons carPtr nilPtrLin
   let cdrRes ← selectPtr vIsCons cdrPtr nilPtrLin
   -- 2: atom
   let atomRes : Ptr (Lin VestaFp) := boolPtrLin (1 - vIsCons)
   -- 3: commit (secret = 0)
-  let commitH ← poseidonCommHashCompact params 0 v
   let commitRes : Ptr (Lin VestaFp) := ⟨.const Tag.comm, commitH⟩
-  -- 4, 5: open / secret (shared conditional commitment opening)
-  let openOrSecretValid ← boolAnd (opOpen + opSecret) vIsCommOrNum
-  let activeOpenComm ← boolAnd opValid openOrSecretValid
-  let (commSec, commPayload) ← condOpenComm proj params activeOpenComm v.hash
+  -- 4, 5: open / secret
   let openRes : Ptr (Lin VestaFp) := commPayload
   let secretRes : Ptr (Lin VestaFp) := ⟨.const Tag.num, commSec⟩
   -- 6: num cast
@@ -227,43 +226,25 @@ def stepOp2 (active : Lin VestaFp) (opPtr v1 v2 : Ptr (Lin VestaFp)) :
   let v2HashIsZero ← isZero v2.hash
   let v2HashNonZero := 1 - v2HashIsZero
   let numOrU64Tag ← select bothNum (.const Tag.num) (.const Tag.u64)
-  -- 0: cons
-  let consH ← poseidonHashPtrsCompact params v1 v2
-  let consRes : Ptr (Lin VestaFp) := ⟨.const Tag.cons, consH⟩
-  -- 1: hide
-  let hideH ← poseidonCommHashCompact params v1.hash v2
-  let hideRes : Ptr (Lin VestaFp) := ⟨.const Tag.comm, hideH⟩
+  -- 0, 1: shared 1-permutation Poseidon pool for cons / hide
+  let consOrHideH ← condOp2Poseidon params opCons v1 v2
+  let consRes : Ptr (Lin VestaFp) := ⟨.const Tag.cons, consOrHideH⟩
+  let hideRes : Ptr (Lin VestaFp) := ⟨.const Tag.comm, consOrHideH⟩
   -- 2: eq
   let eqRes : Ptr (Lin VestaFp) := boolPtrLin ptrsEq
   -- 3: numEq (`=`)
   let numEqRes : Ptr (Lin VestaFp) := boolPtrLin hashesEq
-  -- 4: add
+  -- 4..12: shared 3×64-bit U64 arithmetic pool (add, sub/lt/le/gt/ge, mul, div/mod)
   let u64AddSel ← boolAnd opAdd bothU64
   let activeU64Add ← boolAnd opValid u64AddSel
-  let u64AddVal ← u64Add activeU64Add v1.hash v2.hash
-  let addHash ← select bothNum (v1.hash + v2.hash) u64AddVal
-  let addRes : Ptr (Lin VestaFp) := ⟨numOrU64Tag, addHash⟩
-  -- 5, 9..12: sub and U64 comparisons (shared single 65-bit `u64SubLt`)
   let isSubCmp ← materialize (opSub + opLt + opLe + opGt + opGe) "isSubCmp"
   let subCmpU64 ← boolAnd isSubCmp bothU64
   let activeU64SubCmp ← boolAnd opValid subCmpU64
   let swapAB := opLe + opGt
   let (subA, subB) ← condSwap swapAB v1.hash v2.hash
-  let (u64SubVal, noBorrow) ← u64SubLt activeU64SubCmp subA subB
-  let subHash ← select bothNum (v1.hash - v2.hash) u64SubVal
-  let subRes : Ptr (Lin VestaFp) := ⟨numOrU64Tag, subHash⟩
-  let ltRes : Ptr (Lin VestaFp) := boolPtrLin (1 - noBorrow)
-  let leRes : Ptr (Lin VestaFp) := boolPtrLin noBorrow
-  let gtRes : Ptr (Lin VestaFp) := boolPtrLin (1 - noBorrow)
-  let geRes : Ptr (Lin VestaFp) := boolPtrLin noBorrow
-  -- 6: mul
   let numMulVal ← mul v1.hash v2.hash
   let u64MulSel ← boolAnd opMul bothU64
   let activeU64Mul ← boolAnd opValid u64MulSel
-  let u64MulVal ← u64Mul activeU64Mul v1.hash v2.hash
-  let mulHash ← select bothNum numMulVal u64MulVal
-  let mulRes : Ptr (Lin VestaFp) := ⟨numOrU64Tag, mulHash⟩
-  -- 7, 8: div / mod (safe zero-gated field div and U64 divRem)
   let bothNumNonZero ← boolAnd bothNum v2HashNonZero
   let bothU64NonZero ← boolAnd bothU64 v2HashNonZero
   let numDivSel ← boolAnd opDiv bothNumNonZero
@@ -273,11 +254,27 @@ def stepOp2 (active : Lin VestaFp) (opPtr v1 v2 : Ptr (Lin VestaFp)) :
   let numDivQ ← divUnchecked numDivA numDivB
   let u64DivModSel ← boolAnd (opDiv + opMod) bothU64NonZero
   let activeU64DivMod ← boolAnd opValid u64DivModSel
-  let (u64Q, u64R) ← u64DivRem activeU64DivMod v1.hash v2.hash
+  let (u64Lo, u64Hi, noBorrow) ← u64ArithPool
+    activeU64Add activeU64SubCmp activeU64Mul activeU64DivMod
+    v1.hash v2.hash subA subB
+  -- 4: add
+  let addHash ← select bothNum (v1.hash + v2.hash) u64Lo
+  let addRes : Ptr (Lin VestaFp) := ⟨numOrU64Tag, addHash⟩
+  -- 5, 9..12: sub and U64 comparisons
+  let subHash ← select bothNum (v1.hash - v2.hash) u64Lo
+  let subRes : Ptr (Lin VestaFp) := ⟨numOrU64Tag, subHash⟩
+  let ltRes : Ptr (Lin VestaFp) := boolPtrLin (1 - noBorrow)
+  let leRes : Ptr (Lin VestaFp) := boolPtrLin noBorrow
+  let gtRes : Ptr (Lin VestaFp) := boolPtrLin (1 - noBorrow)
+  let geRes : Ptr (Lin VestaFp) := boolPtrLin noBorrow
+  -- 6: mul
+  let mulHash ← select bothNum numMulVal u64Lo
+  let mulRes : Ptr (Lin VestaFp) := ⟨numOrU64Tag, mulHash⟩
+  -- 7, 8: div / mod
   let divOk := bothNumNonZero + bothU64NonZero
-  let divHash ← select bothNum numDivQ u64Q
+  let divHash ← select bothNum numDivQ u64Lo
   let divRes : Ptr (Lin VestaFp) := ⟨numOrU64Tag, divHash⟩
-  let modRes : Ptr (Lin VestaFp) := ⟨.const Tag.u64, u64R⟩
+  let modRes : Ptr (Lin VestaFp) := ⟨.const Tag.u64, u64Hi⟩
   -- Combine validity and result across all 13 ops
   let okPerOp ← caseSelect [
     (opCons, 1),
@@ -314,7 +311,9 @@ def stepOp2 (active : Lin VestaFp) (opPtr v1 v2 : Ptr (Lin VestaFp)) :
 
 /-! ## Value Continuation Dispatch (`stepValCont`) -/
 
-/-- Dispatch all non-stutter continuations when `ctrl` holds a runtime value `v` (`tags 0..7`). -/
+/-- Dispatch all non-stutter continuations when `ctrl` holds a runtime value `v` (`tags 0..7`),
+using a shared 5-permutation Poseidon pool (3 openings + 2 hashes instead of 23 dedicated
+permutations outside `stepOp1`/`stepOp2`). -/
 def stepValCont (proj : H → Store) (active : Lin VestaFp)
     (v env cont : Ptr (Lin VestaFp)) :
     Circuit VestaFp H (StepOut (Lin VestaFp)) := scope "stepValCont" do
@@ -331,66 +330,59 @@ def stepValCont (proj : H → Store) (active : Lin VestaFp)
     (isOutermost + isArgCont + isFuncCont + isLetCont +
      isIfCont + isUnopCont + isBinop1Cont + isBinop2Cont) "knownValCont"
   let isOtherCont := 1 - knownCont
-  -- outermost -> terminal (erases env)
-  let outermostOut : StepOut (Lin VestaFp) := ⟨v, envEmptyPtrLin, terminalPtrLin, 0⟩
-  -- argCont
-  let activeArg ← boolAnd active isArgCont
-  let (pArgEnv, argK) ← condUnconsPair proj params activeArg Tag.argCont cont
-  let (argE, argSavedEnv) ← condUnconsPair proj params activeArg Tag.pair pArgEnv
-  let funcKH ← poseidonHashPtrsCompact params v argK
-  let argOut : StepOut (Lin VestaFp) := ⟨argE, argSavedEnv, ⟨.const Tag.funcCont, funcKH⟩, 0⟩
-  -- funcCont (closure / recClosure / non-fn error)
-  let activeFunc ← boolAnd active isFuncCont
-  let (fnVal, fnK) ← condUnconsPair proj params activeFunc Tag.funcCont cont
-  let fnIsClos ← isEqual fnVal.tag (.const Tag.closure)
-  let fnIsRecClos ← isEqual fnVal.tag (.const Tag.recClosure)
-  let activeClos ← boolAnd activeFunc fnIsClos
-  let activeRecClos ← boolAnd activeFunc fnIsRecClos
-  let (cBody, cEnv) ← condUnconsPair proj params activeClos Tag.closure fnVal
-  let cNewEnvH ← poseidonHashPtrsCompact params v cEnv
-  let cNewEnv : Ptr (Lin VestaFp) := ⟨.const Tag.envCons, cNewEnvH⟩
-  let (rBody, rEnv) ← condUnconsPair proj params activeRecClos Tag.recClosure fnVal
-  let rEnv1H ← poseidonHashPtrsCompact params fnVal rEnv
-  let rEnv1 : Ptr (Lin VestaFp) := ⟨.const Tag.envCons, rEnv1H⟩
-  let rEnv2H ← poseidonHashPtrsCompact params v rEnv1
-  let rEnv2 : Ptr (Lin VestaFp) := ⟨.const Tag.envCons, rEnv2H⟩
-  let fnBody ← selectPtr fnIsClos cBody rBody
-  let fnNewEnv ← selectPtr fnIsClos cNewEnv rEnv2
-  let funcOut : StepOut (Lin VestaFp) := ⟨fnBody, fnNewEnv, fnK, 1 - (fnIsClos + fnIsRecClos)⟩
-  -- letCont
-  let activeLet ← boolAnd active isLetCont
-  let (pBodyEnv, letK) ← condUnconsPair proj params activeLet Tag.letCont cont
-  let (letBody, letSavedEnv) ← condUnconsPair proj params activeLet Tag.pair pBodyEnv
-  let letNewEnvH ← poseidonHashPtrsCompact params v letSavedEnv
-  let letOut : StepOut (Lin VestaFp) := ⟨letBody, ⟨.const Tag.envCons, letNewEnvH⟩, letK, 0⟩
-  -- ifCont
-  let activeIf ← boolAnd active isIfCont
-  let (pBEnv, ifK) ← condUnconsPair proj params activeIf Tag.ifCont cont
-  let (pBranches, ifSavedEnv) ← condUnconsPair proj params activeIf Tag.pair pBEnv
-  let (thenE, elseE) ← condUnconsPair proj params activeIf Tag.pair pBranches
+  -- Shared opening #1: all 7 non-outermost continuations unpack `cont` into `(k1, k2)`.
+  let activeUnconsCont ← boolAnd active (knownCont - isOutermost)
+  let (k1, k2) ← condUnconsHash proj params activeUnconsCont cont.hash
+  -- Function value tag checks (for `funcCont`)
+  let fnIsClos ← isEqual k1.tag (.const Tag.closure)
+  let fnIsRecClos ← isEqual k1.tag (.const Tag.recClosure)
+  let funcClosOrRec ← boolAnd isFuncCont (fnIsClos + fnIsRecClos)
+  -- Shared opening #2: `arg/let/if/binop1/binop2` and `func(closure|recClosure)` all unpack `k1`.
+  let pairK1Sel := isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont
+  let activeU2 ← boolAnd active (pairK1Sel + funcClosOrRec)
+  let (u2A, u2B) ← condUnconsHash proj params activeU2 k1.hash
+  -- Shared opening #3: `ifCont` unpacks `u2A` (`pBranches`), `binop1Cont` unpacks `k2` (`pEnvK`).
+  let activeU3 ← boolAnd active (isIfCont + isBinop1Cont)
+  let u3Target ← selectPtr isBinop1Cont k2 u2A
+  let (u3A, u3B) ← condUnconsHash proj params activeU3 u3Target.hash
+  -- `ifCont` branch selection
   let vIsNil ← isEqual v.tag (.const Tag.nil)
-  let branch ← selectPtr vIsNil elseE thenE
-  let ifOut : StepOut (Lin VestaFp) := ⟨branch, ifSavedEnv, ifK, 0⟩
-  -- unopCont
+  let branch ← selectPtr vIsNil u3B u3A
+  -- `unopCont` and `binop2Cont` built-in operator dispatch
   let activeUnop ← boolAnd active isUnopCont
-  let (op1Ptr, unopK) ← condUnconsPair proj params activeUnop Tag.unopCont cont
-  let (op1Val, op1Err) ← stepOp1 proj activeUnop op1Ptr v
-  let unopOut : StepOut (Lin VestaFp) := ⟨op1Val, env, unopK, op1Err⟩
-  -- binop1Cont
-  let activeB1 ← boolAnd active isBinop1Cont
-  let (pOpA2, pEnvK) ← condUnconsPair proj params activeB1 Tag.binop1Cont cont
-  let (b1OpPtr, b1Arg2) ← condUnconsPair proj params activeB1 Tag.pair pOpA2
-  let (b1SavedEnv, b1K) ← condUnconsPair proj params activeB1 Tag.pair pEnvK
-  let pOpV1H ← poseidonHashPtrsCompact params b1OpPtr v
-  let pOpV1 : Ptr (Lin VestaFp) := ⟨.const Tag.pair, pOpV1H⟩
-  let b2KH ← poseidonHashPtrsCompact params pOpV1 b1K
-  let b1Out : StepOut (Lin VestaFp) := ⟨b1Arg2, b1SavedEnv, ⟨.const Tag.binop2Cont, b2KH⟩, 0⟩
-  -- binop2Cont
+  let (op1Val, op1Err) ← stepOp1 proj activeUnop k1 v
   let activeB2 ← boolAnd active isBinop2Cont
-  let (pOpV1', b2K) ← condUnconsPair proj params activeB2 Tag.binop2Cont cont
-  let (b2OpPtr, b2V1) ← condUnconsPair proj params activeB2 Tag.pair pOpV1'
-  let (op2Val, op2Err) ← stepOp2 activeB2 b2OpPtr b2V1 v
-  let b2Out : StepOut (Lin VestaFp) := ⟨op2Val, env, b2K, op2Err⟩
+  let (op2Val, op2Err) ← stepOp2 activeB2 u2A u2B v
+  -- Shared hash #1:
+  --   argCont: (v, k2)
+  --   funcCont (closure): (v, u2B)
+  --   funcCont (recClosure): (k1, u2B)
+  --   letCont: (v, u2B)
+  --   binop1Cont: (u2A, v)
+  let funcRecClos ← boolAnd isFuncCont fnIsRecClos
+  let h1A0 ← selectPtr funcRecClos k1 v
+  let h1A ← selectPtr isBinop1Cont u2A h1A0
+  let h1B0 ← selectPtr isArgCont k2 u2B
+  let h1B ← selectPtr isBinop1Cont v h1B0
+  let h1 ← poseidonHashPtrsCompact params h1A h1B
+  -- Shared hash #2:
+  --   funcCont (recClosure): (v, ⟨envCons, h1⟩)
+  --   binop1Cont: (⟨pair, h1⟩, u3B)
+  let h2A ← selectPtr isBinop1Cont ⟨.const Tag.pair, h1⟩ v
+  let h2B ← selectPtr isBinop1Cont u3B ⟨.const Tag.envCons, h1⟩
+  let h2 ← poseidonHashPtrsCompact params h2A h2B
+  -- `funcCont` new environment hash (`closure` -> `h1`, `recClosure` -> `h2`)
+  let fnNewEnvH ← select fnIsClos h1 h2
+  -- Candidate outputs
+  let outermostOut : StepOut (Lin VestaFp) := ⟨v, envEmptyPtrLin, terminalPtrLin, 0⟩
+  let argOut : StepOut (Lin VestaFp) := ⟨u2A, u2B, ⟨.const Tag.funcCont, h1⟩, 0⟩
+  let funcOut : StepOut (Lin VestaFp) :=
+    ⟨u2A, ⟨.const Tag.envCons, fnNewEnvH⟩, k2, 1 - (fnIsClos + fnIsRecClos)⟩
+  let letOut : StepOut (Lin VestaFp) := ⟨u2A, ⟨.const Tag.envCons, h1⟩, k2, 0⟩
+  let ifOut : StepOut (Lin VestaFp) := ⟨branch, u2B, k2, 0⟩
+  let unopOut : StepOut (Lin VestaFp) := ⟨op1Val, env, k2, op1Err⟩
+  let b1Out : StepOut (Lin VestaFp) := ⟨u2B, u3A, ⟨.const Tag.binop2Cont, h2⟩, 0⟩
+  let b2Out : StepOut (Lin VestaFp) := ⟨op2Val, env, k2, op2Err⟩
   caseSelectOneHotStepOut [
     (isOutermost, outermostOut),
     (isArgCont, argOut),
@@ -418,18 +410,19 @@ def stepVarLookup (proj : H → Store) (activeVar activeLookup : Lin VestaFp)
   let activeVarEnv ← boolAnd activeVar envIsCons
   let activeLookupEnv ← boolAnd activeLookup lookupOk
   let activeEnvUnpack := activeVarEnv + activeLookupEnv
-  let (headVal, restEnv) ← condUnconsPair proj params activeEnvUnpack Tag.envCons env
+  let (headVal, restEnv) ← condUnconsHash proj params activeEnvUnpack env.hash
   let decIdxCtrl : Ptr (Lin VestaFp) := ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩
-  -- Tag.var output
-  let lkContH ← poseidonHashPtrsCompact params env cont
+  -- Shared 2nd Poseidon perm: either open `cont` (`Tag.lookupCtrl` at `idx = 0`) or hash `(env, cont)` (`Tag.var`).
+  let activeLookupContUnpack ← boolAnd activeLookupEnv idxIsZero
+  let (savedEnv, origCont, lkContH) ←
+    condUnconsOrHash proj params activeLookupContUnpack cont.hash env cont
   let lkContNew : Ptr (Lin VestaFp) := ⟨.const Tag.lookupCont, lkContH⟩
+  -- Tag.var output
   let varCtrl ← selectPtr idxIsZero headVal decIdxCtrl
   let varEnv ← selectPtr idxIsZero env restEnv
   let varCont ← selectPtr idxIsZero cont lkContNew
   let varOut : StepOut (Lin VestaFp) := ⟨varCtrl, varEnv, varCont, 1 - envIsCons⟩
   -- Tag.lookupCtrl output
-  let activeLookupContUnpack ← boolAnd activeLookupEnv idxIsZero
-  let (savedEnv, origCont) ← condUnconsPair proj params activeLookupContUnpack Tag.lookupCont cont
   let lkCtrl ← selectPtr idxIsZero headVal decIdxCtrl
   let lkEnv ← selectPtr idxIsZero savedEnv restEnv
   let lkCont ← selectPtr idxIsZero origCont cont
@@ -449,61 +442,46 @@ structure CompoundOuts (α : Type) where
   unopExpr  : StepOut α
   binopExpr : StepOut α
 
-/-- Handle all 7 compound expression transitions (`Tag.lam` .. `Tag.binopExpr`). -/
+/-- Handle all 7 compound expression transitions (`Tag.lam` .. `Tag.binopExpr`) using a shared
+5-permutation Poseidon pool (2 openings + 3 hashes instead of 21 dedicated permutations). -/
 def stepCompoundExpr (proj : H → Store)
     (activeLam activeLetrec activeApp activeLet activeIf activeUnop activeBinop : Lin VestaFp)
     (ctrl env cont : Ptr (Lin VestaFp)) :
     Circuit VestaFp H (CompoundOuts (Lin VestaFp)) := scope "stepCompoundExpr" do
   let params := Lang.poseidonT5Params
-  -- lam
-  let (lamBody, _) ← condUnconsPair proj params activeLam Tag.lam ctrl
-  let closH ← poseidonHashPtrsCompact params lamBody env
-  let lamOut : StepOut (Lin VestaFp) := ⟨⟨.const Tag.closure, closH⟩, env, cont, 0⟩
-  -- letrec
-  let (lrFnBody, lrBody) ← condUnconsPair proj params activeLetrec Tag.letrec ctrl
-  let rvH ← poseidonHashPtrsCompact params lrFnBody env
-  let rv : Ptr (Lin VestaFp) := ⟨.const Tag.recClosure, rvH⟩
-  let lrEnvH ← poseidonHashPtrsCompact params rv env
-  let letrecOut : StepOut (Lin VestaFp) := ⟨lrBody, ⟨.const Tag.envCons, lrEnvH⟩, cont, 0⟩
-  -- app
-  let (appFn, appArg) ← condUnconsPair proj params activeApp Tag.app ctrl
-  let pArgEnvH ← poseidonHashPtrsCompact params appArg env
-  let pArgEnv : Ptr (Lin VestaFp) := ⟨.const Tag.pair, pArgEnvH⟩
-  let argKH ← poseidonHashPtrsCompact params pArgEnv cont
-  let appOut : StepOut (Lin VestaFp) := ⟨appFn, env, ⟨.const Tag.argCont, argKH⟩, 0⟩
-  -- let_
-  let (letRhs, letBody) ← condUnconsPair proj params activeLet Tag.let_ ctrl
-  let pBodyEnvH ← poseidonHashPtrsCompact params letBody env
-  let pBodyEnv : Ptr (Lin VestaFp) := ⟨.const Tag.pair, pBodyEnvH⟩
-  let letKH ← poseidonHashPtrsCompact params pBodyEnv cont
-  let letOut : StepOut (Lin VestaFp) := ⟨letRhs, env, ⟨.const Tag.letCont, letKH⟩, 0⟩
-  -- ifExpr
-  let (ifCond, ifBranches) ← condUnconsPair proj params activeIf Tag.ifExpr ctrl
-  let pBEnvH ← poseidonHashPtrsCompact params ifBranches env
-  let pBEnv : Ptr (Lin VestaFp) := ⟨.const Tag.pair, pBEnvH⟩
-  let ifKH ← poseidonHashPtrsCompact params pBEnv cont
-  let ifOut : StepOut (Lin VestaFp) := ⟨ifCond, env, ⟨.const Tag.ifCont, ifKH⟩, 0⟩
-  -- unopExpr
-  let (uOpPtr, uArgE) ← condUnconsPair proj params activeUnop Tag.unopExpr ctrl
-  let unopKH ← poseidonHashPtrsCompact params uOpPtr cont
-  let unopOut : StepOut (Lin VestaFp) := ⟨uArgE, env, ⟨.const Tag.unopCont, unopKH⟩, 0⟩
-  -- binopExpr
-  let (bOpPtr, bArgs) ← condUnconsPair proj params activeBinop Tag.binopExpr ctrl
-  let (bArg1, bArg2) ← condUnconsPair proj params activeBinop Tag.pair bArgs
-  let pOpA2H ← poseidonHashPtrsCompact params bOpPtr bArg2
-  let pOpA2 : Ptr (Lin VestaFp) := ⟨.const Tag.pair, pOpA2H⟩
-  let pEnvKH ← poseidonHashPtrsCompact params env cont
-  let pEnvK : Ptr (Lin VestaFp) := ⟨.const Tag.pair, pEnvKH⟩
-  let b1KH ← poseidonHashPtrsCompact params pOpA2 pEnvK
-  let binopOut : StepOut (Lin VestaFp) := ⟨bArg1, env, ⟨.const Tag.binop1Cont, b1KH⟩, 0⟩
+  -- Shared opening #1: all 7 rules unpack `ctrl` (its tag is already dispatched by the caller).
+  let activeComp := activeLam + activeLetrec + activeApp + activeLet + activeIf + activeUnop + activeBinop
+  let (c1, c2) ← condUnconsHash proj params activeComp ctrl.hash
+  -- Shared opening #2: only `binopExpr` unpacks `c2` (`bArgs`, `Tag.pair`) into `(bArg1, bArg2)`.
+  let (bArg1, bArg2) ← condUnconsPair proj params activeBinop Tag.pair c2
+  -- Shared hash #1:
+  --   lam / letrec: (c1, env)
+  --   app / let_ / ifExpr: (c2, env)
+  --   unopExpr: (c1, cont)
+  --   binopExpr: (c1, bArg2)
+  let h1A ← selectPtr (activeApp + activeLet + activeIf) c2 c1
+  let h1B0 ← selectPtr activeUnop cont env
+  let h1B ← selectPtr activeBinop bArg2 h1B0
+  let h1 ← poseidonHashPtrsCompact params h1A h1B
+  -- Shared hash #2:
+  --   letrec: (⟨recClosure, h1⟩, env)
+  --   app / let_ / ifExpr: (⟨pair, h1⟩, cont)
+  --   binopExpr: (env, cont)
+  let h2A0Tag : Lin VestaFp :=
+    .const Tag.pair + .scale Tag.recClosure activeLetrec - .scale Tag.pair activeLetrec
+  let h2A ← selectPtr activeBinop env ⟨h2A0Tag, h1⟩
+  let h2B ← selectPtr activeLetrec env cont
+  let h2 ← poseidonHashPtrsCompact params h2A h2B
+  -- Shared hash #3 (only `binopExpr`): (⟨pair, h1⟩, ⟨pair, h2⟩)
+  let h3 ← poseidonHashPtrsCompact params ⟨.const Tag.pair, h1⟩ ⟨.const Tag.pair, h2⟩
   pure {
-    lam := lamOut
-    letrec := letrecOut
-    app := appOut
-    let_ := letOut
-    ifExpr := ifOut
-    unopExpr := unopOut
-    binopExpr := binopOut
+    lam       := ⟨⟨.const Tag.closure, h1⟩, env, cont, 0⟩
+    letrec    := ⟨c2, ⟨.const Tag.envCons, h2⟩, cont, 0⟩
+    app       := ⟨c1, env, ⟨.const Tag.argCont, h2⟩, 0⟩
+    let_      := ⟨c1, env, ⟨.const Tag.letCont, h2⟩, 0⟩
+    ifExpr    := ⟨c1, env, ⟨.const Tag.ifCont, h2⟩, 0⟩
+    unopExpr  := ⟨c2, env, ⟨.const Tag.unopCont, h1⟩, 0⟩
+    binopExpr := ⟨bArg1, env, ⟨.const Tag.binop1Cont, h3⟩, 0⟩
   }
 
 /-! ## Top-Level CEK Step Circuit Body (`lurkStepBody`) -/

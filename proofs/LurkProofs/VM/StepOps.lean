@@ -227,6 +227,374 @@ theorem allWires_boolPtrLin {n : Nat} {b : Lin VestaFp} (hb : b.auxBelow n) :
     AllWires.all (T := Ptr) (Lin.auxBelow n) (boolPtrLin b) := by
   simp [boolPtrLin, hb]
 
+theorem condUnconsHash_causal {F H UserH : Type} [PrimeField F] [HasConsPreimage UserH F]
+    (proj : H → UserH) (params : PoseidonParams F 5) :
+    GadgetCausal (F := F) (H := H) (In := Pair) (Out := Both Ptr Ptr)
+      (fun ap => condUnconsHash proj params ap.1 ap.2) := by
+  intro n ap hap
+  simp only [condUnconsHash, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hap ⊢
+  have hgen : GenCausal n (fun h env =>
+      if ap.1.eval env = 1 then
+        match HasConsPreimage.consPreimage (proj h) (ap.2.eval env) with
+        | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+        | none => #v[(0 : F), 0, 0, 0]
+      else
+        #v[(0 : F), 0, 0, 0]) :=
+    GenCausal.of_lin₂_map (fun h act ph =>
+      if act = 1 then
+        match HasConsPreimage.consPreimage (proj h) ph with
+        | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+        | none => #v[(0 : F), 0, 0, 0]
+      else
+        #v[(0 : F), 0, 0, 0]) hap.1 hap.2
+  have hw : OpsCausal n ((allocN 4 fun h env =>
+      if ap.1.eval env = 1 then
+        match HasConsPreimage.consPreimage (proj h) (ap.2.eval env) with
+        | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+        | none => #v[(0 : F), 0, 0, 0]
+      else
+        #v[(0 : F), 0, 0, 0]).ops n) ∧
+      ∀ (i : Nat) (hi : i < 4), ((allocN 4 fun h env =>
+        if ap.1.eval env = 1 then
+          match HasConsPreimage.consPreimage (proj h) (ap.2.eval env) with
+          | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+          | none => #v[(0 : F), 0, 0, 0]
+        else
+          #v[(0 : F), 0, 0, 0]).output n)[i].auxBelow
+        (n + (allocN 4 fun h env =>
+          if ap.1.eval env = 1 then
+            match HasConsPreimage.consPreimage (proj h) (ap.2.eval env) with
+            | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+            | none => #v[(0 : F), 0, 0, 0]
+          else
+            #v[(0 : F), 0, 0, 0]).size n) := by
+    refine ⟨by simpa using hgen, fun i hi => ?_⟩
+    simp only [size_allocN, output_allocN, Vector.getElem_ofFn, Lin.auxBelow_var_aux]
+    omega
+  let Qout : Nat → Ptr (Lin F) × Ptr (Lin F) → Prop := fun m out =>
+    (out.1.tag.auxBelow m ∧ out.1.hash.auxBelow m) ∧
+      (out.2.tag.auxBelow m ∧ out.2.hash.auxBelow m)
+  refine causal_bind_vec (Q := Qout) hw fun m1 w _ hw' => ?_
+  let a : Ptr (Lin F) := ⟨w[0], w[1]⟩
+  let b : Ptr (Lin F) := ⟨w[2], w[3]⟩
+  have hab : AllWires.all (T := Both Ptr Ptr) (Lin.auxBelow m1) (a, b) :=
+    ⟨⟨hw' 0 (by omega), hw' 1 (by omega)⟩, ⟨hw' 2 (by omega), hw' 3 (by omega)⟩⟩
+  refine causal_bind_lin (Q := Qout)
+    (poseidonHashPtrsCompact_causal (F := F) (H := H) params m1 (a, b) hab)
+    fun m2 h hm12 _ => ?_
+  refine causal_seq (Q := Qout) (by simp [condAssertEq]) fun m3 hm23 => ?_
+  have hm13 : m1 ≤ m3 := Nat.le_trans hm12 hm23
+  simpa [Qout, a, b] using And.intro
+    ⟨(hw' 0 (by omega)).mono hm13, (hw' 1 (by omega)).mono hm13⟩
+    ⟨(hw' 2 (by omega)).mono hm13, (hw' 3 (by omega)).mono hm13⟩
+
+theorem condUnconsOrHash_causal {F H UserH : Type} [PrimeField F] [HasConsPreimage UserH F]
+    (proj : H → UserH) (params : PoseidonParams F 5) :
+    GadgetCausal (F := F) (H := H)
+      (In := Both Single (Both Single (Both Ptr Ptr)))
+      (Out := Both Ptr (Both Ptr Single))
+      (fun inp => condUnconsOrHash proj params inp.1 inp.2.1 inp.2.2.1 inp.2.2.2) := by
+  intro n ⟨activeUncons, pHash, a, b⟩ hinp
+  simp only [condUnconsOrHash, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hinp ⊢
+  obtain ⟨hact, hph, ⟨hat, hah⟩, ⟨hbt, hbh⟩⟩ := hinp
+  have hgen : GenCausal n (fun h env =>
+      if activeUncons.eval env = 1 then
+        match HasConsPreimage.consPreimage (proj h) (pHash.eval env) with
+        | some (x, y) => #v[x.tag, x.hash, y.tag, y.hash]
+        | none => #v[(0 : F), 0, 0, 0]
+      else
+        #v[(0 : F), 0, 0, 0]) :=
+    GenCausal.of_lin₂_map (fun h act ph =>
+      if act = 1 then
+        match HasConsPreimage.consPreimage (proj h) ph with
+        | some (x, y) => #v[x.tag, x.hash, y.tag, y.hash]
+        | none => #v[(0 : F), 0, 0, 0]
+      else
+        #v[(0 : F), 0, 0, 0]) hact hph
+  have hw : OpsCausal n ((allocN 4 fun h env =>
+      if activeUncons.eval env = 1 then
+        match HasConsPreimage.consPreimage (proj h) (pHash.eval env) with
+        | some (x, y) => #v[x.tag, x.hash, y.tag, y.hash]
+        | none => #v[(0 : F), 0, 0, 0]
+      else
+        #v[(0 : F), 0, 0, 0]).ops n) ∧
+      ∀ (i : Nat) (hi : i < 4), ((allocN 4 fun h env =>
+        if activeUncons.eval env = 1 then
+          match HasConsPreimage.consPreimage (proj h) (pHash.eval env) with
+          | some (x, y) => #v[x.tag, x.hash, y.tag, y.hash]
+          | none => #v[(0 : F), 0, 0, 0]
+        else
+          #v[(0 : F), 0, 0, 0]).output n)[i].auxBelow
+        (n + (allocN 4 fun h env =>
+          if activeUncons.eval env = 1 then
+            match HasConsPreimage.consPreimage (proj h) (pHash.eval env) with
+            | some (x, y) => #v[x.tag, x.hash, y.tag, y.hash]
+            | none => #v[(0 : F), 0, 0, 0]
+          else
+            #v[(0 : F), 0, 0, 0]).size n) := by
+    refine ⟨by simpa using hgen, fun i hi => ?_⟩
+    simp only [size_allocN, output_allocN, Vector.getElem_ofFn, Lin.auxBelow_var_aux]
+    omega
+  let Qout : Nat → Ptr (Lin F) × Ptr (Lin F) × Lin F → Prop := fun m out =>
+    (out.1.tag.auxBelow m ∧ out.1.hash.auxBelow m) ∧
+      (out.2.1.tag.auxBelow m ∧ out.2.1.hash.auxBelow m) ∧ out.2.2.auxBelow m
+  refine causal_bind_vec (Q := Qout) hw fun m1 w hm1 hw' => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m1 (activeUncons, w[0], a.tag)
+      ⟨hact.mono hm1, hw' 0 (by omega), hat.mono hm1⟩) fun m2 in0 hm2 hin0 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m2 (activeUncons, w[1], a.hash)
+      ⟨hact.mono (by omega), (hw' 1 (by omega)).mono (by omega), hah.mono (by omega)⟩) fun m3 in1 hm3 hin1 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m3 (activeUncons, w[2], b.tag)
+      ⟨hact.mono (by omega), (hw' 2 (by omega)).mono (by omega), hbt.mono (by omega)⟩) fun m4 in2 hm4 hin2 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m4 (activeUncons, w[3], b.hash)
+      ⟨hact.mono (by omega), (hw' 3 (by omega)).mono (by omega), hbh.mono (by omega)⟩) fun m5 in3 hm5 hin3 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (poseidonHashPtrsCompact_causal (F := F) (H := H) params m5 (⟨in0, in1⟩, ⟨in2, in3⟩)
+      ⟨⟨hin0.mono (by omega), hin1.mono (by omega)⟩, ⟨hin2.mono (by omega), hin3⟩⟩)
+    fun m6 h hm6 hh => ?_
+  refine causal_seq (Q := Qout) (by simp [condAssertEq]) fun m7 hm7 => ?_
+  simpa [Qout] using And.intro
+    ⟨(hw' 0 (by omega)).mono (by omega), (hw' 1 (by omega)).mono (by omega)⟩
+    (And.intro ⟨(hw' 2 (by omega)).mono (by omega), (hw' 3 (by omega)).mono (by omega)⟩ (hh.mono hm7))
+
+theorem condOp1Poseidon_causal {F H UserH : Type} [PrimeField F] [HasConsPreimage UserH F]
+    [HasCommPreimage UserH F] (proj : H → UserH) (params : PoseidonParams F 5) :
+    GadgetCausal (F := F) (H := H)
+      (In := Both (Both Single (Triple Single Single Single)) Ptr)
+      (Out := Both Ptr (Both Ptr (Triple Single Single Ptr)))
+      (fun inp => condOp1Poseidon proj params inp.1.1 inp.1.2.1 inp.1.2.2.1 inp.1.2.2.2 inp.2) := by
+  intro n ⟨⟨isCarCdr, opCommit, actCons, actComm⟩, v⟩ hinp
+  simp only [condOp1Poseidon, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hinp ⊢
+  obtain ⟨⟨hcc, hoc, hac, haco⟩, ⟨hvt, hvh⟩⟩ := hinp
+  have hgen : GenCausal n (fun h env =>
+      if actCons.eval env = 1 then
+        match HasConsPreimage.consPreimage (proj h) (v.hash.eval env) with
+        | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+        | none => #v[(0 : F), 0, 0, 0]
+      else if actComm.eval env = 1 then
+        match HasCommPreimage.commPreimage (proj h) (v.hash.eval env) with
+        | some (s, p) => #v[s, p.tag, p.hash, 0]
+        | none => #v[(0 : F), 0, 0, 0]
+      else
+        #v[(0 : F), 0, 0, 0]) :=
+    GenCausal.of_lin₃_map (fun h ac ao vh =>
+      if ac = 1 then
+        match HasConsPreimage.consPreimage (proj h) vh with
+        | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+        | none => #v[(0 : F), 0, 0, 0]
+      else if ao = 1 then
+        match HasCommPreimage.commPreimage (proj h) vh with
+        | some (s, p) => #v[s, p.tag, p.hash, 0]
+        | none => #v[(0 : F), 0, 0, 0]
+      else
+        #v[(0 : F), 0, 0, 0]) hac haco hvh
+  have hw : OpsCausal n ((allocN 4 fun h env =>
+      if actCons.eval env = 1 then
+        match HasConsPreimage.consPreimage (proj h) (v.hash.eval env) with
+        | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+        | none => #v[(0 : F), 0, 0, 0]
+      else if actComm.eval env = 1 then
+        match HasCommPreimage.commPreimage (proj h) (v.hash.eval env) with
+        | some (s, p) => #v[s, p.tag, p.hash, 0]
+        | none => #v[(0 : F), 0, 0, 0]
+      else
+        #v[(0 : F), 0, 0, 0]).ops n) ∧
+      ∀ (i : Nat) (hi : i < 4), ((allocN 4 fun h env =>
+        if actCons.eval env = 1 then
+          match HasConsPreimage.consPreimage (proj h) (v.hash.eval env) with
+          | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+          | none => #v[(0 : F), 0, 0, 0]
+        else if actComm.eval env = 1 then
+          match HasCommPreimage.commPreimage (proj h) (v.hash.eval env) with
+          | some (s, p) => #v[s, p.tag, p.hash, 0]
+          | none => #v[(0 : F), 0, 0, 0]
+        else
+          #v[(0 : F), 0, 0, 0]).output n)[i].auxBelow
+        (n + (allocN 4 fun h env =>
+          if actCons.eval env = 1 then
+            match HasConsPreimage.consPreimage (proj h) (v.hash.eval env) with
+            | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+            | none => #v[(0 : F), 0, 0, 0]
+          else if actComm.eval env = 1 then
+            match HasCommPreimage.commPreimage (proj h) (v.hash.eval env) with
+            | some (s, p) => #v[s, p.tag, p.hash, 0]
+            | none => #v[(0 : F), 0, 0, 0]
+          else
+            #v[(0 : F), 0, 0, 0]).size n) := by
+    refine ⟨by simpa using hgen, fun i hi => ?_⟩
+    simp only [size_allocN, output_allocN, Vector.getElem_ofFn, Lin.auxBelow_var_aux]
+    omega
+  let Qout : Nat → Ptr (Lin F) × Ptr (Lin F) × Lin F × Lin F × Ptr (Lin F) → Prop := fun m out =>
+    (out.1.tag.auxBelow m ∧ out.1.hash.auxBelow m) ∧
+      (out.2.1.tag.auxBelow m ∧ out.2.1.hash.auxBelow m) ∧
+      out.2.2.1.auxBelow m ∧ out.2.2.2.1.auxBelow m ∧
+      (out.2.2.2.2.tag.auxBelow m ∧ out.2.2.2.2.hash.auxBelow m)
+  refine causal_bind_vec (Q := Qout) hw fun m1 w hm1 hw' => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m1 (opCommit, 0, w[0])
+      ⟨hoc.mono hm1, trivial, hw' 0 (by omega)⟩) fun m2 l1 hm2 hl1 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m2 (opCommit, v.tag, w[1])
+      ⟨hoc.mono (by omega), hvt.mono (by omega), (hw' 1 (by omega)).mono (by omega)⟩) fun m3 l2 hm3 hl2 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m3 (opCommit, v.hash, w[2])
+      ⟨hoc.mono (by omega), hvh.mono (by omega), (hw' 2 (by omega)).mono (by omega)⟩) fun m4 l3 hm4 hl3 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m4 (isCarCdr, w[3])
+      ⟨hcc.mono (by omega), (hw' 3 (by omega)).mono (by omega)⟩) fun m5 l4 hm5 hl4 => ?_
+  have hst : AllWires.all (T := Vec 5) (Lin.auxBelow m5)
+      #v[.const (DomainTag.lurkCommTag : F) +
+         .scale (DomainTag.merkleArity4 : F) isCarCdr -
+         .scale (DomainTag.lurkCommTag : F) isCarCdr, l1, l2, l3, l4] := by
+    intro i hi
+    match i with
+    | 0 => exact ⟨⟨trivial, hcc.mono (by omega)⟩, hcc.mono (by omega)⟩
+    | 1 => exact hl1.mono (by omega)
+    | 2 => exact hl2.mono (by omega)
+    | 3 => exact hl3.mono (by omega)
+    | 4 => exact hl4
+  refine causal_bind_vec (Q := Qout)
+    (poseidonPermCompactGadget_causal (F := F) (H := H) params m5 _ hst) fun m6 out hm6 hout => ?_
+  refine causal_seq (Q := Qout) (by simp [condAssertEq]) fun m7 hm7 => ?_
+  simpa [Qout] using And.intro
+    ⟨(hw' 0 (by omega)).mono (by omega), (hw' 1 (by omega)).mono (by omega)⟩
+    (And.intro
+      ⟨(hw' 2 (by omega)).mono (by omega), (hw' 3 (by omega)).mono (by omega)⟩
+      ⟨(hout 1 (by omega)).mono hm7, (hw' 0 (by omega)).mono (by omega),
+        (hw' 1 (by omega)).mono (by omega), (hw' 2 (by omega)).mono (by omega)⟩)
+
+theorem condOp2Poseidon_causal {F H : Type} [PrimeField F] (params : PoseidonParams F 5) :
+    GadgetCausal (F := F) (H := H)
+      (In := Triple Single Ptr Ptr) (Out := Single)
+      (fun inp => condOp2Poseidon params inp.1 inp.2.1 inp.2.2) := by
+  intro n ⟨opCons, v1, v2⟩ hinp
+  simp only [condOp2Poseidon, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hinp ⊢
+  obtain ⟨hoc, ⟨hv1t, hv1h⟩, ⟨hv2t, hv2h⟩⟩ := hinp
+  let Qout : Nat → Lin F → Prop := fun m out => out.auxBelow m
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) n (opCons, v1.tag, v1.hash) ⟨hoc, hv1t, hv1h⟩) fun m1 l1 hm1 hl1 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m1 (opCons, v1.hash, v2.tag)
+      ⟨hoc.mono hm1, hv1h.mono hm1, hv2t.mono hm1⟩) fun m2 l2 hm2 hl2 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m2 (opCons, v2.tag, v2.hash)
+      ⟨hoc.mono (by omega), hv2t.mono (by omega), hv2h.mono (by omega)⟩) fun m3 l3 hm3 hl3 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m3 (opCons, v2.hash)
+      ⟨hoc.mono (by omega), hv2h.mono (by omega)⟩) fun m4 l4 hm4 hl4 => ?_
+  have hst : AllWires.all (T := Vec 5) (Lin.auxBelow m4)
+      #v[.const (DomainTag.lurkCommTag : F) +
+         .scale (DomainTag.merkleArity4 : F) opCons -
+         .scale (DomainTag.lurkCommTag : F) opCons, l1, l2, l3, l4] := by
+    intro i hi
+    match i with
+    | 0 => exact ⟨⟨trivial, hoc.mono (by omega)⟩, hoc.mono (by omega)⟩
+    | 1 => exact hl1.mono (by omega)
+    | 2 => exact hl2.mono (by omega)
+    | 3 => exact hl3.mono (by omega)
+    | 4 => exact hl4
+  refine causal_bind_vec (Q := Qout)
+    (poseidonPermCompactGadget_causal (F := F) (H := H) params m4 _ hst) fun m5 out hm5 hout => ?_
+  exact ⟨by simp, by simpa [Qout] using hout 1 (by omega)⟩
+
+theorem u64ArithPool_causal {F H : Type} [PrimeField F] (hmod : 2 ^ 129 ≤ PrimeField.modulus F) :
+    GadgetCausal (F := F) (H := H)
+      (In := Both (Both Single (Triple Single Single Single)) (Both Single (Triple Single Single Single)))
+      (Out := Triple Single Single Single)
+      (fun inp => u64ArithPool inp.1.1 inp.1.2.1 inp.1.2.2.1 inp.1.2.2.2
+        inp.2.1 inp.2.2.1 inp.2.2.2.1 inp.2.2.2.2) := by
+  intro n ⟨⟨actAdd, actSub, actMul, actDiv⟩, ⟨a, b, subA, subB⟩⟩ hinp
+  simp only [u64ArithPool, allWires_both, allWires_single,
+    opsCausal_scope, output_scope, size_scope, decide_eq_true hmod, Lurk.guard_true] at hinp ⊢
+  obtain ⟨⟨hA, hS, hM, hD⟩, ⟨ha, hb, hsA, hsB⟩⟩ := hinp
+  let Qout : Nat → Lin F × Lin F × Lin F → Prop := fun m out =>
+    out.1.auxBelow m ∧ out.2.1.auxBelow m ∧ out.2.2.auxBelow m
+  refine causal_seq (Q := Qout) (by simp) fun m0 hm0 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m0 (actAdd + actSub + actMul + actDiv, a)
+      ⟨⟨⟨⟨hA.mono hm0, hS.mono hm0⟩, hM.mono hm0⟩, hD.mono hm0⟩, ha.mono hm0⟩)
+    fun m1 aSafe hm1 haSafe => ?_
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m1 (actAdd + actSub + actMul + actDiv, b)
+      ⟨⟨⟨⟨hA.mono (by omega), hS.mono (by omega)⟩, hM.mono (by omega)⟩, hD.mono (by omega)⟩, hb.mono (by omega)⟩)
+    fun m2 bSafe0 hm2 hbSafe0 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m2 (actSub, subA)
+      ⟨hS.mono (by omega), hsA.mono (by omega)⟩)
+    fun m3 subASafe hm3 hsubASafe => ?_
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m3 (actSub, subB)
+      ⟨hS.mono (by omega), hsB.mono (by omega)⟩)
+    fun m4 subBSafe hm4 hsubBSafe => ?_
+  refine causal_bind_lin (Q := Qout)
+    (select_causal (F := F) (H := H) m4 (actDiv, b, 1)
+      ⟨hD.mono (by omega), hb.mono (by omega), trivial⟩)
+    fun m5 bDivSafe hm5 hbDivSafe => ?_
+  have hgen : GenCausal (H := H) m5 (fun (_ : H) env =>
+      if actAdd.eval env = 1 then
+        let s := PrimeField.toNat (aSafe.eval env) + PrimeField.toNat (bSafe0.eval env)
+        #v[((s % 2 ^ 64 : Nat) : F), (0 : F), ((s / 2 ^ 64 : Nat) : F)]
+      else if actSub.eval env = 1 then
+        let d := PrimeField.toNat (subASafe.eval env) + 2 ^ 64 - PrimeField.toNat (subBSafe.eval env)
+        #v[((d % 2 ^ 64 : Nat) : F), (0 : F), ((d / 2 ^ 64 : Nat) : F)]
+      else if actMul.eval env = 1 then
+        let p := PrimeField.toNat (aSafe.eval env) * PrimeField.toNat (bSafe0.eval env)
+        #v[((p % 2 ^ 64 : Nat) : F), ((p / 2 ^ 64 : Nat) : F), (0 : F)]
+      else if actDiv.eval env = 1 then
+        let aN := PrimeField.toNat (aSafe.eval env)
+        let bN := PrimeField.toNat (bDivSafe.eval env)
+        if bN = 0 then #v[(0 : F), 0, 0]
+        else #v[((aN / bN : Nat) : F), ((aN % bN : Nat) : F), (0 : F)]
+      else #v[(0 : F), 0, 0]) := by
+    intro h env₁ env₂ heq
+    dsimp only
+    rw [show actAdd.eval env₁ = actAdd.eval env₂ from GenCausal.of_lin (hA.mono (by omega)) h env₁ env₂ heq,
+        show actSub.eval env₁ = actSub.eval env₂ from GenCausal.of_lin (hS.mono (by omega)) h env₁ env₂ heq,
+        show actMul.eval env₁ = actMul.eval env₂ from GenCausal.of_lin (hM.mono (by omega)) h env₁ env₂ heq,
+        show actDiv.eval env₁ = actDiv.eval env₂ from GenCausal.of_lin (hD.mono (by omega)) h env₁ env₂ heq,
+        show aSafe.eval env₁ = aSafe.eval env₂ from GenCausal.of_lin (haSafe.mono (by omega)) h env₁ env₂ heq,
+        show bSafe0.eval env₁ = bSafe0.eval env₂ from GenCausal.of_lin (hbSafe0.mono (by omega)) h env₁ env₂ heq,
+        show subASafe.eval env₁ = subASafe.eval env₂ from GenCausal.of_lin (hsubASafe.mono (by omega)) h env₁ env₂ heq,
+        show subBSafe.eval env₁ = subBSafe.eval env₂ from GenCausal.of_lin (hsubBSafe.mono (by omega)) h env₁ env₂ heq,
+        show bDivSafe.eval env₁ = bDivSafe.eval env₂ from GenCausal.of_lin hbDivSafe h env₁ env₂ heq]
+  refine causal_bind_vec (Q := Qout)
+    (by
+      refine ⟨by simpa using hgen, fun i hi => ?_⟩
+      simp only [size_allocN, output_allocN, Vector.getElem_ofFn, Lin.auxBelow_var_aux]
+      omega)
+    fun m6 w hm6 hw' => ?_
+  refine causal_bind_vec (Q := Qout) (toBits_causal (F := F) (H := H) 64 m6 w[0] (hw' 0 (by omega)))
+    fun m7 _ hm7 _ => ?_
+  refine causal_bind_vec (Q := Qout) (toBits_causal (F := F) (H := H) 64 m7 w[1] ((hw' 1 (by omega)).mono hm7))
+    fun m8 _ hm8 _ => ?_
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m8 (actDiv, bDivSafe - (1 : Lin F) - w[1])
+      ⟨hD.mono (by omega), ⟨⟨hbDivSafe.mono (by omega), trivial⟩, (hw' 1 (by omega)).mono (by omega)⟩⟩)
+    fun m9 divDiff hm9 hdivDiff => ?_
+  refine causal_bind_vec (Q := Qout) (toBits_causal (F := F) (H := H) 64 m9 divDiff hdivDiff)
+    fun m10 _ hm10 _ => ?_
+  refine causal_seq (Q := Qout) (by simp [assertBool]) fun m11 hm11 => ?_
+  refine causal_seq (Q := Qout) (by simp [condAssertEq]) fun m12 hm12 => ?_
+  refine causal_seq (Q := Qout) (by simp [condAssertEq]) fun m13 hm13 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m13 (aSafe, bSafe0)
+      ⟨haSafe.mono (by omega), hbSafe0.mono (by omega)⟩) fun m14 _ hm14 _ => ?_
+  refine causal_seq (Q := Qout) (by simp [condAssertEq]) fun m15 hm15 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m15 (w[0], bDivSafe)
+      ⟨(hw' 0 (by omega)).mono (by omega), hbDivSafe.mono (by omega)⟩) fun m16 _ hm16 _ => ?_
+  refine causal_seq (Q := Qout) (by simp [condAssertEq]) fun m17 hm17 => ?_
+  exact ⟨by simp, by simpa [Qout] using
+    ⟨(hw' 0 (by omega)).mono (by omega), (hw' 1 (by omega)).mono (by omega),
+      (hw' 2 (by omega)).mono (by omega)⟩⟩
+
 end BasicPtrHelpers
 
 /-! ## Pointer & `StepOut` Mux Gadgets -/
@@ -934,10 +1302,10 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
     (hvIsComm : vIsComm = if v.tag = Tag.comm then 1 else 0)
     (hcarOrCdrCons : carOrCdrCons = if opCar + opCdr = 1 ∧ vIsCons = 1 then 1 else 0)
     (hactiveConsUnpack : activeConsUnpack = if opValid = 1 ∧ carOrCdrCons = 1 then 1 else 0)
-    (hpairRes : activeConsUnpack = 1 → v.tag = Tag.cons ∧ Lang.hashPair pair1 pair2 = v.hash)
+    (hpairRes : activeConsUnpack = 1 → Lang.hashPair pair1 pair2 = v.hash)
     (hcarRes : carRes = if vIsCons = 1 then pair1 else nilPtr)
     (hcdrRes : cdrRes = if vIsCons = 1 then pair2 else nilPtr)
-    (hcommitH : commitH = Lang.poseidonCommHash 0 v)
+    (hcommitH : opCommit = 1 → commitH = Lang.poseidonCommHash 0 v)
     (hopenOrSecretValid : openOrSecretValid = if opOpen + opSecret = 1 ∧ vIsComm + vIsNum = 1 then 1 else 0)
     (hactiveOpenComm : activeOpenComm = if opValid = 1 ∧ openOrSecretValid = 1 then 1 else 0)
     (hcommRes : activeOpenComm = 1 → Lang.poseidonCommHash commSec commPayload = v.hash)
@@ -991,7 +1359,7 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
         have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
         have hactUnp : activeConsUnpack = 1 := by
           simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, hopCar, hopCdr, hvCons1]
-        have ⟨_, hpair⟩ := hpairRes hactUnp
+        have hpair := hpairRes hactUnp
         simp only [hcons, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil0, hvCons1, zero_add, and_self,
           sub_self, true_and]
         simp only [hres, hcarRes, hvCons1, ↓reduceIte]
@@ -1025,7 +1393,7 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
           have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
           have hactUnp : activeConsUnpack = 1 := by
             simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, hopCar, hopCdr, hvCons1]
-          have ⟨_, hpair⟩ := hpairRes hactUnp
+          have hpair := hpairRes hactUnp
           simp only [hcons, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil0, hvCons1, zero_add, and_self,
             sub_self, true_and]
           simp only [hres, hcdrRes, hvCons1, ↓reduceIte]
@@ -1070,7 +1438,7 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
             refine ⟨by simp [hisOk, hisOpTag1, hok], ?_⟩
             rw [hresVal]
             simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom, hopCommit, hopOpen,
-              hopSecret, hopNum, hopU64, hopComm, hcommitH]
+              hopSecret, hopNum, hopU64, hopComm, hcommitH hopCommit]
           · simp only [h3, ↓reduceIte]
             by_cases h4 : opHash = VestaFp.ofNat 4
             · subst h4
@@ -1264,7 +1632,7 @@ theorem stepOp1Ptr_sound (proj : H → Store) :
   have hvCommNumB : IsBool ((vIsComm + vIsNum).eval env) := by
     rw [Lin.eval_add, hvIsComm, hvIsNum]
     exact isBool_tagSum2 _ tag_comm_ne_num
-  -- car / cdr
+  -- car / cdr / commit / open / secret (shared 1-permutation Poseidon pool)
   refine bind_sound_step (P := P) (x := (opCar + opCdr, vIsCons)) hAnd hc ⟨hCarCdrB, hvIsConsB⟩
     fun carOrCdrCons _ hcarOrCdrCons hc => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hcarOrCdrCons
@@ -1272,23 +1640,6 @@ theorem stepOp1Ptr_sound (proj : H → Store) :
   refine bind_sound_step (P := P) (x := (opValid, carOrCdrCons)) hAnd hc ⟨hopValidB, hcarOrCdrConsB⟩
     fun activeConsUnpack _ hactiveConsUnpack hc => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveConsUnpack
-  refine bind_sound_step (P := P) (x := (activeConsUnpack, v))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons) hc trivial
-    fun pairRes _ hpairRes hc => ?_
-  simp only [condUnconsPairSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpairRes
-  refine bind_sound_step (P := P) (x := (vIsCons, pairRes.1, nilPtrLin)) (selectPtr_sound (H := H))
-    hc hvIsConsB fun carRes _ hcarRes hc => ?_
-  refine bind_sound_step (P := P) (x := (vIsCons, pairRes.2, nilPtrLin)) (selectPtr_sound (H := H))
-    hc hvIsConsB fun cdrRes _ hcdrRes hc => ?_
-  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr]
-    at hcarRes hcdrRes
-  -- commit
-  refine bind_sound_step (P := P) (x := ((0 : Lin VestaFp), v))
-    (poseidonCommHashCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun commitH _ hcommitH hc => ?_
-  simp only [poseidonCommHashCompactSpec, evalShape_both, evalShape_single, evalShape_ptr,
-    Lin.eval_zero, poseidonCommHash_eq_lang] at hcommitH
-  -- open / secret
   refine bind_sound_step (P := P) (x := (opOpen + opSecret, vIsComm + vIsNum)) hAnd hc
     ⟨hOpenSecB, hvCommNumB⟩ fun openOrSecretValid _ hopenOrSecretValid hc => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hopenOrSecretValid
@@ -1297,11 +1648,58 @@ theorem stepOp1Ptr_sound (proj : H → Store) :
   refine bind_sound_step (P := P) (x := (opValid, openOrSecretValid)) hAnd hc
     ⟨hopValidB, hopenOrSecretValidB⟩ fun activeOpenComm _ hactiveOpenComm hc => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveOpenComm
-  refine bind_sound_step (P := P) (x := (activeOpenComm, v.hash))
-    (condOpenComm_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
-    fun commRes _ hcommRes hc => ?_
-  simp only [condOpenCommSpec, evalShape_both, evalShape_single, evalShape_ptr,
-    poseidonCommHash_eq_lang] at hcommRes
+  have hOp1PosPre : (condOp1PoseidonSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).pre
+      (evalShape (In := Both (Both Single (Triple Single Single Single)) Ptr) env
+        ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v)) := by
+    simp only [condOp1PoseidonSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    have hopCommitB : IsBool (opCommit.eval env) := by rw [hopCommit]; split_ifs <;> simp [IsBool]
+    have hactConsB : IsBool (activeConsUnpack.eval env) := by rw [hactiveConsUnpack]; split_ifs <;> simp [IsBool]
+    have hactCommB : IsBool (activeOpenComm.eval env) := by rw [hactiveOpenComm]; split_ifs <;> simp [IsBool]
+    have hband : ∀ {x a b : VestaFp} {d : Decidable (a = 1 ∧ b = 1)},
+        x = (@ite _ (a = 1 ∧ b = 1) d 1 0) → x = 1 → a = 1 ∧ b = 1 := by
+      intro x a b d h h1; rw [h] at h1; split_ifs at h1 with hc; exact hc; exact absurd h1 zero_ne_one
+    refine ⟨hCarCdrB, hopCommitB, hactConsB, hactCommB, ?_, ?_, ?_⟩
+    · intro h1
+      have ⟨_, hcc⟩ := hband hactiveConsUnpack h1
+      have ⟨hsum1, _⟩ := hband hcarOrCdrCons hcc
+      refine ⟨hsum1, ?_⟩
+      rw [Lin.eval_add, hopCar, hopCdr] at hsum1
+      by_cases h0' : opPtr.hash.eval env = VestaFp.ofNat 0
+      · simp [hopCommit, h0', op1_ne 0 3 (by omega) (by omega) (by omega)]
+      · by_cases h1' : opPtr.hash.eval env = VestaFp.ofNat 1
+        · simp [hopCommit, h1', op1_ne 1 3 (by omega) (by omega) (by omega)]
+        · simp [h0', h1'] at hsum1
+    · intro h1
+      have ⟨_, hos⟩ := hband hactiveOpenComm h1
+      have ⟨hsum1, _⟩ := hband hopenOrSecretValid hos
+      rw [Lin.eval_add, hopOpen, hopSecret] at hsum1
+      by_cases h4' : opPtr.hash.eval env = VestaFp.ofNat 4
+      · simp [Lin.eval_add, hopCar, hopCdr, hopCommit, h4',
+          op1_ne 4 0 (by omega) (by omega) (by omega), op1_ne 4 1 (by omega) (by omega) (by omega),
+          op1_ne 4 3 (by omega) (by omega) (by omega)]
+      · by_cases h5' : opPtr.hash.eval env = VestaFp.ofNat 5
+        · simp [Lin.eval_add, hopCar, hopCdr, hopCommit, h5',
+            op1_ne 5 0 (by omega) (by omega) (by omega), op1_ne 5 1 (by omega) (by omega) (by omega),
+            op1_ne 5 3 (by omega) (by omega) (by omega)]
+        · simp [h4', h5'] at hsum1
+    · intro h1
+      have h3' : opPtr.hash.eval env = VestaFp.ofNat 3 := by
+        rw [hopCommit] at h1; split_ifs at h1 with hc; exact hc; exact absurd h1 zero_ne_one
+      simp [Lin.eval_add, hopCar, hopCdr, h3',
+        op1_ne 3 0 (by omega) (by omega) (by omega), op1_ne 3 1 (by omega) (by omega) (by omega)]
+  refine bind_sound_step (P := P)
+    (x := ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v))
+    (condOp1Poseidon_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc hOp1PosPre
+    fun op1Pos _ hop1Pos hc => ?_
+  simp only [condOp1PoseidonSpec, evalShape_both, evalShape_single, evalShape_ptr,
+    poseidonHashPtrs_eq_lang, poseidonCommHash_eq_lang] at hop1Pos
+  obtain ⟨hpairRes, hcommitH, hcommRes⟩ := hop1Pos
+  refine bind_sound_step (P := P) (x := (vIsCons, op1Pos.1, nilPtrLin)) (selectPtr_sound (H := H))
+    hc hvIsConsB fun carRes _ hcarRes hc => ?_
+  refine bind_sound_step (P := P) (x := (vIsCons, op1Pos.2.1, nilPtrLin)) (selectPtr_sound (H := H))
+    hc hvIsConsB fun cdrRes _ hcdrRes hc => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    at hcarRes hcdrRes
   -- u64 truncate
   refine bind_sound_step (P := P) (x := (opU64, vIsNum)) hAnd hc ⟨hopU64B, hvIsNumB⟩
     fun u64Num _ hu64Num hc => ?_
@@ -1351,13 +1749,13 @@ theorem stepOp1Ptr_sound (proj : H → Store) :
     (opOpen.eval env) (opSecret.eval env) (opNum.eval env) (opU64.eval env) (opComm.eval env)
     (vIsNil.eval env) (vIsCons.eval env) (vIsNum.eval env) (vIsU64.eval env) (vIsComm.eval env)
     (carOrCdrCons.eval env) (activeConsUnpack.eval env)
-    ⟨pairRes.1.tag.eval env, pairRes.1.hash.eval env⟩
-    ⟨pairRes.2.tag.eval env, pairRes.2.hash.eval env⟩
+    ⟨op1Pos.1.tag.eval env, op1Pos.1.hash.eval env⟩
+    ⟨op1Pos.2.1.tag.eval env, op1Pos.2.1.hash.eval env⟩
     ⟨carRes.tag.eval env, carRes.hash.eval env⟩
     ⟨cdrRes.tag.eval env, cdrRes.hash.eval env⟩
-    (commitH.eval env)
+    (op1Pos.2.2.1.eval env)
     (openOrSecretValid.eval env) (activeOpenComm.eval env)
-    (commRes.1.eval env) ⟨commRes.2.tag.eval env, commRes.2.hash.eval env⟩
+    (op1Pos.2.2.2.1.eval env) ⟨op1Pos.2.2.2.2.tag.eval env, op1Pos.2.2.2.2.hash.eval env⟩
     (u64Num.eval env) (activeTrunc.eval env) (truncHash.eval env) (u64Hash.eval env)
     (okPerOp.eval env) (isOk.eval env)
     ⟨resVal.tag.eval env, resVal.hash.eval env⟩
@@ -1369,10 +1767,7 @@ theorem stepOp1Ptr_sound (proj : H → Store) :
     (eq_ite_of_eq_ite hvIsU64) (eq_ite_of_eq_ite hvIsComm)
     (by rw [Lin.eval_add] at hcarOrCdrCons; exact eq_ite_of_eq_ite hcarOrCdrCons)
     (eq_ite_of_eq_ite hactiveConsUnpack)
-    (fun hact => by
-      have ⟨ht, hh⟩ := hpairRes hact
-      rw [poseidonHashPtrs_eq_lang] at hh
-      exact ⟨ht, hh⟩)
+    hpairRes
     (eq_ite_of_eq_ite hcarRes) (eq_ite_of_eq_ite hcdrRes) hcommitH
     (by rw [Lin.eval_add, Lin.eval_add] at hopenOrSecretValid; exact eq_ite_of_eq_ite hopenOrSecretValid)
     (eq_ite_of_eq_ite hactiveOpenComm) hcommRes
@@ -1479,16 +1874,6 @@ theorem stepOp1Ptr_complete (proj : H → Store) :
       split_ifs at hact ⊢
       · exact absurd rfl hact
       · rfl
-  refine bind_complete_step (x := (activeConsUnpack, v))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons)
-    hh trivial hconsAdv fun pairRes _ _ hh => ?_
-  refine bind_complete_step (x := (vIsCons, pairRes.1, nilPtrLin)) (selectPtr_implements (H := H))
-    hh hvIsConsB trivial fun _ _ _ hh => ?_
-  refine bind_complete_step (x := (vIsCons, pairRes.2, nilPtrLin)) (selectPtr_implements (H := H))
-    hh hvIsConsB trivial fun _ _ _ hh => ?_
-  refine bind_complete_step (x := ((0 : Lin VestaFp), v))
-    (poseidonCommHashCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params)
-    hh trivial trivial fun _ _ _ hh => ?_
   refine bind_complete_step (x := (opOpen + opSecret, vIsComm + vIsNum)) hAnd hh
     ⟨hOpenSecB, hvCommNumB⟩ trivial fun openOrSecretValid _ hopenOrSecretValid hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hopenOrSecretValid
@@ -1497,28 +1882,62 @@ theorem stepOp1Ptr_complete (proj : H → Store) :
   refine bind_complete_step (x := (opValid, openOrSecretValid)) hAnd hh
     ⟨hopValidB, hopenOrSecretValidB⟩ trivial fun activeOpenComm _ hactiveOpenComm hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveOpenComm
-  have hcommAdv : (condOpenCommSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).advice h
-      (evalShape (In := Pair) env (activeOpenComm, v.hash)) := by
-    simp only [condOpenCommSpec, evalShape_both, evalShape_single]
-    by_cases hact : activeOpenComm.eval env = 1
-    · right
-      have ⟨hopV1, hos1⟩ : opValid.eval env = 1 ∧ openOrSecretValid.eval env = 1 := by
-        rw [hactiveOpenComm] at hact
-        split_ifs at hact with hc'
-        · exact hc'
-        · exact absurd hact zero_ne_one
-      have ⟨hact1, htag1⟩ : active.eval env = 1 ∧ isOpTag.eval env = 1 := by
-        rw [hopValid] at hopV1
-        split_ifs at hopV1 with hc'
-        · exact hc'
-        · exact absurd hopV1 zero_ne_one
+  have hOp1PosPre : (condOp1PoseidonSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).pre
+      (evalShape (In := Both (Both Single (Triple Single Single Single)) Ptr) env
+        ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v)) := by
+    simp only [condOp1PoseidonSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    have hopCommitB : IsBool (opCommit.eval env) := by rw [hopCommit]; split_ifs <;> simp [IsBool]
+    have hactConsB : IsBool (activeConsUnpack.eval env) := by rw [hactiveConsUnpack]; split_ifs <;> simp [IsBool]
+    have hactCommB : IsBool (activeOpenComm.eval env) := by rw [hactiveOpenComm]; split_ifs <;> simp [IsBool]
+    have hband : ∀ {x a b : VestaFp} {d : Decidable (a = 1 ∧ b = 1)},
+        x = (@ite _ (a = 1 ∧ b = 1) d 1 0) → x = 1 → a = 1 ∧ b = 1 := by
+      intro x a b d h h1; rw [h] at h1; split_ifs at h1 with hc; exact hc; exact absurd h1 zero_ne_one
+    refine ⟨hCarCdrB, hopCommitB, hactConsB, hactCommB, ?_, ?_, ?_⟩
+    · intro h1
+      have ⟨_, hcc⟩ := hband hactiveConsUnpack h1
+      have ⟨hsum1, _⟩ := hband hcarOrCdrCons hcc
+      refine ⟨hsum1, ?_⟩
+      rw [Lin.eval_add, hopCar, hopCdr] at hsum1
+      by_cases h0' : opPtr.hash.eval env = VestaFp.ofNat 0
+      · simp [hopCommit, h0', op1_ne 0 3 (by omega) (by omega) (by omega)]
+      · by_cases h1' : opPtr.hash.eval env = VestaFp.ofNat 1
+        · simp [hopCommit, h1', op1_ne 1 3 (by omega) (by omega) (by omega)]
+        · simp [h0', h1'] at hsum1
+    · intro h1
+      have ⟨_, hos⟩ := hband hactiveOpenComm h1
+      have ⟨hsum1, _⟩ := hband hopenOrSecretValid hos
+      rw [Lin.eval_add, hopOpen, hopSecret] at hsum1
+      by_cases h4' : opPtr.hash.eval env = VestaFp.ofNat 4
+      · simp [Lin.eval_add, hopCar, hopCdr, hopCommit, h4',
+          op1_ne 4 0 (by omega) (by omega) (by omega), op1_ne 4 1 (by omega) (by omega) (by omega),
+          op1_ne 4 3 (by omega) (by omega) (by omega)]
+      · by_cases h5' : opPtr.hash.eval env = VestaFp.ofNat 5
+        · simp [Lin.eval_add, hopCar, hopCdr, hopCommit, h5',
+            op1_ne 5 0 (by omega) (by omega) (by omega), op1_ne 5 1 (by omega) (by omega) (by omega),
+            op1_ne 5 3 (by omega) (by omega) (by omega)]
+        · simp [h4', h5'] at hsum1
+    · intro h1
+      have h3' : opPtr.hash.eval env = VestaFp.ofNat 3 := by
+        rw [hopCommit] at h1; split_ifs at h1 with hc; exact hc; exact absurd h1 zero_ne_one
+      simp [Lin.eval_add, hopCar, hopCdr, h3',
+        op1_ne 3 0 (by omega) (by omega) (by omega), op1_ne 3 1 (by omega) (by omega) (by omega)]
+  have hOp1PosAdv : (condOp1PoseidonSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).advice h
+      (evalShape (In := Both (Both Single (Triple Single Single Single)) Ptr) env
+        ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v)) := by
+    simp only [condOp1PoseidonSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    have hband : ∀ {x a b : VestaFp} {d : Decidable (a = 1 ∧ b = 1)},
+        x = (@ite _ (a = 1 ∧ b = 1) d 1 0) → x = 1 → a = 1 ∧ b = 1 := by
+      intro x a b d h h1; rw [h] at h1; split_ifs at h1 with hc; exact hc; exact absurd h1 zero_ne_one
+    refine ⟨fun hact => ?_, fun hact => ?_⟩
+    · simp only [condUnconsPairSpec, evalShape_both, evalShape_single, evalShape_ptr] at hconsAdv
+      rcases hconsAdv with h0 | ⟨_, _, a, b, hpre', hhash'⟩
+      · exact absurd (h0.symm.trans hact) zero_ne_one
+      · exact ⟨a, b, hpre', hhash'⟩
+    · have ⟨hopV1, hos1⟩ := hband hactiveOpenComm hact
+      have ⟨hact1, htag1⟩ := hband hopValid hopV1
       have htagEq : opPtr.tag.eval env = Tag.op := by
-        rw [hisOpTag] at htag1; split_ifs at htag1 with h'; exact h'; exact absurd htag1 zero_ne_one
-      have ⟨hsum1, hvcn1⟩ : (opOpen + opSecret).eval env = 1 ∧ (vIsComm + vIsNum).eval env = 1 := by
-        rw [hopenOrSecretValid] at hos1
-        split_ifs at hos1 with hc'
-        · exact hc'
-        · exact absurd hos1 zero_ne_one
+        rw [hisOpTag] at htag1; split_ifs at htag1 with hc; exact hc; exact absurd htag1 zero_ne_one
+      have ⟨hsum1, hvcn1⟩ := hband hopenOrSecretValid hos1
       have hos_or : opPtr.hash.eval env = VestaFp.ofNat 4 ∨ opPtr.hash.eval env = VestaFp.ofNat 5 := by
         rw [Lin.eval_add, hopOpen, hopSecret] at hsum1
         by_cases h4' : opPtr.hash.eval env = VestaFp.ofNat 4
@@ -1535,16 +1954,14 @@ theorem stepOp1Ptr_complete (proj : H → Store) :
           · simp [hc', hn'] at hvcn1
       rcases hadv with h0' | ⟨_, _, hcommAdv'⟩
       · exact absurd (h0'.symm.trans hact1) zero_ne_one
-      · obtain ⟨s, p, hpre', hhash'⟩ := hcommAdv' htagEq hos_or hcn_or
-        exact ⟨hact, s, p, hpre', hhash'⟩
-    · left
-      rw [hactiveOpenComm] at hact ⊢
-      split_ifs at hact ⊢
-      · exact absurd rfl hact
-      · rfl
-  refine bind_complete_step (x := (activeOpenComm, v.hash))
-    (condOpenComm_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params)
-    hh trivial hcommAdv fun _ _ _ hh => ?_
+      · exact hcommAdv' htagEq hos_or hcn_or
+  refine bind_complete_step (x := ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v))
+    (condOp1Poseidon_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params)
+    hh hOp1PosPre hOp1PosAdv fun op1Pos _ _ hh => ?_
+  refine bind_complete_step (x := (vIsCons, op1Pos.1, nilPtrLin)) (selectPtr_implements (H := H))
+    hh hvIsConsB trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (vIsCons, op1Pos.2.1, nilPtrLin)) (selectPtr_implements (H := H))
+    hh hvIsConsB trivial fun _ _ _ hh => ?_
   refine bind_complete_step (x := (opU64, vIsNum)) hAnd hh ⟨hopU64B, hvIsNumB⟩ trivial
     fun u64Num _ hu64Num hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64Num
@@ -1650,39 +2067,36 @@ theorem stepOp1_causal (proj : H → Store) :
   refine causal_bind_lin (Q := Q)
     (hAnd m16 (opValid, carOrCdrCons) ⟨hopValid.mono (by omega), hcarOrCdrCons⟩)
     fun m17 activeConsUnpack h17 hactiveConsUnpack => ?_
-  refine causal_bind (P := fun m (p : Ptr (Lin VestaFp) × Ptr (Lin VestaFp)) =>
-      AllWires.all (T := Both Ptr Ptr) (Lin.auxBelow m) p) (Q := Q)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons m17
-      (activeConsUnpack, v) ⟨hactiveConsUnpack, hvT.mono (by omega), hvH.mono (by omega)⟩)
-    fun m18 pairRes h18 hpairRes => ?_
-  refine causal_bind_ptr (Q := Q)
-    (selectPtr_causal (H := H) m18 (vIsCons, pairRes.1, nilPtrLin)
-      ⟨hvIsCons.mono (by omega), hpairRes.1, allWires_constPtr m18 nilPtr⟩)
-    fun m19 carRes h19 hcarRes => ?_
-  refine causal_bind_ptr (Q := Q)
-    (selectPtr_causal (H := H) m19 (vIsCons, pairRes.2, nilPtrLin)
-      ⟨hvIsCons.mono (by omega), ⟨hpairRes.2.1.mono h19, hpairRes.2.2.mono h19⟩,
-       allWires_constPtr m19 nilPtr⟩)
-    fun m20 cdrRes h20 hcdrRes => ?_
   refine causal_bind_lin (Q := Q)
-    (poseidonCommHashCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m20 (0, v)
-      ⟨trivial, hvT.mono (by omega), hvH.mono (by omega)⟩)
-    fun m21 commitH h21 hcommitH => ?_
-  refine causal_bind_lin (Q := Q)
-    (hAnd m21 (opOpen + opSecret, vIsComm + vIsNum)
+    (hAnd m17 (opOpen + opSecret, vIsComm + vIsNum)
       ⟨⟨hopOpen.mono (by omega), hopSecret.mono (by omega)⟩,
        ⟨hvIsComm.mono (by omega), hvIsNum.mono (by omega)⟩⟩)
-    fun m22 openOrSecretValid h22 hopenOrSecretValid => ?_
+    fun m18 openOrSecretValid h18 hopenOrSecretValid => ?_
   refine causal_bind_lin (Q := Q)
-    (hAnd m22 (opValid, openOrSecretValid) ⟨hopValid.mono (by omega), hopenOrSecretValid⟩)
-    fun m23 activeOpenComm h23 hactiveOpenComm => ?_
-  refine causal_bind (P := fun m (p : Lin VestaFp × Ptr (Lin VestaFp)) =>
-      AllWires.all (T := Both Single Ptr) (Lin.auxBelow m) p) (Q := Q)
-    (condOpenComm_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params m23
-      (activeOpenComm, v.hash) ⟨hactiveOpenComm, hvH.mono (by omega)⟩)
-    fun m24 commRes h24 hcommRes => ?_
+    (hAnd m18 (opValid, openOrSecretValid) ⟨hopValid.mono (by omega), hopenOrSecretValid⟩)
+    fun m19 activeOpenComm h19 hactiveOpenComm => ?_
+  refine causal_bind (P := fun m (p : Ptr (Lin VestaFp) × Ptr (Lin VestaFp) × Lin VestaFp × Lin VestaFp × Ptr (Lin VestaFp)) =>
+      AllWires.all (T := Both Ptr (Both Ptr (Triple Single Single Ptr))) (Lin.auxBelow m) p) (Q := Q)
+    (condOp1Poseidon_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params m19
+      ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v)
+      ⟨⟨⟨hopCar.mono (by omega), hopCdr.mono (by omega)⟩, hopCommit.mono (by omega),
+        hactiveConsUnpack.mono (by omega), hactiveOpenComm⟩,
+       hvT.mono (by omega), hvH.mono (by omega)⟩)
+    fun m20 op1Pos h20 hop1Pos => ?_
+  refine causal_bind_ptr (Q := Q)
+    (selectPtr_causal (H := H) m20 (vIsCons, op1Pos.1, nilPtrLin)
+      ⟨hvIsCons.mono (by omega), hop1Pos.1, allWires_constPtr m20 nilPtr⟩)
+    fun m21 carRes h21 hcarRes => ?_
+  refine causal_bind_ptr (Q := Q)
+    (selectPtr_causal (H := H) m21 (vIsCons, op1Pos.2.1, nilPtrLin)
+      ⟨hvIsCons.mono (by omega), ⟨hop1Pos.2.1.1.mono h21, hop1Pos.2.1.2.mono h21⟩,
+       allWires_constPtr m21 nilPtr⟩)
+    fun m22 cdrRes h22 hcdrRes => ?_
+  have hcommitH : op1Pos.2.2.1.auxBelow m22 := hop1Pos.2.2.1.mono (by omega)
+  have hcommRes : AllWires.all (T := Both Single Ptr) (Lin.auxBelow m22) (op1Pos.2.2.2.1, op1Pos.2.2.2.2) :=
+    ⟨hop1Pos.2.2.2.1.mono (by omega), hop1Pos.2.2.2.2.1.mono (by omega), hop1Pos.2.2.2.2.2.mono (by omega)⟩
   refine causal_bind_lin (Q := Q)
-    (hAnd m24 (opU64, vIsNum) ⟨hopU64.mono (by omega), hvIsNum.mono (by omega)⟩)
+    (hAnd m22 (opU64, vIsNum) ⟨hopU64.mono (by omega), hvIsNum.mono (by omega)⟩)
     fun m25 u64Num h25 hu64Num => ?_
   refine causal_bind_lin (Q := Q)
     (hAnd m25 (opValid, u64Num) ⟨hopValid.mono (by omega), hu64Num⟩)
@@ -2059,18 +2473,6 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
         exact ⟨hact, hvtag, a, b, hpre', hhash'⟩
     · left
       rw [hactiveConsUnpack] at hact ⊢; split_ifs at hact ⊢; exact absurd rfl hact; rfl
-  refine bind_honest_step (P := P) (x := (activeConsUnpack, v))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons)
-    hh trivial hconsAdv fun pairRes _ hpairEq hhPair _ hh => ?_
-  refine bind_honest_step (P := P) (x := (vIsCons, pairRes.1, nilPtrLin)) (selectPtr_implements (H := H))
-    hh hvIsConsB trivial fun carRes _ _ _ hcarRes hh => ?_
-  refine bind_honest_step (P := P) (x := (vIsCons, pairRes.2, nilPtrLin)) (selectPtr_implements (H := H))
-    hh hvIsConsB trivial fun cdrRes _ _ _ hcdrRes hh => ?_
-  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr]
-    at hcarRes hcdrRes
-  refine bind_honest_step (P := P) (x := ((0 : Lin VestaFp), v))
-    (poseidonCommHashCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params)
-    hh trivial trivial fun _ _ _ _ _ hh => ?_
   refine bind_honest_step (P := P) (x := (opOpen + opSecret, vIsComm + vIsNum)) hAnd hh
     ⟨hOpenSecB, hvCommNumB⟩ trivial fun openOrSecretValid _ _ _ hopenOrSecretValid hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hopenOrSecretValid
@@ -2079,19 +2481,62 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
   refine bind_honest_step (P := P) (x := (opValid, openOrSecretValid)) hAnd hh
     ⟨hopValidB, hopenOrSecretValidB⟩ trivial fun activeOpenComm _ _ _ hactiveOpenComm hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveOpenComm
-  have hcommAdv : (condOpenCommSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).advice h
-      (evalShape (In := Pair) env (activeOpenComm, v.hash)) := by
-    simp only [condOpenCommSpec, evalShape_both, evalShape_single]
-    by_cases hact : activeOpenComm.eval env = 1
-    · right
-      have ⟨hopV1, hos1⟩ : opValid.eval env = 1 ∧ openOrSecretValid.eval env = 1 := by
-        rw [hactiveOpenComm] at hact; split_ifs at hact with h'; exact h'; exact absurd hact zero_ne_one
-      have ⟨_, htag1⟩ : active.eval env = 1 ∧ isOpTag.eval env = 1 := by
-        rw [hopValid] at hopV1; split_ifs at hopV1 with h'; exact h'; exact absurd hopV1 zero_ne_one
+  have hOp1PosPre : (condOp1PoseidonSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).pre
+      (evalShape (In := Both (Both Single (Triple Single Single Single)) Ptr) env
+        ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v)) := by
+    simp only [condOp1PoseidonSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    have hopCommitB : IsBool (opCommit.eval env) := by rw [hopCommit]; split_ifs <;> simp [IsBool]
+    have hactConsB : IsBool (activeConsUnpack.eval env) := by rw [hactiveConsUnpack]; split_ifs <;> simp [IsBool]
+    have hactCommB : IsBool (activeOpenComm.eval env) := by rw [hactiveOpenComm]; split_ifs <;> simp [IsBool]
+    have hband : ∀ {x a b : VestaFp} {d : Decidable (a = 1 ∧ b = 1)},
+        x = (@ite _ (a = 1 ∧ b = 1) d 1 0) → x = 1 → a = 1 ∧ b = 1 := by
+      intro x a b d h h1; rw [h] at h1; split_ifs at h1 with hc; exact hc; exact absurd h1 zero_ne_one
+    refine ⟨hCarCdrB, hopCommitB, hactConsB, hactCommB, ?_, ?_, ?_⟩
+    · intro h1
+      have ⟨_, hcc⟩ := hband hactiveConsUnpack h1
+      have ⟨hsum1, _⟩ := hband hcarOrCdrCons hcc
+      refine ⟨hsum1, ?_⟩
+      rw [Lin.eval_add, hopCar, hopCdr] at hsum1
+      by_cases h0' : opPtr.hash.eval env = VestaFp.ofNat 0
+      · simp [hopCommit, h0', op1_ne 0 3 (by omega) (by omega) (by omega)]
+      · by_cases h1' : opPtr.hash.eval env = VestaFp.ofNat 1
+        · simp [hopCommit, h1', op1_ne 1 3 (by omega) (by omega) (by omega)]
+        · simp [h0', h1'] at hsum1
+    · intro h1
+      have ⟨_, hos⟩ := hband hactiveOpenComm h1
+      have ⟨hsum1, _⟩ := hband hopenOrSecretValid hos
+      rw [Lin.eval_add, hopOpen, hopSecret] at hsum1
+      by_cases h4' : opPtr.hash.eval env = VestaFp.ofNat 4
+      · simp [Lin.eval_add, hopCar, hopCdr, hopCommit, h4',
+          op1_ne 4 0 (by omega) (by omega) (by omega), op1_ne 4 1 (by omega) (by omega) (by omega),
+          op1_ne 4 3 (by omega) (by omega) (by omega)]
+      · by_cases h5' : opPtr.hash.eval env = VestaFp.ofNat 5
+        · simp [Lin.eval_add, hopCar, hopCdr, hopCommit, h5',
+            op1_ne 5 0 (by omega) (by omega) (by omega), op1_ne 5 1 (by omega) (by omega) (by omega),
+            op1_ne 5 3 (by omega) (by omega) (by omega)]
+        · simp [h4', h5'] at hsum1
+    · intro h1
+      have h3' : opPtr.hash.eval env = VestaFp.ofNat 3 := by
+        rw [hopCommit] at h1; split_ifs at h1 with hc; exact hc; exact absurd h1 zero_ne_one
+      simp [Lin.eval_add, hopCar, hopCdr, h3',
+        op1_ne 3 0 (by omega) (by omega) (by omega), op1_ne 3 1 (by omega) (by omega) (by omega)]
+  have hOp1PosAdv : (condOp1PoseidonSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).advice h
+      (evalShape (In := Both (Both Single (Triple Single Single Single)) Ptr) env
+        ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v)) := by
+    simp only [condOp1PoseidonSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    have hband : ∀ {x a b : VestaFp} {d : Decidable (a = 1 ∧ b = 1)},
+        x = (@ite _ (a = 1 ∧ b = 1) d 1 0) → x = 1 → a = 1 ∧ b = 1 := by
+      intro x a b d h h1; rw [h] at h1; split_ifs at h1 with hc; exact hc; exact absurd h1 zero_ne_one
+    refine ⟨fun hact => ?_, fun hact => ?_⟩
+    · simp only [condUnconsPairSpec, evalShape_both, evalShape_single, evalShape_ptr] at hconsAdv
+      rcases hconsAdv with h0 | ⟨_, _, a, b, hpre', hhash'⟩
+      · exact absurd (h0.symm.trans hact) zero_ne_one
+      · exact ⟨a, b, hpre', hhash'⟩
+    · have ⟨hopV1, hos1⟩ := hband hactiveOpenComm hact
+      have ⟨_, htag1⟩ := hband hopValid hopV1
       have htagEq : opPtr.tag.eval env = Tag.op := by
-        rw [hisOpTag] at htag1; split_ifs at htag1 with h'; exact h'; exact absurd htag1 zero_ne_one
-      have ⟨hsum1, hvcn1⟩ : (opOpen + opSecret).eval env = 1 ∧ (vIsComm + vIsNum).eval env = 1 := by
-        rw [hopenOrSecretValid] at hos1; split_ifs at hos1 with h'; exact h'; exact absurd hos1 zero_ne_one
+        rw [hisOpTag] at htag1; split_ifs at htag1 with hc; exact hc; exact absurd htag1 zero_ne_one
+      have ⟨hsum1, hvcn1⟩ := hband hopenOrSecretValid hos1
       have hos_or : opPtr.hash.eval env = VestaFp.ofNat 4 ∨ opPtr.hash.eval env = VestaFp.ofNat 5 := by
         rw [Lin.eval_add, hopOpen, hopSecret] at hsum1
         by_cases h4' : opPtr.hash.eval env = VestaFp.ofNat 4
@@ -2108,13 +2553,17 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
           · simp [hc', hn'] at hvcn1
       rcases hadv with h0' | ⟨_, _, hcommAdv'⟩
       · exact absurd (h0'.symm.trans hact1) zero_ne_one
-      · obtain ⟨s, p, hpre', hhash'⟩ := hcommAdv' htagEq hos_or hcn_or
-        exact ⟨hact, s, p, hpre', hhash'⟩
-    · left
-      rw [hactiveOpenComm] at hact ⊢; split_ifs at hact ⊢; exact absurd rfl hact; rfl
-  refine bind_honest_step (P := P) (x := (activeOpenComm, v.hash))
-    (condOpenComm_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params)
-    hh trivial hcommAdv fun commRes _ hcommEq hhComm _ hh => ?_
+      · exact hcommAdv' htagEq hos_or hcn_or
+  refine bind_honest_step (P := P)
+    (x := ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v))
+    (condOp1Poseidon_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params)
+    hh hOp1PosPre hOp1PosAdv fun op1Pos _ hop1PosEq hhOp1Pos _ hh => ?_
+  refine bind_honest_step (P := P) (x := (vIsCons, op1Pos.1, nilPtrLin)) (selectPtr_implements (H := H))
+    hh hvIsConsB trivial fun carRes _ _ _ hcarRes hh => ?_
+  refine bind_honest_step (P := P) (x := (vIsCons, op1Pos.2.1, nilPtrLin)) (selectPtr_implements (H := H))
+    hh hvIsConsB trivial fun cdrRes _ _ _ hcdrRes hh => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    at hcarRes hcdrRes
   refine bind_honest_step (P := P) (x := (opU64, vIsNum)) hAnd hh ⟨hopU64B, hvIsNumB⟩ trivial
     fun u64Num _ _ _ hu64Num hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64Num
@@ -2159,11 +2608,11 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
     have hactUnp : activeConsUnpack.eval env = 1 := by
       simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, Lin.eval_add, hopCar, hopCdr, h0,
         op1_ne 0 1 (by omega) (by omega) (by omega), hvIsCons, hcons]
-    have hout := condUnconsPair_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
-      Tag.cons _ h env activeConsUnpack v a b hactUnp hpre' hhPair
-    rw [← hpairEq] at hout
-    have hpair1 : (⟨pairRes.1.tag.eval env, pairRes.1.hash.eval env⟩ : Ptr VestaFp) = a :=
-      congrArg Prod.fst hout
+    have hout := condOp1Poseidon_honest_cons (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      _ h env (opCar + opCdr) opCommit activeConsUnpack activeOpenComm v a b hactUnp hpre' hhOp1Pos
+    dsimp only at hout
+    rw [← hop1PosEq] at hout
+    have hpair1 : (⟨op1Pos.1.tag.eval env, op1Pos.1.hash.eval env⟩ : Ptr VestaFp) = a := hout.1
     rw [hresVal]
     simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
       hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h0,
@@ -2177,11 +2626,11 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
     have hactUnp : activeConsUnpack.eval env = 1 := by
       simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, Lin.eval_add, hopCar, hopCdr, h1',
         op1_ne 1 0 (by omega) (by omega) (by omega), hvIsCons, hcons]
-    have hout := condUnconsPair_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
-      Tag.cons _ h env activeConsUnpack v a b hactUnp hpre' hhPair
-    rw [← hpairEq] at hout
-    have hpair2 : (⟨pairRes.2.tag.eval env, pairRes.2.hash.eval env⟩ : Ptr VestaFp) = b :=
-      congrArg Prod.snd hout
+    have hout := condOp1Poseidon_honest_cons (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      _ h env (opCar + opCdr) opCommit activeConsUnpack activeOpenComm v a b hactUnp hpre' hhOp1Pos
+    dsimp only at hout
+    rw [← hop1PosEq] at hout
+    have hpair2 : (⟨op1Pos.2.1.tag.eval env, op1Pos.2.1.hash.eval env⟩ : Ptr VestaFp) = b := hout.2
     rw [hresVal]
     simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
       hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h1',
@@ -2199,11 +2648,14 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
     have hactO : activeOpenComm.eval env = 1 := by
       simp [hactiveOpenComm, hopValid1, hopenOrSecretValid, Lin.eval_add, hopOpen, hopSecret, h4,
         op1_ne 4 5 (by omega) (by omega) (by omega), hcn1]
-    have hout := condOpenComm_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
-      _ h env activeOpenComm v.hash s p hactO hpre' hhComm
-    rw [← hcommEq] at hout
-    have hp : (⟨commRes.2.tag.eval env, commRes.2.hash.eval env⟩ : Ptr VestaFp) = p :=
-      congrArg Prod.snd hout
+    have hactCons0 : activeConsUnpack.eval env = 0 := by
+      simp [hactiveConsUnpack, hcarOrCdrCons, Lin.eval_add, hopCar, hopCdr, h4,
+        op1_ne 4 0 (by omega) (by omega) (by omega), op1_ne 4 1 (by omega) (by omega) (by omega)]
+    have hout := condOp1Poseidon_honest_comm (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      _ h env (opCar + opCdr) opCommit activeConsUnpack activeOpenComm v s p hactCons0 hactO hpre' hhOp1Pos
+    dsimp only at hout
+    rw [← hop1PosEq] at hout
+    have hp : (⟨op1Pos.2.2.2.2.tag.eval env, op1Pos.2.2.2.2.hash.eval env⟩ : Ptr VestaFp) = p := hout.2
     rw [hresVal]
     simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
       hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h4,
@@ -2221,10 +2673,14 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
     have hactO : activeOpenComm.eval env = 1 := by
       simp [hactiveOpenComm, hopValid1, hopenOrSecretValid, Lin.eval_add, hopOpen, hopSecret, h5,
         op1_ne 5 4 (by omega) (by omega) (by omega), hcn1]
-    have hout := condOpenComm_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
-      _ h env activeOpenComm v.hash s p hactO hpre' hhComm
-    rw [← hcommEq] at hout
-    have hs : commRes.1.eval env = s := congrArg Prod.fst hout
+    have hactCons0 : activeConsUnpack.eval env = 0 := by
+      simp [hactiveConsUnpack, hcarOrCdrCons, Lin.eval_add, hopCar, hopCdr, h5,
+        op1_ne 5 0 (by omega) (by omega) (by omega), op1_ne 5 1 (by omega) (by omega) (by omega)]
+    have hout := condOp1Poseidon_honest_comm (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      _ h env (opCar + opCdr) opCommit activeConsUnpack activeOpenComm v s p hactCons0 hactO hpre' hhOp1Pos
+    dsimp only at hout
+    rw [← hop1PosEq] at hout
+    have hs : op1Pos.2.2.2.1.eval env = s := hout.1
     rw [hresVal]
     simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
       hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h5,
@@ -2680,11 +3136,11 @@ private theorem stepOp2Ptr_post_aux (active : VestaFp) (opPtr v1 v2 : Ptr VestaF
     (hptrsEq : ptrsEq = if tagsEq = 1 ∧ hashesEq = 1 then 1 else 0)
     (hv2HashIsZero : v2HashIsZero = if v2.hash = 0 then 1 else 0)
     (hnumOrU64Tag : numOrU64Tag = if bothNum = 1 then Tag.num else Tag.u64)
-    (hconsH : consH = Lang.hashPair v1 v2)
-    (hhideH : hideH = Lang.poseidonCommHash v1.hash v2)
+    (hconsH : opCons = 1 → consH = Lang.hashPair v1 v2)
+    (hhideH : opCons = 0 → hideH = Lang.poseidonCommHash v1.hash v2)
     (hu64AddSel : u64AddSel = if opAdd = 1 ∧ bothU64 = 1 then 1 else 0)
     (hactiveU64Add : activeU64Add = if opValid = 1 ∧ u64AddSel = 1 then 1 else 0)
-    (hu64AddVal : u64AddVal = if activeU64Add = 1 then VestaFp.ofNat ((v1.hash.toNat + v2.hash.toNat) % 2 ^ 64) else 0)
+    (hu64AddVal : activeU64Add = 1 → u64AddVal = VestaFp.ofNat ((v1.hash.toNat + v2.hash.toNat) % 2 ^ 64))
     (haddHash : addHash = if bothNum = 1 then v1.hash + v2.hash else u64AddVal)
     (hisSubCmp : isSubCmp = opSub + opLt + opLe + opGt + opGe)
     (hsubCmpU64 : subCmpU64 = if isSubCmp = 1 ∧ bothU64 = 1 then 1 else 0)
@@ -2697,7 +3153,7 @@ private theorem stepOp2Ptr_post_aux (active : VestaFp) (opPtr v1 v2 : Ptr VestaF
     (hnumMulVal : numMulVal = v1.hash * v2.hash)
     (hu64MulSel : u64MulSel = if opMul = 1 ∧ bothU64 = 1 then 1 else 0)
     (hactiveU64Mul : activeU64Mul = if opValid = 1 ∧ u64MulSel = 1 then 1 else 0)
-    (hu64MulVal : u64MulVal = if activeU64Mul = 1 then VestaFp.ofNat ((v1.hash.toNat * v2.hash.toNat) % 2 ^ 64) else 0)
+    (hu64MulVal : activeU64Mul = 1 → u64MulVal = VestaFp.ofNat ((v1.hash.toNat * v2.hash.toNat) % 2 ^ 64))
     (hmulHash : mulHash = if bothNum = 1 then numMulVal else u64MulVal)
     (hbothNumNonZero : bothNumNonZero = if bothNum = 1 ∧ 1 - v2HashIsZero = 1 then 1 else 0)
     (hbothU64NonZero : bothU64NonZero = if bothU64 = 1 ∧ 1 - v2HashIsZero = 1 then 1 else 0)
@@ -2776,7 +3232,7 @@ private theorem stepOp2Ptr_post_aux (active : VestaFp) (opPtr v1 v2 : Ptr VestaF
           hopLt, hopLe, hopGt, hopGe, weightedSum]
       refine ⟨by simp [hisOk, hisOpTag1, hok], ?_⟩
       rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
-        hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe, hconsH]
+        hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe, hconsH hopCons]
     simp only [h0, ↓reduceIte]
     by_cases h1 : opHash = VestaFp.ofNat 1
     · subst h1
@@ -2793,7 +3249,7 @@ private theorem stepOp2Ptr_post_aux (active : VestaFp) (opPtr v1 v2 : Ptr VestaF
       by_cases hnum : v1.tag = Tag.num
       · simp only [hnum, ↓reduceIte, hisOk, hisOpTag1, hok, hv1IsNum, and_self, sub_self, true_and]
         rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
-          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe, hhideH]
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe, hhideH hopCons]
       · simp [hnum, hisOk, hisOpTag1, hok, hv1IsNum]
     simp only [h1, ↓reduceIte]
     by_cases h2 : opHash = VestaFp.ofNat 2
@@ -2873,7 +3329,7 @@ private theorem stepOp2Ptr_post_aux (active : VestaFp) (opPtr v1 v2 : Ptr VestaF
           have hactAdd : activeU64Add = 1 := by
             simp [hactiveU64Add, hopValid1, hu64AddSel, hopAdd, hbu1]
           simp only [hu64, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbn0, hbu1, zero_add, sub_self, true_and]
-          simp [hres, hnumOrU64Tag, haddHash, hbn0, hu64AddVal, hactAdd]
+          simp [hres, hnumOrU64Tag, haddHash, hbn0, hu64AddVal hactAdd]
         · have hbu0 := hbothU64_zero.mpr hu64
           simp [hu64, hisOk, hisOpTag1, hok, hbn0, hbu0]
     simp only [h4, ↓reduceIte]
@@ -2939,7 +3395,7 @@ private theorem stepOp2Ptr_post_aux (active : VestaFp) (opPtr v1 v2 : Ptr VestaF
           have hactMul : activeU64Mul = 1 := by
             simp [hactiveU64Mul, hopValid1, hu64MulSel, hopMul, hbu1]
           simp only [hu64, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbn0, hbu1, zero_add, sub_self, true_and]
-          simp [hres, hnumOrU64Tag, hmulHash, hbn0, hu64MulVal, hactMul]
+          simp [hres, hnumOrU64Tag, hmulHash, hbn0, hu64MulVal hactMul]
         · have hbu0 := hbothU64_zero.mpr hu64
           simp [hu64, hisOk, hisOpTag1, hok, hbn0, hbu0]
     simp only [h6, ↓reduceIte]
@@ -3232,18 +3688,14 @@ theorem stepOp2Ptr_sound :
   refine bind_sound_step (P := P) (x := (bothNum, .const Tag.num, .const Tag.u64))
     (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun numOrU64Tag _ hnumOrU64Tag hc => ?_
   simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_const] at hnumOrU64Tag
-  -- cons, hide
-  refine bind_sound_step (P := P) (x := (v1, v2))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun consH _ hconsH hc => ?_
-  simp only [poseidonHashPtrsCompactSpec, evalShape_both, evalShape_ptr, evalShape_single,
-    poseidonHashPtrs_eq_lang] at hconsH
-  refine bind_sound_step (P := P) (x := (v1.hash, v2))
-    (poseidonCommHashCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun hideH _ hhideH hc => ?_
-  simp only [poseidonCommHashCompactSpec, evalShape_both, evalShape_single, evalShape_ptr,
-    poseidonCommHash_eq_lang] at hhideH
-  -- add
+  -- cons / hide (shared 1-permutation Poseidon pool)
+  have hopConsB : IsBool (opCons.eval env) := by rw [hopCons]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opCons, v1, v2))
+    (condOp2Poseidon_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc hopConsB
+    fun consOrHideH _ hconsOrHideH hc => ?_
+  simp only [condOp2PoseidonSpec, evalShape_both, evalShape_ptr, evalShape_single,
+    poseidonHashPtrs_eq_lang, poseidonCommHash_eq_lang] at hconsOrHideH
+  -- U64 arithmetic selectors and non-pooled num ops
   have hopAddB : IsBool (opAdd.eval env) := by rw [hopAdd]; split_ifs <;> simp [IsBool]
   refine bind_sound_step (P := P) (x := (opAdd, bothU64)) hAnd hc ⟨hopAddB, hbothU64B⟩
     fun u64AddSel _ hu64AddSel hc => ?_
@@ -3252,29 +3704,6 @@ theorem stepOp2Ptr_sound :
   refine bind_sound_step (P := P) (x := (opValid, u64AddSel)) hAnd hc ⟨hopValidB, hu64AddSelB⟩
     fun activeU64Add _ hactiveU64Add hc => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64Add
-  have hu64_bounds_of_active : ∀ (sel : VestaFp),
-      (sel = 1 → active.eval env = 1 ∧ bothU64.eval env = 1) →
-      sel = 1 → FieldModel.toNat (v1.hash.eval env) < 2 ^ 64 ∧ FieldModel.toNat (v2.hash.eval env) < 2 ^ 64 := by
-    intro sel himp hs
-    have ⟨ha1, hbu1⟩ := himp hs
-    have ⟨h1u, h2u⟩ := eq_one_of_boolAnd_ite hbothU64 hbu1
-    exact ⟨(hpre.2 ha1).1 (eq_of_isEqual_ite hv1IsU64 h1u),
-      (hpre.2 ha1).2 (eq_of_isEqual_ite hv2IsU64 h2u)⟩
-  have hactU64Add_pre : (u64AddSpec (F := VestaFp) (H := H)).pre
-      (evalShape (In := Triple Single Single Single) env (activeU64Add, v1.hash, v2.hash)) := by
-    simp only [u64AddSpec, evalShape_both, evalShape_single]
-    refine ⟨by rw [hactiveU64Add]; split_ifs <;> simp [IsBool], hu64_bounds_of_active _ ?_⟩
-    intro h1'
-    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Add h1'
-    exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64AddSel hs).2⟩
-  refine bind_sound_step (P := P) (x := (activeU64Add, v1.hash, v2.hash))
-    (u64Add_sound (F := VestaFp) (H := H) vestaFp_mod_ge_65) hc hactU64Add_pre
-    fun u64AddVal _ hu64AddVal hc => ?_
-  simp only [u64AddSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at hu64AddVal
-  refine bind_sound_step (P := P) (x := (bothNum, v1.hash + v2.hash, u64AddVal))
-    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun addHash _ haddHash hc => ?_
-  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_add] at haddHash
-  -- sub & comparisons
   refine bind_sound_step (P := P) (x := opSub + opLt + opLe + opGt + opGe)
     (materialize_sound (F := VestaFp) (H := H) "isSubCmp") hc trivial
     fun isSubCmp _ hisSubCmp hc => ?_
@@ -3293,35 +3722,6 @@ theorem stepOp2Ptr_sound :
   refine bind_sound_step (P := P) (x := (opLe + opGt, v1.hash, v2.hash))
     (condSwap_sound (F := VestaFp) (H := H)) hc hswapB fun subAB _ hsubAB hc => ?_
   simp only [condSwapSpec, evalShape_both, evalShape_single, Lin.eval_add] at hsubAB
-  have hactU64Sub_pre : (u64SubLtSpec (F := VestaFp) (H := H)).pre
-      (evalShape (In := Triple Single Single Single) env (activeU64SubCmp, subAB.1, subAB.2)) := by
-    simp only [u64SubLtSpec, evalShape_both, evalShape_single]
-    refine ⟨by rw [hactiveU64SubCmp]; split_ifs <;> simp [IsBool], fun h1' => ?_⟩
-    have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64SubCmp.eval env) (fun h' => by
-      have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64SubCmp h'
-      exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hsubCmpU64 hs).2⟩) h1'
-    split_ifs at hsubAB with hsw
-    · have ha : subAB.1.eval env = v2.hash.eval env := congrArg Prod.fst hsubAB
-      have hb : subAB.2.eval env = v1.hash.eval env := congrArg Prod.snd hsubAB
-      rw [ha, hb]; exact ⟨hv2, hv1⟩
-    · have ha : subAB.1.eval env = v1.hash.eval env := congrArg Prod.fst hsubAB
-      have hb : subAB.2.eval env = v2.hash.eval env := congrArg Prod.snd hsubAB
-      rw [ha, hb]; exact ⟨hv1, hv2⟩
-  refine bind_sound_step (P := P) (x := (activeU64SubCmp, subAB.1, subAB.2))
-    (u64SubLt_sound (F := VestaFp) (H := H) vestaFp_mod_ge_65) hc hactU64Sub_pre
-    fun subRes _ hsubRes hc => ?_
-  simp only [u64SubLtSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at hsubRes
-  have hnoBorrowB : IsBool (subRes.2.eval env) := by
-    by_cases h1' : activeU64SubCmp.eval env = 1
-    · simp only [h1', ↓reduceIte] at hsubRes
-      rw [hsubRes.2]; split_ifs <;> simp [IsBool]
-    · simp only [h1', ↓reduceIte] at hsubRes
-      have hnb : subRes.2.eval env = 1 := congrArg Prod.snd hsubRes
-      rw [hnb]; exact IsBool.one
-  refine bind_sound_step (P := P) (x := (bothNum, v1.hash - v2.hash, subRes.1))
-    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun subHash _ hsubHash hc => ?_
-  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_sub] at hsubHash
-  -- mul
   refine bind_sound_step (P := P) (x := (v1.hash, v2.hash))
     (mul_sound (F := VestaFp) (H := H)) hc trivial fun numMulVal _ hnumMulVal hc => ?_
   simp only [mulSpec, evalShape_both, evalShape_single] at hnumMulVal
@@ -3333,21 +3733,6 @@ theorem stepOp2Ptr_sound :
   refine bind_sound_step (P := P) (x := (opValid, u64MulSel)) hAnd hc ⟨hopValidB, hu64MulSelB⟩
     fun activeU64Mul _ hactiveU64Mul hc => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64Mul
-  have hactU64Mul_pre : (u64MulSpec (F := VestaFp) (H := H)).pre
-      (evalShape (In := Triple Single Single Single) env (activeU64Mul, v1.hash, v2.hash)) := by
-    simp only [u64MulSpec, evalShape_both, evalShape_single]
-    refine ⟨by rw [hactiveU64Mul]; split_ifs <;> simp [IsBool], hu64_bounds_of_active _ ?_⟩
-    intro h1'
-    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Mul h1'
-    exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64MulSel hs).2⟩
-  refine bind_sound_step (P := P) (x := (activeU64Mul, v1.hash, v2.hash))
-    (u64Mul_sound (F := VestaFp) (H := H) vestaFp_mod_ge_128) hc hactU64Mul_pre
-    fun u64MulVal _ hu64MulVal hc => ?_
-  simp only [u64MulSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at hu64MulVal
-  refine bind_sound_step (P := P) (x := (bothNum, numMulVal, u64MulVal))
-    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun mulHash _ hmulHash hc => ?_
-  simp only [selectSpec, evalShape_both, evalShape_single] at hmulHash
-  -- div / mod
   have hv2NZ_B : IsBool ((1 - v2HashIsZero).eval env) := by
     simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hv2HashIsZeroB
   refine bind_sound_step (P := P) (x := (bothNum, 1 - v2HashIsZero)) hAnd hc ⟨hbothNumB, hv2NZ_B⟩
@@ -3400,25 +3785,111 @@ theorem stepOp2Ptr_sound :
   refine bind_sound_step (P := P) (x := (opValid, u64DivModSel)) hAnd hc ⟨hopValidB, hu64DivModSelB⟩
     fun activeU64DivMod _ hactiveU64DivMod hc => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64DivMod
-  have hactU64DM_pre : (u64DivRemSpec (F := VestaFp) (H := H)).pre
-      (evalShape (In := Triple Single Single Single) env (activeU64DivMod, v1.hash, v2.hash)) := by
-    simp only [u64DivRemSpec, evalShape_both, evalShape_single]
-    refine ⟨by rw [hactiveU64DivMod]; split_ifs <;> simp [IsBool], fun h1' => ?_⟩
-    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64DivMod h1'
-    have hnz := (eq_one_of_boolAnd_ite hu64DivModSel hs).2
-    have ⟨hbu1, hz1⟩ := eq_one_of_boolAnd_ite hbothU64NonZero hnz
-    have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64DivMod.eval env)
-      (fun _ => ⟨(eq_one_of_boolAnd_ite hopValid hv).1, hbu1⟩) h1'
-    have hv2ne : v2.hash.eval env ≠ 0 := by
-      intro hz
-      have hiz : v2HashIsZero.eval env = 1 := by rw [hv2HashIsZero]; simp [hz]
-      rw [hiz, sub_self] at hz1
-      exact zero_ne_one hz1
-    exact ⟨hv1, toNat_pos_of_ne_zero _ hv2ne, hv2⟩
-  refine bind_sound_step (P := P) (x := (activeU64DivMod, v1.hash, v2.hash))
-    (u64DivRem_sound (F := VestaFp) (H := H)) hc hactU64DM_pre fun u64QR _ hu64QR hc => ?_
-  simp only [u64DivRemSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at hu64QR
-  refine bind_sound_step (P := P) (x := (bothNum, numDivQ, u64QR.1))
+  have hu64_bounds_of_active : ∀ (sel : VestaFp),
+      (sel = 1 → active.eval env = 1 ∧ bothU64.eval env = 1) →
+      sel = 1 → FieldModel.toNat (v1.hash.eval env) < 2 ^ 64 ∧ FieldModel.toNat (v2.hash.eval env) < 2 ^ 64 := by
+    intro sel himp hs
+    have ⟨ha1, hbu1⟩ := himp hs
+    have ⟨h1u, h2u⟩ := eq_one_of_boolAnd_ite hbothU64 hbu1
+    exact ⟨(hpre.2 ha1).1 (eq_of_isEqual_ite hv1IsU64 h1u),
+      (hpre.2 ha1).2 (eq_of_isEqual_ite hv2IsU64 h2u)⟩
+  have hPoolPre : (u64ArithPoolSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Both (Both Single (Triple Single Single Single)) (Both Single (Triple Single Single Single))) env
+        ((activeU64Add, activeU64SubCmp, activeU64Mul, activeU64DivMod),
+         (v1.hash, v2.hash, subAB.1, subAB.2))) := by
+    simp only [u64ArithPoolSpec, evalShape_both, evalShape_single]
+    have hA_op : activeU64Add.eval env = 1 → opPtr.hash.eval env = VestaFp.ofNat 4 := fun h1 =>
+      eq_of_isEqual_ite hopAdd (eq_one_of_boolAnd_ite hu64AddSel (eq_one_of_boolAnd_ite hactiveU64Add h1).2).1
+    have hM_op : activeU64Mul.eval env = 1 → opPtr.hash.eval env = VestaFp.ofNat 6 := fun h1 =>
+      eq_of_isEqual_ite hopMul (eq_one_of_boolAnd_ite hu64MulSel (eq_one_of_boolAnd_ite hactiveU64Mul h1).2).1
+    have hS_op : activeU64SubCmp.eval env = 1 →
+        opPtr.hash.eval env = VestaFp.ofNat 5 ∨ opPtr.hash.eval env = VestaFp.ofNat 9 ∨
+        opPtr.hash.eval env = VestaFp.ofNat 10 ∨ opPtr.hash.eval env = VestaFp.ofNat 11 ∨
+        opPtr.hash.eval env = VestaFp.ofNat 12 := by
+      intro h1
+      have hsc := (eq_one_of_boolAnd_ite hsubCmpU64 (eq_one_of_boolAnd_ite hactiveU64SubCmp h1).2).1
+      rw [hisSubCmp, hopSub, hopLt, hopLe, hopGt, hopGe] at hsc
+      by_cases h5 : opPtr.hash.eval env = VestaFp.ofNat 5; · exact Or.inl h5
+      by_cases h9 : opPtr.hash.eval env = VestaFp.ofNat 9; · exact Or.inr (Or.inl h9)
+      by_cases h10 : opPtr.hash.eval env = VestaFp.ofNat 10; · exact Or.inr (Or.inr (Or.inl h10))
+      by_cases h11 : opPtr.hash.eval env = VestaFp.ofNat 11; · exact Or.inr (Or.inr (Or.inr (Or.inl h11)))
+      by_cases h12 : opPtr.hash.eval env = VestaFp.ofNat 12; · exact Or.inr (Or.inr (Or.inr (Or.inr h12)))
+      simp [h5, h9, h10, h11, h12] at hsc
+    have hD_op : activeU64DivMod.eval env = 1 →
+        opPtr.hash.eval env = VestaFp.ofNat 7 ∨ opPtr.hash.eval env = VestaFp.ofNat 8 := by
+      intro h1
+      have hdm := (eq_one_of_boolAnd_ite hu64DivModSel (eq_one_of_boolAnd_ite hactiveU64DivMod h1).2).1
+      rw [hopDiv, hopMod] at hdm
+      by_cases h7 : opPtr.hash.eval env = VestaFp.ofNat 7; · exact Or.inl h7
+      by_cases h8 : opPtr.hash.eval env = VestaFp.ofNat 8; · exact Or.inr h8
+      simp [h7, h8] at hdm
+    refine ⟨by rw [hactiveU64Add]; split_ifs <;> simp [IsBool],
+      by rw [hactiveU64SubCmp]; split_ifs <;> simp [IsBool],
+      by rw [hactiveU64Mul]; split_ifs <;> simp [IsBool],
+      by rw [hactiveU64DivMod]; split_ifs <;> simp [IsBool],
+      fun ⟨hA, hS⟩ => by
+        have h4 := hA_op hA
+        rcases hS_op hS with h | h | h | h | h <;> exact op1_ne 4 _ (by omega) (by omega) (by omega) (h4.symm.trans h),
+      fun ⟨hA, hM⟩ => op1_ne 4 6 (by omega) (by omega) (by omega) ((hA_op hA).symm.trans (hM_op hM)),
+      fun ⟨hA, hD⟩ => by
+        have h4 := hA_op hA
+        rcases hD_op hD with h | h <;> exact op1_ne 4 _ (by omega) (by omega) (by omega) (h4.symm.trans h),
+      fun ⟨hS, hM⟩ => by
+        have h6 := hM_op hM
+        rcases hS_op hS with h | h | h | h | h <;> exact op1_ne 6 _ (by omega) (by omega) (by omega) (h6.symm.trans h),
+      fun ⟨hS, hD⟩ => by
+        rcases hD_op hD with h7 | h8
+        · rcases hS_op hS with h | h | h | h | h <;> exact op1_ne 7 _ (by omega) (by omega) (by omega) (h7.symm.trans h)
+        · rcases hS_op hS with h | h | h | h | h <;> exact op1_ne 8 _ (by omega) (by omega) (by omega) (h8.symm.trans h),
+      fun ⟨hM, hD⟩ => by
+        have h6 := hM_op hM
+        rcases hD_op hD with h | h <;> exact op1_ne 6 _ (by omega) (by omega) (by omega) (h6.symm.trans h),
+      hu64_bounds_of_active _ (fun h1' => by
+        have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Add h1'
+        exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64AddSel hs).2⟩),
+      fun h1' => by
+        have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64SubCmp.eval env) (fun h' => by
+          have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64SubCmp h'
+          exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hsubCmpU64 hs).2⟩) h1'
+        split_ifs at hsubAB with hsw
+        · have ha : subAB.1.eval env = v2.hash.eval env := congrArg Prod.fst hsubAB
+          have hb : subAB.2.eval env = v1.hash.eval env := congrArg Prod.snd hsubAB
+          rw [ha, hb]; exact ⟨hv2, hv1⟩
+        · have ha : subAB.1.eval env = v1.hash.eval env := congrArg Prod.fst hsubAB
+          have hb : subAB.2.eval env = v2.hash.eval env := congrArg Prod.snd hsubAB
+          rw [ha, hb]; exact ⟨hv1, hv2⟩,
+      hu64_bounds_of_active _ (fun h1' => by
+        have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Mul h1'
+        exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64MulSel hs).2⟩),
+      fun h1' => by
+        have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64DivMod h1'
+        have hnz := (eq_one_of_boolAnd_ite hu64DivModSel hs).2
+        have ⟨hbu1, hz1⟩ := eq_one_of_boolAnd_ite hbothU64NonZero hnz
+        have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64DivMod.eval env)
+          (fun _ => ⟨(eq_one_of_boolAnd_ite hopValid hv).1, hbu1⟩) h1'
+        have hv2ne : v2.hash.eval env ≠ 0 := by
+          intro hz
+          have hiz : v2HashIsZero.eval env = 1 := by rw [hv2HashIsZero]; simp [hz]
+          rw [hiz, sub_self] at hz1
+          exact zero_ne_one hz1
+        exact ⟨hv1, toNat_pos_of_ne_zero _ hv2ne, hv2⟩⟩
+  refine bind_sound_step (P := P)
+    (x := ((activeU64Add, activeU64SubCmp, activeU64Mul, activeU64DivMod),
+           (v1.hash, v2.hash, subAB.1, subAB.2)))
+    (u64ArithPool_sound (F := VestaFp) (H := H)) hc hPoolPre
+    fun u64Pool _ hu64Pool hc => ?_
+  simp only [u64ArithPoolSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at hu64Pool
+  obtain ⟨hnoBorrowB, hu64AddVal, hu64SubLt, hu64MulVal, hu64DivRem⟩ := hu64Pool
+  refine bind_sound_step (P := P) (x := (bothNum, v1.hash + v2.hash, u64Pool.1))
+    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun addHash _ haddHash hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_add] at haddHash
+  refine bind_sound_step (P := P) (x := (bothNum, v1.hash - v2.hash, u64Pool.1))
+    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun subHash _ hsubHash hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_sub] at hsubHash
+  refine bind_sound_step (P := P) (x := (bothNum, numMulVal, u64Pool.1))
+    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun mulHash _ hmulHash hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single] at hmulHash
+  refine bind_sound_step (P := P) (x := (bothNum, numDivQ, u64Pool.1))
     (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun divHash _ hdivHash hc => ?_
   simp only [selectSpec, evalShape_both, evalShape_single] at hdivHash
   -- okPerOp, isOk, resVal
@@ -3457,14 +3928,14 @@ theorem stepOp2Ptr_sound :
     (v1IsNum.eval env) (v2IsNum.eval env) (v1IsU64.eval env) (v2IsU64.eval env)
     (bothNum.eval env) (bothU64.eval env)
     (tagsEq.eval env) (hashesEq.eval env) (ptrsEq.eval env) (v2HashIsZero.eval env)
-    (numOrU64Tag.eval env) (consH.eval env) (hideH.eval env)
-    (u64AddSel.eval env) (activeU64Add.eval env) (u64AddVal.eval env) (addHash.eval env)
+    (numOrU64Tag.eval env) (consOrHideH.eval env) (consOrHideH.eval env)
+    (u64AddSel.eval env) (activeU64Add.eval env) (u64Pool.1.eval env) (addHash.eval env)
     (isSubCmp.eval env) (subCmpU64.eval env) (activeU64SubCmp.eval env)
-    (subAB.1.eval env) (subAB.2.eval env) (subRes.1.eval env) (subRes.2.eval env) (subHash.eval env)
-    (numMulVal.eval env) (u64MulSel.eval env) (activeU64Mul.eval env) (u64MulVal.eval env) (mulHash.eval env)
+    (subAB.1.eval env) (subAB.2.eval env) (u64Pool.1.eval env) (u64Pool.2.2.eval env) (subHash.eval env)
+    (numMulVal.eval env) (u64MulSel.eval env) (activeU64Mul.eval env) (u64Pool.1.eval env) (mulHash.eval env)
     (bothNumNonZero.eval env) (bothU64NonZero.eval env) (numDivSel.eval env) (activeNumDiv.eval env)
     (numDivA.eval env) (numDivB.eval env) (numDivQ.eval env)
-    (u64DivModSel.eval env) (activeU64DivMod.eval env) (u64QR.1.eval env) (u64QR.2.eval env) (divHash.eval env)
+    (u64DivModSel.eval env) (activeU64DivMod.eval env) (u64Pool.1.eval env) (u64Pool.2.1.eval env) (divHash.eval env)
     (okPerOp.eval env) (isOk.eval env) ⟨resVal.tag.eval env, resVal.hash.eval env⟩
     (eq_ite_of_eq_ite hisOpTag) (eq_ite_of_eq_ite hopValid)
     (eq_ite_of_eq_ite hopCons) (eq_ite_of_eq_ite hopHide) (eq_ite_of_eq_ite hopEq)
@@ -3476,30 +3947,29 @@ theorem stepOp2Ptr_sound :
     (eq_ite_of_eq_ite hbothNum) (eq_ite_of_eq_ite hbothU64)
     (eq_ite_of_eq_ite htagsEq) (eq_ite_of_eq_ite hhashesEq) (eq_ite_of_eq_ite hptrsEq)
     (eq_ite_of_eq_ite hv2HashIsZero) (eq_ite_of_eq_ite hnumOrU64Tag)
-    hconsH hhideH
+    (fun h1 => by simp [hconsOrHideH, h1])
+    (fun h0 => by simp [hconsOrHideH, h0])
     (eq_ite_of_eq_ite hu64AddSel) (eq_ite_of_eq_ite hactiveU64Add)
-    (eq_ite_of_eq_ite hu64AddVal) (eq_ite_of_eq_ite haddHash)
+    hu64AddVal (eq_ite_of_eq_ite haddHash)
     hisSubCmp (eq_ite_of_eq_ite hsubCmpU64) (eq_ite_of_eq_ite hactiveU64SubCmp)
     (eq_ite_of_eq_ite hsubAB)
-    (fun h1' => by
-      simp only [h1', ↓reduceIte] at hsubRes
-      exact ⟨hsubRes.1, eq_ite_of_eq_ite hsubRes.2⟩)
+    (fun h1' => ⟨(hu64SubLt h1').1, eq_ite_of_eq_ite (hu64SubLt h1').2⟩)
     (eq_ite_of_eq_ite hsubHash)
     hnumMulVal (eq_ite_of_eq_ite hu64MulSel) (eq_ite_of_eq_ite hactiveU64Mul)
-    (eq_ite_of_eq_ite hu64MulVal) (eq_ite_of_eq_ite hmulHash)
+    hu64MulVal (eq_ite_of_eq_ite hmulHash)
     (eq_ite_of_eq_ite hbothNumNonZero) (eq_ite_of_eq_ite hbothU64NonZero)
     (eq_ite_of_eq_ite hnumDivSel) (eq_ite_of_eq_ite hactiveNumDiv)
     hnumDivA (eq_ite_of_eq_ite hnumDivB) hnumDivQ
     (eq_ite_of_eq_ite hu64DivModSel) (eq_ite_of_eq_ite hactiveU64DivMod)
-    (fun h1' => by simp only [h1', ↓reduceIte] at hu64QR; exact hu64QR)
+    hu64DivRem
     (eq_ite_of_eq_ite hdivHash)
     hokPerOp (eq_ite_of_eq_ite hisOk)
     (by
       have hbp1 := evalShape_boolPtrLin env ptrsEq hptrsEqB
       have hbp2 := evalShape_boolPtrLin env hashesEq hhashesEqB
-      have hbp3 := evalShape_boolPtrLin env (1 - subRes.2) (by
+      have hbp3 := evalShape_boolPtrLin env (1 - u64Pool.2.2) (by
         simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hnoBorrowB)
-      have hbp4 := evalShape_boolPtrLin env subRes.2 hnoBorrowB
+      have hbp4 := evalShape_boolPtrLin env u64Pool.2.2 hnoBorrowB
       simp only [evalShape_ptr, Lin.eval_sub, Lin.eval_one] at hbp1 hbp2 hbp3 hbp4
       rw [hbp1, hbp2, hbp3, hbp4] at hresVal
       exact hresVal)
@@ -3575,11 +4045,9 @@ theorem stepOp2Ptr_complete :
   have hv2HashIsZeroB : IsBool (v2HashIsZero.eval env) := by rw [hv2HashIsZero]; split_ifs <;> simp [IsBool]
   refine bind_complete_step (x := (bothNum, .const Tag.num, .const Tag.u64))
     (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
-  refine bind_complete_step (x := (v1, v2))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh trivial
-    trivial fun _ _ _ hh => ?_
-  refine bind_complete_step (x := (v1.hash, v2))
-    (poseidonCommHashCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh trivial
+  have hopConsB : IsBool (opCons.eval env) := by rw [hopCons]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opCons, v1, v2))
+    (condOp2Poseidon_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh hopConsB
     trivial fun _ _ _ hh => ?_
   have hu64_bounds_of_active : ∀ (sel : VestaFp),
       (sel = 1 → active.eval env = 1 ∧ bothU64.eval env = 1) →
@@ -3589,7 +4057,6 @@ theorem stepOp2Ptr_complete :
     have ⟨h1u, h2u⟩ := eq_one_of_boolAnd_ite hbothU64 hbu1
     exact ⟨(hpre.2 ha1).1 (eq_of_isEqual_ite hv1IsU64 h1u),
       (hpre.2 ha1).2 (eq_of_isEqual_ite hv2IsU64 h2u)⟩
-  -- add
   have hopAddB : IsBool (opAdd.eval env) := by rw [hopAdd]; split_ifs <;> simp [IsBool]
   refine bind_complete_step (x := (opAdd, bothU64)) hAnd hh ⟨hopAddB, hbothU64B⟩ trivial
     fun u64AddSel _ hu64AddSel hh => ?_
@@ -3598,19 +4065,6 @@ theorem stepOp2Ptr_complete :
   refine bind_complete_step (x := (opValid, u64AddSel)) hAnd hh ⟨hopValidB, hu64AddSelB⟩ trivial
     fun activeU64Add _ hactiveU64Add hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64Add
-  have hactU64Add_pre : (u64AddSpec (F := VestaFp) (H := H)).pre
-      (evalShape (In := Triple Single Single Single) env (activeU64Add, v1.hash, v2.hash)) := by
-    simp only [u64AddSpec, evalShape_both, evalShape_single]
-    refine ⟨by rw [hactiveU64Add]; split_ifs <;> simp [IsBool], hu64_bounds_of_active _ ?_⟩
-    intro h1'
-    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Add h1'
-    exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64AddSel hs).2⟩
-  refine bind_complete_step (x := (activeU64Add, v1.hash, v2.hash))
-    (u64Add_implements (F := VestaFp) (H := H) vestaFp_mod_ge_65) hh hactU64Add_pre trivial
-    fun u64AddVal _ _ hh => ?_
-  refine bind_complete_step (x := (bothNum, v1.hash + v2.hash, u64AddVal))
-    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
-  -- sub & comparisons
   refine bind_complete_step (x := opSub + opLt + opLe + opGt + opGe)
     (materialize_implements (F := VestaFp) (H := H) "isSubCmp") hh trivial trivial
     fun isSubCmp _ hisSubCmp hh => ?_
@@ -3629,26 +4083,6 @@ theorem stepOp2Ptr_complete :
   refine bind_complete_step (x := (opLe + opGt, v1.hash, v2.hash))
     (condSwap_implements (F := VestaFp) (H := H)) hh hswapB trivial fun subAB _ hsubAB hh => ?_
   simp only [condSwapSpec, evalShape_both, evalShape_single, Lin.eval_add] at hsubAB
-  have hactU64Sub_pre : (u64SubLtSpec (F := VestaFp) (H := H)).pre
-      (evalShape (In := Triple Single Single Single) env (activeU64SubCmp, subAB.1, subAB.2)) := by
-    simp only [u64SubLtSpec, evalShape_both, evalShape_single]
-    refine ⟨by rw [hactiveU64SubCmp]; split_ifs <;> simp [IsBool], fun h1' => ?_⟩
-    have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64SubCmp.eval env) (fun h' => by
-      have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64SubCmp h'
-      exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hsubCmpU64 hs).2⟩) h1'
-    split_ifs at hsubAB with hsw
-    · have ha : subAB.1.eval env = v2.hash.eval env := congrArg Prod.fst hsubAB
-      have hb : subAB.2.eval env = v1.hash.eval env := congrArg Prod.snd hsubAB
-      rw [ha, hb]; exact ⟨hv2, hv1⟩
-    · have ha : subAB.1.eval env = v1.hash.eval env := congrArg Prod.fst hsubAB
-      have hb : subAB.2.eval env = v2.hash.eval env := congrArg Prod.snd hsubAB
-      rw [ha, hb]; exact ⟨hv1, hv2⟩
-  refine bind_complete_step (x := (activeU64SubCmp, subAB.1, subAB.2))
-    (u64SubLt_implements (F := VestaFp) (H := H) vestaFp_mod_ge_65) hh hactU64Sub_pre trivial
-    fun subRes _ _ hh => ?_
-  refine bind_complete_step (x := (bothNum, v1.hash - v2.hash, subRes.1))
-    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
-  -- mul
   refine bind_complete_step (x := (v1.hash, v2.hash))
     (mul_implements (F := VestaFp) (H := H)) hh trivial trivial fun numMulVal _ _ hh => ?_
   have hopMulB : IsBool (opMul.eval env) := by rw [hopMul]; split_ifs <;> simp [IsBool]
@@ -3659,19 +4093,6 @@ theorem stepOp2Ptr_complete :
   refine bind_complete_step (x := (opValid, u64MulSel)) hAnd hh ⟨hopValidB, hu64MulSelB⟩ trivial
     fun activeU64Mul _ hactiveU64Mul hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64Mul
-  have hactU64Mul_pre : (u64MulSpec (F := VestaFp) (H := H)).pre
-      (evalShape (In := Triple Single Single Single) env (activeU64Mul, v1.hash, v2.hash)) := by
-    simp only [u64MulSpec, evalShape_both, evalShape_single]
-    refine ⟨by rw [hactiveU64Mul]; split_ifs <;> simp [IsBool], hu64_bounds_of_active _ ?_⟩
-    intro h1'
-    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Mul h1'
-    exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64MulSel hs).2⟩
-  refine bind_complete_step (x := (activeU64Mul, v1.hash, v2.hash))
-    (u64Mul_implements (F := VestaFp) (H := H) vestaFp_mod_ge_128) hh hactU64Mul_pre trivial
-    fun u64MulVal _ _ hh => ?_
-  refine bind_complete_step (x := (bothNum, numMulVal, u64MulVal))
-    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
-  -- div / mod
   have hv2NZ_B : IsBool ((1 - v2HashIsZero).eval env) := by
     simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hv2HashIsZeroB
   refine bind_complete_step (x := (bothNum, 1 - v2HashIsZero)) hAnd hh ⟨hbothNumB, hv2NZ_B⟩ trivial
@@ -3722,25 +4143,98 @@ theorem stepOp2Ptr_complete :
   refine bind_complete_step (x := (opValid, u64DivModSel)) hAnd hh ⟨hopValidB, hu64DivModSelB⟩
     trivial fun activeU64DivMod _ hactiveU64DivMod hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64DivMod
-  have hactU64DM_pre : (u64DivRemSpec (F := VestaFp) (H := H)).pre
-      (evalShape (In := Triple Single Single Single) env (activeU64DivMod, v1.hash, v2.hash)) := by
-    simp only [u64DivRemSpec, evalShape_both, evalShape_single]
-    refine ⟨by rw [hactiveU64DivMod]; split_ifs <;> simp [IsBool], fun h1' => ?_⟩
-    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64DivMod h1'
-    have hnz := (eq_one_of_boolAnd_ite hu64DivModSel hs).2
-    have ⟨hbu1, hz1⟩ := eq_one_of_boolAnd_ite hbothU64NonZero hnz
-    have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64DivMod.eval env)
-      (fun _ => ⟨(eq_one_of_boolAnd_ite hopValid hv).1, hbu1⟩) h1'
-    have hv2ne : v2.hash.eval env ≠ 0 := by
-      intro hz
-      have hiz : v2HashIsZero.eval env = 1 := by rw [hv2HashIsZero]; simp [hz]
-      rw [hiz, sub_self] at hz1
-      exact zero_ne_one hz1
-    exact ⟨hv1, toNat_pos_of_ne_zero _ hv2ne, hv2⟩
-  refine bind_complete_step (x := (activeU64DivMod, v1.hash, v2.hash))
-    (u64DivRem_implements (F := VestaFp) (H := H) vestaFp_mod_ge_129) hh hactU64DM_pre trivial
-    fun u64QR _ _ hh => ?_
-  refine bind_complete_step (x := (bothNum, numDivQ, u64QR.1))
+  have hPoolPre : (u64ArithPoolSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Both (Both Single (Triple Single Single Single)) (Both Single (Triple Single Single Single))) env
+        ((activeU64Add, activeU64SubCmp, activeU64Mul, activeU64DivMod),
+         (v1.hash, v2.hash, subAB.1, subAB.2))) := by
+    simp only [u64ArithPoolSpec, evalShape_both, evalShape_single]
+    have hA_op : activeU64Add.eval env = 1 → opPtr.hash.eval env = VestaFp.ofNat 4 := fun h1 =>
+      eq_of_isEqual_ite hopAdd (eq_one_of_boolAnd_ite hu64AddSel (eq_one_of_boolAnd_ite hactiveU64Add h1).2).1
+    have hM_op : activeU64Mul.eval env = 1 → opPtr.hash.eval env = VestaFp.ofNat 6 := fun h1 =>
+      eq_of_isEqual_ite hopMul (eq_one_of_boolAnd_ite hu64MulSel (eq_one_of_boolAnd_ite hactiveU64Mul h1).2).1
+    have hS_op : activeU64SubCmp.eval env = 1 →
+        opPtr.hash.eval env = VestaFp.ofNat 5 ∨ opPtr.hash.eval env = VestaFp.ofNat 9 ∨
+        opPtr.hash.eval env = VestaFp.ofNat 10 ∨ opPtr.hash.eval env = VestaFp.ofNat 11 ∨
+        opPtr.hash.eval env = VestaFp.ofNat 12 := by
+      intro h1
+      have hsc := (eq_one_of_boolAnd_ite hsubCmpU64 (eq_one_of_boolAnd_ite hactiveU64SubCmp h1).2).1
+      rw [hisSubCmp, hopSub, hopLt, hopLe, hopGt, hopGe] at hsc
+      by_cases h5 : opPtr.hash.eval env = VestaFp.ofNat 5; · exact Or.inl h5
+      by_cases h9 : opPtr.hash.eval env = VestaFp.ofNat 9; · exact Or.inr (Or.inl h9)
+      by_cases h10 : opPtr.hash.eval env = VestaFp.ofNat 10; · exact Or.inr (Or.inr (Or.inl h10))
+      by_cases h11 : opPtr.hash.eval env = VestaFp.ofNat 11; · exact Or.inr (Or.inr (Or.inr (Or.inl h11)))
+      by_cases h12 : opPtr.hash.eval env = VestaFp.ofNat 12; · exact Or.inr (Or.inr (Or.inr (Or.inr h12)))
+      simp [h5, h9, h10, h11, h12] at hsc
+    have hD_op : activeU64DivMod.eval env = 1 →
+        opPtr.hash.eval env = VestaFp.ofNat 7 ∨ opPtr.hash.eval env = VestaFp.ofNat 8 := by
+      intro h1
+      have hdm := (eq_one_of_boolAnd_ite hu64DivModSel (eq_one_of_boolAnd_ite hactiveU64DivMod h1).2).1
+      rw [hopDiv, hopMod] at hdm
+      by_cases h7 : opPtr.hash.eval env = VestaFp.ofNat 7; · exact Or.inl h7
+      by_cases h8 : opPtr.hash.eval env = VestaFp.ofNat 8; · exact Or.inr h8
+      simp [h7, h8] at hdm
+    refine ⟨by rw [hactiveU64Add]; split_ifs <;> simp [IsBool],
+      by rw [hactiveU64SubCmp]; split_ifs <;> simp [IsBool],
+      by rw [hactiveU64Mul]; split_ifs <;> simp [IsBool],
+      by rw [hactiveU64DivMod]; split_ifs <;> simp [IsBool],
+      fun ⟨hA, hS⟩ => by
+        have h4 := hA_op hA
+        rcases hS_op hS with h | h | h | h | h <;> exact op1_ne 4 _ (by omega) (by omega) (by omega) (h4.symm.trans h),
+      fun ⟨hA, hM⟩ => op1_ne 4 6 (by omega) (by omega) (by omega) ((hA_op hA).symm.trans (hM_op hM)),
+      fun ⟨hA, hD⟩ => by
+        have h4 := hA_op hA
+        rcases hD_op hD with h | h <;> exact op1_ne 4 _ (by omega) (by omega) (by omega) (h4.symm.trans h),
+      fun ⟨hS, hM⟩ => by
+        have h6 := hM_op hM
+        rcases hS_op hS with h | h | h | h | h <;> exact op1_ne 6 _ (by omega) (by omega) (by omega) (h6.symm.trans h),
+      fun ⟨hS, hD⟩ => by
+        rcases hD_op hD with h7 | h8
+        · rcases hS_op hS with h | h | h | h | h <;> exact op1_ne 7 _ (by omega) (by omega) (by omega) (h7.symm.trans h)
+        · rcases hS_op hS with h | h | h | h | h <;> exact op1_ne 8 _ (by omega) (by omega) (by omega) (h8.symm.trans h),
+      fun ⟨hM, hD⟩ => by
+        have h6 := hM_op hM
+        rcases hD_op hD with h | h <;> exact op1_ne 6 _ (by omega) (by omega) (by omega) (h6.symm.trans h),
+      hu64_bounds_of_active _ (fun h1' => by
+        have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Add h1'
+        exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64AddSel hs).2⟩),
+      fun h1' => by
+        have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64SubCmp.eval env) (fun h' => by
+          have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64SubCmp h'
+          exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hsubCmpU64 hs).2⟩) h1'
+        split_ifs at hsubAB with hsw
+        · have ha : subAB.1.eval env = v2.hash.eval env := congrArg Prod.fst hsubAB
+          have hb : subAB.2.eval env = v1.hash.eval env := congrArg Prod.snd hsubAB
+          rw [ha, hb]; exact ⟨hv2, hv1⟩
+        · have ha : subAB.1.eval env = v1.hash.eval env := congrArg Prod.fst hsubAB
+          have hb : subAB.2.eval env = v2.hash.eval env := congrArg Prod.snd hsubAB
+          rw [ha, hb]; exact ⟨hv1, hv2⟩,
+      hu64_bounds_of_active _ (fun h1' => by
+        have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Mul h1'
+        exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64MulSel hs).2⟩),
+      fun h1' => by
+        have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64DivMod h1'
+        have hnz := (eq_one_of_boolAnd_ite hu64DivModSel hs).2
+        have ⟨hbu1, hz1⟩ := eq_one_of_boolAnd_ite hbothU64NonZero hnz
+        have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64DivMod.eval env)
+          (fun _ => ⟨(eq_one_of_boolAnd_ite hopValid hv).1, hbu1⟩) h1'
+        have hv2ne : v2.hash.eval env ≠ 0 := by
+          intro hz
+          have hiz : v2HashIsZero.eval env = 1 := by rw [hv2HashIsZero]; simp [hz]
+          rw [hiz, sub_self] at hz1
+          exact zero_ne_one hz1
+        exact ⟨hv1, toNat_pos_of_ne_zero _ hv2ne, hv2⟩⟩
+  refine bind_complete_step
+    (x := ((activeU64Add, activeU64SubCmp, activeU64Mul, activeU64DivMod),
+           (v1.hash, v2.hash, subAB.1, subAB.2)))
+    (u64ArithPool_implements (F := VestaFp) (H := H) vestaFp_mod_ge_129) hh hPoolPre trivial
+    fun u64Pool _ _ hh => ?_
+  refine bind_complete_step (x := (bothNum, v1.hash + v2.hash, u64Pool.1))
+    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (bothNum, v1.hash - v2.hash, u64Pool.1))
+    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (bothNum, numMulVal, u64Pool.1))
+    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (bothNum, numDivQ, u64Pool.1))
     (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
   -- okPerOp, isOk, resVal
   refine bind_complete_step
@@ -3809,40 +4303,42 @@ theorem stepOp2_causal :
   refine causal_bind_lin (Q := Q) (hAnd m22 (tagsEq, hashesEq) ⟨htagsEq.mono (by omega), hhashesEq⟩) fun m23 ptrsEq h23 hptrsEq => ?_
   refine causal_bind_lin (Q := Q) (isZero_causal (F := VestaFp) (H := H) m23 v2.hash (hv2H.mono (by omega))) fun m24 v2HashIsZero h24 hv2HashIsZero => ?_
   refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m24 (bothNum, .const Tag.num, .const Tag.u64) ⟨hbothNum.mono (by omega), trivial, trivial⟩) fun m25 numOrU64Tag h25 hnumOrU64Tag => ?_
-  refine causal_bind_lin (Q := Q) (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m25 (v1, v2) ⟨⟨hv1T.mono (by omega), hv1H.mono (by omega)⟩, ⟨hv2T.mono (by omega), hv2H.mono (by omega)⟩⟩) fun m26 consH h26 hconsH => ?_
-  refine causal_bind_lin (Q := Q) (poseidonCommHashCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m26 (v1.hash, v2) ⟨hv1H.mono (by omega), hv2T.mono (by omega), hv2H.mono (by omega)⟩) fun m27 hideH h27 hhideH => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m27 (opAdd, bothU64) ⟨hopAdd.mono (by omega), hbothU64.mono (by omega)⟩) fun m28 u64AddSel h28 hu64AddSel => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m28 (opValid, u64AddSel) ⟨hopValid.mono (by omega), hu64AddSel⟩) fun m29 activeU64Add h29 hactiveU64Add => ?_
-  refine causal_bind_lin (Q := Q) (u64Add_causal (F := VestaFp) (H := H) m29 (activeU64Add, v1.hash, v2.hash) ⟨hactiveU64Add, hv1H.mono (by omega), hv2H.mono (by omega)⟩) fun m30 u64AddVal h30 hu64AddVal => ?_
-  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m30 (bothNum, v1.hash + v2.hash, u64AddVal) ⟨hbothNum.mono (by omega), ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩, hu64AddVal⟩) fun m31 addHash h31 haddHash => ?_
-  refine causal_bind_lin (Q := Q) (materialize_causal (F := VestaFp) (H := H) "isSubCmp" m31 (opSub + opLt + opLe + opGt + opGe) ⟨⟨⟨⟨hopSub.mono (by omega), hopLt.mono (by omega)⟩, hopLe.mono (by omega)⟩, hopGt.mono (by omega)⟩, hopGe.mono (by omega)⟩) fun m32 isSubCmp h32 hisSubCmp => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m32 (isSubCmp, bothU64) ⟨hisSubCmp, hbothU64.mono (by omega)⟩) fun m33 subCmpU64 h33 hsubCmpU64 => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m33 (opValid, subCmpU64) ⟨hopValid.mono (by omega), hsubCmpU64⟩) fun m34 activeU64SubCmp h34 hactiveU64SubCmp => ?_
+  refine causal_bind_lin (Q := Q) (condOp2Poseidon_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m25 (opCons, v1, v2) ⟨hopCons.mono (by omega), ⟨hv1T.mono (by omega), hv1H.mono (by omega)⟩, ⟨hv2T.mono (by omega), hv2H.mono (by omega)⟩⟩) fun m26 consOrHideH h26 hconsOrHideH => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m26 (opAdd, bothU64) ⟨hopAdd.mono (by omega), hbothU64.mono (by omega)⟩) fun m27 u64AddSel h27 hu64AddSel => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m27 (opValid, u64AddSel) ⟨hopValid.mono (by omega), hu64AddSel⟩) fun m28 activeU64Add h28 hactiveU64Add => ?_
+  refine causal_bind_lin (Q := Q) (materialize_causal (F := VestaFp) (H := H) "isSubCmp" m28 (opSub + opLt + opLe + opGt + opGe) ⟨⟨⟨⟨hopSub.mono (by omega), hopLt.mono (by omega)⟩, hopLe.mono (by omega)⟩, hopGt.mono (by omega)⟩, hopGe.mono (by omega)⟩) fun m29 isSubCmp h29 hisSubCmp => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m29 (isSubCmp, bothU64) ⟨hisSubCmp, hbothU64.mono (by omega)⟩) fun m30 subCmpU64 h30 hsubCmpU64 => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m30 (opValid, subCmpU64) ⟨hopValid.mono (by omega), hsubCmpU64⟩) fun m31 activeU64SubCmp h31 hactiveU64SubCmp => ?_
   refine causal_bind (P := fun m (p : Lin VestaFp × Lin VestaFp) => p.1.auxBelow m ∧ p.2.auxBelow m) (Q := Q)
-    (condSwap_causal (F := VestaFp) (H := H) m34 (opLe + opGt, v1.hash, v2.hash) ⟨⟨hopLe.mono (by omega), hopGt.mono (by omega)⟩, hv1H.mono (by omega), hv2H.mono (by omega)⟩)
-    fun m35 subAB h35 hsubAB => ?_
-  refine causal_bind (P := fun m (p : Lin VestaFp × Lin VestaFp) => p.1.auxBelow m ∧ p.2.auxBelow m) (Q := Q)
-    (u64SubLt_causal (F := VestaFp) (H := H) m35 (activeU64SubCmp, subAB.1, subAB.2) ⟨hactiveU64SubCmp.mono (by omega), hsubAB.1, hsubAB.2⟩)
-    fun m36 subRes h36 hsubRes => ?_
-  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m36 (bothNum, v1.hash - v2.hash, subRes.1) ⟨hbothNum.mono (by omega), ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩, hsubRes.1⟩) fun m37 subHash h37 hsubHash => ?_
-  refine causal_bind_lin (Q := Q) (mul_causal (F := VestaFp) (H := H) m37 (v1.hash, v2.hash) ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩) fun m38 numMulVal h38 hnumMulVal => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m38 (opMul, bothU64) ⟨hopMul.mono (by omega), hbothU64.mono (by omega)⟩) fun m39 u64MulSel h39 hu64MulSel => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m39 (opValid, u64MulSel) ⟨hopValid.mono (by omega), hu64MulSel⟩) fun m40 activeU64Mul h40 hactiveU64Mul => ?_
-  refine causal_bind_lin (Q := Q) (u64Mul_causal (F := VestaFp) (H := H) m40 (activeU64Mul, v1.hash, v2.hash) ⟨hactiveU64Mul, hv1H.mono (by omega), hv2H.mono (by omega)⟩) fun m41 u64MulVal h41 hu64MulVal => ?_
-  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m41 (bothNum, numMulVal, u64MulVal) ⟨hbothNum.mono (by omega), hnumMulVal.mono (by omega), hu64MulVal⟩) fun m42 mulHash h42 hmulHash => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m42 (bothNum, 1 - v2HashIsZero) ⟨hbothNum.mono (by omega), by simpa using hv2HashIsZero.mono (by omega)⟩) fun m43 bothNumNonZero h43 hbothNumNonZero => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m43 (bothU64, 1 - v2HashIsZero) ⟨hbothU64.mono (by omega), by simpa using hv2HashIsZero.mono (by omega)⟩) fun m44 bothU64NonZero h44 hbothU64NonZero => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m44 (opDiv, bothNumNonZero) ⟨hopDiv.mono (by omega), hbothNumNonZero.mono (by omega)⟩) fun m45 numDivSel h45 hnumDivSel => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m45 (opValid, numDivSel) ⟨hopValid.mono (by omega), hnumDivSel⟩) fun m46 activeNumDiv h46 hactiveNumDiv => ?_
-  refine causal_bind_lin (Q := Q) (mul_causal (F := VestaFp) (H := H) m46 (activeNumDiv, v1.hash) ⟨hactiveNumDiv, hv1H.mono (by omega)⟩) fun m47 numDivA h47 hnumDivA => ?_
-  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m47 (activeNumDiv, v2.hash, 1) ⟨hactiveNumDiv.mono (by omega), hv2H.mono (by omega), trivial⟩) fun m48 numDivB h48 hnumDivB => ?_
-  refine causal_bind_lin (Q := Q) (divUnchecked_causal (F := VestaFp) (H := H) m48 (numDivA, numDivB) ⟨hnumDivA.mono (by omega), hnumDivB⟩) fun m49 numDivQ h49 hnumDivQ => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m49 (opDiv + opMod, bothU64NonZero) ⟨⟨hopDiv.mono (by omega), hopMod.mono (by omega)⟩, hbothU64NonZero.mono (by omega)⟩) fun m50 u64DivModSel h50 hu64DivModSel => ?_
-  refine causal_bind_lin (Q := Q) (hAnd m50 (opValid, u64DivModSel) ⟨hopValid.mono (by omega), hu64DivModSel⟩) fun m51 activeU64DivMod h51 hactiveU64DivMod => ?_
-  refine causal_bind (P := fun m (p : Lin VestaFp × Lin VestaFp) => p.1.auxBelow m ∧ p.2.auxBelow m) (Q := Q)
-    (u64DivRem_causal (F := VestaFp) (H := H) m51 (activeU64DivMod, v1.hash, v2.hash) ⟨hactiveU64DivMod, hv1H.mono (by omega), hv2H.mono (by omega)⟩)
-    fun m52 u64QR h52 hu64QR => ?_
-  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m52 (bothNum, numDivQ, u64QR.1) ⟨hbothNum.mono (by omega), hnumDivQ.mono (by omega), hu64QR.1⟩) fun m53 divHash h53 hdivHash => ?_
+    (condSwap_causal (F := VestaFp) (H := H) m31 (opLe + opGt, v1.hash, v2.hash) ⟨⟨hopLe.mono (by omega), hopGt.mono (by omega)⟩, hv1H.mono (by omega), hv2H.mono (by omega)⟩)
+    fun m32 subAB h32 hsubAB => ?_
+  refine causal_bind_lin (Q := Q) (mul_causal (F := VestaFp) (H := H) m32 (v1.hash, v2.hash) ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩) fun m33 numMulVal h33 hnumMulVal => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m33 (opMul, bothU64) ⟨hopMul.mono (by omega), hbothU64.mono (by omega)⟩) fun m34 u64MulSel h34 hu64MulSel => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m34 (opValid, u64MulSel) ⟨hopValid.mono (by omega), hu64MulSel⟩) fun m35 activeU64Mul h35 hactiveU64Mul => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m35 (bothNum, 1 - v2HashIsZero) ⟨hbothNum.mono (by omega), by simpa using hv2HashIsZero.mono (by omega)⟩) fun m36 bothNumNonZero h36 hbothNumNonZero => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m36 (bothU64, 1 - v2HashIsZero) ⟨hbothU64.mono (by omega), by simpa using hv2HashIsZero.mono (by omega)⟩) fun m37 bothU64NonZero h37 hbothU64NonZero => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m37 (opDiv, bothNumNonZero) ⟨hopDiv.mono (by omega), hbothNumNonZero.mono (by omega)⟩) fun m38 numDivSel h38 hnumDivSel => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m38 (opValid, numDivSel) ⟨hopValid.mono (by omega), hnumDivSel⟩) fun m39 activeNumDiv h39 hactiveNumDiv => ?_
+  refine causal_bind_lin (Q := Q) (mul_causal (F := VestaFp) (H := H) m39 (activeNumDiv, v1.hash) ⟨hactiveNumDiv, hv1H.mono (by omega)⟩) fun m40 numDivA h40 hnumDivA => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m40 (activeNumDiv, v2.hash, 1) ⟨hactiveNumDiv.mono (by omega), hv2H.mono (by omega), trivial⟩) fun m41 numDivB h41 hnumDivB => ?_
+  refine causal_bind_lin (Q := Q) (divUnchecked_causal (F := VestaFp) (H := H) m41 (numDivA, numDivB) ⟨hnumDivA.mono (by omega), hnumDivB⟩) fun m42 numDivQ h42 hnumDivQ => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m42 (opDiv + opMod, bothU64NonZero) ⟨⟨hopDiv.mono (by omega), hopMod.mono (by omega)⟩, hbothU64NonZero.mono (by omega)⟩) fun m43 u64DivModSel h43 hu64DivModSel => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m43 (opValid, u64DivModSel) ⟨hopValid.mono (by omega), hu64DivModSel⟩) fun m44 activeU64DivMod h44 hactiveU64DivMod => ?_
+  refine causal_bind (P := fun m (p : Lin VestaFp × Lin VestaFp × Lin VestaFp) => p.1.auxBelow m ∧ p.2.1.auxBelow m ∧ p.2.2.auxBelow m) (Q := Q)
+    (u64ArithPool_causal (F := VestaFp) (H := H) vestaFp_mod_ge_129 m44
+      ((activeU64Add, activeU64SubCmp, activeU64Mul, activeU64DivMod),
+       (v1.hash, v2.hash, subAB.1, subAB.2))
+      ⟨⟨hactiveU64Add.mono (by omega), hactiveU64SubCmp.mono (by omega), hactiveU64Mul.mono (by omega), hactiveU64DivMod⟩,
+       ⟨hv1H.mono (by omega), hv2H.mono (by omega), hsubAB.1.mono (by omega), hsubAB.2.mono (by omega)⟩⟩)
+    fun m45 u64Pool h45 hu64Pool => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m45 (bothNum, v1.hash + v2.hash, u64Pool.1) ⟨hbothNum.mono (by omega), ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩, hu64Pool.1⟩) fun m46 addHash h46 haddHash => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m46 (bothNum, v1.hash - v2.hash, u64Pool.1) ⟨hbothNum.mono (by omega), ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩, hu64Pool.1.mono (by omega)⟩) fun m47 subHash h47 hsubHash => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m47 (bothNum, numMulVal, u64Pool.1) ⟨hbothNum.mono (by omega), hnumMulVal.mono (by omega), hu64Pool.1.mono (by omega)⟩) fun m48 mulHash h48 hmulHash => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m48 (bothNum, numDivQ, u64Pool.1) ⟨hbothNum.mono (by omega), hnumDivQ.mono (by omega), hu64Pool.1.mono (by omega)⟩) fun m53 divHash h53 hdivHash => ?_
+  have hconsH : consOrHideH.auxBelow m53 := hconsOrHideH.mono (by omega)
+  have hhideH : consOrHideH.auxBelow m53 := hconsOrHideH.mono (by omega)
+  have hu64QR : u64Pool.1.auxBelow m53 ∧ u64Pool.2.1.auxBelow m53 := ⟨hu64Pool.1.mono (by omega), hu64Pool.2.1.mono (by omega)⟩
+  have hsubRes : u64Pool.1.auxBelow m53 ∧ u64Pool.2.2.auxBelow m53 := ⟨hu64Pool.1.mono (by omega), hu64Pool.2.2.mono (by omega)⟩
   refine causal_bind_lin (Q := Q) (caseSelect_causal (F := VestaFp) (H := H) m53 _ (by
     intro p hp
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hp

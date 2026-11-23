@@ -22,6 +22,12 @@ None currently awaiting confirmation. Earlier proposals P1 to P8 were confirmed 
   `Lurk/Nova/IVC.lean` encapsulates `PublicParams` with `private mk` and exposes validated
   `fromComponents`, `fromPrecomputed`, and `isValid`, preventing mismatched `(shape, ck, digest)`
   substitution without re-hashing ~48 MB inside `RecursiveSNARK.verify`.
+- **I30. Modular per-block Poseidon & `U64` slot pooling in `lurkStepCircuit` (Implemented, not reviewed, 2026-11-23; implements F2 / R4).**
+  `Lurk/VM/StepCircuit.lean` pools 52 dedicated `neptuneVestaT5` permutations down to 14 (5 in
+  `stepCompoundExpr`, 5 in `stepValCont`, 1 in `stepOp1`, 1 in `stepOp2`, 2 in `stepVarLookup`)
+  and 7 `U64` `toBits` calls down to 3 (`u64ArithPool`), shrinking `lurkStepCircuit` from
+  `16,452c → 5,234c` (`3.14×`) while preserving the modular boundaries of all 5 step sub-gadgets
+  and keeping `StepOps`/`StepRules`/`StepSoundness` proofs decoupled.
 
 Earlier choices I1 to I18 were confirmed as D22 to D39, I19 to I21
 were confirmed as D46 to D48, and I22 to I27 were confirmed/resolved as D61 to D66 (see

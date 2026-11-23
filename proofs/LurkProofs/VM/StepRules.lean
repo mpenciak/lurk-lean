@@ -213,6 +213,88 @@ private theorem bind_condUnconsPair_honest {H : Type} (proj : H → Store)
   rw [Circuit.constraintsHold_bind_eq, Circuit.output_bind_eq]
   exact ⟨⟨hc1, hc2⟩, hp⟩
 
+private theorem bind_condUnconsHash_honest {H : Type} (proj : H → Store)
+    {β : Type} {f : Ptr (Lin VestaFp) × Ptr (Lin VestaFp) → Circuit VestaFp H β} {P : β → Prop}
+    {n : Nat} {h : H} {env : Env VestaFp} {active pHash : Lin VestaFp}
+    (hh : Honest h env n
+      ((Bind.bind (condUnconsHash proj Lang.poseidonT5Params active pHash) f).ops n))
+    (hadv : active.eval env = 0 ∨
+      (active.eval env = 1 ∧
+        ∃ a b, (proj h).pairs[pHash.eval env]? = some (a, b) ∧
+          Lang.hashPair a b = pHash.eval env))
+    (hcont : ∀ (out : Ptr (Lin VestaFp) × Ptr (Lin VestaFp)) (m : Nat),
+      (∀ a b, active.eval env = 1 → (proj h).pairs[pHash.eval env]? = some (a, b) →
+        evalShape (In := Ptr) env out.1 = a ∧ evalShape (In := Ptr) env out.2 = b) →
+      Honest h env m ((f out).ops m) →
+      ConstraintsHold env ((f out).ops m) ∧ P ((f out).output m)) :
+    ConstraintsHold env
+      ((Bind.bind (condUnconsHash proj Lang.poseidonT5Params active pHash) f).ops n) ∧
+      P ((Bind.bind (condUnconsHash proj Lang.poseidonT5Params active pHash) f).output n) := by
+  rw [Circuit.honest_bind_eq] at hh
+  have hadv' : (condUnconsHashSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).advice h
+      (evalShape (In := Pair) env (active, pHash)) := by
+    simpa [condUnconsHashSpec, evalShape_both, evalShape_single,
+      HasConsPreimage.consPreimage, Lang.hashPair] using hadv
+  have hc1 := condUnconsHash_complete (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+    n h env (active, pHash) trivial hadv' hh.1
+  have hout : ∀ a b, active.eval env = 1 → (proj h).pairs[pHash.eval env]? = some (a, b) →
+      evalShape (In := Ptr) env
+        ((condUnconsHash proj Lang.poseidonT5Params active pHash).output n).1 = a ∧
+      evalShape (In := Ptr) env
+        ((condUnconsHash proj Lang.poseidonT5Params active pHash).output n).2 = b := by
+    intro a b h1 hpre
+    have heq := condUnconsHash_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      n h env active pHash a b h1 hpre hh.1
+    simpa [evalShape_both, Prod.ext_iff] using heq
+  have ⟨hc2, hp⟩ := hcont _ _ hout hh.2
+  rw [Circuit.constraintsHold_bind_eq, Circuit.output_bind_eq]
+  exact ⟨⟨hc1, hc2⟩, hp⟩
+
+private theorem bind_condUnconsOrHash_honest {H : Type} (proj : H → Store)
+    {β : Type} {f : Ptr (Lin VestaFp) × Ptr (Lin VestaFp) × Lin VestaFp → Circuit VestaFp H β}
+    {P : β → Prop} {n : Nat} {h : H} {env : Env VestaFp}
+    {activeUncons pHash : Lin VestaFp} {a b : Ptr (Lin VestaFp)}
+    (hh : Honest h env n
+      ((Bind.bind (condUnconsOrHash proj Lang.poseidonT5Params activeUncons pHash a b) f).ops n))
+    (hpre : IsBool (activeUncons.eval env))
+    (hadv : activeUncons.eval env = 0 ∨
+      (activeUncons.eval env = 1 ∧
+        ∃ x y, (proj h).pairs[pHash.eval env]? = some (x, y) ∧
+          Lang.hashPair x y = pHash.eval env))
+    (hcont : ∀ (out : Ptr (Lin VestaFp) × Ptr (Lin VestaFp) × Lin VestaFp) (m : Nat),
+      (∀ x y, activeUncons.eval env = 1 → (proj h).pairs[pHash.eval env]? = some (x, y) →
+        evalShape (In := Ptr) env out.1 = x ∧ evalShape (In := Ptr) env out.2.1 = y) →
+      (activeUncons.eval env = 0 →
+        out.2.2.eval env = Lang.hashPair (evalShape (In := Ptr) env a) (evalShape (In := Ptr) env b)) →
+      Honest h env m ((f out).ops m) →
+      ConstraintsHold env ((f out).ops m) ∧ P ((f out).output m)) :
+    ConstraintsHold env
+      ((Bind.bind (condUnconsOrHash proj Lang.poseidonT5Params activeUncons pHash a b) f).ops n) ∧
+      P ((Bind.bind (condUnconsOrHash proj Lang.poseidonT5Params activeUncons pHash a b) f).output n) := by
+  rw [Circuit.honest_bind_eq] at hh
+  have hadv' : (condUnconsOrHashSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).advice h
+      (evalShape (In := Both Single (Both Single (Both Ptr Ptr))) env (activeUncons, pHash, a, b)) := by
+    simpa [condUnconsOrHashSpec, evalShape_both, evalShape_single, evalShape_ptr,
+      HasConsPreimage.consPreimage, Lang.hashPair] using hadv
+  have hc1 := condUnconsOrHash_complete (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+    n h env (activeUncons, pHash, a, b) hpre hadv' hh.1
+  have hpost := condUnconsOrHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+    n env (activeUncons, pHash, a, b) hpre hc1
+  simp only [condUnconsOrHashSpec, evalShape_both, evalShape_single, evalShape_ptr,
+    poseidonHashPtrs_eq_lang] at hpost
+  have hout : ∀ x y, activeUncons.eval env = 1 → (proj h).pairs[pHash.eval env]? = some (x, y) →
+      evalShape (In := Ptr) env
+        ((condUnconsOrHash proj Lang.poseidonT5Params activeUncons pHash a b).output n).1 = x ∧
+      evalShape (In := Ptr) env
+        ((condUnconsOrHash proj Lang.poseidonT5Params activeUncons pHash a b).output n).2.1 = y := by
+    intro x y h1 hpre'
+    have heq := condUnconsOrHash_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      n h env activeUncons pHash a b x y h1 hpre' hh.1
+    simpa [evalShape_ptr] using heq
+  have ⟨hc2, hp⟩ := hcont _ _ hout hpost.2 hh.2
+  rw [Circuit.constraintsHold_bind_eq, Circuit.output_bind_eq]
+  exact ⟨⟨hc1, hc2⟩, hp⟩
+
 private theorem causal_bind_ptr_pair {F H β : Type} {n : Nat}
     {c : Circuit F H (Ptr (Lin F) × Ptr (Lin F))}
     {f : Ptr (Lin F) × Ptr (Lin F) → Circuit F H β} {Q : Nat → β → Prop}
@@ -360,36 +442,37 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveVarEnv hactiveLookupEnv
   have hactiveLookupEnvBool : IsBool (activeLookupEnv.eval env) := by
     rw [hactiveLookupEnv]; exact IsBool.ite _
-  refine bind_sound_step (P := P) (x := (activeVarEnv + activeLookupEnv, envPtr))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.envCons) hc trivial
+  refine bind_sound_step (P := P) (x := (activeVarEnv + activeLookupEnv, envPtr.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
     fun headRest _ hheadRest hc => ?_
-  refine bind_sound_step (P := P) (x := (envPtr, cont))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun lkContH _ hlkContH hc => ?_
+  refine bind_sound_step (P := P) (x := (activeLookupEnv, idxIsZero))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactiveLookupEnvBool, hidxIsZeroBool⟩
+    fun activeLkCont _ hactiveLkCont hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveLkCont
+  have hactiveLkContBool : IsBool (activeLkCont.eval env) := by
+    rw [hactiveLkCont]; exact IsBool.ite _
+  refine bind_sound_step (P := P) (x := (activeLkCont, cont.hash, envPtr, cont))
+    (condUnconsOrHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc
+    hactiveLkContBool fun lkPool _ hlkPool hc => ?_
   refine bind_sound_step (P := P)
     (x := (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩))
     (selectPtr_sound (H := H)) hc hidxIsZeroBool fun varCtrl _ hvarCtrl hc => ?_
   refine bind_sound_step (P := P) (x := (idxIsZero, envPtr, headRest.2))
     (selectPtr_sound (H := H)) hc hidxIsZeroBool fun varEnv _ hvarEnv hc => ?_
-  refine bind_sound_step (P := P) (x := (idxIsZero, cont, ⟨.const Tag.lookupCont, lkContH⟩))
+  refine bind_sound_step (P := P) (x := (idxIsZero, cont, ⟨.const Tag.lookupCont, lkPool.2.2⟩))
     (selectPtr_sound (H := H)) hc hidxIsZeroBool fun varCont _ hvarCont hc => ?_
-  refine bind_sound_step (P := P) (x := (activeLookupEnv, idxIsZero))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactiveLookupEnvBool, hidxIsZeroBool⟩
-    fun activeLkCont _ hactiveLkCont hc => ?_
-  refine bind_sound_step (P := P) (x := (activeLkCont, cont))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.lookupCont) hc
-    trivial fun savedOrig _ hsavedOrig hc => ?_
   refine bind_sound_step (P := P)
     (x := (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩))
     (selectPtr_sound (H := H)) hc hidxIsZeroBool fun lkCtrl _ hlkCtrl hc => ?_
-  refine bind_sound_step (P := P) (x := (idxIsZero, savedOrig.1, headRest.2))
+  refine bind_sound_step (P := P) (x := (idxIsZero, lkPool.1, headRest.2))
     (selectPtr_sound (H := H)) hc hidxIsZeroBool fun lkEnv _ hlkEnv hc => ?_
-  have hlkCont := selectPtr_sound (H := H) _ env (idxIsZero, savedOrig.2, cont) hidxIsZeroBool
+  have hlkCont := selectPtr_sound (H := H) _ env (idxIsZero, lkPool.2.1, cont) hidxIsZeroBool
     (by simpa [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, constraintsHold_nil] using hc)
-  simp only [condUnconsPairSpec, poseidonHashPtrsCompactSpec, selectPtrSpec, boolAndSpec,
+  simp only [condUnconsHashSpec, condUnconsOrHashSpec, selectPtrSpec,
     evalShape_both, evalShape_single, evalShape_ptr, Lin.eval_add, Lin.eval_const, Lin.eval_sub,
     Lin.eval_one]
-    at hheadRest hlkContH hvarCtrl hvarEnv hvarCont hactiveLkCont hsavedOrig hlkCtrl hlkEnv hlkCont
+    at hheadRest hlkPool hvarCtrl hvarEnv hvarCont hlkCtrl hlkEnv hlkCont
+  obtain ⟨hsavedOrig, hlkContH⟩ := hlkPool
   have hctrlTag : ctrl.tag.eval env = (Lang.encodeControl st.control).tag := congrArg Ptr.tag hctrl
   have hctrlHash : ctrl.hash.eval env = (Lang.encodeControl st.control).hash := congrArg Ptr.hash hctrl
   have henvTag : envPtr.tag.eval env = (Lang.encodeEnv st.env).tag := congrArg Ptr.tag henv
@@ -427,7 +510,7 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
           simp [Lang.encodeEnv]
         have hactUnpack : activeVarEnv.eval env + activeLookupEnv.eval env = 1 := by
           simp [hactiveVarEnv, hactiveLookupEnv, hvar1, hlk0, henv1]
-        have ⟨_, hpair⟩ := hheadRest hactUnpack
+        have hpair := hheadRest hactUnpack
         rw [henvHash] at hpair
         simp only [Lang.encodeEnv] at hpair
         rcases hashPair_eq_imp_eq_or_collision hpair with ⟨hhead_eq, hrest_eq⟩ | hcol
@@ -448,6 +531,8 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
             have hz0 : idxIsZero.eval env = 0 := by
               rw [hidxIsZero, hctrlHash]
               simp [Lang.encodeControl, Lang.encodeExpr, vestaFp_ofNat_succ_ne_zero hidx_lt]
+            have halc0 : activeLkCont.eval env = 0 := by
+              simp [hactiveLkCont, hactiveLookupEnv, hlk0]
             refine Or.inr ⟨⟨.lookup idx', vs, .lookup (v :: vs) sCont⟩,
               by rw [cek_step_var co (idx' + 1) (v :: vs) sCont hcont_ne], ?_⟩
             refine ⟨by simp [henv1, IsBool], ?_⟩
@@ -458,7 +543,7 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
                 vestaFp_ofNat_succ_sub_one]
             · simpa [hvarEnv, hz0, evalShape_ptr] using hrest_eq
             · rw [hvarCont, hz0]
-              simp only [zero_ne_one, ↓reduceIte, hlkContH, Lang.encodeCont, Lang.hashPair]
+              simp only [zero_ne_one, ↓reduceIte, hlkContH halc0, Lang.encodeCont, Lang.hashPair]
               have he' : (⟨envPtr.tag.eval env, envPtr.hash.eval env⟩ : Ptr VestaFp) =
                   Lang.encodeEnv (v :: vs) := henv
               have hk' : (⟨cont.tag.eval env, cont.hash.eval env⟩ : Ptr VestaFp) =
@@ -494,7 +579,7 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
             simp [hactiveLookupEnv, hlk1, hlkOk1]
           have hactUnpack : activeVarEnv.eval env + activeLookupEnv.eval env = 1 := by
             simp [hactiveVarEnv, hvar0, hactLkEnv1]
-          have ⟨_, hpair⟩ := hheadRest hactUnpack
+          have hpair := hheadRest hactUnpack
           rw [henvHash] at hpair
           simp only [Lang.encodeEnv] at hpair
           rcases hashPair_eq_imp_eq_or_collision hpair with ⟨hhead_eq, hrest_eq⟩ | hcol
@@ -504,7 +589,7 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
                 rw [hidxIsZero, hctrlHash]; simp [Lang.encodeControl, vestaFp_ofNat_zero]
               have hactLkCont1 : activeLkCont.eval env = 1 := by
                 simp [hactiveLkCont, hactLkEnv1, hz1]
-              have ⟨_, hcontPair⟩ := hsavedOrig hactLkCont1
+              have hcontPair := hsavedOrig hactLkCont1
               rw [hcontHash] at hcontPair
               simp only [Lang.encodeCont] at hcontPair
               rcases hashPair_eq_imp_eq_or_collision hcontPair with ⟨hsaved_eq, horig_eq⟩ | hcol
@@ -584,35 +669,32 @@ theorem stepVarLookup_complete_inactive (proj : H → Store) (n : Nat) (h : H) (
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveVarEnv hactiveLookupEnv
   have hav0 : activeVarEnv.eval env = 0 := by simp [hactiveVarEnv, hvar0]
   have hal0 : activeLookupEnv.eval env = 0 := by simp [hactiveLookupEnv, hlk0]
-  refine bind_complete_step (x := (activeVarEnv + activeLookupEnv, envPtr))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.envCons) hh
+  refine bind_complete_step (x := (activeVarEnv + activeLookupEnv, envPtr.hash))
+    (condUnconsHash_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hh
     trivial (Or.inl (by simp [hav0, hal0])) fun headRest _ _ hh => ?_
-  refine bind_complete_step (x := (envPtr, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun lkContH _ _ hh => ?_
-  refine bind_complete_step
-    (x := (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩))
-    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun _ _ _ hh => ?_
-  refine bind_complete_step (x := (idxIsZero, envPtr, headRest.2))
-    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun _ _ _ hh => ?_
-  refine bind_complete_step (x := (idxIsZero, cont, ⟨.const Tag.lookupCont, lkContH⟩))
-    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun _ _ _ hh => ?_
   refine bind_complete_step (x := (activeLookupEnv, idxIsZero))
     (boolAnd_implements (F := VestaFp) (H := H)) hh ⟨Or.inl hal0, hidxIsZeroBool⟩ trivial
     fun activeLkCont _ hactiveLkCont hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveLkCont
   have halc0 : activeLkCont.eval env = 0 := by simp [hactiveLkCont, hal0]
-  refine bind_complete_step (x := (activeLkCont, cont))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.lookupCont) hh
-    trivial (Or.inl halc0) fun savedOrig _ _ hh => ?_
+  refine bind_complete_step (x := (activeLkCont, cont.hash, envPtr, cont))
+    (condUnconsOrHash_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hh
+    (Or.inl halc0) (Or.inl halc0) fun lkPool _ _ hh => ?_
   refine bind_complete_step
     (x := (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩))
     (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun _ _ _ hh => ?_
-  refine bind_complete_step (x := (idxIsZero, savedOrig.1, headRest.2))
+  refine bind_complete_step (x := (idxIsZero, envPtr, headRest.2))
+    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (idxIsZero, cont, ⟨.const Tag.lookupCont, lkPool.2.2⟩))
+    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun _ _ _ hh => ?_
+  refine bind_complete_step
+    (x := (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩))
+    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (idxIsZero, lkPool.1, headRest.2))
     (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun _ _ _ hh => ?_
   rw [Circuit.honest_bind_eq] at hh
   simp only [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, constraintsHold_nil, and_true]
-  exact selectPtr_complete (H := H) _ h env (idxIsZero, savedOrig.2, cont)
+  exact selectPtr_complete (H := H) _ h env (idxIsZero, lkPool.2.1, cont)
     hidxIsZeroBool trivial hh.1
 
 /-- Active-branch completeness of `stepVarLookup`: when active on an encoded well-formed
@@ -684,7 +766,7 @@ theorem stepVarLookup_complete_active (proj : H → Store) (n : Nat) (h : H) (en
   have hcontTag : cont.tag.eval env = (Lang.encodeCont st.cont).tag := congrArg Ptr.tag hcont
   have hcontHash : cont.hash.eval env = (Lang.encodeCont st.cont).hash := congrArg Ptr.hash hcont
   have hUnpackAdv : (activeVarEnv + activeLookupEnv).eval env = 0 ∨
-      ((activeVarEnv + activeLookupEnv).eval env = 1 ∧ envPtr.tag.eval env = Tag.envCons ∧
+      ((activeVarEnv + activeLookupEnv).eval env = 1 ∧
         ∃ a b, (proj h).pairs[envPtr.hash.eval env]? = some (a, b) ∧
           Lang.hashPair a b = envPtr.hash.eval env) := by
     cases hEnvEq : st.env with
@@ -700,35 +782,27 @@ theorem stepVarLookup_complete_active (proj : H → Store) (n : Nat) (h : H) (en
       rcases hact with ⟨hvar1, hlk0, _⟩ | ⟨hvar0, hlk1, _⟩
       · right
         refine ⟨by simp [Lin.eval_add, hactiveVarEnv, hactiveLookupEnv, hvar1, hlk0, henv1],
-          by rw [henvTag, hEnvEq]; rfl, Lang.encodeVal v, Lang.encodeEnv vs, ?_, ?_⟩
+          Lang.encodeVal v, Lang.encodeEnv vs, ?_, ?_⟩
         · rw [henvHash, hEnvEq]; exact hstore.1 v vs hEnvEq
         · rw [henvHash, hEnvEq]; rfl
       · by_cases hlkOk1 : lookupOk.eval env = 1
         · right
           refine ⟨by simp [Lin.eval_add, hactiveVarEnv, hactiveLookupEnv, hvar0, hlk1, hlkOk1],
-            by rw [henvTag, hEnvEq]; rfl, Lang.encodeVal v, Lang.encodeEnv vs, ?_, ?_⟩
+            Lang.encodeVal v, Lang.encodeEnv vs, ?_, ?_⟩
           · rw [henvHash, hEnvEq]; exact hstore.1 v vs hEnvEq
           · rw [henvHash, hEnvEq]; rfl
         · left
           simp [Lin.eval_add, hactiveVarEnv, hactiveLookupEnv, hvar0, hlkOk1]
-  refine bind_condUnconsPair_honest (P := P) proj Tag.envCons hh hUnpackAdv
+  refine bind_condUnconsHash_honest (P := P) proj hh hUnpackAdv
     fun headRest _ hheadRestOut hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (envPtr, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun lkContH _ hlkContH hh => ?_
-  refine bind_honest_constraints_step (P := P)
-    (x := (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩))
-    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun varCtrl _ hvarCtrl hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (idxIsZero, envPtr, headRest.2))
-    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun varEnv _ hvarEnv hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (idxIsZero, cont, ⟨.const Tag.lookupCont, lkContH⟩))
-    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun varCont _ hvarCont hh => ?_
   refine bind_honest_constraints_step (P := P) (x := (activeLookupEnv, idxIsZero))
     (boolAnd_implements (F := VestaFp) (H := H)) hh ⟨hactiveLookupEnvBool, hidxIsZeroBool⟩ trivial
     fun activeLkCont _ hactiveLkCont hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveLkCont
+  have hactiveLkContBool : IsBool (activeLkCont.eval env) := by
+    rw [hactiveLkCont]; exact IsBool.ite _
   have hContAdv : activeLkCont.eval env = 0 ∨
-      (activeLkCont.eval env = 1 ∧ cont.tag.eval env = Tag.lookupCont ∧
+      (activeLkCont.eval env = 1 ∧
         ∃ a b, (proj h).pairs[cont.hash.eval env]? = some (a, b) ∧
           Lang.hashPair a b = cont.hash.eval env) := by
     by_cases h1 : activeLkCont.eval env = 1
@@ -756,28 +830,34 @@ theorem stepVarLookup_complete_active (proj : H → Store) (n : Nat) (h : H) (en
           simp only at hcontTag
           rw [← hcontTag, hcontTagEq]
       obtain ⟨savedEnv, origCont, hkLk, _⟩ := encodeCont_eq_lookup hkEq
-      refine ⟨h1, hcontTagEq, Lang.encodeEnv savedEnv, Lang.encodeCont origCont, ?_, ?_⟩
+      refine ⟨h1, Lang.encodeEnv savedEnv, Lang.encodeCont origCont, ?_, ?_⟩
       · rw [hcontHash, hkLk]; exact hstore.2 savedEnv origCont hkLk
       · rw [hcontHash, hkLk]; rfl
     · left
-      have hb : IsBool (activeLkCont.eval env) := by rw [hactiveLkCont]; exact IsBool.ite _
-      exact hb.resolve_right h1
-  refine bind_condUnconsPair_honest (P := P) proj Tag.lookupCont hh hContAdv
-    fun savedOrig _ hsavedOrigOut hh => ?_
+      exact hactiveLkContBool.resolve_right h1
+  refine bind_condUnconsOrHash_honest (P := P) proj hh hactiveLkContBool hContAdv
+    fun lkPool _ hsavedOrigOut hlkContH hh => ?_
+  refine bind_honest_constraints_step (P := P)
+    (x := (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩))
+    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun varCtrl _ hvarCtrl hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (idxIsZero, envPtr, headRest.2))
+    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun varEnv _ hvarEnv hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (idxIsZero, cont, ⟨.const Tag.lookupCont, lkPool.2.2⟩))
+    (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun varCont _ hvarCont hh => ?_
   refine bind_honest_constraints_step (P := P)
     (x := (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩))
     (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun lkCtrl _ hlkCtrl hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (idxIsZero, savedOrig.1, headRest.2))
+  refine bind_honest_constraints_step (P := P) (x := (idxIsZero, lkPool.1, headRest.2))
     (selectPtr_implements (H := H)) hh hidxIsZeroBool trivial fun lkEnv _ hlkEnv hh => ?_
   rw [Circuit.honest_bind_eq] at hh
   have ⟨hcLast, hlkCont⟩ := selectPtr_implements (H := H) |>.ofHonest
-    (x := (idxIsZero, savedOrig.2, cont)) hidxIsZeroBool trivial hh.1
+    (x := (idxIsZero, lkPool.2.1, cont)) hidxIsZeroBool trivial hh.1
   simp only [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, constraintsHold_nil, and_true,
     Circuit.output_bind_eq, Circuit.output_pure]
   refine ⟨hcLast, ?_⟩
-  simp only [poseidonHashPtrsCompactSpec, selectPtrSpec, evalShape_both, evalShape_single,
+  simp only [selectPtrSpec, evalShape_both, evalShape_single,
     evalShape_ptr, Lin.eval_const, Lin.eval_sub, Lin.eval_one]
-    at hlkContH hvarCtrl hvarEnv hvarCont hlkCtrl hlkEnv hlkCont
+    at hvarCtrl hvarEnv hvarCont hlkCtrl hlkEnv hlkCont
   simp only [P, evalShape_both, evalShape_stepOut, evalShape_ptr, Lin.eval_sub, Lin.eval_one]
   cases st with
   | mk sCtrl sEnv sCont =>
@@ -839,12 +919,9 @@ theorem stepVarLookup_complete_active (proj : H → Store) (n : Nat) (h : H) (en
               vestaFp_ofNat_succ_sub_one]
           · simpa [hvarEnv, hz0, evalShape_ptr] using hrest_eq
           · rw [hvarCont, hz0]
-            simp only [zero_ne_one, ↓reduceIte, hlkContH, Lang.encodeCont, Lang.hashPair]
-            have he' : (⟨envPtr.tag.eval env, envPtr.hash.eval env⟩ : Ptr VestaFp) =
-                Lang.encodeEnv (v :: vs) := henv
-            have hk' : (⟨cont.tag.eval env, cont.hash.eval env⟩ : Ptr VestaFp) =
-                Lang.encodeCont sCont := hcont
-            rw [he', hk']
+            have halc0 : activeLkCont.eval env = 0 := by
+              simp [hactiveLkCont, hactiveLookupEnv, hlk0]
+            simp only [zero_ne_one, ↓reduceIte, hlkContH halc0, Lang.encodeCont, henv, hcont]
     · have hctrl_eq : Lang.encodeControl sCtrl = ⟨Tag.lookupCtrl, (Lang.encodeControl sCtrl).hash⟩ := by
         cases h' : Lang.encodeControl sCtrl with
         | mk t hh' =>
@@ -991,76 +1068,74 @@ theorem stepVarLookup_causal (proj : H → Store) :
     fun m6 activeLookupEnv h56 hactiveLookupEnv => ?_
   have h06 : n ≤ m6 := Nat.le_trans h05 h56
   refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.envCons m6
-      (activeVarEnv + activeLookupEnv, envPtr)
-      ⟨⟨hactiveVarEnv.mono h56, hactiveLookupEnv⟩, ptr_auxBelow_mono henv h06⟩)
+    (condUnconsHash_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params m6
+      (activeVarEnv + activeLookupEnv, envPtr.hash)
+      ⟨⟨hactiveVarEnv.mono h56, hactiveLookupEnv⟩, henv.2.mono h06⟩)
     fun m7 headRest h67 hheadRest => ?_
   have h07 : n ≤ m7 := Nat.le_trans h06 h67
+  have h37 : m3 ≤ m7 := Nat.le_trans h34 (Nat.le_trans h45 (Nat.le_trans h56 h67))
   refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m7 (envPtr, cont)
-      ⟨ptr_auxBelow_mono henv h07, ptr_auxBelow_mono hcont h07⟩)
-    fun m8 lkContH h78 hlkContH => ?_
+    (boolAnd_causal (F := VestaFp) (H := H) m7 (activeLookupEnv, idxIsZero)
+      ⟨hactiveLookupEnv.mono h67, hidxIsZero.mono h37⟩)
+    fun m8 activeLkCont h78 hactiveLkCont => ?_
   have h08 : n ≤ m8 := Nat.le_trans h07 h78
-  have h38 : m3 ≤ m8 := Nat.le_trans h34 (Nat.le_trans h45 (Nat.le_trans h56 (Nat.le_trans h67 h78)))
+  refine causal_bind (P := fun m (p : Ptr (Lin VestaFp) × Ptr (Lin VestaFp) × Lin VestaFp) =>
+      AllWires.all (T := Both Ptr (Both Ptr Single)) (Lin.auxBelow m) p) (Q := Qout)
+    (condUnconsOrHash_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params m8
+      (activeLkCont, cont.hash, envPtr, cont)
+      ⟨hactiveLkCont, hcont.2.mono h08, ptr_auxBelow_mono henv h08, ptr_auxBelow_mono hcont h08⟩)
+    fun m8' lkPool h88' hlkPool => ?_
+  have h08' : n ≤ m8' := Nat.le_trans h08 h88'
+  have h38' : m3 ≤ m8' := Nat.le_trans h37 (Nat.le_trans h78 h88')
+  have h78' : m7 ≤ m8' := Nat.le_trans h78 h88'
   refine causal_bind_ptr (Q := Qout)
-    (selectPtr_causal (H := H) m8
+    (selectPtr_causal (H := H) m8'
       (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩)
-      ⟨hidxIsZero.mono h38, ptr_auxBelow_mono hheadRest.1 h78, ⟨trivial, ⟨hctrl.2.mono h08, trivial⟩⟩⟩)
+      ⟨hidxIsZero.mono h38', ptr_auxBelow_mono hheadRest.1 h78', ⟨trivial, ⟨hctrl.2.mono h08', trivial⟩⟩⟩)
     fun m9 varCtrl h89 hvarCtrl => ?_
-  have h09 : n ≤ m9 := Nat.le_trans h08 h89
-  have h39 : m3 ≤ m9 := Nat.le_trans h38 h89
-  have h79 : m7 ≤ m9 := Nat.le_trans h78 h89
+  have h09 : n ≤ m9 := Nat.le_trans h08' h89
+  have h39 : m3 ≤ m9 := Nat.le_trans h38' h89
+  have h79 : m7 ≤ m9 := Nat.le_trans h78' h89
   refine causal_bind_ptr (Q := Qout)
     (selectPtr_causal (H := H) m9 (idxIsZero, envPtr, headRest.2)
       ⟨hidxIsZero.mono h39, ptr_auxBelow_mono henv h09, ptr_auxBelow_mono hheadRest.2 h79⟩)
     fun m10 varEnv h910 hvarEnv => ?_
   have h010 : n ≤ m10 := Nat.le_trans h09 h910
   have h310 : m3 ≤ m10 := Nat.le_trans h39 h910
-  have h810 : m8 ≤ m10 := Nat.le_trans h89 h910
+  have h810 : m8' ≤ m10 := Nat.le_trans h89 h910
   refine causal_bind_ptr (Q := Qout)
-    (selectPtr_causal (H := H) m10 (idxIsZero, cont, ⟨.const Tag.lookupCont, lkContH⟩)
-      ⟨hidxIsZero.mono h310, ptr_auxBelow_mono hcont h010, ⟨trivial, hlkContH.mono h810⟩⟩)
+    (selectPtr_causal (H := H) m10 (idxIsZero, cont, ⟨.const Tag.lookupCont, lkPool.2.2⟩)
+      ⟨hidxIsZero.mono h310, ptr_auxBelow_mono hcont h010, ⟨trivial, hlkPool.2.2.mono h810⟩⟩)
     fun m11 varCont h1011 hvarCont => ?_
-  have h311 : m3 ≤ m11 := Nat.le_trans h310 h1011
-  have h611 : m6 ≤ m11 := Nat.le_trans h67 (Nat.le_trans h79 (Nat.le_trans h910 h1011))
-  refine causal_bind_lin (Q := Qout)
-    (boolAnd_causal (F := VestaFp) (H := H) m11 (activeLookupEnv, idxIsZero)
-      ⟨hactiveLookupEnv.mono h611, hidxIsZero.mono h311⟩)
-    fun m12 activeLkCont h1112 hactiveLkCont => ?_
-  have h012 : n ≤ m12 := Nat.le_trans h010 (Nat.le_trans h1011 h1112)
-  refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.lookupCont m12
-      (activeLkCont, cont) ⟨hactiveLkCont, ptr_auxBelow_mono hcont h012⟩)
-    fun m13 savedOrig h1213 hsavedOrig => ?_
-  have h013 : n ≤ m13 := Nat.le_trans h012 h1213
-  have h313 : m3 ≤ m13 := Nat.le_trans h311 (Nat.le_trans h1112 h1213)
-  have h713 : m7 ≤ m13 := Nat.le_trans h79 (Nat.le_trans h910 (Nat.le_trans h1011 (Nat.le_trans h1112 h1213)))
+  have h013 : n ≤ m11 := Nat.le_trans h010 h1011
+  have h313 : m3 ≤ m11 := Nat.le_trans h310 h1011
+  have h713 : m7 ≤ m11 := Nat.le_trans h79 (Nat.le_trans h910 h1011)
+  have h813 : m8' ≤ m11 := Nat.le_trans h810 h1011
   refine causal_bind_ptr (Q := Qout)
-    (selectPtr_causal (H := H) m13
+    (selectPtr_causal (H := H) m11
       (idxIsZero, headRest.1, ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩)
       ⟨hidxIsZero.mono h313, ptr_auxBelow_mono hheadRest.1 h713, ⟨trivial, ⟨hctrl.2.mono h013, trivial⟩⟩⟩)
     fun m14 lkCtrl h1314 hlkCtrl => ?_
   have h314 : m3 ≤ m14 := Nat.le_trans h313 h1314
   have h714 : m7 ≤ m14 := Nat.le_trans h713 h1314
+  have h814 : m8' ≤ m14 := Nat.le_trans h813 h1314
   refine causal_bind_ptr (Q := Qout)
-    (selectPtr_causal (H := H) m14 (idxIsZero, savedOrig.1, headRest.2)
-      ⟨hidxIsZero.mono h314, ptr_auxBelow_mono hsavedOrig.1 h1314, ptr_auxBelow_mono hheadRest.2 h714⟩)
+    (selectPtr_causal (H := H) m14 (idxIsZero, lkPool.1, headRest.2)
+      ⟨hidxIsZero.mono h314, ptr_auxBelow_mono hlkPool.1 h814, ptr_auxBelow_mono hheadRest.2 h714⟩)
     fun m15 lkEnv h1415 hlkEnv => ?_
   have h015 : n ≤ m15 := Nat.le_trans h013 (Nat.le_trans h1314 h1415)
   have h315 : m3 ≤ m15 := Nat.le_trans h314 h1415
-  have h1315 : m13 ≤ m15 := Nat.le_trans h1314 h1415
+  have h815 : m8' ≤ m15 := Nat.le_trans h814 h1415
   refine causal_bind_ptr (Q := Qout)
-    (selectPtr_causal (H := H) m15 (idxIsZero, savedOrig.2, cont)
-      ⟨hidxIsZero.mono h315, ptr_auxBelow_mono hsavedOrig.2 h1315, ptr_auxBelow_mono hcont h015⟩)
+    (selectPtr_causal (H := H) m15 (idxIsZero, lkPool.2.1, cont)
+      ⟨hidxIsZero.mono h315, ptr_auxBelow_mono hlkPool.2.1 h815, ptr_auxBelow_mono hcont h015⟩)
     fun m16 lkCont h1516 hlkCont => ?_
-  have h916 : m9 ≤ m16 := Nat.le_trans h910 (Nat.le_trans h1011 (Nat.le_trans h1112
-    (Nat.le_trans h1213 (Nat.le_trans h1315 h1516))))
-  have h1016 : m10 ≤ m16 := Nat.le_trans h1011 (Nat.le_trans h1112
-    (Nat.le_trans h1213 (Nat.le_trans h1315 h1516)))
-  have h1116 : m11 ≤ m16 := Nat.le_trans h1112 (Nat.le_trans h1213 (Nat.le_trans h1315 h1516))
+  have h916 : m9 ≤ m16 := Nat.le_trans h910 (Nat.le_trans h1011 (Nat.le_trans h1314 (Nat.le_trans h1415 h1516)))
+  have h1016 : m10 ≤ m16 := Nat.le_trans h1011 (Nat.le_trans h1314 (Nat.le_trans h1415 h1516))
+  have h1116 : m11 ≤ m16 := Nat.le_trans h1314 (Nat.le_trans h1415 h1516)
   have h116 : m1 ≤ m16 := Nat.le_trans h14 (Nat.le_trans h45 (Nat.le_trans h56
-    (Nat.le_trans h67 (Nat.le_trans h79 h916))))
-  have h416 : m4 ≤ m16 := Nat.le_trans h45 (Nat.le_trans h56 (Nat.le_trans h67 (Nat.le_trans h79 h916)))
+    (Nat.le_trans h67 (Nat.le_trans h78' (Nat.le_trans h89 h916)))))
+  have h416 : m4 ≤ m16 := Nat.le_trans h45 (Nat.le_trans h56 (Nat.le_trans h67 (Nat.le_trans h78' (Nat.le_trans h89 h916))))
   have h1416 : m14 ≤ m16 := Nat.le_trans h1415 h1516
   refine ⟨by simp, ?_⟩
   simp only [Qout, Circuit.output_pure, Circuit.size_pure, Nat.add_zero, allWires_both,
@@ -1077,6 +1152,20 @@ end StepVarLookupProofs
 section StepCompoundExprProofs
 
 variable {H : Type}
+
+private theorem compoundSelActive_bools {sLam sLetrec sApp sLet sIf sUnop sBinop : VestaFp}
+    {e : Lang.Expr} (hsel : CompoundSelActive sLam sLetrec sApp sLet sIf sUnop sBinop e) :
+    sLam + sLetrec + sApp + sLet + sIf + sUnop + sBinop = 1 ∧
+    IsBool (sApp + sLet + sIf) ∧
+    IsBool sUnop ∧
+    IsBool sBinop ∧
+    IsBool sLetrec := by
+  cases e with
+  | val _ | var _ => simp [CompoundSelActive] at hsel
+  | lam _ | letrec _ _ | app _ _ | let_ _ _ | if_ _ _ _ | unop _ _ | binop _ _ _ =>
+    simp only [CompoundSelActive] at hsel
+    rcases hsel with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    simp [IsBool]
 
 /-- Soundness of `stepCompoundExpr` for CEK rule 5 (all 7 compound expressions):
 if `stepCompoundExpr` is satisfied on an encoded non-stutter state `st` with `st.control = .expr e`
@@ -1103,6 +1192,7 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
           ((stepCompoundExpr proj activeLam activeLetrec activeApp activeLet activeIf activeUnop
             activeBinop ctrl envPtr cont).output n)) e
          out.isErr = 0 ∧ stepOutMatchesState out st') := by
+  have ⟨hSum1, hB_ali, hB_unop, hB_binop, hB_letrec⟩ := compoundSelActive_bools hsel
   dsimp only [stepCompoundExpr] at hc ⊢
   simp only [constraintsHold_scope, output_scope] at hc ⊢
   let P : CompoundOuts (Lin VestaFp) → Prop := fun res =>
@@ -1110,80 +1200,52 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
       ∃ st', Lang.CEK.step? co st = some st' ∧
         (let out := compoundOutForExpr (evalShape (In := CompoundOuts) env res) e
          out.isErr = 0 ∧ stepOutMatchesState out st')
-  -- lam
-  refine bind_sound_step (P := P) (x := (activeLam, ctrl))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.lam) hc trivial
-    fun lamPair _ hlamPair hc => ?_
-  refine bind_sound_step (P := P) (x := (lamPair.1, envPtr))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun closH _ hclosH hc => ?_
-  -- letrec
-  refine bind_sound_step (P := P) (x := (activeLetrec, ctrl))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.letrec) hc trivial
-    fun lrPair _ hlrPair hc => ?_
-  refine bind_sound_step (P := P) (x := (lrPair.1, envPtr))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun rvH _ hrvH hc => ?_
-  refine bind_sound_step (P := P) (x := (⟨.const Tag.recClosure, rvH⟩, envPtr))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun lrEnvH _ hlrEnvH hc => ?_
-  -- app
-  refine bind_sound_step (P := P) (x := (activeApp, ctrl))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.app) hc trivial
-    fun appPair _ happPair hc => ?_
-  refine bind_sound_step (P := P) (x := (appPair.2, envPtr))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun pArgEnvH _ hpArgEnvH hc => ?_
-  refine bind_sound_step (P := P) (x := (⟨.const Tag.pair, pArgEnvH⟩, cont))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun argKH _ hargKH hc => ?_
-  -- let_
-  refine bind_sound_step (P := P) (x := (activeLet, ctrl))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.let_) hc trivial
-    fun letPair _ hletPair hc => ?_
-  refine bind_sound_step (P := P) (x := (letPair.2, envPtr))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun pBodyEnvH _ hpBodyEnvH hc => ?_
-  refine bind_sound_step (P := P) (x := (⟨.const Tag.pair, pBodyEnvH⟩, cont))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun letKH _ hletKH hc => ?_
-  -- ifExpr
-  refine bind_sound_step (P := P) (x := (activeIf, ctrl))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.ifExpr) hc trivial
-    fun ifPair _ hifPair hc => ?_
-  refine bind_sound_step (P := P) (x := (ifPair.2, envPtr))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun pBEnvH _ hpBEnvH hc => ?_
-  refine bind_sound_step (P := P) (x := (⟨.const Tag.pair, pBEnvH⟩, cont))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun ifKH _ hifKH hc => ?_
-  -- unopExpr
-  refine bind_sound_step (P := P) (x := (activeUnop, ctrl))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.unopExpr) hc trivial
-    fun uPair _ huPair hc => ?_
-  refine bind_sound_step (P := P) (x := (uPair.1, cont))
-    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun unopKH _ hunopKH hc => ?_
-  -- binopExpr
-  refine bind_sound_step (P := P) (x := (activeBinop, ctrl))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.binopExpr) hc trivial
-    fun bPair _ hbPair hc => ?_
-  refine bind_sound_step (P := P) (x := (activeBinop, bPair.2))
+  -- Shared opening #1: ctrl
+  refine bind_sound_step (P := P)
+    (x := (activeLam + activeLetrec + activeApp + activeLet + activeIf + activeUnop + activeBinop, ctrl.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
+    fun cPair _ hcPair hc => ?_
+  -- Shared opening #2: binopExpr bArgs
+  refine bind_sound_step (P := P) (x := (activeBinop, cPair.2))
     (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc trivial
     fun bArgsPair _ hbArgsPair hc => ?_
-  refine bind_sound_step (P := P) (x := (bPair.1, bArgsPair.2))
+  -- Shared hash #1
+  refine bind_sound_step (P := P) (x := (activeApp + activeLet + activeIf, cPair.2, cPair.1))
+    (selectPtr_sound (H := H)) hc
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single, Lin.eval_add] using hB_ali)
+    fun h1A _ hh1A hc => ?_
+  refine bind_sound_step (P := P) (x := (activeUnop, cont, envPtr))
+    (selectPtr_sound (H := H)) hc
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single] using hB_unop)
+    fun h1B0 _ hh1B0 hc => ?_
+  refine bind_sound_step (P := P) (x := (activeBinop, bArgsPair.2, h1B0))
+    (selectPtr_sound (H := H)) hc
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single] using hB_binop)
+    fun h1B _ hh1B hc => ?_
+  refine bind_sound_step (P := P) (x := (h1A, h1B))
     (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun pOpA2H _ hpOpA2H hc => ?_
-  refine bind_sound_step (P := P) (x := (envPtr, cont))
+    fun h1 _ hh1 hc => ?_
+  -- Shared hash #2
+  refine bind_sound_step (P := P)
+    (x := (activeBinop, envPtr, ⟨Lin.const Tag.pair + Lin.scale Tag.recClosure activeLetrec - Lin.scale Tag.pair activeLetrec, h1⟩))
+    (selectPtr_sound (H := H)) hc
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single] using hB_binop)
+    fun h2A _ hh2A hc => ?_
+  refine bind_sound_step (P := P) (x := (activeLetrec, envPtr, cont))
+    (selectPtr_sound (H := H)) hc
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single] using hB_letrec)
+    fun h2B _ hh2B hc => ?_
+  refine bind_sound_step (P := P) (x := (h2A, h2B))
     (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
-    fun pEnvKH _ hpEnvKH hc => ?_
-  have hb1KH := poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params _ env
-    (⟨.const Tag.pair, pOpA2H⟩, ⟨.const Tag.pair, pEnvKH⟩) trivial
+    fun h2 _ hh2 hc => ?_
+  -- Shared hash #3
+  have hh3 := poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params _ env
+    (⟨.const Tag.pair, h1⟩, ⟨.const Tag.pair, h2⟩) trivial
     (by simpa [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, constraintsHold_nil] using hc)
-  simp only [condUnconsPairSpec, poseidonHashPtrsCompactSpec, evalShape_both, evalShape_single,
-    evalShape_ptr, Lin.eval_const]
-    at hlamPair hclosH hlrPair hrvH hlrEnvH happPair hpArgEnvH hargKH hletPair hpBodyEnvH hletKH
-      hifPair hpBEnvH hifKH huPair hunopKH hbPair hbArgsPair hpOpA2H hpEnvKH hb1KH
+  simp only [condUnconsHashSpec, condUnconsPairSpec, selectPtrSpec, poseidonHashPtrsCompactSpec,
+    evalShape_both, evalShape_single, evalShape_ptr, Lin.eval_add, Lin.eval_sub, Lin.eval_const,
+    Lin.eval_scale]
+    at hcPair hbArgsPair hh1A hh1B0 hh1B hh1 hh2A hh2B hh2 hh3
   have hctrlHash : ctrl.hash.eval env = (Lang.encodeExpr e).hash := by
     have hh : ctrl.hash.eval env = (Lang.encodeControl st.control).hash := congrArg Ptr.hash hctrl
     rw [hh, hctrl_e]; rfl
@@ -1191,115 +1253,107 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
     henv
   have hcont' : (⟨cont.tag.eval env, cont.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeCont st.cont :=
     hcont
+  have hcPair' : poseidonHashPtrs Lang.poseidonT5Params
+      ⟨cPair.1.tag.eval env, cPair.1.hash.eval env⟩ ⟨cPair.2.tag.eval env, cPair.2.hash.eval env⟩ =
+      (Lang.encodeExpr e).hash := by
+    rw [← hctrlHash]; exact hcPair hSum1
   simp only [P, Circuit.output_bind_eq, Circuit.output_pure, evalShape_compoundOuts,
     evalShape_stepOut, evalShape_ptr, Lin.eval_zero, Lin.eval_const]
   cases st with
   | mk sCtrl sEnv sCont =>
     simp only at hctrl_e hcont_ne henv' hcont'
     subst hctrl_e
-    have hstep_ne : ∀ (f : Lang.Expr → Option Lang.State) st',
-        (match sCont with | .terminal | .error => some ⟨.expr e, sEnv, sCont⟩ | _ => f e) =
-          Lang.CEK.step? co ⟨.expr e, sEnv, sCont⟩ →
-        f e = some st' → Lang.CEK.step? co ⟨.expr e, sEnv, sCont⟩ = some st' := by
-      intro f st' hdef hf
-      rw [← hdef]
-      cases sCont with
-      | terminal => exact absurd rfl hcont_ne.1
-      | error => exact absurd rfl hcont_ne.2
-      | _ => exact hf
     cases e with
     | val _ | var _ => simp [CompoundSelActive] at hsel
     | lam body =>
-      have ⟨h1, _⟩ := hsel
-      have ⟨_, hpair⟩ := hlamPair h1
-      rw [hctrlHash] at hpair; simp only [Lang.encodeExpr] at hpair
-      rcases hashPair_eq_imp_eq_or_collision hpair with ⟨hbody, _⟩ | hcol
-      · refine Or.inr ⟨⟨.expr (.val (.closure body sEnv)), sEnv, sCont⟩, ?_, rfl,
-          Or.inl rfl, ?_⟩
+      rcases hsel with ⟨hLam1, hLr0, hApp0, hLet0, hIf0, hUnop0, hBinop0⟩
+      simp only [Lang.encodeExpr] at hcPair'
+      rcases hashPair_eq_imp_eq_or_collision hcPair' with ⟨hbody, _⟩ | hcol
+      · refine Or.inr ⟨⟨.expr (.val (.closure body sEnv)), sEnv, sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
         · cases sCont with
           | terminal => exact absurd rfl hcont_ne.1
           | error => exact absurd rfl hcont_ne.2
           | _ => rfl
-        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hclosH, hbody, henv', hcont',
+        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh1, hh1A, hh1B, hh1B0,
+            hApp0, hLet0, hIf0, hUnop0, hBinop0, add_zero, hbody, henv', hcont',
             Lang.encodeControl, Lang.encodeExpr, Lang.encodeVal, Lang.hashPair, and_self]
       · exact Or.inl hcol
     | letrec fnBody body =>
-      have ⟨_, h1, _⟩ := hsel
-      have ⟨_, hpair⟩ := hlrPair h1
-      rw [hctrlHash] at hpair; simp only [Lang.encodeExpr] at hpair
-      rcases hashPair_eq_imp_eq_or_collision hpair with ⟨hfn, hbody⟩ | hcol
-      · refine Or.inr ⟨⟨.expr body, .recClosure fnBody sEnv :: sEnv, sCont⟩, ?_, rfl,
-          Or.inl rfl, ?_⟩
+      rcases hsel with ⟨hLam0, hLr1, hApp0, hLet0, hIf0, hUnop0, hBinop0⟩
+      simp only [Lang.encodeExpr] at hcPair'
+      rcases hashPair_eq_imp_eq_or_collision hcPair' with ⟨hfn, hbody⟩ | hcol
+      · refine Or.inr ⟨⟨.expr body, .recClosure fnBody sEnv :: sEnv, sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
         · cases sCont with
           | terminal => exact absurd rfl hcont_ne.1
           | error => exact absurd rfl hcont_ne.2
           | _ => rfl
-        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hlrEnvH, hrvH, hfn, hbody,
+        · have htag : Tag.pair + Tag.recClosure * 1 - Tag.pair * 1 = Tag.recClosure := by ring
+          simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A,
+            hh1B, hh1B0, hLr1, hApp0, hLet0, hIf0, hUnop0, hBinop0, add_zero, htag, hfn, hbody,
             henv', hcont', Lang.encodeControl, Lang.encodeEnv, Lang.encodeVal, Lang.hashPair,
             and_self]
       · exact Or.inl hcol
     | app fn arg =>
-      have ⟨_, _, h1, _⟩ := hsel
-      have ⟨_, hpair⟩ := happPair h1
-      rw [hctrlHash] at hpair; simp only [Lang.encodeExpr] at hpair
-      rcases hashPair_eq_imp_eq_or_collision hpair with ⟨hfn, harg⟩ | hcol
+      rcases hsel with ⟨hLam0, hLr0, hApp1, hLet0, hIf0, hUnop0, hBinop0⟩
+      simp only [Lang.encodeExpr] at hcPair'
+      rcases hashPair_eq_imp_eq_or_collision hcPair' with ⟨hfn, harg⟩ | hcol
       · refine Or.inr ⟨⟨.expr fn, sEnv, .arg arg sEnv sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
         · cases sCont with
           | terminal => exact absurd rfl hcont_ne.1
           | error => exact absurd rfl hcont_ne.2
           | _ => rfl
-        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hargKH, hpArgEnvH, hfn, harg,
-            henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair,
-            and_self]
+        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A,
+            hh1B, hh1B0, hLr0, hApp1, hLet0, hIf0, hUnop0, hBinop0, add_zero, mul_zero, sub_zero,
+            hfn, harg, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair,
+            Lang.hashPair, and_self]
       · exact Or.inl hcol
     | let_ rhs body =>
-      have ⟨_, _, _, h1, _⟩ := hsel
-      have ⟨_, hpair⟩ := hletPair h1
-      rw [hctrlHash] at hpair; simp only [Lang.encodeExpr] at hpair
-      rcases hashPair_eq_imp_eq_or_collision hpair with ⟨hrhs, hbody⟩ | hcol
+      rcases hsel with ⟨hLam0, hLr0, hApp0, hLet1, hIf0, hUnop0, hBinop0⟩
+      simp only [Lang.encodeExpr] at hcPair'
+      rcases hashPair_eq_imp_eq_or_collision hcPair' with ⟨hrhs, hbody⟩ | hcol
       · refine Or.inr ⟨⟨.expr rhs, sEnv, .let_ body sEnv sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
         · cases sCont with
           | terminal => exact absurd rfl hcont_ne.1
           | error => exact absurd rfl hcont_ne.2
           | _ => rfl
-        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hletKH, hpBodyEnvH, hrhs,
-            hbody, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair,
-            and_self]
+        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A,
+            hh1B, hh1B0, hLr0, hApp0, hLet1, hIf0, hUnop0, hBinop0, zero_add, add_zero, mul_zero,
+            sub_zero, hrhs, hbody, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair,
+            Lang.hashPair, and_self]
       · exact Or.inl hcol
     | if_ c t el =>
-      have ⟨_, _, _, _, h1, _⟩ := hsel
-      have ⟨_, hpair⟩ := hifPair h1
-      rw [hctrlHash] at hpair; simp only [Lang.encodeExpr] at hpair
-      rcases hashPair_eq_imp_eq_or_collision hpair with ⟨hcE, hbr⟩ | hcol
+      rcases hsel with ⟨hLam0, hLr0, hApp0, hLet0, hIf1, hUnop0, hBinop0⟩
+      simp only [Lang.encodeExpr] at hcPair'
+      rcases hashPair_eq_imp_eq_or_collision hcPair' with ⟨hcE, hbr⟩ | hcol
       · refine Or.inr ⟨⟨.expr c, sEnv, .if_ t el sEnv sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
         · cases sCont with
           | terminal => exact absurd rfl hcont_ne.1
           | error => exact absurd rfl hcont_ne.2
           | _ => rfl
-        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hifKH, hpBEnvH, hcE, hbr,
-            henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair,
-            and_self]
+        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A,
+            hh1B, hh1B0, hLr0, hApp0, hLet0, hIf1, hUnop0, hBinop0, zero_add, add_zero, mul_zero,
+            sub_zero, hcE, hbr, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair,
+            Lang.hashPair, and_self]
       · exact Or.inl hcol
     | unop op arg =>
-      have ⟨_, _, _, _, _, h1, _⟩ := hsel
-      have ⟨_, hpair⟩ := huPair h1
-      rw [hctrlHash] at hpair; simp only [Lang.encodeExpr] at hpair
-      rcases hashPair_eq_imp_eq_or_collision hpair with ⟨hop, harg⟩ | hcol
+      rcases hsel with ⟨hLam0, hLr0, hApp0, hLet0, hIf0, hUnop1, hBinop0⟩
+      simp only [Lang.encodeExpr] at hcPair'
+      rcases hashPair_eq_imp_eq_or_collision hcPair' with ⟨hop, harg⟩ | hcol
       · refine Or.inr ⟨⟨.expr arg, sEnv, .unop op sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
         · cases sCont with
           | terminal => exact absurd rfl hcont_ne.1
           | error => exact absurd rfl hcont_ne.2
           | _ => rfl
-        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hunopKH, hop, harg, henv',
-            hcont', Lang.encodeControl, Lang.encodeCont, Lang.hashPair, and_self]
+        · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh1, hh1A, hh1B, hh1B0,
+            hApp0, hLet0, hIf0, hUnop1, hBinop0, add_zero, hop, harg, henv', hcont',
+            Lang.encodeControl, Lang.encodeCont, Lang.hashPair, and_self]
       · exact Or.inl hcol
     | binop op a1 a2 =>
-      have ⟨_, _, _, _, _, _, h1⟩ := hsel
-      have ⟨_, hpair1⟩ := hbPair h1
-      rw [hctrlHash] at hpair1; simp only [Lang.encodeExpr] at hpair1
-      rcases hashPair_eq_imp_eq_or_collision hpair1 with ⟨hop, hbArgs⟩ | hcol
-      · have ⟨_, hpair2⟩ := hbArgsPair h1
-        have hbArgsHash : bPair.2.hash.eval env =
+      rcases hsel with ⟨hLam0, hLr0, hApp0, hLet0, hIf0, hUnop0, hBinop1⟩
+      simp only [Lang.encodeExpr] at hcPair'
+      rcases hashPair_eq_imp_eq_or_collision hcPair' with ⟨hop, hbArgs⟩ | hcol
+      · have ⟨_, hpair2⟩ := hbArgsPair hBinop1
+        have hbArgsHash : cPair.2.hash.eval env =
             Lang.hashPair (Lang.encodeExpr a1) (Lang.encodeExpr a2) := by
           have := congrArg Ptr.hash hbArgs
           simpa [Lang.mkPair] using this
@@ -1310,7 +1364,8 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
             | terminal => exact absurd rfl hcont_ne.1
             | error => exact absurd rfl hcont_ne.2
             | _ => rfl
-          · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hb1KH, hpOpA2H, hpEnvKH,
+          · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh3, hh2, hh2A, hh2B,
+              hh1, hh1A, hh1B, hLr0, hApp0, hLet0, hIf0, hBinop1, add_zero,
               hop, ha1, ha2, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair,
               Lang.hashPair, and_self]
         · exact Or.inl hcol
@@ -1333,77 +1388,37 @@ theorem stepCompoundExpr_complete_inactive (proj : H → Store) (n : Nat) (h : H
   obtain ⟨hLam, hLr, hApp, hLet, hIf, hUnop, hBinop⟩ := h0
   dsimp only [stepCompoundExpr] at hh ⊢
   simp only [honest_scope, constraintsHold_scope] at hh ⊢
-  -- lam
-  refine bind_complete_step (x := (activeLam, ctrl))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.lam) hh
-    trivial (Or.inl hLam) fun lamPair _ _ hh => ?_
-  refine bind_complete_step (x := (lamPair.1, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun _ _ _ hh => ?_
-  -- letrec
-  refine bind_complete_step (x := (activeLetrec, ctrl))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.letrec) hh
-    trivial (Or.inl hLr) fun lrPair _ _ hh => ?_
-  refine bind_complete_step (x := (lrPair.1, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun rvH _ _ hh => ?_
-  refine bind_complete_step (x := (⟨.const Tag.recClosure, rvH⟩, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun _ _ _ hh => ?_
-  -- app
-  refine bind_complete_step (x := (activeApp, ctrl))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.app) hh
-    trivial (Or.inl hApp) fun appPair _ _ hh => ?_
-  refine bind_complete_step (x := (appPair.2, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pArgEnvH _ _ hh => ?_
-  refine bind_complete_step (x := (⟨.const Tag.pair, pArgEnvH⟩, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun _ _ _ hh => ?_
-  -- let_
-  refine bind_complete_step (x := (activeLet, ctrl))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.let_) hh
-    trivial (Or.inl hLet) fun letPair _ _ hh => ?_
-  refine bind_complete_step (x := (letPair.2, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pBodyEnvH _ _ hh => ?_
-  refine bind_complete_step (x := (⟨.const Tag.pair, pBodyEnvH⟩, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun _ _ _ hh => ?_
-  -- ifExpr
-  refine bind_complete_step (x := (activeIf, ctrl))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.ifExpr) hh
-    trivial (Or.inl hIf) fun ifPair _ _ hh => ?_
-  refine bind_complete_step (x := (ifPair.2, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pBEnvH _ _ hh => ?_
-  refine bind_complete_step (x := (⟨.const Tag.pair, pBEnvH⟩, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun _ _ _ hh => ?_
-  -- unopExpr
-  refine bind_complete_step (x := (activeUnop, ctrl))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.unopExpr) hh
-    trivial (Or.inl hUnop) fun uPair _ _ hh => ?_
-  refine bind_complete_step (x := (uPair.1, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun _ _ _ hh => ?_
-  -- binopExpr
-  refine bind_complete_step (x := (activeBinop, ctrl))
-    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.binopExpr) hh
-    trivial (Or.inl hBinop) fun bPair _ _ hh => ?_
-  refine bind_complete_step (x := (activeBinop, bPair.2))
+  refine bind_complete_step
+    (x := (activeLam + activeLetrec + activeApp + activeLet + activeIf + activeUnop + activeBinop, ctrl.hash))
+    (condUnconsHash_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hh
+    trivial (Or.inl (by simp [Lin.eval_add, hLam, hLr, hApp, hLet, hIf, hUnop, hBinop]))
+    fun cPair _ _ hh => ?_
+  refine bind_complete_step (x := (activeBinop, cPair.2))
     (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hh
     trivial (Or.inl hBinop) fun bArgsPair _ _ hh => ?_
-  refine bind_complete_step (x := (bPair.1, bArgsPair.2))
+  refine bind_complete_step (x := (activeApp + activeLet + activeIf, cPair.2, cPair.1))
+    (selectPtr_implements (H := H)) hh
+    (Or.inl (by simp [evalShape_both, evalShape_single, Lin.eval_add, hApp, hLet, hIf])) trivial
+    fun h1A _ _ hh => ?_
+  refine bind_complete_step (x := (activeUnop, cont, envPtr))
+    (selectPtr_implements (H := H)) hh (Or.inl hUnop) trivial fun h1B0 _ _ hh => ?_
+  refine bind_complete_step (x := (activeBinop, bArgsPair.2, h1B0))
+    (selectPtr_implements (H := H)) hh (Or.inl hBinop) trivial fun h1B _ _ hh => ?_
+  refine bind_complete_step (x := (h1A, h1B))
     (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pOpA2H _ _ hh => ?_
-  refine bind_complete_step (x := (envPtr, cont))
+    trivial trivial fun h1 _ _ hh => ?_
+  refine bind_complete_step
+    (x := (activeBinop, envPtr, ⟨Lin.const Tag.pair + Lin.scale Tag.recClosure activeLetrec - Lin.scale Tag.pair activeLetrec, h1⟩))
+    (selectPtr_implements (H := H)) hh (Or.inl hBinop) trivial fun h2A _ _ hh => ?_
+  refine bind_complete_step (x := (activeLetrec, envPtr, cont))
+    (selectPtr_implements (H := H)) hh (Or.inl hLr) trivial fun h2B _ _ hh => ?_
+  refine bind_complete_step (x := (h2A, h2B))
     (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pEnvKH _ _ hh => ?_
+    trivial trivial fun h2 _ _ hh => ?_
   rw [Circuit.honest_bind_eq] at hh
   simp only [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, constraintsHold_nil, and_true]
   exact poseidonHashPtrsCompact_complete (F := VestaFp) (H := H) Lang.poseidonT5Params _ h env
-    (⟨.const Tag.pair, pOpA2H⟩, ⟨.const Tag.pair, pEnvKH⟩) trivial trivial hh.1
+    (⟨.const Tag.pair, h1⟩, ⟨.const Tag.pair, h2⟩) trivial trivial hh.1
 
 /-- Active-branch completeness of `stepCompoundExpr`: when the matching compound selector is `1`
 (and the other 6 are `0`) on an encoded non-stutter state `st` whose required pair preimages are
@@ -1433,9 +1448,7 @@ theorem stepCompoundExpr_complete_active (proj : H → Store) (n : Nat) (h : H) 
           ((stepCompoundExpr proj activeLam activeLetrec activeApp activeLet activeIf activeUnop
             activeBinop ctrl envPtr cont).output n)) e
          out.isErr = 0 ∧ stepOutMatchesState out st') := by
-  have hctrlTag : ctrl.tag.eval env = (Lang.encodeExpr e).tag := by
-    have ht : ctrl.tag.eval env = (Lang.encodeControl st.control).tag := congrArg Ptr.tag hctrl
-    rw [ht, hctrl_e]; rfl
+  have ⟨hSum1, hB_ali, hB_unop, hB_binop, hB_letrec⟩ := compoundSelActive_bools hsel
   have hctrlHash : ctrl.hash.eval env = (Lang.encodeExpr e).hash := by
     have hh : ctrl.hash.eval env = (Lang.encodeControl st.control).hash := congrArg Ptr.hash hctrl
     rw [hh, hctrl_e]; rfl
@@ -1449,141 +1462,40 @@ theorem stepCompoundExpr_complete_active (proj : H → Store) (n : Nat) (h : H) 
     ∃ st', Lang.CEK.step? co st = some st' ∧
       (let out := compoundOutForExpr (evalShape (In := CompoundOuts) env res) e
        out.isErr = 0 ∧ stepOutMatchesState out st')
-  -- Helper advice proofs for each of the 7 top-level `condUnconsPair` calls
-  have hLamAdv : activeLam.eval env = 0 ∨
-      (activeLam.eval env = 1 ∧ ctrl.tag.eval env = Tag.lam ∧
+  have hCompAdv :
+      (activeLam + activeLetrec + activeApp + activeLet + activeIf + activeUnop + activeBinop).eval env = 0 ∨
+      ((activeLam + activeLetrec + activeApp + activeLet + activeIf + activeUnop + activeBinop).eval env = 1 ∧
         ∃ a b, (proj h).pairs[ctrl.hash.eval env]? = some (a, b) ∧
           Lang.hashPair a b = ctrl.hash.eval env) := by
+    right
+    refine ⟨by simpa [Lin.eval_add] using hSum1, ?_⟩
     cases e with
+    | val _ | var _ => simp [CompoundSelActive] at hsel
     | lam body =>
-      right
-      exact ⟨hsel.1, by rw [hctrlTag]; rfl, Lang.encodeExpr body, nilPtr,
-        by rw [hctrlHash]; exact hstore, by rw [hctrlHash]; rfl⟩
-    | val _ | var _ => simp [CompoundSelActive] at hsel
-    | _ => exact Or.inl hsel.1
-  have hLrAdv : activeLetrec.eval env = 0 ∨
-      (activeLetrec.eval env = 1 ∧ ctrl.tag.eval env = Tag.letrec ∧
-        ∃ a b, (proj h).pairs[ctrl.hash.eval env]? = some (a, b) ∧
-          Lang.hashPair a b = ctrl.hash.eval env) := by
-    cases e with
+      exact ⟨Lang.encodeExpr body, nilPtr, by rw [hctrlHash]; exact hstore, by rw [hctrlHash]; rfl⟩
     | letrec fnBody body =>
-      right
-      exact ⟨hsel.2.1, by rw [hctrlTag]; rfl, Lang.encodeExpr fnBody, Lang.encodeExpr body,
+      exact ⟨Lang.encodeExpr fnBody, Lang.encodeExpr body,
         by rw [hctrlHash]; exact hstore, by rw [hctrlHash]; rfl⟩
-    | val _ | var _ => simp [CompoundSelActive] at hsel
-    | _ => exact Or.inl hsel.2.1
-  have hAppAdv : activeApp.eval env = 0 ∨
-      (activeApp.eval env = 1 ∧ ctrl.tag.eval env = Tag.app ∧
-        ∃ a b, (proj h).pairs[ctrl.hash.eval env]? = some (a, b) ∧
-          Lang.hashPair a b = ctrl.hash.eval env) := by
-    cases e with
     | app fn arg =>
-      right
-      exact ⟨hsel.2.2.1, by rw [hctrlTag]; rfl, Lang.encodeExpr fn, Lang.encodeExpr arg,
+      exact ⟨Lang.encodeExpr fn, Lang.encodeExpr arg,
         by rw [hctrlHash]; exact hstore, by rw [hctrlHash]; rfl⟩
-    | val _ | var _ => simp [CompoundSelActive] at hsel
-    | _ => exact Or.inl hsel.2.2.1
-  have hLetAdv : activeLet.eval env = 0 ∨
-      (activeLet.eval env = 1 ∧ ctrl.tag.eval env = Tag.let_ ∧
-        ∃ a b, (proj h).pairs[ctrl.hash.eval env]? = some (a, b) ∧
-          Lang.hashPair a b = ctrl.hash.eval env) := by
-    cases e with
     | let_ rhs body =>
-      right
-      exact ⟨hsel.2.2.2.1, by rw [hctrlTag]; rfl, Lang.encodeExpr rhs, Lang.encodeExpr body,
+      exact ⟨Lang.encodeExpr rhs, Lang.encodeExpr body,
         by rw [hctrlHash]; exact hstore, by rw [hctrlHash]; rfl⟩
-    | val _ | var _ => simp [CompoundSelActive] at hsel
-    | _ => exact Or.inl hsel.2.2.2.1
-  have hIfAdv : activeIf.eval env = 0 ∨
-      (activeIf.eval env = 1 ∧ ctrl.tag.eval env = Tag.ifExpr ∧
-        ∃ a b, (proj h).pairs[ctrl.hash.eval env]? = some (a, b) ∧
-          Lang.hashPair a b = ctrl.hash.eval env) := by
-    cases e with
     | if_ c t el =>
-      right
-      exact ⟨hsel.2.2.2.2.1, by rw [hctrlTag]; rfl, Lang.encodeExpr c,
-        Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr el),
+      exact ⟨Lang.encodeExpr c, Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr el),
         by rw [hctrlHash]; exact hstore, by rw [hctrlHash]; rfl⟩
-    | val _ | var _ => simp [CompoundSelActive] at hsel
-    | _ => exact Or.inl hsel.2.2.2.2.1
-  have hUnopAdv : activeUnop.eval env = 0 ∨
-      (activeUnop.eval env = 1 ∧ ctrl.tag.eval env = Tag.unopExpr ∧
-        ∃ a b, (proj h).pairs[ctrl.hash.eval env]? = some (a, b) ∧
-          Lang.hashPair a b = ctrl.hash.eval env) := by
-    cases e with
     | unop op arg =>
-      right
-      exact ⟨hsel.2.2.2.2.2.1, by rw [hctrlTag]; rfl, op1Ptr op, Lang.encodeExpr arg,
+      exact ⟨op1Ptr op, Lang.encodeExpr arg,
         by rw [hctrlHash]; exact hstore, by rw [hctrlHash]; rfl⟩
-    | val _ | var _ => simp [CompoundSelActive] at hsel
-    | _ => exact Or.inl hsel.2.2.2.2.2.1
-  have hBinopAdv : activeBinop.eval env = 0 ∨
-      (activeBinop.eval env = 1 ∧ ctrl.tag.eval env = Tag.binopExpr ∧
-        ∃ a b, (proj h).pairs[ctrl.hash.eval env]? = some (a, b) ∧
-          Lang.hashPair a b = ctrl.hash.eval env) := by
-    cases e with
     | binop op a1 a2 =>
-      right
-      exact ⟨hsel.2.2.2.2.2.2, by rw [hctrlTag]; rfl, op2Ptr op,
-        Lang.mkPair (Lang.encodeExpr a1) (Lang.encodeExpr a2),
+      exact ⟨op2Ptr op, Lang.mkPair (Lang.encodeExpr a1) (Lang.encodeExpr a2),
         by rw [hctrlHash]; exact hstore.1, by rw [hctrlHash]; rfl⟩
-    | val _ | var _ => simp [CompoundSelActive] at hsel
-    | _ => exact Or.inl hsel.2.2.2.2.2.2
-  -- lam
-  refine bind_condUnconsPair_honest (P := P) proj Tag.lam hh hLamAdv
-    fun lamPair _ hlamOut hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (lamPair.1, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun closH _ hclosH hh => ?_
-  -- letrec
-  refine bind_condUnconsPair_honest (P := P) proj Tag.letrec hh hLrAdv
-    fun lrPair _ hlrOut hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (lrPair.1, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun rvH _ hrvH hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (⟨.const Tag.recClosure, rvH⟩, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun lrEnvH _ hlrEnvH hh => ?_
-  -- app
-  refine bind_condUnconsPair_honest (P := P) proj Tag.app hh hAppAdv
-    fun appPair _ happOut hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (appPair.2, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pArgEnvH _ hpArgEnvH hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (⟨.const Tag.pair, pArgEnvH⟩, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun argKH _ hargKH hh => ?_
-  -- let_
-  refine bind_condUnconsPair_honest (P := P) proj Tag.let_ hh hLetAdv
-    fun letPair _ hletOut hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (letPair.2, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pBodyEnvH _ hpBodyEnvH hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (⟨.const Tag.pair, pBodyEnvH⟩, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun letKH _ hletKH hh => ?_
-  -- ifExpr
-  refine bind_condUnconsPair_honest (P := P) proj Tag.ifExpr hh hIfAdv
-    fun ifPair _ hifOut hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (ifPair.2, envPtr))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pBEnvH _ hpBEnvH hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (⟨.const Tag.pair, pBEnvH⟩, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun ifKH _ hifKH hh => ?_
-  -- unopExpr
-  refine bind_condUnconsPair_honest (P := P) proj Tag.unopExpr hh hUnopAdv
-    fun uPair _ huOut hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (uPair.1, cont))
-    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun unopKH _ hunopKH hh => ?_
-  -- binopExpr
-  refine bind_condUnconsPair_honest (P := P) proj Tag.binopExpr hh hBinopAdv
-    fun bPair _ hbOut hh => ?_
+  refine bind_condUnconsHash_honest (P := P) proj hh hCompAdv fun cPair _ hcOut hh => ?_
   have hBinopArgsAdv : activeBinop.eval env = 0 ∨
-      (activeBinop.eval env = 1 ∧ bPair.2.tag.eval env = Tag.pair ∧
-        ∃ a b, (proj h).pairs[bPair.2.hash.eval env]? = some (a, b) ∧
-          Lang.hashPair a b = bPair.2.hash.eval env) := by
+      (activeBinop.eval env = 1 ∧ cPair.2.tag.eval env = Tag.pair ∧
+        ∃ a b, (proj h).pairs[cPair.2.hash.eval env]? = some (a, b) ∧
+          Lang.hashPair a b = cPair.2.hash.eval env) := by
     cases e with
     | binop op a1 a2 =>
       right
@@ -1591,10 +1503,10 @@ theorem stepCompoundExpr_complete_active (proj : H → Store) (n : Nat) (h : H) 
       have hpre1 : (proj h).pairs[ctrl.hash.eval env]? =
           some (op2Ptr op, Lang.mkPair (Lang.encodeExpr a1) (Lang.encodeExpr a2)) := by
         rw [hctrlHash]; exact hstore.1
-      have ⟨_, hbArgsEq⟩ := hbOut _ _ h1 hpre1
-      have hbTag : bPair.2.tag.eval env = Tag.pair := by
+      have ⟨_, hbArgsEq⟩ := hcOut _ _ (by simpa [Lin.eval_add] using hSum1) hpre1
+      have hbTag : cPair.2.tag.eval env = Tag.pair := by
         simpa [evalShape_ptr, Lang.mkPair] using congrArg Ptr.tag hbArgsEq
-      have hbHash : bPair.2.hash.eval env =
+      have hbHash : cPair.2.hash.eval env =
           Lang.hashPair (Lang.encodeExpr a1) (Lang.encodeExpr a2) := by
         simpa [evalShape_ptr, Lang.mkPair] using congrArg Ptr.hash hbArgsEq
       exact ⟨h1, hbTag, Lang.encodeExpr a1, Lang.encodeExpr a2,
@@ -1603,24 +1515,47 @@ theorem stepCompoundExpr_complete_active (proj : H → Store) (n : Nat) (h : H) 
     | _ => exact Or.inl hsel.2.2.2.2.2.2
   refine bind_condUnconsPair_honest (P := P) proj Tag.pair hh hBinopArgsAdv
     fun bArgsPair _ hbArgsOut hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (bPair.1, bArgsPair.2))
+  refine bind_honest_constraints_step (P := P) (x := (activeApp + activeLet + activeIf, cPair.2, cPair.1))
+    (selectPtr_implements (H := H)) hh
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single, Lin.eval_add] using hB_ali) trivial
+    fun h1A _ hh1A hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (activeUnop, cont, envPtr))
+    (selectPtr_implements (H := H)) hh
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single] using hB_unop) trivial
+    fun h1B0 _ hh1B0 hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (activeBinop, bArgsPair.2, h1B0))
+    (selectPtr_implements (H := H)) hh
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single] using hB_binop) trivial
+    fun h1B _ hh1B hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (h1A, h1B))
     (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pOpA2H _ hpOpA2H hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (envPtr, cont))
+    trivial trivial fun h1 _ hh1 hh => ?_
+  refine bind_honest_constraints_step (P := P)
+    (x := (activeBinop, envPtr, ⟨Lin.const Tag.pair + Lin.scale Tag.recClosure activeLetrec - Lin.scale Tag.pair activeLetrec, h1⟩))
+    (selectPtr_implements (H := H)) hh
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single] using hB_binop) trivial
+    fun h2A _ hh2A hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (activeLetrec, envPtr, cont))
+    (selectPtr_implements (H := H)) hh
+    (by simpa [selectPtrSpec, evalShape_both, evalShape_single] using hB_letrec) trivial
+    fun h2B _ hh2B hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (h2A, h2B))
     (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh
-    trivial trivial fun pEnvKH _ hpEnvKH hh => ?_
+    trivial trivial fun h2 _ hh2 hh => ?_
   rw [Circuit.honest_bind_eq] at hh
-  have ⟨hcLast, hb1KH⟩ := poseidonHashPtrsCompact_implements (F := VestaFp) (H := H)
+  have ⟨hcLast, hh3⟩ := poseidonHashPtrsCompact_implements (F := VestaFp) (H := H)
     Lang.poseidonT5Params |>.ofHonest
-    (x := (⟨.const Tag.pair, pOpA2H⟩, ⟨.const Tag.pair, pEnvKH⟩)) trivial trivial hh.1
+    (x := (⟨.const Tag.pair, h1⟩, ⟨.const Tag.pair, h2⟩)) trivial trivial hh.1
   simp only [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, constraintsHold_nil, and_true,
     Circuit.output_bind_eq, Circuit.output_pure]
   refine ⟨hcLast, ?_⟩
-  simp only [poseidonHashPtrsCompactSpec, evalShape_both, evalShape_single, evalShape_ptr,
-    Lin.eval_const]
-    at hclosH hrvH hlrEnvH hpArgEnvH hargKH hpBodyEnvH hletKH hpBEnvH hifKH hunopKH hpOpA2H hpEnvKH hb1KH
+  simp only [selectPtrSpec, poseidonHashPtrsCompactSpec, evalShape_both, evalShape_single,
+    evalShape_ptr, Lin.eval_add, Lin.eval_sub, Lin.eval_const, Lin.eval_scale]
+    at hh1A hh1B0 hh1B hh1 hh2A hh2B hh2 hh3
   simp only [P, evalShape_compoundOuts, evalShape_stepOut, evalShape_ptr, Lin.eval_zero,
     Lin.eval_const]
+  have hSum1' : (activeLam + activeLetrec + activeApp + activeLet + activeIf + activeUnop + activeBinop).eval env = 1 := by
+    simpa [Lin.eval_add] using hSum1
   cases st with
   | mk sCtrl sEnv sCont =>
     simp only at hctrl_e hcont_ne henv' hcont'
@@ -1628,111 +1563,127 @@ theorem stepCompoundExpr_complete_active (proj : H → Store) (n : Nat) (h : H) 
     cases e with
     | val _ | var _ => simp [CompoundSelActive] at hsel
     | lam body =>
-      have ⟨hbody, _⟩ := hlamOut (Lang.encodeExpr body) nilPtr hsel.1
+      rcases hsel with ⟨hLam1, hLr0, hApp0, hLet0, hIf0, hUnop0, hBinop0⟩
+      have ⟨hbody, _⟩ := hcOut (Lang.encodeExpr body) nilPtr hSum1'
         (by rw [hctrlHash]; exact hstore)
       refine ⟨⟨.expr (.val (.closure body sEnv)), sEnv, sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
       · cases sCont with
         | terminal => exact absurd rfl hcont_ne.1
         | error => exact absurd rfl hcont_ne.2
         | _ => rfl
-      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hclosH, henv', hcont',
+      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh1, hh1A, hh1B, hh1B0,
+          hApp0, hLet0, hIf0, hUnop0, hBinop0, add_zero, henv', hcont',
           Lang.encodeControl, Lang.encodeExpr, Lang.encodeVal, Lang.hashPair, and_true]
-        rw [show (⟨lamPair.1.tag.eval env, lamPair.1.hash.eval env⟩ : Ptr VestaFp) =
+        rw [show (⟨cPair.1.tag.eval env, cPair.1.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr body from hbody]
     | letrec fnBody body =>
-      have ⟨hfn, hbody⟩ := hlrOut (Lang.encodeExpr fnBody) (Lang.encodeExpr body) hsel.2.1
+      rcases hsel with ⟨hLam0, hLr1, hApp0, hLet0, hIf0, hUnop0, hBinop0⟩
+      have ⟨hfn, hbody⟩ := hcOut (Lang.encodeExpr fnBody) (Lang.encodeExpr body) hSum1'
         (by rw [hctrlHash]; exact hstore)
       refine ⟨⟨.expr body, .recClosure fnBody sEnv :: sEnv, sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
       · cases sCont with
         | terminal => exact absurd rfl hcont_ne.1
         | error => exact absurd rfl hcont_ne.2
         | _ => rfl
-      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hlrEnvH, hrvH, henv', hcont',
+      · have htag : Tag.pair + Tag.recClosure * 1 - Tag.pair * 1 = Tag.recClosure := by ring
+        simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A,
+          hh1B, hh1B0, hLr1, hApp0, hLet0, hIf0, hUnop0, hBinop0, add_zero, htag, henv', hcont',
           Lang.encodeControl, Lang.encodeEnv, Lang.encodeVal, Lang.hashPair, and_true]
-        rw [show (⟨lrPair.1.tag.eval env, lrPair.1.hash.eval env⟩ : Ptr VestaFp) =
+        rw [show (⟨cPair.1.tag.eval env, cPair.1.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr fnBody from hfn]
-        rw [show (⟨lrPair.2.tag.eval env, lrPair.2.hash.eval env⟩ : Ptr VestaFp) =
+        rw [show (⟨cPair.2.tag.eval env, cPair.2.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr body from hbody]
         exact ⟨rfl, rfl⟩
     | app fn arg =>
-      have ⟨hfn, harg⟩ := happOut (Lang.encodeExpr fn) (Lang.encodeExpr arg) hsel.2.2.1
+      rcases hsel with ⟨hLam0, hLr0, hApp1, hLet0, hIf0, hUnop0, hBinop0⟩
+      have ⟨hfn, harg⟩ := hcOut (Lang.encodeExpr fn) (Lang.encodeExpr arg) hSum1'
         (by rw [hctrlHash]; exact hstore)
       refine ⟨⟨.expr fn, sEnv, .arg arg sEnv sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
       · cases sCont with
         | terminal => exact absurd rfl hcont_ne.1
         | error => exact absurd rfl hcont_ne.2
         | _ => rfl
-      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hargKH, hpArgEnvH, henv', hcont',
-          Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair, true_and]
-        rw [show (⟨appPair.1.tag.eval env, appPair.1.hash.eval env⟩ : Ptr VestaFp) =
+      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A,
+          hh1B, hh1B0, hLr0, hApp1, hLet0, hIf0, hUnop0, hBinop0, add_zero, mul_zero, sub_zero,
+          henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair, true_and]
+        rw [show (⟨cPair.1.tag.eval env, cPair.1.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr fn from hfn]
-        rw [show (⟨appPair.2.tag.eval env, appPair.2.hash.eval env⟩ : Ptr VestaFp) =
+        rw [show (⟨cPair.2.tag.eval env, cPair.2.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr arg from harg]
         exact ⟨rfl, rfl⟩
     | let_ rhs body =>
-      have ⟨hrhs, hbody⟩ := hletOut (Lang.encodeExpr rhs) (Lang.encodeExpr body) hsel.2.2.2.1
+      rcases hsel with ⟨hLam0, hLr0, hApp0, hLet1, hIf0, hUnop0, hBinop0⟩
+      have ⟨hrhs, hbody⟩ := hcOut (Lang.encodeExpr rhs) (Lang.encodeExpr body) hSum1'
         (by rw [hctrlHash]; exact hstore)
       refine ⟨⟨.expr rhs, sEnv, .let_ body sEnv sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
       · cases sCont with
         | terminal => exact absurd rfl hcont_ne.1
         | error => exact absurd rfl hcont_ne.2
         | _ => rfl
-      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hletKH, hpBodyEnvH, henv', hcont',
-          Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair, true_and]
-        rw [show (⟨letPair.1.tag.eval env, letPair.1.hash.eval env⟩ : Ptr VestaFp) =
+      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A,
+          hh1B, hh1B0, hLr0, hApp0, hLet1, hIf0, hUnop0, hBinop0, zero_add, add_zero, mul_zero,
+          sub_zero, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair,
+          true_and]
+        rw [show (⟨cPair.1.tag.eval env, cPair.1.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr rhs from hrhs]
-        rw [show (⟨letPair.2.tag.eval env, letPair.2.hash.eval env⟩ : Ptr VestaFp) =
+        rw [show (⟨cPair.2.tag.eval env, cPair.2.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr body from hbody]
         exact ⟨rfl, rfl⟩
     | if_ c t el =>
-      have ⟨hcE, hbr⟩ := hifOut (Lang.encodeExpr c)
-        (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr el)) hsel.2.2.2.2.1
+      rcases hsel with ⟨hLam0, hLr0, hApp0, hLet0, hIf1, hUnop0, hBinop0⟩
+      have ⟨hcE, hbr⟩ := hcOut (Lang.encodeExpr c)
+        (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr el)) hSum1'
         (by rw [hctrlHash]; exact hstore)
       refine ⟨⟨.expr c, sEnv, .if_ t el sEnv sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
       · cases sCont with
         | terminal => exact absurd rfl hcont_ne.1
         | error => exact absurd rfl hcont_ne.2
         | _ => rfl
-      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hifKH, hpBEnvH, henv', hcont',
-          Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair, true_and]
-        rw [show (⟨ifPair.1.tag.eval env, ifPair.1.hash.eval env⟩ : Ptr VestaFp) =
+      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A,
+          hh1B, hh1B0, hLr0, hApp0, hLet0, hIf1, hUnop0, hBinop0, zero_add, add_zero, mul_zero,
+          sub_zero, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair,
+          true_and]
+        rw [show (⟨cPair.1.tag.eval env, cPair.1.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr c from hcE]
-        rw [show (⟨ifPair.2.tag.eval env, ifPair.2.hash.eval env⟩ : Ptr VestaFp) =
+        rw [show (⟨cPair.2.tag.eval env, cPair.2.hash.eval env⟩ : Ptr VestaFp) =
           Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr el) from hbr]
         exact ⟨rfl, rfl⟩
     | unop op arg =>
-      have ⟨hop, harg⟩ := huOut (op1Ptr op) (Lang.encodeExpr arg) hsel.2.2.2.2.2.1
+      rcases hsel with ⟨hLam0, hLr0, hApp0, hLet0, hIf0, hUnop1, hBinop0⟩
+      have ⟨hop, harg⟩ := hcOut (op1Ptr op) (Lang.encodeExpr arg) hSum1'
         (by rw [hctrlHash]; exact hstore)
       refine ⟨⟨.expr arg, sEnv, .unop op sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
       · cases sCont with
         | terminal => exact absurd rfl hcont_ne.1
         | error => exact absurd rfl hcont_ne.2
         | _ => rfl
-      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hunopKH, henv', hcont',
+      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh1, hh1A, hh1B, hh1B0,
+          hApp0, hLet0, hIf0, hUnop1, hBinop0, add_zero, henv', hcont',
           Lang.encodeControl, Lang.encodeCont, Lang.hashPair, true_and]
-        rw [show (⟨uPair.1.tag.eval env, uPair.1.hash.eval env⟩ : Ptr VestaFp) =
+        rw [show (⟨cPair.1.tag.eval env, cPair.1.hash.eval env⟩ : Ptr VestaFp) =
           op1Ptr op from hop]
-        rw [show (⟨uPair.2.tag.eval env, uPair.2.hash.eval env⟩ : Ptr VestaFp) =
+        rw [show (⟨cPair.2.tag.eval env, cPair.2.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr arg from harg]
         exact ⟨rfl, rfl⟩
     | binop op a1 a2 =>
-      have h1 : activeBinop.eval env = 1 := hsel.2.2.2.2.2.2
-      have ⟨hop, hbArgs⟩ := hbOut (op2Ptr op)
-        (Lang.mkPair (Lang.encodeExpr a1) (Lang.encodeExpr a2)) h1
+      rcases hsel with ⟨hLam0, hLr0, hApp0, hLet0, hIf0, hUnop0, hBinop1⟩
+      have ⟨hop, hbArgs⟩ := hcOut (op2Ptr op)
+        (Lang.mkPair (Lang.encodeExpr a1) (Lang.encodeExpr a2)) hSum1'
         (by rw [hctrlHash]; exact hstore.1)
-      have hbHash : bPair.2.hash.eval env =
+      have hbHash : cPair.2.hash.eval env =
           Lang.hashPair (Lang.encodeExpr a1) (Lang.encodeExpr a2) := by
         simpa [evalShape_ptr, Lang.mkPair] using congrArg Ptr.hash hbArgs
-      have ⟨ha1, ha2⟩ := hbArgsOut (Lang.encodeExpr a1) (Lang.encodeExpr a2) h1
+      have ⟨ha1, ha2⟩ := hbArgsOut (Lang.encodeExpr a1) (Lang.encodeExpr a2) hBinop1
         (by rw [hbHash]; exact hstore.2)
       refine ⟨⟨.expr a1, sEnv, .binop1 op a2 sEnv sCont⟩, ?_, rfl, Or.inl rfl, ?_⟩
       · cases sCont with
         | terminal => exact absurd rfl hcont_ne.1
         | error => exact absurd rfl hcont_ne.2
         | _ => rfl
-      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hb1KH, hpOpA2H, hpEnvKH, henv',
-          hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair, true_and]
-        rw [show (⟨bPair.1.tag.eval env, bPair.1.hash.eval env⟩ : Ptr VestaFp) =
+      · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh3, hh2, hh2A, hh2B,
+          hh1, hh1A, hh1B, hLr0, hApp0, hLet0, hIf0, hBinop1, add_zero, henv', hcont',
+          Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair, true_and]
+        rw [show (⟨cPair.1.tag.eval env, cPair.1.hash.eval env⟩ : Ptr VestaFp) =
           op2Ptr op from hop]
         rw [show (⟨bArgsPair.1.tag.eval env, bArgsPair.1.hash.eval env⟩ : Ptr VestaFp) =
           Lang.encodeExpr a1 from ha1]
@@ -1792,141 +1743,77 @@ theorem stepCompoundExpr_causal (proj : H → Store) :
   have hs6 : sels[6].auxBelow n := hsels 6 (by omega)
   let Qout : Nat → CompoundOuts (Lin VestaFp) → Prop := fun m out =>
     AllWires.all (T := CompoundOuts) (Lin.auxBelow m) out
-  -- lam
   refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.lam n
-      (sels[0], ctrl) ⟨hs0, hctrl⟩)
-    fun m1 lamPair h01 hlamPair => ?_
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m1
-      (lamPair.1, envPtr) ⟨hlamPair.1, ptr_auxBelow_mono henv h01⟩)
-    fun m2 closH h12 hclosH => ?_
+    (condUnconsHash_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params n
+      (sels[0] + sels[1] + sels[2] + sels[3] + sels[4] + sels[5] + sels[6], ctrl.hash)
+      ⟨⟨⟨⟨⟨⟨⟨hs0, hs1⟩, hs2⟩, hs3⟩, hs4⟩, hs5⟩, hs6⟩, hctrl.2⟩)
+    fun m1 cPair h01 hcPair => ?_
+  refine causal_bind_ptr_pair (Q := Qout)
+    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair m1
+      (sels[6], cPair.2) ⟨hs6.mono h01, hcPair.2⟩)
+    fun m2 bArgsPair h12 hbArgsPair => ?_
   have h02 : n ≤ m2 := Nat.le_trans h01 h12
-  -- letrec
-  refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.letrec m2
-      (sels[1], ctrl) ⟨hs1.mono h02, ptr_auxBelow_mono hctrl h02⟩)
-    fun m3 lrPair h23 hlrPair => ?_
+  refine causal_bind_ptr (Q := Qout)
+    (selectPtr_causal (H := H) m2 (sels[2] + sels[3] + sels[4], cPair.2, cPair.1)
+      ⟨⟨⟨hs2.mono h02, hs3.mono h02⟩, hs4.mono h02⟩,
+       ptr_auxBelow_mono hcPair.2 h12, ptr_auxBelow_mono hcPair.1 h12⟩)
+    fun m3 h1A h23 hh1A => ?_
   have h03 : n ≤ m3 := Nat.le_trans h02 h23
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m3
-      (lrPair.1, envPtr) ⟨hlrPair.1, ptr_auxBelow_mono henv h03⟩)
-    fun m4 rvH h34 hrvH => ?_
+  refine causal_bind_ptr (Q := Qout)
+    (selectPtr_causal (H := H) m3 (sels[5], cont, envPtr)
+      ⟨hs5.mono h03, ptr_auxBelow_mono hcont h03, ptr_auxBelow_mono henv h03⟩)
+    fun m4 h1B0 h34 hh1B0 => ?_
   have h04 : n ≤ m4 := Nat.le_trans h03 h34
+  have h24 : m2 ≤ m4 := Nat.le_trans h23 h34
+  refine causal_bind_ptr (Q := Qout)
+    (selectPtr_causal (H := H) m4 (sels[6], bArgsPair.2, h1B0)
+      ⟨hs6.mono h04, ptr_auxBelow_mono hbArgsPair.2 h24, hh1B0⟩)
+    fun m5 h1B h45 hh1B => ?_
+  have h35 : m3 ≤ m5 := Nat.le_trans h34 h45
   refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m4
-      (⟨.const Tag.recClosure, rvH⟩, envPtr) ⟨⟨trivial, hrvH⟩, ptr_auxBelow_mono henv h04⟩)
-    fun m5 lrEnvH h45 hlrEnvH => ?_
-  have h05 : n ≤ m5 := Nat.le_trans h04 h45
-  -- app
-  refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.app m5
-      (sels[2], ctrl) ⟨hs2.mono h05, ptr_auxBelow_mono hctrl h05⟩)
-    fun m6 appPair h56 happPair => ?_
-  have h06 : n ≤ m6 := Nat.le_trans h05 h56
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m6
-      (appPair.2, envPtr) ⟨happPair.2, ptr_auxBelow_mono henv h06⟩)
-    fun m7 pArgEnvH h67 hpArgEnvH => ?_
+    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m5 (h1A, h1B)
+      ⟨ptr_auxBelow_mono hh1A h35, hh1B⟩)
+    fun m6 h1 h56 hh1 => ?_
+  have h06 : n ≤ m6 := Nat.le_trans h04 (Nat.le_trans h45 h56)
+  refine causal_bind_ptr (Q := Qout)
+    (selectPtr_causal (H := H) m6
+      (sels[6], envPtr, ⟨Lin.const Tag.pair + Lin.scale Tag.recClosure sels[1] - Lin.scale Tag.pair sels[1], h1⟩)
+      ⟨hs6.mono h06, ptr_auxBelow_mono henv h06, ⟨⟨⟨trivial, hs1.mono h06⟩, hs1.mono h06⟩, hh1⟩⟩)
+    fun m7 h2A h67 hh2A => ?_
   have h07 : n ≤ m7 := Nat.le_trans h06 h67
+  refine causal_bind_ptr (Q := Qout)
+    (selectPtr_causal (H := H) m7 (sels[1], envPtr, cont)
+      ⟨hs1.mono h07, ptr_auxBelow_mono henv h07, ptr_auxBelow_mono hcont h07⟩)
+    fun m8 h2B h78 hh2B => ?_
   refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m7
-      (⟨.const Tag.pair, pArgEnvH⟩, cont) ⟨⟨trivial, hpArgEnvH⟩, ptr_auxBelow_mono hcont h07⟩)
-    fun m8 argKH h78 hargKH => ?_
-  have h08 : n ≤ m8 := Nat.le_trans h07 h78
-  -- let_
-  refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.let_ m8
-      (sels[3], ctrl) ⟨hs3.mono h08, ptr_auxBelow_mono hctrl h08⟩)
-    fun m9 letPair h89 hletPair => ?_
-  have h09 : n ≤ m9 := Nat.le_trans h08 h89
+    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m8 (h2A, h2B)
+      ⟨ptr_auxBelow_mono hh2A h78, hh2B⟩)
+    fun m9 h2 h89 hh2 => ?_
+  have h69 : m6 ≤ m9 := Nat.le_trans h67 (Nat.le_trans h78 h89)
   refine causal_bind_lin (Q := Qout)
     (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m9
-      (letPair.2, envPtr) ⟨hletPair.2, ptr_auxBelow_mono henv h09⟩)
-    fun m10 pBodyEnvH h910 hpBodyEnvH => ?_
-  have h010 : n ≤ m10 := Nat.le_trans h09 h910
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m10
-      (⟨.const Tag.pair, pBodyEnvH⟩, cont) ⟨⟨trivial, hpBodyEnvH⟩, ptr_auxBelow_mono hcont h010⟩)
-    fun m11 letKH h1011 hletKH => ?_
-  have h011 : n ≤ m11 := Nat.le_trans h010 h1011
-  -- ifExpr
-  refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.ifExpr m11
-      (sels[4], ctrl) ⟨hs4.mono h011, ptr_auxBelow_mono hctrl h011⟩)
-    fun m12 ifPair h1112 hifPair => ?_
-  have h012 : n ≤ m12 := Nat.le_trans h011 h1112
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m12
-      (ifPair.2, envPtr) ⟨hifPair.2, ptr_auxBelow_mono henv h012⟩)
-    fun m13 pBEnvH h1213 hpBEnvH => ?_
-  have h013 : n ≤ m13 := Nat.le_trans h012 h1213
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m13
-      (⟨.const Tag.pair, pBEnvH⟩, cont) ⟨⟨trivial, hpBEnvH⟩, ptr_auxBelow_mono hcont h013⟩)
-    fun m14 ifKH h1314 hifKH => ?_
-  have h014 : n ≤ m14 := Nat.le_trans h013 h1314
-  -- unopExpr
-  refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.unopExpr m14
-      (sels[5], ctrl) ⟨hs5.mono h014, ptr_auxBelow_mono hctrl h014⟩)
-    fun m15 uPair h1415 huPair => ?_
-  have h015 : n ≤ m15 := Nat.le_trans h014 h1415
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m15
-      (uPair.1, cont) ⟨huPair.1, ptr_auxBelow_mono hcont h015⟩)
-    fun m16 unopKH h1516 hunopKH => ?_
-  have h016 : n ≤ m16 := Nat.le_trans h015 h1516
-  -- binopExpr
-  refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.binopExpr m16
-      (sels[6], ctrl) ⟨hs6.mono h016, ptr_auxBelow_mono hctrl h016⟩)
-    fun m17 bPair h1617 hbPair => ?_
-  have h017 : n ≤ m17 := Nat.le_trans h016 h1617
-  refine causal_bind_ptr_pair (Q := Qout)
-    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair m17
-      (sels[6], bPair.2) ⟨hs6.mono h017, hbPair.2⟩)
-    fun m18 bArgsPair h1718 hbArgsPair => ?_
-  have h018 : n ≤ m18 := Nat.le_trans h017 h1718
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m18
-      (bPair.1, bArgsPair.2) ⟨ptr_auxBelow_mono hbPair.1 h1718, hbArgsPair.2⟩)
-    fun m19 pOpA2H h1819 hpOpA2H => ?_
-  have h019 : n ≤ m19 := Nat.le_trans h018 h1819
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m19
-      (envPtr, cont) ⟨ptr_auxBelow_mono henv h019, ptr_auxBelow_mono hcont h019⟩)
-    fun m20 pEnvKH h1920 hpEnvKH => ?_
-  refine causal_bind_lin (Q := Qout)
-    (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m20
-      (⟨.const Tag.pair, pOpA2H⟩, ⟨.const Tag.pair, pEnvKH⟩)
-      ⟨⟨trivial, hpOpA2H.mono h1920⟩, ⟨trivial, hpEnvKH⟩⟩)
-    fun m21 b1KH h2021 hb1KH => ?_
-  have h021 : n ≤ m21 := by omega
-  have h221 : m2 ≤ m21 := by omega
-  have h321 : m3 ≤ m21 := by omega
-  have h521 : m5 ≤ m21 := by omega
-  have h621 : m6 ≤ m21 := by omega
-  have h821 : m8 ≤ m21 := by omega
-  have h921 : m9 ≤ m21 := by omega
-  have h1121 : m11 ≤ m21 := by omega
-  have h1221 : m12 ≤ m21 := by omega
-  have h1421 : m14 ≤ m21 := by omega
-  have h1521 : m15 ≤ m21 := by omega
-  have h1621 : m16 ≤ m21 := by omega
-  have h1821 : m18 ≤ m21 := by omega
-  have henv21 := ptr_auxBelow_mono henv h021
-  have hcont21 := ptr_auxBelow_mono hcont h021
+      (⟨.const Tag.pair, h1⟩, ⟨.const Tag.pair, h2⟩)
+      ⟨⟨trivial, hh1.mono h69⟩, ⟨trivial, hh2⟩⟩)
+    fun m10 h3 h910 hh3 => ?_
+  have h010 : n ≤ m10 := by omega
+  have h110 : m1 ≤ m10 := by omega
+  have h210 : m2 ≤ m10 := by omega
+  have h610 : m6 ≤ m10 := by omega
+  have h910' : m9 ≤ m10 := h910
+  have henv10 := ptr_auxBelow_mono henv h010
+  have hcont10 := ptr_auxBelow_mono hcont h010
+  have hc1 := ptr_auxBelow_mono hcPair.1 h110
+  have hc2 := ptr_auxBelow_mono hcPair.2 h110
   refine ⟨by simp, ?_⟩
   simp only [Qout, Circuit.output_pure, Circuit.size_pure, Nat.add_zero, allWires_compoundOuts,
     allWires_stepOut, Lin.auxBelow_const, Lin.auxBelow_zero, true_and, and_true]
-  exact ⟨⟨hclosH.mono h221, henv21, hcont21⟩,
-    ⟨ptr_auxBelow_mono hlrPair.2 h321, hlrEnvH.mono h521, hcont21⟩,
-    ⟨ptr_auxBelow_mono happPair.1 h621, henv21, hargKH.mono h821⟩,
-    ⟨ptr_auxBelow_mono hletPair.1 h921, henv21, hletKH.mono h1121⟩,
-    ⟨ptr_auxBelow_mono hifPair.1 h1221, henv21, hifKH.mono h1421⟩,
-    ⟨ptr_auxBelow_mono huPair.2 h1521, henv21, hunopKH.mono h1621⟩,
-    ⟨ptr_auxBelow_mono hbArgsPair.1 h1821, henv21, hb1KH⟩⟩
+  exact ⟨⟨hh1.mono h610, henv10, hcont10⟩,
+    ⟨hc2, hh2.mono h910', hcont10⟩,
+    ⟨hc1, henv10, hh2.mono h910'⟩,
+    ⟨hc1, henv10, hh2.mono h910'⟩,
+    ⟨hc1, henv10, hh2.mono h910'⟩,
+    ⟨hc2, henv10, hh1.mono h610⟩,
+    ⟨ptr_auxBelow_mono hbArgsPair.1 h210, henv10, hh3⟩⟩
 
 end StepCompoundExprProofs
 

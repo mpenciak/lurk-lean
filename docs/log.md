@@ -128,9 +128,16 @@ Chronological log of sessions that changed the design.
   `I28`) binding `arity`, shapes, and full `ckPrimary`/`ckSecondary` generators (`23,525 ms → 87.4 ms`,
   269× faster; Lurk setup `24.64 s → 1.19 s`), and encapsulated `PublicParams` (`private mk`,
   `fromComponents`, `fromPrecomputed`, `isValid` in `Lurk/Nova/IVC.lean`, `I29`).
-- 2026-11-23. Landed `F3` (`RG-107`–`RG-108`): accelerated Nova prover with zero-RC register-unboxed
+- 2026-11-23. Landed `F3` (`RG-107`–`RG-109`): accelerated Nova prover with zero-RC register-unboxed
   4-limb parallel SpMV, fused dual-vector `computeCrossTermAndSatFast`, `@[specialize]` `witgen`/
-  `Lin.eval`, Twin-MSM (`commW`+`commT` overlap), async witness folds, overlapped `evalStep`, and
-  3-way parallel `verify` (SpMV `198.9 ms → 21.1 ms` [9.4×], Nova `cubicStep` `222.9 ms → 126.9 ms`,
-  Lurk `~362 ms → ~180–199 ms/step`). Evaluated streaming `PointerStep`/`Store` ahead of Nova and
-  rejected it (NO-GO: `ptrRun` is `0.02%` of proving time; shared read-only `Store` is faster).
+  `Lin.eval`/compile, Twin-MSM (`commW`+`commT` overlap), async witness folds, overlapped `evalStep`,
+  parallel `setupWithAdvice`, and 3-way parallel `verify` + concurrent `isSatRelaxed` `commW`/`commE`
+  (SpMV `198.9 ms → 21.1 ms` [9.4×], Nova `cubicStep` `222.9 ms → 126.9 ms`, Lurk `~362 ms →
+  ~171–199 ms/step`, Lurk `verify` `~207 ms → ~111 ms`). Evaluated streaming `PointerStep`/`Store`
+  ahead of Nova and rejected it (NO-GO: `ptrRun` is `0.02%` of proving time; shared read-only `Store`
+  is faster).
+- 2026-11-23. Landed `F2` (`RG-110`, `I30`): modular per-block Poseidon & `U64` bit-decomposition
+  slot pooling in `lurkStepCircuit` (`Lurk/VM/{CircuitGadgets,StepCircuit}.lean`), shrinking the
+  Lurk step circuit from `16,452c → 5,234c` (`3.14×` smaller, >2× below `lurk-beta`'s `10,973c`,
+  `0 blowupWarnings`) while preserving full compiled `R1CS.isSat` soundness, completeness, causality,
+  and `BigStep` bridge proofs.

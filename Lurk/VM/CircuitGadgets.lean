@@ -94,6 +94,30 @@ def condUnconsPair {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
     condAssertEq active h p.hash "condUnconsPair hash"
     pure (a, b)
 
+/-- Conditionally open a heap pair hash `pHash` into `(a, b)` when `active = 1`, without
+re-checking a tag (for callers that already dispatched on the pointer's tag).
+
+Allocates 4 wires `(a.tag, a.hash, b.tag, b.hash)` gated on `active.eval env = 1` via
+`HasConsPreimage.consPreimage (proj h) (pHash.eval env)` (emitting `#v[0, 0, 0, 0]` when inactive
+or missing), hashes `(a, b)` via `poseidonHashPtrsCompact`, and conditionally enforces
+`h = pHash` via `condAssertEq`. -/
+def condUnconsHash {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) (active : Lin F) (pHash : Lin F) :
+    Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
+  scope "condUnconsHash" do
+    let w ← allocN 4 fun h env =>
+      if active.eval env = 1 then
+        match HasConsPreimage.consPreimage (proj h) (pHash.eval env) with
+        | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+        | none => #v[0, 0, 0, 0]
+      else
+        #v[0, 0, 0, 0]
+    let a : Ptr (Lin F) := ⟨w[0], w[1]⟩
+    let b : Ptr (Lin F) := ⟨w[2], w[3]⟩
+    let h ← poseidonHashPtrsCompact params a b
+    condAssertEq active h pHash "condUnconsHash hash"
+    pure (a, b)
+
 /-- Conditionally open a commitment `digest` into `(secret, payload)` when `active = 1`.
 
 Allocates 3 wires `(secret, payload.tag, payload.hash)` gated on `active.eval env = 1` via
@@ -184,5 +208,137 @@ def u64Truncate (active x : Lin F) (fullBits : Nat := 255) : Circuit F H (Lin F)
     let x' ← mul active x
     let bits ← toBitsCanonical fullBits x'
     fromBits (bits.take 64)
+
+/-! ## Pooled Poseidon & `U64` Gadgets (F2) -/
+
+/-- Shared 1-permutation Poseidon pool for either conditionally opening a pair hash `pHash` into
+`(x, y)` when `activeUncons = 1` or computing `poseidonHashPtrsCompact params a b` when
+`activeUncons = 0`. -/
+def condUnconsOrHash {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) (activeUncons : Lin F) (pHash : Lin F)
+    (a b : Ptr (Lin F)) : Circuit F H (Ptr (Lin F) × Ptr (Lin F) × Lin F) :=
+  scope "condUnconsOrHash" do
+    let w ← allocN 4 fun h env =>
+      if activeUncons.eval env = 1 then
+        match HasConsPreimage.consPreimage (proj h) (pHash.eval env) with
+        | some (x, y) => #v[x.tag, x.hash, y.tag, y.hash]
+        | none => #v[0, 0, 0, 0]
+      else
+        #v[0, 0, 0, 0]
+    let x : Ptr (Lin F) := ⟨w[0], w[1]⟩
+    let y : Ptr (Lin F) := ⟨w[2], w[3]⟩
+    let in1 ← select activeUncons x.tag a.tag
+    let in2 ← select activeUncons x.hash a.hash
+    let in3 ← select activeUncons y.tag b.tag
+    let in4 ← select activeUncons y.hash b.hash
+    let h ← poseidonHashPtrsCompact params ⟨in1, in2⟩ ⟨in3, in4⟩
+    condAssertEq activeUncons h pHash "condUnconsOrHash hash"
+    pure (x, y, h)
+
+/-- Shared 1-permutation Poseidon pool for `stepOp1`: handles `car`/`cdr` pair opening
+(`isCarCdr = 1`, checked when `activeConsUnpack = 1`), `commit` hash (`opCommit = 1`), and
+`open`/`secret` commitment opening (`isCarCdr = 0 ∧ opCommit = 0`, checked when
+`activeOpenComm = 1`). Returns `(carPtr, cdrPtr, commitH, commSec, commPayload)`. -/
+def condOp1Poseidon {UserH : Type} [HasConsPreimage UserH F] [HasCommPreimage UserH F]
+    (proj : H → UserH) (params : PoseidonParams F 5)
+    (isCarCdr opCommit activeConsUnpack activeOpenComm : Lin F) (v : Ptr (Lin F)) :
+    Circuit F H (Ptr (Lin F) × Ptr (Lin F) × Lin F × Lin F × Ptr (Lin F)) :=
+  scope "condOp1Poseidon" do
+    let w ← allocN 4 fun h env =>
+      if activeConsUnpack.eval env = 1 then
+        match HasConsPreimage.consPreimage (proj h) (v.hash.eval env) with
+        | some (a, b) => #v[a.tag, a.hash, b.tag, b.hash]
+        | none => #v[0, 0, 0, 0]
+      else if activeOpenComm.eval env = 1 then
+        match HasCommPreimage.commPreimage (proj h) (v.hash.eval env) with
+        | some (sec, payload) => #v[sec, payload.tag, payload.hash, 0]
+        | none => #v[0, 0, 0, 0]
+      else
+        #v[0, 0, 0, 0]
+    let lane0 : Lin F :=
+      .const ((DomainTag.lurkCommTag : Nat) : F) +
+      .scale ((DomainTag.merkleArity4 : Nat) : F) isCarCdr -
+      .scale ((DomainTag.lurkCommTag : Nat) : F) isCarCdr
+    let lane1 ← select opCommit 0 w[0]
+    let lane2 ← select opCommit v.tag w[1]
+    let lane3 ← select opCommit v.hash w[2]
+    let lane4 ← mul isCarCdr w[3]
+    let out ← poseidonPermCompactGadget params #v[lane0, lane1, lane2, lane3, lane4]
+    let h := out[1]
+    condAssertEq (activeConsUnpack + activeOpenComm) h v.hash "condOp1Poseidon open hash"
+    pure (⟨w[0], w[1]⟩, ⟨w[2], w[3]⟩, h, w[0], ⟨w[1], w[2]⟩)
+
+/-- Shared 1-permutation Poseidon pool for `stepOp2`: computes `poseidonHashPtrs params v1 v2`
+when `opCons = 1` and `poseidonCommHash params v1.hash v2` when `opCons = 0`. -/
+def condOp2Poseidon (params : PoseidonParams F 5) (opCons : Lin F)
+    (v1 v2 : Ptr (Lin F)) : Circuit F H (Lin F) :=
+  scope "condOp2Poseidon" do
+    let lane0 : Lin F :=
+      .const ((DomainTag.lurkCommTag : Nat) : F) +
+      .scale ((DomainTag.merkleArity4 : Nat) : F) opCons -
+      .scale ((DomainTag.lurkCommTag : Nat) : F) opCons
+    let lane1 ← select opCons v1.tag v1.hash
+    let lane2 ← select opCons v1.hash v2.tag
+    let lane3 ← select opCons v2.tag v2.hash
+    let lane4 ← mul opCons v2.hash
+    let out ← poseidonPermCompactGadget params #v[lane0, lane1, lane2, lane3, lane4]
+    pure out[1]
+
+/-- Shared 3×64-bit `U64` arithmetic pool for `stepOp2` (`add`, `sub`/`lt`/`le`/`gt`/`ge`, `mul`,
+and `div`/`mod`), replacing 7 separate `toBits` decompositions (`456c`) with 3 shared `toBits 64`
+calls + 1 boolean carry/borrow bit (`~208c`).
+
+Expects mutually exclusive boolean selectors `(activeAdd, activeSubCmp, activeMul, activeDivMod)`.
+Returns `(lo, hi, topBit)`:
+- `activeAdd = 1`: `lo = (a + b) mod 2^64`.
+- `activeSubCmp = 1`: `lo = (subA + 2^64 - subB) mod 2^64`, `topBit = 1` iff `subB ≤ subA`.
+- `activeMul = 1`: `lo = (a * b) mod 2^64`.
+- `activeDivMod = 1`: `lo = a / b`, `hi = a % b`. -/
+def u64ArithPool (activeAdd activeSubCmp activeMul activeDivMod a b subA subB : Lin F) :
+    Circuit F H (Lin F × Lin F × Lin F) :=
+  scope "u64ArithPool" do
+    guard (2 ^ 129 ≤ PrimeField.modulus F)
+      s!"u64ArithPool: 2^129 exceeds field modulus {PrimeField.modulus F}"
+    let activeAny := activeAdd + activeSubCmp + activeMul + activeDivMod
+    let aSafe ← mul activeAny a
+    let bSafe0 ← mul activeAny b
+    let subASafe ← mul activeSubCmp subA
+    let subBSafe ← mul activeSubCmp subB
+    let bDivSafe ← select activeDivMod b 1
+    let w ← allocN 3 fun _ env =>
+      let aN := PrimeField.toNat (aSafe.eval env)
+      let bN := PrimeField.toNat (bSafe0.eval env)
+      if activeAdd.eval env = 1 then
+        #v[(((aN + bN) % 2 ^ 64 : Nat) : F), 0, (((aN + bN) / 2 ^ 64 : Nat) : F)]
+      else if activeSubCmp.eval env = 1 then
+        let sA := PrimeField.toNat (subASafe.eval env)
+        let sB := PrimeField.toNat (subBSafe.eval env)
+        let d := sA + 2 ^ 64 - sB
+        #v[((d % 2 ^ 64 : Nat) : F), 0, ((d / 2 ^ 64 : Nat) : F)]
+      else if activeMul.eval env = 1 then
+        let p := aN * bN
+        #v[((p % 2 ^ 64 : Nat) : F), ((p / 2 ^ 64 : Nat) : F), 0]
+      else if activeDivMod.eval env = 1 then
+        let bD := PrimeField.toNat (bDivSafe.eval env)
+        if bD = 0 then #v[0, 0, 0]
+        else #v[((aN / bD : Nat) : F), ((aN % bD : Nat) : F), 0]
+      else
+        #v[0, 0, 0]
+    let lo := w[0]
+    let hi := w[1]
+    let topBit := w[2]
+    let _ ← toBits 64 lo
+    let _ ← toBits 64 hi
+    let diffDiv ← mul activeDivMod (bDivSafe - 1 - hi)
+    let _ ← toBits 64 diffDiv
+    assertBool topBit "u64ArithPool topBit"
+    condAssertEq activeAdd (lo + .scale (pow2 64) topBit) (aSafe + bSafe0) "u64ArithPool add"
+    condAssertEq activeSubCmp (lo + .scale (pow2 64) topBit)
+      (subASafe + .const (pow2 64) - subBSafe) "u64ArithPool subCmp"
+    let prod ← mul aSafe bSafe0
+    condAssertEq activeMul (lo + .scale (pow2 64) hi) prod "u64ArithPool mul"
+    let qb ← mul lo bDivSafe
+    condAssertEq activeDivMod (qb + hi) aSafe "u64ArithPool divMod"
+    pure (lo, hi, topBit)
 
 end Lurk.VM

@@ -317,6 +317,103 @@ theorem condUnconsPair_honest_output {UserH : Type} [HasConsPreimage UserH F] (p
   cases a; cases b
   simp [evalShape_ptr, h0', h1', h2', h3']
 
+/-- Specification of `condUnconsHash`:
+- **Soundness** (unconditional): whenever `active = 1`,
+  `poseidonHashPtrs params out.1 out.2 = pHash`.
+- **Completeness**: succeeds whenever `active = 0`, or whenever `active = 1` and
+  `consPreimage (proj h) pHash = some (a, b)` with `poseidonHashPtrs params a b = pHash`. -/
+def condUnconsHashSpec {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) :
+    Spec F H Pair (Both Ptr Ptr) where
+  advice h ap :=
+    ap.1 = 0 ∨
+    (ap.1 = 1 ∧
+      ∃ a b, HasConsPreimage.consPreimage (proj h) ap.2 = some (a, b) ∧
+        poseidonHashPtrs params a b = ap.2)
+  post ap out :=
+    ap.1 = 1 → poseidonHashPtrs params out.1 out.2 = ap.2
+
+theorem condUnconsHash_sound {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) :
+    (condUnconsHashSpec (F := F) (H := H) proj params).Sound
+      (fun ap => condUnconsHash (H := H) proj params ap.1 ap.2) := by
+  intro n env ⟨active, pHash⟩ _ hc
+  simp only [condUnconsHashSpec, evalShape_both, evalShape_single, evalShape_ptr]
+  intro hact
+  circuit_simp [condUnconsHash] at hc ⊢
+  obtain ⟨hcHash, hcEq⟩ := hc
+  set a : Ptr (Lin F) := ⟨.var (.aux n), .var (.aux (n + 1))⟩
+  set b : Ptr (Lin F) := ⟨.var (.aux (n + 2)), .var (.aux (n + 3))⟩
+  have hH := poseidonHashPtrsCompact_sound (F := F) (H := H) params (n + 4) env (a, b) trivial hcHash
+  simp only [poseidonHashPtrsCompactSpec, evalShape_both, evalShape_ptr, evalShape_single,
+    a, b, Lin.eval_var, Env.get] at hH
+  have hE := condAssertEq_sound (F := F) (H := H) "condUnconsHash hash" _ env
+    (active, ((poseidonHashPtrsCompact (H := H) params a b).output (n + 4), pHash)) trivial hcEq
+  simp only [condAssertEqSpec, evalShape_both, evalShape_single] at hE
+  have heq := eq_of_cond_one hE hact
+  rw [← hH]
+  exact heq
+
+theorem condUnconsHash_complete {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) :
+    (condUnconsHashSpec (F := F) (H := H) proj params).Complete
+      (fun ap => condUnconsHash (H := H) proj params ap.1 ap.2) := by
+  intro n h env ⟨active, pHash⟩ _ hadv hh
+  simp only [condUnconsHashSpec, evalShape_both, evalShape_single] at hadv
+  circuit_simp [condUnconsHash, Circuit.allocCount_ops] at hh ⊢
+  obtain ⟨hgen, hhHash, hhEq⟩ := hh
+  set a : Ptr (Lin F) := ⟨.var (.aux n), .var (.aux (n + 1))⟩
+  set b : Ptr (Lin F) := ⟨.var (.aux (n + 2)), .var (.aux (n + 3))⟩
+  have hcHash := poseidonHashPtrsCompact_complete (F := F) (H := H) params (n + 4) h env (a, b)
+    trivial trivial hhHash
+  have hH := poseidonHashPtrsCompact_sound (F := F) (H := H) params (n + 4) env (a, b) trivial hcHash
+  simp only [poseidonHashPtrsCompactSpec, evalShape_both, evalShape_ptr, evalShape_single] at hH
+  rcases hadv with h0 | ⟨h1, a0, b0, hpre, hhash⟩
+  · exact ⟨hcHash,
+      condAssertEq_complete (F := F) (H := H) "condUnconsHash hash" _ h env
+        (active, ((poseidonHashPtrsCompact (H := H) params a b).output (n + 4), pHash))
+        trivial (Or.inl h0) trivial hhEq⟩
+  · have h0' : env.aux n = a0.tag := by simpa [h1, hpre] using hgen 0 (by omega)
+    have h1' : env.aux (n + 1) = a0.hash := by simpa [h1, hpre] using hgen 1 (by omega)
+    have h2' : env.aux (n + 2) = b0.tag := by simpa [h1, hpre] using hgen 2 (by omega)
+    have h3' : env.aux (n + 3) = b0.hash := by simpa [h1, hpre] using hgen 3 (by omega)
+    have ha_eq : (⟨a.tag.eval env, a.hash.eval env⟩ : Ptr F) = a0 := by
+      cases a0; simp [a, h0', h1']
+    have hb_eq : (⟨b.tag.eval env, b.hash.eval env⟩ : Ptr F) = b0 := by
+      cases b0; simp [b, h2', h3']
+    have hh_eq : ((poseidonHashPtrsCompact (H := H) params a b).output (n + 4)).eval env =
+        pHash.eval env := by
+      rw [hH, ha_eq, hb_eq, hhash]
+    exact ⟨hcHash,
+      condAssertEq_complete (F := F) (H := H) "condUnconsHash hash" _ h env
+        (active, ((poseidonHashPtrsCompact (H := H) params a b).output (n + 4), pHash))
+        trivial (Or.inr hh_eq) trivial hhEq⟩
+
+theorem condUnconsHash_implements {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) :
+    (condUnconsHashSpec (F := F) (H := H) proj params).Implements
+      (fun ap => condUnconsHash (H := H) proj params ap.1 ap.2) :=
+  ⟨condUnconsHash_sound proj params, condUnconsHash_complete proj params⟩
+
+/-- Under an honest witness, when `active = 1` and `consPreimage (proj h) pHash = some (a, b)`,
+`condUnconsHash` outputs `(a, b)`. -/
+theorem condUnconsHash_honest_output {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) (n : Nat) (h : H) (env : Env F)
+    (active pHash : Lin F) (a b : Ptr F)
+    (hact : active.eval env = 1)
+    (hpre : HasConsPreimage.consPreimage (proj h) (pHash.eval env) = some (a, b))
+    (hh : Honest h env n ((condUnconsHash (H := H) proj params active pHash).ops n)) :
+    evalShape (In := Both Ptr Ptr) env
+      ((condUnconsHash (H := H) proj params active pHash).output n) = (a, b) := by
+  circuit_simp [condUnconsHash] at hh ⊢
+  obtain ⟨hgen, _, _⟩ := hh
+  have h0' : env.aux n = a.tag := by simpa [hact, hpre] using hgen 0 (by omega)
+  have h1' : env.aux (n + 1) = a.hash := by simpa [hact, hpre] using hgen 1 (by omega)
+  have h2' : env.aux (n + 2) = b.tag := by simpa [hact, hpre] using hgen 2 (by omega)
+  have h3' : env.aux (n + 3) = b.hash := by simpa [hact, hpre] using hgen 3 (by omega)
+  cases a; cases b
+  simp [evalShape_ptr, h0', h1', h2', h3']
+
 /-- Specification of `condOpenComm`:
 - **Soundness** (unconditional): whenever `active = 1`,
   `poseidonCommHash params out.1 out.2 = digest`.
@@ -1005,5 +1102,816 @@ theorem u64Truncate_implements (fullBits : Nat := 255)
   ⟨u64Truncate_sound fullBits hfull, u64Truncate_complete fullBits h64 hmod64 hfull⟩
 
 end U64Proofs
+
+/-! ## Pooled Poseidon & `U64` Gadgets (F2) -/
+
+section PooledProofs
+
+variable {F H : Type} [FieldModel F]
+
+/-! ### `condUnconsOrHash` -/
+
+def condUnconsOrHashSpec {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) :
+    Spec F H (Quad Single Single Ptr Ptr) (Triple Ptr Ptr Single) where
+  pre inp := IsBool inp.1
+  advice h inp :=
+    inp.1 = 0 ∨
+    (inp.1 = 1 ∧
+      ∃ x y, HasConsPreimage.consPreimage (proj h) inp.2.1 = some (x, y) ∧
+        poseidonHashPtrs params x y = inp.2.1)
+  post inp out :=
+    (inp.1 = 1 → poseidonHashPtrs params out.1 out.2.1 = inp.2.1) ∧
+    (inp.1 = 0 → out.2.2 = poseidonHashPtrs params inp.2.2.1 inp.2.2.2)
+
+theorem condUnconsOrHash_sound {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) :
+    (condUnconsOrHashSpec (F := F) (H := H) proj params).Sound
+      (fun inp => condUnconsOrHash (H := H) proj params inp.1 inp.2.1 inp.2.2.1 inp.2.2.2) := by
+  intro n env ⟨activeUncons, pHash, a, b⟩ hpre hc
+  simp only [condUnconsOrHashSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre ⊢
+  dsimp only [condUnconsOrHash] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  circuit_simp at hc ⊢
+  obtain ⟨hc1, hc2, hc3, hc4, hcH, hcEq⟩ := hc
+  set x : Ptr (Lin F) := ⟨.var (.aux n), .var (.aux (n + 1))⟩
+  set y : Ptr (Lin F) := ⟨.var (.aux (n + 2)), .var (.aux (n + 3))⟩
+  have h1 := select_sound (F := F) (H := H) (n + 4) env (activeUncons, x.tag, a.tag) hpre hc1
+  have h2 := select_sound (F := F) (H := H) _ env (activeUncons, x.hash, a.hash) hpre hc2
+  have h3 := select_sound (F := F) (H := H) _ env (activeUncons, y.tag, b.tag) hpre hc3
+  have h4 := select_sound (F := F) (H := H) _ env (activeUncons, y.hash, b.hash) hpre hc4
+  have hH := poseidonHashPtrsCompact_sound (F := F) (H := H) params _ env
+    (⟨(select activeUncons x.tag a.tag).output (n + 4), (select activeUncons x.hash a.hash).output _⟩,
+     ⟨(select activeUncons y.tag b.tag).output _, (select activeUncons y.hash b.hash).output _⟩)
+    trivial hcH
+  have hE := condAssertEq_sound (F := F) (H := H) "condUnconsOrHash hash" _ env
+    (activeUncons, ((poseidonHashPtrsCompact params _ _).output _, pHash)) trivial hcEq
+  simp only [selectSpec, poseidonHashPtrsCompactSpec, condAssertEqSpec,
+    evalShape_both, evalShape_single, evalShape_ptr, x, y, Lin.eval_var, Env.get] at h1 h2 h3 h4 hH hE
+  constructor
+  · intro hact
+    have heq := eq_of_cond_one hE hact
+    rw [hH, h1, h2, h3, h4] at heq
+    simpa [hact] using heq
+  · intro h0
+    rw [hH, h1, h2, h3, h4]
+    simp [h0]
+
+theorem condUnconsOrHash_complete {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) :
+    (condUnconsOrHashSpec (F := F) (H := H) proj params).Complete
+      (fun inp => condUnconsOrHash (H := H) proj params inp.1 inp.2.1 inp.2.2.1 inp.2.2.2) := by
+  intro n h env ⟨activeUncons, pHash, a, b⟩ hpre hadv hh
+  simp only [condUnconsOrHashSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre hadv
+  circuit_simp [condUnconsOrHash, Circuit.allocCount_ops] at hh ⊢
+  obtain ⟨hgen, hh1, hh2, hh3, hh4, hhH, hhEq⟩ := hh
+  set x : Ptr (Lin F) := ⟨.var (.aux n), .var (.aux (n + 1))⟩
+  set y : Ptr (Lin F) := ⟨.var (.aux (n + 2)), .var (.aux (n + 3))⟩
+  have hc1 := select_complete (F := F) (H := H) (n + 4) h env (activeUncons, x.tag, a.tag) hpre trivial hh1
+  have hc2 := select_complete (F := F) (H := H) _ h env (activeUncons, x.hash, a.hash) hpre trivial hh2
+  have hc3 := select_complete (F := F) (H := H) _ h env (activeUncons, y.tag, b.tag) hpre trivial hh3
+  have hc4 := select_complete (F := F) (H := H) _ h env (activeUncons, y.hash, b.hash) hpre trivial hh4
+  have h1 := select_sound (F := F) (H := H) (n + 4) env (activeUncons, x.tag, a.tag) hpre hc1
+  have h2 := select_sound (F := F) (H := H) _ env (activeUncons, x.hash, a.hash) hpre hc2
+  have h3 := select_sound (F := F) (H := H) _ env (activeUncons, y.tag, b.tag) hpre hc3
+  have h4 := select_sound (F := F) (H := H) _ env (activeUncons, y.hash, b.hash) hpre hc4
+  have hcH := poseidonHashPtrsCompact_complete (F := F) (H := H) params _ h env
+    (⟨(select activeUncons x.tag a.tag).output (n + 4), (select activeUncons x.hash a.hash).output _⟩,
+     ⟨(select activeUncons y.tag b.tag).output _, (select activeUncons y.hash b.hash).output _⟩)
+    trivial trivial hhH
+  have hH := poseidonHashPtrsCompact_sound (F := F) (H := H) params _ env
+    (⟨(select activeUncons x.tag a.tag).output (n + 4), (select activeUncons x.hash a.hash).output _⟩,
+     ⟨(select activeUncons y.tag b.tag).output _, (select activeUncons y.hash b.hash).output _⟩)
+    trivial hcH
+  simp only [selectSpec, poseidonHashPtrsCompactSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    at h1 h2 h3 h4 hH
+  refine ⟨hc1, hc2, hc3, hc4, hcH, ?_⟩
+  rcases hadv with h0 | ⟨hact, x0, y0, hpre', hhash⟩
+  · exact condAssertEq_complete (F := F) (H := H) "condUnconsOrHash hash" _ h env
+      (activeUncons, ((poseidonHashPtrsCompact (H := H) params _ _).output _, pHash))
+      trivial (Or.inl h0) trivial hhEq
+  · have h0' : env.aux n = x0.tag := by simpa [hact, hpre'] using hgen 0 (by omega)
+    have h1' : env.aux (n + 1) = x0.hash := by simpa [hact, hpre'] using hgen 1 (by omega)
+    have h2' : env.aux (n + 2) = y0.tag := by simpa [hact, hpre'] using hgen 2 (by omega)
+    have h3' : env.aux (n + 3) = y0.hash := by simpa [hact, hpre'] using hgen 3 (by omega)
+    circuit_simp [condAssertEq]
+    apply mul_eq_zero.mpr; right; apply sub_eq_zero.mpr
+    rw [hH, h1, h2, h3, h4]
+    simp only [hact, ↓reduceIte, x, y, Lin.eval_var, Env.get, h0', h1', h2', h3']
+    cases x0; cases y0; exact hhash
+
+theorem condUnconsOrHash_implements {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) :
+    (condUnconsOrHashSpec (F := F) (H := H) proj params).Implements
+      (fun inp => condUnconsOrHash (H := H) proj params inp.1 inp.2.1 inp.2.2.1 inp.2.2.2) :=
+  ⟨condUnconsOrHash_sound proj params, condUnconsOrHash_complete proj params⟩
+
+theorem condUnconsOrHash_honest_output {UserH : Type} [HasConsPreimage UserH F] (proj : H → UserH)
+    (params : PoseidonParams F 5) (n : Nat) (h : H) (env : Env F)
+    (activeUncons pHash : Lin F) (a b : Ptr (Lin F)) (x y : Ptr F)
+    (hact : activeUncons.eval env = 1)
+    (hpre : HasConsPreimage.consPreimage (proj h) (pHash.eval env) = some (x, y))
+    (hh : Honest h env n ((condUnconsOrHash (H := H) proj params activeUncons pHash a b).ops n)) :
+    evalShape (In := Ptr) env ((condUnconsOrHash (H := H) proj params activeUncons pHash a b).output n).1 = x ∧
+    evalShape (In := Ptr) env ((condUnconsOrHash (H := H) proj params activeUncons pHash a b).output n).2.1 = y := by
+  circuit_simp [condUnconsOrHash] at hh ⊢
+  obtain ⟨hgen, _, _, _, _, _, _⟩ := hh
+  have h0' : env.aux n = x.tag := by simpa [hact, hpre] using hgen 0 (by omega)
+  have h1' : env.aux (n + 1) = x.hash := by simpa [hact, hpre] using hgen 1 (by omega)
+  have h2' : env.aux (n + 2) = y.tag := by simpa [hact, hpre] using hgen 2 (by omega)
+  have h3' : env.aux (n + 3) = y.hash := by simpa [hact, hpre] using hgen 3 (by omega)
+  cases x; cases y
+  simp [evalShape_ptr, h0', h1', h2', h3']
+
+/-! ### `condOp1Poseidon` -/
+
+def condOp1PoseidonSpec {UserH : Type} [HasConsPreimage UserH F] [HasCommPreimage UserH F]
+    (proj : H → UserH) (params : PoseidonParams F 5) :
+    Spec F H (Both (Quad Single Single Single Single) Ptr)
+      (Both Ptr (Both Ptr (Triple Single Single Ptr))) where
+  pre inp :=
+    let ((isCarCdr, opCommit, actCons, actComm), _) := inp
+    IsBool isCarCdr ∧ IsBool opCommit ∧ IsBool actCons ∧ IsBool actComm ∧
+    (actCons = 1 → isCarCdr = 1 ∧ opCommit = 0) ∧
+    (actComm = 1 → isCarCdr = 0 ∧ opCommit = 0) ∧
+    (opCommit = 1 → isCarCdr = 0)
+  advice h inp :=
+    let ((_, _, actCons, actComm), v) := inp
+    (actCons = 1 → ∃ a b, HasConsPreimage.consPreimage (proj h) v.hash = some (a, b) ∧
+      poseidonHashPtrs params a b = v.hash) ∧
+    (actComm = 1 → ∃ s p, HasCommPreimage.commPreimage (proj h) v.hash = some (s, p) ∧
+      poseidonCommHash params s p = v.hash)
+  post inp out :=
+    let ((_, opCommit, actCons, actComm), v) := inp
+    let (carPtr, cdrPtr, commitH, commSec, commPayload) := out
+    (actCons = 1 → poseidonHashPtrs params carPtr cdrPtr = v.hash) ∧
+    (opCommit = 1 → commitH = poseidonCommHash params 0 v) ∧
+    (actComm = 1 → poseidonCommHash params commSec commPayload = v.hash)
+
+theorem condOp1Poseidon_sound {UserH : Type} [HasConsPreimage UserH F] [HasCommPreimage UserH F]
+    (proj : H → UserH) (params : PoseidonParams F 5) :
+    (condOp1PoseidonSpec (F := F) (H := H) proj params).Sound
+      (fun inp => condOp1Poseidon (H := H) proj params inp.1.1 inp.1.2.1 inp.1.2.2.1 inp.1.2.2.2 inp.2) := by
+  intro n env ⟨⟨isCarCdr, opCommit, actCons, actComm⟩, v⟩ hpre hc
+  simp only [condOp1PoseidonSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre ⊢
+  obtain ⟨hCarB, hComB, hActConsB, hActCommB, hConsImp, hCommImp, hComImp⟩ := hpre
+  circuit_simp [condOp1Poseidon] at hc ⊢
+  obtain ⟨hc1, hc2, hc3, hc4, hcP, hcEq⟩ := hc
+  have h1 := select_sound (F := F) (H := H) (n + 4) env (opCommit, (0 : Lin F), .var (.aux n)) hComB hc1
+  have h2 := select_sound (F := F) (H := H) _ env (opCommit, v.tag, .var (.aux (n + 1))) hComB hc2
+  have h3 := select_sound (F := F) (H := H) _ env (opCommit, v.hash, .var (.aux (n + 2))) hComB hc3
+  have h4 := mul_sound (F := F) (H := H) _ env (isCarCdr, .var (.aux (n + 3))) trivial hc4
+  have hP := poseidonPermCompactGadget_sound (F := F) (H := H) params _ env _ trivial hcP
+  have hE := condAssertEq_sound (F := F) (H := H) "condOp1Poseidon open hash" _ env
+    (actCons + actComm, (((poseidonPermCompactGadget (H := H) params _).output _)[1], v.hash))
+    trivial hcEq
+  simp only [selectSpec, mulSpec, poseidonPermSpec, permSpec, condAssertEqSpec,
+    evalShape_both, evalShape_single, evalShape_vec, Lin.eval_zero, Lin.eval_var, Env.get,
+    Lin.eval_add] at h1 h2 h3 h4 hP hE
+  have hOut1 := congrArg (fun vec : Vector F 5 => vec[1]) hP
+  simp only [Vector.getElem_map] at hOut1
+  refine ⟨?_, ?_, ?_⟩
+  · intro hact1
+    have ⟨hcc1, hoc0⟩ := hConsImp hact1
+    have hcomm0 : actComm.eval env = 0 := by
+      rcases hActCommB with h0 | h1'
+      · exact h0
+      · exact absurd (hcc1.symm.trans (hCommImp h1').1) one_ne_zero
+    have heq := eq_of_cond_one hE (by simp [hact1, hcomm0])
+    rw [hOut1] at heq
+    have hl0 : ((DomainTag.lurkCommTag : Nat) : F) +
+        ((DomainTag.merkleArity4 : Nat) : F) * 1 - ((DomainTag.lurkCommTag : Nat) : F) * 1 =
+        ((DomainTag.merkleArity4 : Nat) : F) := by ring
+    simpa [poseidonHashPtrs, poseidonHash4, h1, h2, h3, h4, hcc1, hoc0, hl0] using heq
+  · intro hoc1
+    have hcc0 := hComImp hoc1
+    rw [hOut1]
+    simp [poseidonCommHash, h1, h2, h3, h4, hoc1, hcc0]
+  · intro hact1
+    have ⟨hcc0, hoc0⟩ := hCommImp hact1
+    have hcons0 : actCons.eval env = 0 := by
+      rcases hActConsB with h0 | h1'
+      · exact h0
+      · exact absurd (hcc0.symm.trans (hConsImp h1').1) zero_ne_one
+    have heq := eq_of_cond_one hE (by simp [hact1, hcons0])
+    rw [hOut1] at heq
+    simpa [poseidonCommHash, h1, h2, h3, h4, hcc0, hoc0] using heq
+
+theorem condOp1Poseidon_complete {UserH : Type} [HasConsPreimage UserH F] [HasCommPreimage UserH F]
+    (proj : H → UserH) (params : PoseidonParams F 5) :
+    (condOp1PoseidonSpec (F := F) (H := H) proj params).Complete
+      (fun inp => condOp1Poseidon (H := H) proj params inp.1.1 inp.1.2.1 inp.1.2.2.1 inp.1.2.2.2 inp.2) := by
+  intro n h env ⟨⟨isCarCdr, opCommit, actCons, actComm⟩, v⟩ hpre hadv hh
+  simp only [condOp1PoseidonSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre hadv
+  obtain ⟨hCarB, hComB, hActConsB, hActCommB, hConsImp, hCommImp, _⟩ := hpre
+  circuit_simp [condOp1Poseidon, Circuit.allocCount_ops] at hh ⊢
+  obtain ⟨hgen, hh1, hh2, hh3, hh4, hhP, hhEq⟩ := hh
+  have hc1 := select_complete (F := F) (H := H) (n + 4) h env (opCommit, (0 : Lin F), .var (.aux n)) hComB trivial hh1
+  have hc2 := select_complete (F := F) (H := H) _ h env (opCommit, v.tag, .var (.aux (n + 1))) hComB trivial hh2
+  have hc3 := select_complete (F := F) (H := H) _ h env (opCommit, v.hash, .var (.aux (n + 2))) hComB trivial hh3
+  have hc4 := mul_complete (F := F) (H := H) _ h env (isCarCdr, .var (.aux (n + 3))) trivial trivial hh4
+  have h1 := select_sound (F := F) (H := H) (n + 4) env (opCommit, (0 : Lin F), .var (.aux n)) hComB hc1
+  have h2 := select_sound (F := F) (H := H) _ env (opCommit, v.tag, .var (.aux (n + 1))) hComB hc2
+  have h3 := select_sound (F := F) (H := H) _ env (opCommit, v.hash, .var (.aux (n + 2))) hComB hc3
+  have h4 := mul_sound (F := F) (H := H) _ env (isCarCdr, .var (.aux (n + 3))) trivial hc4
+  have hcP := poseidonPermCompactGadget_complete (F := F) (H := H) params _ h env _ trivial trivial hhP
+  have hP := poseidonPermCompactGadget_sound (F := F) (H := H) params _ env _ trivial hcP
+  simp only [selectSpec, mulSpec, poseidonPermSpec, permSpec, evalShape_both, evalShape_single,
+    evalShape_vec, Lin.eval_zero, Lin.eval_var, Env.get] at h1 h2 h3 h4 hP
+  have hOut1 := congrArg (fun vec : Vector F 5 => vec[1]) hP
+  simp only [Vector.getElem_map] at hOut1
+  refine ⟨hc1, hc2, hc3, hc4, hcP, ?_⟩
+  rcases hActConsB with hcons0 | hcons1
+  · rcases hActCommB with hcomm0 | hcomm1
+    · exact condAssertEq_complete (F := F) (H := H) "condOp1Poseidon open hash" _ h env
+        (actCons + actComm, (((poseidonPermCompactGadget (H := H) params _).output _)[1], v.hash))
+        trivial (Or.inl (by simp [Lin.eval_add, hcons0, hcomm0])) trivial hhEq
+    · have ⟨hcc0, hoc0⟩ := hCommImp hcomm1
+      obtain ⟨s0, p0, hpre', hhash⟩ := hadv.2 hcomm1
+      have h0' : env.aux n = s0 := by simpa [hcons0, hcomm1, hpre'] using hgen 0 (by omega)
+      have h1' : env.aux (n + 1) = p0.tag := by simpa [hcons0, hcomm1, hpre'] using hgen 1 (by omega)
+      have h2' : env.aux (n + 2) = p0.hash := by simpa [hcons0, hcomm1, hpre'] using hgen 2 (by omega)
+      circuit_simp [condAssertEq]
+      apply mul_eq_zero.mpr; right; apply sub_eq_zero.mpr
+      rw [hOut1]
+      simpa [poseidonCommHash, h1, h2, h3, h4, hcc0, hoc0, h0', h1', h2'] using hhash
+  · have ⟨hcc1, hoc0⟩ := hConsImp hcons1
+    obtain ⟨a0, b0, hpre', hhash⟩ := hadv.1 hcons1
+    have h0' : env.aux n = a0.tag := by simpa [hcons1, hpre'] using hgen 0 (by omega)
+    have h1' : env.aux (n + 1) = a0.hash := by simpa [hcons1, hpre'] using hgen 1 (by omega)
+    have h2' : env.aux (n + 2) = b0.tag := by simpa [hcons1, hpre'] using hgen 2 (by omega)
+    have h3' : env.aux (n + 3) = b0.hash := by simpa [hcons1, hpre'] using hgen 3 (by omega)
+    have hl0 : ((DomainTag.lurkCommTag : Nat) : F) +
+        ((DomainTag.merkleArity4 : Nat) : F) * 1 - ((DomainTag.lurkCommTag : Nat) : F) * 1 =
+        ((DomainTag.merkleArity4 : Nat) : F) := by ring
+    circuit_simp [condAssertEq]
+    apply mul_eq_zero.mpr; right; apply sub_eq_zero.mpr
+    rw [hOut1]
+    simpa [poseidonHashPtrs, poseidonHash4, h1, h2, h3, h4, hcc1, hoc0, hl0,
+      h0', h1', h2', h3'] using hhash
+
+theorem condOp1Poseidon_implements {UserH : Type} [HasConsPreimage UserH F] [HasCommPreimage UserH F]
+    (proj : H → UserH) (params : PoseidonParams F 5) :
+    (condOp1PoseidonSpec (F := F) (H := H) proj params).Implements
+      (fun inp => condOp1Poseidon (H := H) proj params inp.1.1 inp.1.2.1 inp.1.2.2.1 inp.1.2.2.2 inp.2) :=
+  ⟨condOp1Poseidon_sound proj params, condOp1Poseidon_complete proj params⟩
+
+theorem condOp1Poseidon_honest_cons {UserH : Type} [HasConsPreimage UserH F] [HasCommPreimage UserH F]
+    (proj : H → UserH) (params : PoseidonParams F 5) (n : Nat) (h : H) (env : Env F)
+    (isCarCdr opCommit actCons actComm : Lin F) (v : Ptr (Lin F)) (a b : Ptr F)
+    (hact : actCons.eval env = 1)
+    (hpre : HasConsPreimage.consPreimage (proj h) (v.hash.eval env) = some (a, b))
+    (hh : Honest h env n ((condOp1Poseidon (H := H) proj params isCarCdr opCommit actCons actComm v).ops n)) :
+    let out := (condOp1Poseidon (H := H) proj params isCarCdr opCommit actCons actComm v).output n
+    evalShape (In := Ptr) env out.1 = a ∧ evalShape (In := Ptr) env out.2.1 = b := by
+  circuit_simp [condOp1Poseidon] at hh ⊢
+  obtain ⟨hgen, _, _, _, _, _, _⟩ := hh
+  have h0' : env.aux n = a.tag := by simpa [hact, hpre] using hgen 0 (by omega)
+  have h1' : env.aux (n + 1) = a.hash := by simpa [hact, hpre] using hgen 1 (by omega)
+  have h2' : env.aux (n + 2) = b.tag := by simpa [hact, hpre] using hgen 2 (by omega)
+  have h3' : env.aux (n + 3) = b.hash := by simpa [hact, hpre] using hgen 3 (by omega)
+  cases a; cases b
+  simp [evalShape_ptr, h0', h1', h2', h3']
+
+theorem condOp1Poseidon_honest_comm {UserH : Type} [HasConsPreimage UserH F] [HasCommPreimage UserH F]
+    (proj : H → UserH) (params : PoseidonParams F 5) (n : Nat) (h : H) (env : Env F)
+    (isCarCdr opCommit actCons actComm : Lin F) (v : Ptr (Lin F)) (s : F) (p : Ptr F)
+    (hcons0 : actCons.eval env = 0)
+    (hact : actComm.eval env = 1)
+    (hpre : HasCommPreimage.commPreimage (proj h) (v.hash.eval env) = some (s, p))
+    (hh : Honest h env n ((condOp1Poseidon (H := H) proj params isCarCdr opCommit actCons actComm v).ops n)) :
+    let out := (condOp1Poseidon (H := H) proj params isCarCdr opCommit actCons actComm v).output n
+    out.2.2.2.1.eval env = s ∧ evalShape (In := Ptr) env out.2.2.2.2 = p := by
+  circuit_simp [condOp1Poseidon] at hh ⊢
+  obtain ⟨hgen, _, _, _, _, _, _⟩ := hh
+  have h0' : env.aux n = s := by simpa [hcons0, hact, hpre] using hgen 0 (by omega)
+  have h1' : env.aux (n + 1) = p.tag := by simpa [hcons0, hact, hpre] using hgen 1 (by omega)
+  have h2' : env.aux (n + 2) = p.hash := by simpa [hcons0, hact, hpre] using hgen 2 (by omega)
+  cases p
+  simp [evalShape_ptr, h0', h1', h2']
+
+/-! ### `condOp2Poseidon` -/
+
+def condOp2PoseidonSpec (params : PoseidonParams F 5) :
+    Spec F H (Triple Single Ptr Ptr) Single where
+  pre inp := IsBool inp.1
+  post inp out :=
+    out = if inp.1 = 1 then poseidonHashPtrs params inp.2.1 inp.2.2
+      else poseidonCommHash params inp.2.1.hash inp.2.2
+
+theorem condOp2Poseidon_sound (params : PoseidonParams F 5) :
+    (condOp2PoseidonSpec (F := F) (H := H) params).Sound
+      (fun inp => condOp2Poseidon (H := H) params inp.1 inp.2.1 inp.2.2) := by
+  intro n env ⟨opCons, v1, v2⟩ hpre hc
+  simp only [condOp2PoseidonSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre ⊢
+  circuit_simp [condOp2Poseidon] at hc ⊢
+  obtain ⟨hc1, hc2, hc3, hc4, hcP⟩ := hc
+  have h1 := select_sound (F := F) (H := H) n env (opCons, v1.tag, v1.hash) hpre hc1
+  have h2 := select_sound (F := F) (H := H) _ env (opCons, v1.hash, v2.tag) hpre hc2
+  have h3 := select_sound (F := F) (H := H) _ env (opCons, v2.tag, v2.hash) hpre hc3
+  have h4 := mul_sound (F := F) (H := H) _ env (opCons, v2.hash) trivial hc4
+  have hP := poseidonPermCompactGadget_sound (F := F) (H := H) params _ env _ trivial hcP
+  simp only [selectSpec, mulSpec, poseidonPermSpec, permSpec, evalShape_both, evalShape_single,
+    evalShape_vec] at h1 h2 h3 h4 hP
+  have hOut1 := congrArg (fun vec : Vector F 5 => vec[1]) hP
+  simp only [Vector.getElem_map] at hOut1
+  rw [hOut1]
+  rcases hpre with h0 | h1'
+  · simp [poseidonCommHash, h1, h2, h3, h4, h0]
+  · simp [poseidonHashPtrs, poseidonHash4, h1, h2, h3, h4, h1']
+
+theorem condOp2Poseidon_complete (params : PoseidonParams F 5) :
+    (condOp2PoseidonSpec (F := F) (H := H) params).Complete
+      (fun inp => condOp2Poseidon (H := H) params inp.1 inp.2.1 inp.2.2) := by
+  intro n h env ⟨opCons, v1, v2⟩ hpre _ hh
+  simp only [condOp2PoseidonSpec, evalShape_both, evalShape_single] at hpre
+  circuit_simp [condOp2Poseidon, Circuit.allocCount_ops] at hh ⊢
+  obtain ⟨hh1, hh2, hh3, hh4, hhP⟩ := hh
+  exact ⟨select_complete (F := F) (H := H) n h env (opCons, v1.tag, v1.hash) hpre trivial hh1,
+    select_complete (F := F) (H := H) _ h env (opCons, v1.hash, v2.tag) hpre trivial hh2,
+    select_complete (F := F) (H := H) _ h env (opCons, v2.tag, v2.hash) hpre trivial hh3,
+    mul_complete (F := F) (H := H) _ h env (opCons, v2.hash) trivial trivial hh4,
+    poseidonPermCompactGadget_complete (F := F) (H := H) params _ h env _ trivial trivial hhP⟩
+
+theorem condOp2Poseidon_implements (params : PoseidonParams F 5) :
+    (condOp2PoseidonSpec (F := F) (H := H) params).Implements
+      (fun inp => condOp2Poseidon (H := H) params inp.1 inp.2.1 inp.2.2) :=
+  ⟨condOp2Poseidon_sound params, condOp2Poseidon_complete params⟩
+
+/-! ### `u64ArithPool` -/
+
+def u64ArithPoolSpec :
+    Spec F H (Both (Quad Single Single Single Single) (Quad Single Single Single Single))
+      (Triple Single Single Single) where
+  pre inp :=
+    let ((actAdd, actSub, actMul, actDiv), (a, b, subA, subB)) := inp
+    IsBool actAdd ∧ IsBool actSub ∧ IsBool actMul ∧ IsBool actDiv ∧
+    ¬ (actAdd = 1 ∧ actSub = 1) ∧ ¬ (actAdd = 1 ∧ actMul = 1) ∧ ¬ (actAdd = 1 ∧ actDiv = 1) ∧
+    ¬ (actSub = 1 ∧ actMul = 1) ∧ ¬ (actSub = 1 ∧ actDiv = 1) ∧ ¬ (actMul = 1 ∧ actDiv = 1) ∧
+    (actAdd = 1 → FieldModel.toNat a < 2 ^ 64 ∧ FieldModel.toNat b < 2 ^ 64) ∧
+    (actSub = 1 → FieldModel.toNat subA < 2 ^ 64 ∧ FieldModel.toNat subB < 2 ^ 64) ∧
+    (actMul = 1 → FieldModel.toNat a < 2 ^ 64 ∧ FieldModel.toNat b < 2 ^ 64) ∧
+    (actDiv = 1 → FieldModel.toNat a < 2 ^ 64 ∧ 0 < FieldModel.toNat b ∧ FieldModel.toNat b < 2 ^ 64)
+  post inp out :=
+    let ((actAdd, actSub, actMul, actDiv), (a, b, subA, subB)) := inp
+    let (lo, hi, topBit) := out
+    IsBool topBit ∧
+    (actAdd = 1 → lo = (((FieldModel.toNat a + FieldModel.toNat b) % 2 ^ 64 : Nat) : F)) ∧
+    (actSub = 1 →
+      lo = (((FieldModel.toNat subA + 2 ^ 64 - FieldModel.toNat subB) % 2 ^ 64 : Nat) : F) ∧
+      topBit = if FieldModel.toNat subB ≤ FieldModel.toNat subA then 1 else 0) ∧
+    (actMul = 1 → lo = (((FieldModel.toNat a * FieldModel.toNat b) % 2 ^ 64 : Nat) : F)) ∧
+    (actDiv = 1 →
+      lo = (((FieldModel.toNat a / FieldModel.toNat b : Nat) : F)) ∧
+      hi = (((FieldModel.toNat a % FieldModel.toNat b : Nat) : F)))
+
+private theorem u64ArithPool_sound_aux {n : Nat} {env : Env F}
+    {actAdd actSub actMul actDiv a b subA subB : Lin F}
+    (hmod : 2 ^ 129 ≤ FieldModel.modulus F)
+    (hpre : (u64ArithPoolSpec (F := F) (H := H)).pre
+      (evalShape (In := Both (Quad Single Single Single Single) (Quad Single Single Single Single))
+        env ((actAdd, actSub, actMul, actDiv), (a, b, subA, subB))))
+    (hc : ConstraintsHold env
+      ((u64ArithPool (H := H) actAdd actSub actMul actDiv a b subA subB).ops n)) :
+    (u64ArithPoolSpec (F := F) (H := H)).post
+      (evalShape (In := Both (Quad Single Single Single Single) (Quad Single Single Single Single))
+        env ((actAdd, actSub, actMul, actDiv), (a, b, subA, subB)))
+      (evalShape (In := Triple Single Single Single) env
+        ((u64ArithPool (H := H) actAdd actSub actMul actDiv a b subA subB).output n)) := by
+  simp only [u64ArithPoolSpec, evalShape_both, evalShape_single] at hpre ⊢
+  obtain ⟨hAddB, hSubB, hMulB, hDivB, hdAS, hdAM, hdAD, hdSM, hdSD, hdMD,
+    hAddIn, hSubIn, hMulIn, hDivIn⟩ := hpre
+  have hmod64 : 2 ^ 64 ≤ FieldModel.modulus F := Nat.le_trans two_pow_64_le_129 hmod
+  have hmod65 : 2 ^ 65 ≤ FieldModel.modulus F :=
+    Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
+  dsimp only [u64ArithPool] at hc ⊢
+  simp only [constraintsHold_scope, output_scope, FieldModel.primeField_modulus,
+    decide_eq_true hmod, Lurk.guard_true] at hc ⊢
+  rw [Circuit.constraintsHold_bind_eq, Circuit.size_pure, Nat.add_zero] at hc
+  replace hc := hc.2
+  rw [Circuit.output_bind_eq, Circuit.size_pure, Nat.add_zero]
+  let P : Lin F × Lin F × Lin F → Prop := fun out =>
+    IsBool (out.2.2.eval env) ∧
+    (actAdd.eval env = 1 → out.1.eval env = (((FieldModel.toNat (a.eval env) + FieldModel.toNat (b.eval env)) % 2 ^ 64 : Nat) : F)) ∧
+    (actSub.eval env = 1 →
+      out.1.eval env = (((FieldModel.toNat (subA.eval env) + 2 ^ 64 - FieldModel.toNat (subB.eval env)) % 2 ^ 64 : Nat) : F) ∧
+      out.2.2.eval env = if FieldModel.toNat (subB.eval env) ≤ FieldModel.toNat (subA.eval env) then 1 else 0) ∧
+    (actMul.eval env = 1 → out.1.eval env = (((FieldModel.toNat (a.eval env) * FieldModel.toNat (b.eval env)) % 2 ^ 64 : Nat) : F)) ∧
+    (actDiv.eval env = 1 →
+      out.1.eval env = (((FieldModel.toNat (a.eval env) / FieldModel.toNat (b.eval env) : Nat) : F)) ∧
+      out.2.1.eval env = (((FieldModel.toNat (a.eval env) % FieldModel.toNat (b.eval env) : Nat) : F)))
+  refine bind_sound_step (P := P) (x := (actAdd + actSub + actMul + actDiv, a))
+    (mul_sound (F := F) (H := H)) hc trivial fun aSafe _ haSafe hc => ?_
+  refine bind_sound_step (P := P) (x := (actAdd + actSub + actMul + actDiv, b))
+    (mul_sound (F := F) (H := H)) hc trivial fun bSafe0 _ hbSafe0 hc => ?_
+  refine bind_sound_step (P := P) (x := (actSub, subA))
+    (mul_sound (F := F) (H := H)) hc trivial fun subASafe _ hsubASafe hc => ?_
+  refine bind_sound_step (P := P) (x := (actSub, subB))
+    (mul_sound (F := F) (H := H)) hc trivial fun subBSafe _ hsubBSafe hc => ?_
+  refine bind_sound_step (P := P) (x := (actDiv, b, (1 : Lin F)))
+    (select_sound (F := F) (H := H)) hc hDivB fun bDivSafe n5 hbDivSafe hc => ?_
+  simp only [mulSpec, selectSpec, evalShape_both, evalShape_single, Lin.eval_add, Lin.eval_one]
+    at haSafe hbSafe0 hsubASafe hsubBSafe hbDivSafe
+  circuit_simp at hc ⊢
+  obtain ⟨hcLo, hcHi, hcDiffMul, hcDiffBits, hcTopB, hcEqAdd, hcEqSub, hcProd, hcEqMul, hcQB, hcEqDiv⟩ := hc
+  set lo : Lin F := .var (.aux n5)
+  set hi : Lin F := .var (.aux (n5 + 1))
+  set topBit : Lin F := .var (.aux (n5 + 2))
+  have hLo := toBits_sound_canonical (F := F) (H := H) 64 hmod64 (n5 + 3) env lo trivial hcLo
+  have hHi := toBits_sound_canonical (F := F) (H := H) 64 hmod64 _ env hi trivial hcHi
+  have hDiffM := mul_sound (F := F) (H := H) _ env (actDiv, bDivSafe - 1 - hi) trivial hcDiffMul
+  have hDiffB := toBits_sound_canonical (F := F) (H := H) 64 hmod64 _ env _ trivial hcDiffBits
+  have hTopB : IsBool (topBit.eval env) := by
+    have := assertBool_sound (F := F) (H := H) "u64ArithPool topBit" _ env topBit trivial hcTopB
+    simpa [assertBoolSpec, evalShape_single] using this
+  have hEqAdd := condAssertEq_sound (F := F) (H := H) "u64ArithPool add" _ env
+    (actAdd, (lo + .scale (pow2 64) topBit, aSafe + bSafe0)) trivial hcEqAdd
+  have hEqSub := condAssertEq_sound (F := F) (H := H) "u64ArithPool subCmp" _ env
+    (actSub, (lo + .scale (pow2 64) topBit, subASafe + .const (pow2 64) - subBSafe)) trivial hcEqSub
+  have hProd := mul_sound (F := F) (H := H) _ env (aSafe, bSafe0) trivial hcProd
+  have hEqMul := condAssertEq_sound (F := F) (H := H) "u64ArithPool mul" _ env
+    (actMul, (lo + .scale (pow2 64) hi, (mul aSafe bSafe0).output _)) trivial hcEqMul
+  have hQB := mul_sound (F := F) (H := H) _ env (lo, bDivSafe) trivial hcQB
+  have hEqDiv := condAssertEq_sound (F := F) (H := H) "u64ArithPool divMod" _ env
+    (actDiv, ((mul lo bDivSafe).output _ + hi, aSafe)) trivial hcEqDiv
+  simp only [toBitsCanonicalSpec, mulSpec, condAssertEqSpec, evalShape_both, evalShape_single,
+    evalShape_vec, Lin.eval_add, Lin.eval_sub, Lin.eval_const, Lin.eval_scale, Lin.eval_one]
+    at hLo hHi hDiffM hDiffB hEqAdd hEqSub hProd hEqMul hQB hEqDiv
+  have hlo_lt : FieldModel.toNat (lo.eval env) < 2 ^ 64 := hLo.2.1
+  have hhi_lt : FieldModel.toNat (hi.eval env) < 2 ^ 64 := hHi.2.1
+  have htb_nat : FieldModel.toNat (topBit.eval env) < 2 := by
+    rcases hTopB with h0 | h1
+    · simp [h0]
+    · simp [h1]
+  have hcast_eq_nat : ∀ x y : Nat, x < FieldModel.modulus F → y < FieldModel.modulus F →
+      ((x : Nat) : F) = ((y : Nat) : F) → x = y := by
+    intro x y hx hy heq
+    have := congrArg FieldModel.toNat heq
+    rwa [FieldModel.toNat_natCast_of_lt hx, FieldModel.toNat_natCast_of_lt hy] at this
+  refine ⟨hTopB, ?_, ?_, ?_, ?_⟩
+  · intro h1
+    have hS0 : actSub.eval env = 0 := hSubB.resolve_right (fun h => hdAS ⟨h1, h⟩)
+    have hM0 : actMul.eval env = 0 := hMulB.resolve_right (fun h => hdAM ⟨h1, h⟩)
+    have hD0 : actDiv.eval env = 0 := hDivB.resolve_right (fun h => hdAD ⟨h1, h⟩)
+    have hsum1 : actAdd.eval env + actSub.eval env + actMul.eval env + actDiv.eval env = 1 := by
+      simp [h1, hS0, hM0, hD0]
+    have heq := eq_of_cond_one hEqAdd h1
+    rw [haSafe, hbSafe0, hsum1, one_mul, one_mul] at heq
+    have ⟨ha64, hb64⟩ := hAddIn h1
+    set loN := FieldModel.toNat (lo.eval env)
+    set tbN := FieldModel.toNat (topBit.eval env)
+    have hnat : loN + 2 ^ 64 * tbN = FieldModel.toNat (a.eval env) + FieldModel.toNat (b.eval env) := by
+      apply hcast_eq_nat _ _ (Nat.lt_of_lt_of_le (by omega) hmod) (Nat.lt_of_lt_of_le (by omega) hmod)
+      simp only [Nat.cast_add, Nat.cast_mul, loN, tbN, FieldModel.cast_toNat]
+      simpa [pow2] using heq
+    have hmod_eq : (FieldModel.toNat (a.eval env) + FieldModel.toNat (b.eval env)) % 2 ^ 64 = loN := by
+      rw [← hnat, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hlo_lt]
+    rw [hmod_eq]; exact (FieldModel.cast_toNat _).symm
+  · intro h1
+    have heq := eq_of_cond_one hEqSub h1
+    rw [hsubASafe, hsubBSafe, h1, one_mul, one_mul] at heq
+    have ⟨ha64, hb64⟩ := hSubIn h1
+    have ⟨hD_toNat, hD_lt⟩ := diff_pow2_toNat 64 hmod65 ha64 hb64
+    set loN := FieldModel.toNat (lo.eval env)
+    set tbN := FieldModel.toNat (topBit.eval env)
+    set D := FieldModel.toNat (subA.eval env) + 2 ^ 64 - FieldModel.toNat (subB.eval env)
+    have hnat : loN + 2 ^ 64 * tbN = D := by
+      apply hcast_eq_nat _ _ (Nat.lt_of_lt_of_le (by omega) hmod) (Nat.lt_of_lt_of_le (by omega) hmod)
+      simp only [Nat.cast_add, Nat.cast_mul, loN, tbN, FieldModel.cast_toNat]
+      rw [← hD_toNat, FieldModel.cast_toNat]
+      simpa [pow2] using heq
+    have hmod_eq : D % 2 ^ 64 = loN := by
+      rw [← hnat, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hlo_lt]
+    constructor
+    · rw [hmod_eq]; exact (FieldModel.cast_toNat _).symm
+    · rcases hTopB with htb0 | htb1
+      · have htbN0 : tbN = 0 := by simp [tbN, htb0]
+        have hlt : FieldModel.toNat (subA.eval env) < FieldModel.toNat (subB.eval env) := by omega
+        simp [htb0, Nat.not_le.mpr hlt]
+      · have htbN1 : tbN = 1 := by simp [tbN, htb1]
+        have hle : FieldModel.toNat (subB.eval env) ≤ FieldModel.toNat (subA.eval env) := by omega
+        simp [htb1, hle]
+  · intro h1
+    have hA0 : actAdd.eval env = 0 := hAddB.resolve_right (fun h => hdAM ⟨h, h1⟩)
+    have hS0 : actSub.eval env = 0 := hSubB.resolve_right (fun h => hdSM ⟨h, h1⟩)
+    have hD0 : actDiv.eval env = 0 := hDivB.resolve_right (fun h => hdMD ⟨h1, h⟩)
+    have hsum1 : actAdd.eval env + actSub.eval env + actMul.eval env + actDiv.eval env = 1 := by
+      simp [h1, hA0, hS0, hD0]
+    have heq := eq_of_cond_one hEqMul h1
+    rw [hProd, haSafe, hbSafe0, hsum1, one_mul, one_mul] at heq
+    have ⟨ha64, hb64⟩ := hMulIn h1
+    set loN := FieldModel.toNat (lo.eval env)
+    set hiN := FieldModel.toNat (hi.eval env)
+    have hmul_lt : FieldModel.toNat (a.eval env) * FieldModel.toNat (b.eval env) < 2 ^ 128 := by
+      calc FieldModel.toNat (a.eval env) * FieldModel.toNat (b.eval env)
+          < 2 ^ 64 * 2 ^ 64 := Nat.mul_lt_mul_of_lt_of_lt ha64 hb64
+        _ = 2 ^ 128 := by norm_num
+    have hsum_lt : loN + 2 ^ 64 * hiN < 2 ^ 128 := by
+      have : 2 ^ 64 * hiN ≤ 2 ^ 64 * (2 ^ 64 - 1) := Nat.mul_le_mul_left _ (by omega)
+      omega
+    have hnat : loN + 2 ^ 64 * hiN = FieldModel.toNat (a.eval env) * FieldModel.toNat (b.eval env) := by
+      apply hcast_eq_nat _ _ (Nat.lt_of_lt_of_le (by omega) hmod) (Nat.lt_of_lt_of_le (by omega) hmod)
+      simp only [Nat.cast_add, Nat.cast_mul, loN, hiN, FieldModel.cast_toNat]
+      simpa [pow2] using heq
+    have hmod_eq : (FieldModel.toNat (a.eval env) * FieldModel.toNat (b.eval env)) % 2 ^ 64 = loN := by
+      rw [← hnat, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hlo_lt]
+    rw [hmod_eq]; exact (FieldModel.cast_toNat _).symm
+  · intro h1
+    have hA0 : actAdd.eval env = 0 := hAddB.resolve_right (fun h => hdAD ⟨h, h1⟩)
+    have hS0 : actSub.eval env = 0 := hSubB.resolve_right (fun h => hdSD ⟨h, h1⟩)
+    have hM0 : actMul.eval env = 0 := hMulB.resolve_right (fun h => hdMD ⟨h, h1⟩)
+    have hsum1 : actAdd.eval env + actSub.eval env + actMul.eval env + actDiv.eval env = 1 := by
+      simp [h1, hA0, hS0, hM0]
+    have heq := eq_of_cond_one hEqDiv h1
+    rw [hQB, haSafe, hbDivSafe, hsum1, one_mul] at heq
+    simp only [h1, ↓reduceIte] at heq
+    have ⟨ha64, hbpos, hb64⟩ := hDivIn h1
+    set aN := FieldModel.toNat (a.eval env)
+    set bN := FieldModel.toNat (b.eval env)
+    set qN := FieldModel.toNat (lo.eval env)
+    set rN := FieldModel.toNat (hi.eval env)
+    have hd_lt : FieldModel.toNat ((b.eval env) - 1 - hi.eval env) < 2 ^ 64 := by
+      have := hDiffB.2.1
+      rw [hDiffM, h1, one_mul, hbDivSafe] at this
+      simpa [h1] using this
+    set dN := FieldModel.toNat ((b.eval env) - 1 - hi.eval env)
+    have hr_lt_b : rN < bN := by
+      have hnat : dN + 1 + rN = bN := by
+        apply hcast_eq_nat _ _ (Nat.lt_of_lt_of_le (by omega) hmod) (Nat.lt_of_lt_of_le hb64 hmod64)
+        simp only [Nat.cast_add, Nat.cast_one, dN, rN, bN, FieldModel.cast_toNat]
+        ring
+      omega
+    have hqb_lt : qN * bN < 2 ^ 128 := by
+      calc qN * bN < 2 ^ 64 * 2 ^ 64 := Nat.mul_lt_mul_of_lt_of_lt hlo_lt hb64
+        _ = 2 ^ 128 := by norm_num
+    have hdiv_eq : qN * bN + rN = aN := by
+      apply hcast_eq_nat _ _ (Nat.lt_of_lt_of_le (by omega) hmod) (Nat.lt_of_lt_of_le ha64 hmod64)
+      simp only [Nat.cast_add, Nat.cast_mul, qN, bN, rN, aN, FieldModel.cast_toNat]
+      exact heq
+    have hq_eq : aN / bN = qN := by
+      rw [← hdiv_eq, Nat.mul_comm, Nat.mul_add_div hbpos, Nat.div_eq_of_lt hr_lt_b, Nat.add_zero]
+    have hr_eq : aN % bN = rN := by
+      rw [← hdiv_eq, Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hr_lt_b]
+    exact ⟨by rw [hq_eq]; exact (FieldModel.cast_toNat _).symm,
+      by rw [hr_eq]; exact (FieldModel.cast_toNat _).symm⟩
+
+theorem u64ArithPool_sound :
+    (u64ArithPoolSpec (F := F) (H := H)).Sound
+      (fun inp => u64ArithPool (H := H) inp.1.1 inp.1.2.1 inp.1.2.2.1 inp.1.2.2.2
+        inp.2.1 inp.2.2.1 inp.2.2.2.1 inp.2.2.2.2) := by
+  intro n env ⟨⟨actAdd, actSub, actMul, actDiv⟩, ⟨a, b, subA, subB⟩⟩ hpre hc
+  by_cases hmod : 2 ^ 129 ≤ FieldModel.modulus F
+  · exact u64ArithPool_sound_aux hmod hpre hc
+  · dsimp only [u64ArithPool] at hc
+    circuit_simp [FieldModel.primeField_modulus, decide_eq_false hmod] at hc
+
+theorem u64ArithPool_complete (hmod : 2 ^ 129 ≤ FieldModel.modulus F) :
+    (u64ArithPoolSpec (F := F) (H := H)).Complete
+      (fun inp => u64ArithPool (H := H) inp.1.1 inp.1.2.1 inp.1.2.2.1 inp.1.2.2.2
+        inp.2.1 inp.2.2.1 inp.2.2.2.1 inp.2.2.2.2) := by
+  intro n h env ⟨⟨actAdd, actSub, actMul, actDiv⟩, ⟨a, b, subA, subB⟩⟩ hpre _ hh
+  simp only [u64ArithPoolSpec, evalShape_both, evalShape_single] at hpre
+  obtain ⟨hAddB, hSubB, hMulB, hDivB, hdAS, hdAM, hdAD, hdSM, hdSD, hdMD,
+    hAddIn, hSubIn, hMulIn, hDivIn⟩ := hpre
+  have hmod64 : 2 ^ 64 ≤ FieldModel.modulus F := Nat.le_trans two_pow_64_le_129 hmod
+  have hmod65 : 2 ^ 65 ≤ FieldModel.modulus F :=
+    Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
+  dsimp only [u64ArithPool] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope, FieldModel.primeField_modulus,
+    decide_eq_true hmod, Lurk.guard_true] at hh ⊢
+  rw [Circuit.honest_bind_eq, Circuit.size_pure, Nat.add_zero] at hh
+  replace hh := hh.2
+  rw [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, Circuit.size_pure, Nat.add_zero]
+  refine ⟨constraintsHold_nil env, ?_⟩
+  refine bind_complete_step (x := (actAdd + actSub + actMul + actDiv, a))
+    (mul_implements (F := F) (H := H)) hh trivial trivial fun aSafe _ haSafe hh => ?_
+  refine bind_complete_step (x := (actAdd + actSub + actMul + actDiv, b))
+    (mul_implements (F := F) (H := H)) hh trivial trivial fun bSafe0 _ hbSafe0 hh => ?_
+  refine bind_complete_step (x := (actSub, subA))
+    (mul_implements (F := F) (H := H)) hh trivial trivial fun subASafe _ hsubASafe hh => ?_
+  refine bind_complete_step (x := (actSub, subB))
+    (mul_implements (F := F) (H := H)) hh trivial trivial fun subBSafe _ hsubBSafe hh => ?_
+  refine bind_complete_step (x := (actDiv, b, (1 : Lin F)))
+    (select_implements (F := F) (H := H)) hh hDivB trivial fun bDivSafe n5 hbDivSafe hh => ?_
+  simp only [mulSpec, selectSpec, evalShape_both, evalShape_single, Lin.eval_add, Lin.eval_one]
+    at haSafe hbSafe0 hsubASafe hsubBSafe hbDivSafe
+  circuit_simp [Circuit.allocCount_ops] at hh ⊢
+  obtain ⟨hgen, hhLo, hhHi, hhDiffMul, hhDiffBits, hhTopB, hhEqAdd, hhEqSub, hhProd, hhEqMul, hhQB, hhEqDiv⟩ := hh
+  set lo : Lin F := .var (.aux n5)
+  set hi : Lin F := .var (.aux (n5 + 1))
+  set topBit : Lin F := .var (.aux (n5 + 2))
+  have hlo_lt : FieldModel.toNat (lo.eval env) < 2 ^ 64 ∧
+      FieldModel.toNat (hi.eval env) < 2 ^ 64 ∧
+      IsBool (topBit.eval env) ∧
+      (actDiv.eval env = 1 → FieldModel.toNat ((bDivSafe - 1 - hi).eval env) < 2 ^ 64) ∧
+      (actAdd.eval env = 1 → lo.eval env + pow2 64 * topBit.eval env = aSafe.eval env + bSafe0.eval env) ∧
+      (actSub.eval env = 1 → lo.eval env + pow2 64 * topBit.eval env = subASafe.eval env + pow2 64 - subBSafe.eval env) ∧
+      (actMul.eval env = 1 → lo.eval env + pow2 64 * hi.eval env = aSafe.eval env * bSafe0.eval env) ∧
+      (actDiv.eval env = 1 → lo.eval env * bDivSafe.eval env + hi.eval env = aSafe.eval env) := by
+    have hg0 := hgen 0 (by omega)
+    have hg1 := hgen 1 (by omega)
+    have hg2 := hgen 2 (by omega)
+    simp only [Nat.add_zero] at hg0
+    rcases hAddB with hA0 | hA1
+    · rcases hSubB with hS0 | hS1
+      · rcases hMulB with hM0 | hM1
+        · rcases hDivB with hD0 | hD1
+          · -- all 4 inactive
+            simp only [hA0, hS0, hM0, hD0, zero_ne_one, ↓reduceIte] at hg0 hg1 hg2
+            refine ⟨by simp [lo, hg0], by simp [hi, hg1], Or.inl (by simp [topBit, hg2]),
+              fun h => absurd (hD0.symm.trans h) zero_ne_one,
+              fun h => absurd (hA0.symm.trans h) zero_ne_one,
+              fun h => absurd (hS0.symm.trans h) zero_ne_one,
+              fun h => absurd (hM0.symm.trans h) zero_ne_one,
+              fun h => absurd (hD0.symm.trans h) zero_ne_one⟩
+          · -- actDiv = 1
+            have ⟨ha64, hbpos, hb64⟩ := hDivIn hD1
+            have hsum1 : actAdd.eval env + actSub.eval env + actMul.eval env + actDiv.eval env = 1 := by
+              simp [hA0, hS0, hM0, hD1]
+            have haS : aSafe.eval env = a.eval env := by rw [haSafe, hsum1, one_mul]
+            have hbD : bDivSafe.eval env = b.eval env := by rw [hbDivSafe]; simp [hD1]
+            have hb_ne : b.eval env ≠ 0 := by
+              intro hb0; rw [hb0, FieldModel.toNat_zero] at hbpos; omega
+            simp only [hA0, hS0, hM0, hD1, zero_ne_one, ↓reduceIte] at hg0 hg1 hg2
+            set aN := FieldModel.toNat (a.eval env)
+            set bN := FieldModel.toNat (b.eval env)
+            have hq_lt : aN / bN < 2 ^ 64 := Nat.lt_of_le_of_lt (Nat.div_le_self aN bN) ha64
+            have hr_lt : aN % bN < 2 ^ 64 := Nat.lt_trans (Nat.mod_lt aN hbpos) hb64
+            have hlo_eq : lo.eval env = ((aN / bN : Nat) : F) := by
+              simpa [lo, haS, hbD, hb_ne, FieldModel.primeField_toNat] using hg0
+            have hhi_eq : hi.eval env = ((aN % bN : Nat) : F) := by
+              simpa [hi, haS, hbD, hb_ne, FieldModel.primeField_toNat] using hg1
+            have htb_eq : topBit.eval env = 0 := by simpa [topBit, hbD, hb_ne] using hg2
+            refine ⟨by rw [hlo_eq, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hq_lt hmod64)]; exact hq_lt,
+              by rw [hhi_eq, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hr_lt hmod64)]; exact hr_lt,
+              Or.inl htb_eq, ?_, fun h => absurd (hA0.symm.trans h) zero_ne_one,
+              fun h => absurd (hS0.symm.trans h) zero_ne_one,
+              fun h => absurd (hM0.symm.trans h) zero_ne_one, ?_⟩
+            · intro _
+              have hr_lt_b : aN % bN < bN := Nat.mod_lt aN hbpos
+              have hd_lt : bN - 1 - aN % bN < 2 ^ 64 := by omega
+              have hd_cast : ((bN - 1 - aN % bN : Nat) : F) = (bDivSafe - 1 - hi).eval env := by
+                have hadd : (bN - 1 - aN % bN) + 1 + aN % bN = bN := by omega
+                have h1 := congrArg (Nat.cast (R := F)) hadd
+                simp only [Nat.cast_add, Nat.cast_one, bN, FieldModel.cast_toNat] at h1
+                simp only [Lin.eval_sub, Lin.eval_one, hbD, hhi_eq]
+                linear_combination h1
+              rw [← hd_cast, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hd_lt hmod64)]
+              exact hd_lt
+            · intro _
+              rw [hlo_eq, hhi_eq, haS, hbD]
+              have hdiv := Nat.div_add_mod aN bN
+              have h1 := congrArg (Nat.cast (R := F)) hdiv
+              simp only [Nat.cast_add, Nat.cast_mul, aN, bN, FieldModel.cast_toNat] at h1
+              linear_combination h1
+        · -- actMul = 1
+          have hD0 : actDiv.eval env = 0 := hDivB.resolve_right (fun h => hdMD ⟨hM1, h⟩)
+          have ⟨ha64, hb64⟩ := hMulIn hM1
+          have hsum1 : actAdd.eval env + actSub.eval env + actMul.eval env + actDiv.eval env = 1 := by
+            simp [hA0, hS0, hM1, hD0]
+          have haS : aSafe.eval env = a.eval env := by rw [haSafe, hsum1, one_mul]
+          have hbS : bSafe0.eval env = b.eval env := by rw [hbSafe0, hsum1, one_mul]
+          simp only [hA0, hS0, hM1, zero_ne_one, ↓reduceIte] at hg0 hg1 hg2
+          set pN := FieldModel.toNat (a.eval env) * FieldModel.toNat (b.eval env)
+          have hp_lt : pN < 2 ^ 128 := by
+            calc pN < 2 ^ 64 * 2 ^ 64 := Nat.mul_lt_mul_of_lt_of_lt ha64 hb64
+              _ = 2 ^ 128 := by norm_num
+          have hlo_lt' : pN % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by omega)
+          have hhi_lt' : pN / 2 ^ 64 < 2 ^ 64 := (Nat.div_lt_iff_lt_mul (by omega)).mpr (by omega)
+          have hlo_eq : lo.eval env = ((pN % 2 ^ 64 : Nat) : F) := by
+            simpa [lo, haS, hbS, pN, FieldModel.primeField_toNat] using hg0
+          have hhi_eq : hi.eval env = ((pN / 2 ^ 64 : Nat) : F) := by
+            simpa [hi, haS, hbS, pN, FieldModel.primeField_toNat] using hg1
+          have htb_eq : topBit.eval env = 0 := by simpa [topBit] using hg2
+          refine ⟨by rw [hlo_eq, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hlo_lt' hmod64)]; exact hlo_lt',
+            by rw [hhi_eq, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hhi_lt' hmod64)]; exact hhi_lt',
+            Or.inl htb_eq, fun h => absurd (hD0.symm.trans h) zero_ne_one,
+            fun h => absurd (hA0.symm.trans h) zero_ne_one,
+            fun h => absurd (hS0.symm.trans h) zero_ne_one, ?_,
+            fun h => absurd (hD0.symm.trans h) zero_ne_one⟩
+          intro _
+          rw [hlo_eq, hhi_eq, haS, hbS]
+          have hdiv := Nat.div_add_mod pN (2 ^ 64)
+          have h1 := congrArg (Nat.cast (R := F)) hdiv
+          simp only [Nat.cast_add, Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat, pN,
+            FieldModel.cast_toNat, pow2] at h1 ⊢
+          linear_combination h1
+      · -- actSub = 1
+        have hM0 : actMul.eval env = 0 := hMulB.resolve_right (fun h => hdSM ⟨hS1, h⟩)
+        have hD0 : actDiv.eval env = 0 := hDivB.resolve_right (fun h => hdSD ⟨hS1, h⟩)
+        have ⟨ha64, hb64⟩ := hSubIn hS1
+        have hsA : subASafe.eval env = subA.eval env := by rw [hsubASafe, hS1, one_mul]
+        have hsB : subBSafe.eval env = subB.eval env := by rw [hsubBSafe, hS1, one_mul]
+        simp only [hA0, hS1, zero_ne_one, ↓reduceIte] at hg0 hg1 hg2
+        set dN := FieldModel.toNat (subA.eval env) + 2 ^ 64 - FieldModel.toNat (subB.eval env)
+        have hd_lt : dN < 2 ^ 65 := by omega
+        have hlo_lt' : dN % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by omega)
+        have htb_le : dN / 2 ^ 64 < 2 := (Nat.div_lt_iff_lt_mul (by omega)).mpr (by omega)
+        have hlo_eq : lo.eval env = ((dN % 2 ^ 64 : Nat) : F) := by
+          simpa [lo, hsA, hsB, dN, FieldModel.primeField_toNat] using hg0
+        have hhi_eq : hi.eval env = 0 := by simpa [hi] using hg1
+        have htb_eq : topBit.eval env = ((dN / 2 ^ 64 : Nat) : F) := by
+          simpa [topBit, hsA, hsB, dN, FieldModel.primeField_toNat] using hg2
+        have htb_bool : IsBool (topBit.eval env) := by
+          rw [htb_eq]
+          have h01 : dN / 2 ^ 64 = 0 ∨ dN / 2 ^ 64 = 1 := by omega
+          rcases h01 with h0' | h1'
+          · rw [h0']; exact Or.inl Nat.cast_zero
+          · rw [h1']; exact Or.inr Nat.cast_one
+        refine ⟨by rw [hlo_eq, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hlo_lt' hmod64)]; exact hlo_lt',
+          by simp [hhi_eq], htb_bool, fun h => absurd (hD0.symm.trans h) zero_ne_one,
+          fun h => absurd (hA0.symm.trans h) zero_ne_one, ?_, fun h => absurd (hM0.symm.trans h) zero_ne_one,
+          fun h => absurd (hD0.symm.trans h) zero_ne_one⟩
+        intro _
+        rw [hlo_eq, htb_eq, hsA, hsB]
+        have hdiv := Nat.div_add_mod dN (2 ^ 64)
+        have ⟨hD_toNat, _⟩ := diff_pow2_toNat 64 hmod65 ha64 hb64
+        have hD_cast : ((dN : Nat) : F) = subA.eval env + pow2 64 - subB.eval env := by
+          change ((FieldModel.toNat (subA.eval env) + 2 ^ 64 - FieldModel.toNat (subB.eval env) : Nat) : F) = _
+          rw [← hD_toNat, FieldModel.cast_toNat]
+        have h1 := congrArg (Nat.cast (R := F)) hdiv
+        rw [hD_cast] at h1
+        simp only [Nat.cast_add, Nat.cast_mul, pow2] at h1 ⊢
+        linear_combination h1
+    · -- actAdd = 1
+      have hS0 : actSub.eval env = 0 := hSubB.resolve_right (fun h => hdAS ⟨hA1, h⟩)
+      have hM0 : actMul.eval env = 0 := hMulB.resolve_right (fun h => hdAM ⟨hA1, h⟩)
+      have hD0 : actDiv.eval env = 0 := hDivB.resolve_right (fun h => hdAD ⟨hA1, h⟩)
+      have ⟨ha64, hb64⟩ := hAddIn hA1
+      have hsum1 : actAdd.eval env + actSub.eval env + actMul.eval env + actDiv.eval env = 1 := by
+        simp [hA1, hS0, hM0, hD0]
+      have haS : aSafe.eval env = a.eval env := by rw [haSafe, hsum1, one_mul]
+      have hbS : bSafe0.eval env = b.eval env := by rw [hbSafe0, hsum1, one_mul]
+      simp only [hA1, ↓reduceIte] at hg0 hg1 hg2
+      set sN := FieldModel.toNat (a.eval env) + FieldModel.toNat (b.eval env)
+      have hs_lt : sN < 2 ^ 65 := by omega
+      have hlo_lt' : sN % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by omega)
+      have htb_le : sN / 2 ^ 64 < 2 := (Nat.div_lt_iff_lt_mul (by omega)).mpr (by omega)
+      have hlo_eq : lo.eval env = ((sN % 2 ^ 64 : Nat) : F) := by
+        simpa [lo, haS, hbS, sN, FieldModel.primeField_toNat] using hg0
+      have hhi_eq : hi.eval env = 0 := by simpa [hi] using hg1
+      have htb_eq : topBit.eval env = ((sN / 2 ^ 64 : Nat) : F) := by
+        simpa [topBit, haS, hbS, sN, FieldModel.primeField_toNat] using hg2
+      have htb_bool : IsBool (topBit.eval env) := by
+        rw [htb_eq]
+        have h01 : sN / 2 ^ 64 = 0 ∨ sN / 2 ^ 64 = 1 := by omega
+        rcases h01 with h0' | h1'
+        · rw [h0']; exact Or.inl Nat.cast_zero
+        · rw [h1']; exact Or.inr Nat.cast_one
+      refine ⟨by rw [hlo_eq, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hlo_lt' hmod64)]; exact hlo_lt',
+        by simp [hhi_eq], htb_bool, fun h => absurd (hD0.symm.trans h) zero_ne_one, ?_,
+        fun h => absurd (hS0.symm.trans h) zero_ne_one, fun h => absurd (hM0.symm.trans h) zero_ne_one,
+        fun h => absurd (hD0.symm.trans h) zero_ne_one⟩
+      intro _
+      rw [hlo_eq, htb_eq, haS, hbS]
+      have hdiv := Nat.div_add_mod sN (2 ^ 64)
+      have h1 := congrArg (Nat.cast (R := F)) hdiv
+      simp only [Nat.cast_add, Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat, sN,
+        FieldModel.cast_toNat, pow2] at h1 ⊢
+      linear_combination h1
+  obtain ⟨hLoLt, hHiLt, hTbB, hDivDiffLt, hEqAdd', hEqSub', hEqMul', hEqDiv'⟩ := hlo_lt
+  have hcLo := (toBits_implements_canonical (F := F) (H := H) 64 hmod64).complete (n5 + 3) h env lo trivial hLoLt hhLo
+  have hcHi := (toBits_implements_canonical (F := F) (H := H) 64 hmod64).complete _ h env hi trivial hHiLt hhHi
+  have hcDiffMul := mul_complete (F := F) (H := H) _ h env (actDiv, bDivSafe - 1 - hi) trivial trivial hhDiffMul
+  have hDiffM := mul_sound (F := F) (H := H) _ env (actDiv, bDivSafe - 1 - hi) trivial hcDiffMul
+  simp only [mulSpec, evalShape_both, evalShape_single] at hDiffM
+  have hcTopB := assertBool_complete (F := F) (H := H) "u64ArithPool topBit" _ h env topBit trivial hTbB trivial hhTopB
+  have hcEqAdd := condAssertEq_complete (F := F) (H := H) "u64ArithPool add" _ h env
+    (actAdd, (lo + .scale (pow2 64) topBit, aSafe + bSafe0)) trivial
+    (match hAddB with | Or.inl h0 => Or.inl h0 | Or.inr h1 => Or.inr (by simpa [evalShape_both, evalShape_single, Lin.eval_add, Lin.eval_scale] using hEqAdd' h1))
+    trivial hhEqAdd
+  have hcEqSub := condAssertEq_complete (F := F) (H := H) "u64ArithPool subCmp" _ h env
+    (actSub, (lo + .scale (pow2 64) topBit, subASafe + .const (pow2 64) - subBSafe)) trivial
+    (match hSubB with | Or.inl h0 => Or.inl h0 | Or.inr h1 => Or.inr (by simpa [evalShape_both, evalShape_single, Lin.eval_add, Lin.eval_sub, Lin.eval_const, Lin.eval_scale] using hEqSub' h1))
+    trivial hhEqSub
+  have hcProd := mul_complete (F := F) (H := H) _ h env (aSafe, bSafe0) trivial trivial hhProd
+  have hProd := mul_sound (F := F) (H := H) _ env (aSafe, bSafe0) trivial hcProd
+  simp only [mulSpec, evalShape_both, evalShape_single] at hProd
+  have hcEqMul := condAssertEq_complete (F := F) (H := H) "u64ArithPool mul" _ h env
+    (actMul, (lo + .scale (pow2 64) hi, (mul aSafe bSafe0).output _)) trivial
+    (match hMulB with | Or.inl h0 => Or.inl h0 | Or.inr h1 => Or.inr (by simpa [evalShape_both, evalShape_single, hProd, Lin.eval_add, Lin.eval_scale] using hEqMul' h1))
+    trivial hhEqMul
+  have hcQB := mul_complete (F := F) (H := H) _ h env (lo, bDivSafe) trivial trivial hhQB
+  have hQB := mul_sound (F := F) (H := H) _ env (lo, bDivSafe) trivial hcQB
+  simp only [mulSpec, evalShape_both, evalShape_single] at hQB
+  have hcEqDiv := condAssertEq_complete (F := F) (H := H) "u64ArithPool divMod" _ h env
+    (actDiv, ((mul lo bDivSafe).output _ + hi, aSafe)) trivial
+    (match hDivB with | Or.inl h0 => Or.inl h0 | Or.inr h1 => Or.inr (by simpa [evalShape_both, evalShape_single, Lin.eval_add, hQB] using hEqDiv' h1))
+    trivial hhEqDiv
+  refine ⟨hcLo, hcHi, hcDiffMul, ?_, hcTopB, hcEqAdd, hcEqSub, hcProd, hcEqMul, hcQB, hcEqDiv⟩
+  refine (toBits_implements_canonical (F := F) (H := H) 64 hmod64).complete _ h env _ trivial ?_ hhDiffBits
+  simp only [toBitsCanonicalSpec, evalShape_single]
+  rw [hDiffM]
+  rcases hDivB with h0 | h1
+  · simp [h0]
+  · rw [h1, one_mul]; exact hDivDiffLt h1
+
+theorem u64ArithPool_implements (hmod : 2 ^ 129 ≤ FieldModel.modulus F) :
+    (u64ArithPoolSpec (F := F) (H := H)).Implements
+      (fun inp => u64ArithPool (H := H) inp.1.1 inp.1.2.1 inp.1.2.2.1 inp.1.2.2.2
+        inp.2.1 inp.2.2.1 inp.2.2.2.1 inp.2.2.2.2) :=
+  ⟨u64ArithPool_sound, u64ArithPool_complete hmod⟩
+
+end PooledProofs
 
 end LurkProofs.VM

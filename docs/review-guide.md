@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-110] Pool Poseidon and U64 bit-decomposition slots in lurkStepCircuit (F2: 16,452c → 5,234c) (2026-11-23)
+
+- **Shared conditional Poseidon & `U64` arithmetic pool gadgets** (`Lurk/VM/CircuitGadgets.lean`,
+  `proofs/LurkProofs/VM/CircuitGadgets.lean`): Verify `condUnconsHash`, `condUnconsOrHash`,
+  `condOp1Poseidon`, `condOp2Poseidon`, and `u64ArithPool` and their `*Spec` preconditions/
+  postconditions (domain-tag muxing between `DomainTag.merkleArity4` and `DomainTag.lurkCommTag`,
+  `u64ArithPool`'s 3×64-bit + `topBit` range bounds and mutual-exclusion preconditions).
+- **Modular per-block slot pooling in `lurkStepCircuit`** (`Lurk/VM/StepCircuit.lean`, `I30`):
+  Verify slot sharing across `stepCompoundExpr` (`6,064c → 1,453c`), `stepValCont`
+  (`9,351c → 3,030c`, incl. `stepOp1` `1,449c → 875c` and `stepOp2` `1,152c → 609c`), and
+  `stepVarLookup` (`890c → 604c`) reduces `lurkStepCircuit` from **`16,452c → 5,234c`**
+  (**3.14× smaller, -11,218c**, more than 2× below `lurk-beta`'s `10,973c`) with `0 blowupWarnings`.
+- **Unchanged top-level soundness, completeness, & `BigStep` bridge**
+  (`proofs/LurkProofs/VM/{StepOps,StepRules,StepSoundness}.lean`): Verify `lurkStepBody_verified`,
+  `lurkStep_compile_sound`, `lurkStep_compile_complete`, and the `BigStep` bridge theorem signatures
+  are completely unchanged (zero `sorry`, zero warnings, standard Lean axioms only).
+
 ## [RG-109] Parallelize isSatRelaxed commitments and PublicParams circuit compilation (F3 part 3) (2026-11-23)
 
 - **Concurrent `isSatRelaxed` / `isSat` verification & zero-`E` fast-path** (`Lurk/Nova/RelaxedR1CS.lean`):
