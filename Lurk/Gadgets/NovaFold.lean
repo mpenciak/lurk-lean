@@ -269,7 +269,7 @@ variable {F H : Type} [PrimeField F]
 `ppDigest`, `running` (`commW`, `commE`, `u`, `x`), `fresh` (`commW`, `x`), and `commT` into a
 fresh SAFE pattern-bound duplex sponge `Transcript` (`DomainTag.novaNIFSIOPattern`,
 `DomainTag.novaNIFSDomainSep`) parameterized by `perm'`. -/
-def novaNIFSChallengeGadgetWith {rate : Nat} (hr : 0 < rate)
+@[specialize] def novaNIFSChallengeGadgetWith {rate : Nat} (hr : 0 < rate)
     (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (inp : NovaNIFSInput (Lin F)) : Circuit F H (Lin F) :=
   scope "novaNIFSChallenge" do
@@ -307,7 +307,7 @@ and boolean `isInf`) for:
   because they are the output of a previous verified fold (`onCurve_novaNIFSVerifyWith`).
 `novaNIFSVerifyCheckedWith` enforces the first two obligations itself. The only fact the
 specification of this gadget needs is booleanity of every `isInf` flag (`novaNIFSPointsValid`). -/
-def novaNIFSVerifyGadgetWith {rate : Nat} (hr : 0 < rate)
+@[specialize] def novaNIFSVerifyGadgetWith {rate : Nat} (hr : 0 < rate)
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits))
@@ -331,7 +331,7 @@ the running instance carried between folds, valid by induction from the previous
 from the base case); the surrounding circuit owes `assertOnCurve b` for them unless that invariant
 is established elsewhere. The specification therefore assumes `onCurve b` of the running
 commitments only, and nothing about `fresh.commW` or `commT`. -/
-def novaNIFSVerifyCheckedWith {rate : Nat} (hr : 0 < rate)
+@[specialize] def novaNIFSVerifyCheckedWith {rate : Nat} (hr : 0 < rate)
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (assertOnCurve' : CurvePoint (Lin F) → Circuit F H Unit)
     (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
@@ -350,7 +350,7 @@ def novaNIFSVerifyCheckedWith {rate : Nat} (hr : 0 < rate)
 that the caller owes (`fresh.commW`, `commT`, and, unless established by induction,
 `running.commW` / `running.commE`); `novaNIFSVerifyCheckedCompact` enforces the prover-supplied two
 itself. -/
-def novaNIFSVerifyCompact {rate : Nat} (hr : 0 < rate)
+@[specialize] def novaNIFSVerifyCompact {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1))
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (inp : NovaNIFSInput (Lin F)) : Circuit F H (RelaxedR1CSInstance (Lin F)) :=
@@ -364,7 +364,7 @@ def novaNIFSVerifyCompact {rate : Nat} (hr : 0 < rate)
 /-- Checked concrete end-to-end Nova NIFS verifier: `novaNIFSVerifyCompact` preceded by
 `assertOnCurve b` on the prover-supplied `inp.fresh.commW` and `inp.commT` (14 extra constraints).
 The caller still owes `onCurve b` for `inp.running.commW` and `inp.running.commE`. -/
-def novaNIFSVerifyCheckedCompact {rate : Nat} (hr : 0 < rate)
+@[specialize] def novaNIFSVerifyCheckedCompact {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (b : F)
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (inp : NovaNIFSInput (Lin F)) : Circuit F H (RelaxedR1CSInstance (Lin F)) :=
@@ -563,7 +563,7 @@ variable {F H : Type} [PrimeField F]
 /-- Fold the `arity` non-native public inputs: `x'[j] = (x₁[j] + r · x₂[j]) mod m` for every
 `j < arity`, by mapping the multiply-add gadget `mulAddMod'` (typically
 `limbsMulAddMod w cw mLimbs`) over the pairs. Input `(x₁, (rLimbs, x₂))`. -/
-def cycleFoldXWith {arity k : Nat}
+@[specialize] def cycleFoldXWith {arity k : Nat}
     (mulAddMod' : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F)))
     (inp : Triple (VecOf (Limbs k) arity) (Limbs k) (VecOf (Limbs k) arity) (Lin F)) :
     Circuit F H (Vector (Limbs k (Lin F)) arity) :=
@@ -578,7 +578,7 @@ with `[rBits]`-scalar multiplications, `u' = u₁ + r` natively, and every publi
 Assumes the caller has already constrained `rBits` to be the boolean bit-decomposition of `r`,
 `rLimbs` to be the same value as limbs (see `cycleNovaNIFSVerifyGadgetWith`, which derives all
 three from one transcript challenge), and the `isInf` flags to be boolean. -/
-def cycleNovaFoldWith {arity k chBits : Nat}
+@[specialize] def cycleNovaFoldWith {arity k chBits : Nat}
     (scalarMul' : ScalarMulInput chBits (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (mulAddMod' : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F)))
@@ -596,7 +596,7 @@ def cycleNovaFoldWith {arity k chBits : Nat}
 `running` (`commW`, `commE`, `u`, the `arity * k` limbs of `x`), `fresh` (`commW`, the limbs of `x`),
 and `commT` into a fresh SAFE pattern-bound duplex `Transcript`
 (`DomainTag.novaCycleNIFSIOPattern (14 + 2 * arity * k)`, `DomainTag.novaCycleNIFSDomainSep`). -/
-def cycleNovaNIFSChallengeGadgetWith {arity k rate : Nat} (hr : 0 < rate)
+@[specialize] def cycleNovaNIFSChallengeGadgetWith {arity k rate : Nat} (hr : 0 < rate)
     (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (inp : CycleNovaNIFSInput arity k (Lin F)) : Circuit F H (Lin F) :=
   scope "cycleNovaNIFSChallenge" do
@@ -637,7 +637,7 @@ circuit owes:
 - the no-wrap condition `cycleNovaFoldNoWrap` for `u'`.
 `cycleNovaNIFSVerifyCheckedWith` enforces the prover-supplied obligations itself
 (`fresh.commW`, `commT`, and canonical `fresh.x[j] < m`). -/
-def cycleNovaNIFSVerifyGadgetWith {arity k rate : Nat} (hr : 0 < rate)
+@[specialize] def cycleNovaNIFSVerifyGadgetWith {arity k rate : Nat} (hr : 0 < rate)
     (w : Nat) (mLimbs : Limbs k F) (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits))
@@ -670,7 +670,7 @@ runs `cycleNovaNIFSVerifyGadgetWith`.
 **Caller obligations.** `running.commW` / `running.commE` (`onCurve b`), the limb bounds of
 `running.x`, and the no-wrap condition on `u` are NOT checked here: they are invariants carried
 from the previous verified fold (or the base case). -/
-def cycleNovaNIFSVerifyCheckedWith {arity k rate : Nat} (hr : 0 < rate)
+@[specialize] def cycleNovaNIFSVerifyCheckedWith {arity k rate : Nat} (hr : 0 < rate)
     (w : Nat) (mLimbs : Limbs k F) (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (assertOnCurve' : CurvePoint (Lin F) → Circuit F H Unit)
     (assertCanon' : Limbs k (Lin F) → Circuit F H Unit)
@@ -693,7 +693,7 @@ def cycleNovaNIFSVerifyCheckedWith {arity k rate : Nat} (hr : 0 < rate)
 canonical `toBitsCanonical fullBits`, `limbsOfBits k w`, `scalarMulBitsGadget`, `pointAddGadget`
 and `limbsMulAddMod w cw mLimbs`. Unchecked: see `cycleNovaNIFSVerifyGadgetWith` for the caller's
 obligations. -/
-def cycleNovaNIFSVerifyCompact {arity k rate : Nat} (hr : 0 < rate)
+@[specialize] def cycleNovaNIFSVerifyCompact {arity k rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (w cw : Nat) (mLimbs : Limbs k F)
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (inp : CycleNovaNIFSInput arity k (Lin F)) :
@@ -711,7 +711,7 @@ def cycleNovaNIFSVerifyCompact {arity k rate : Nat} (hr : 0 < rate)
 `assertOnCurve b` on `fresh.commW` / `commT` and `assertLimbsCanonicalFast w mLimbs` on every
 `fresh.x[j]`. Uses 3-bit signed odd-digit windowed `scalarMulBitsFast` when `b ≠ 0` and
 `3 < PrimeField.modulus F` (falling back to `scalarMulBitsGadget` otherwise). -/
-def cycleNovaNIFSVerifyCheckedCompact {arity k rate : Nat} (hr : 0 < rate)
+@[specialize] def cycleNovaNIFSVerifyCheckedCompact {arity k rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (b : F) (w cw : Nat) (mLimbs : Limbs k F)
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (inp : CycleNovaNIFSInput arity k (Lin F)) :

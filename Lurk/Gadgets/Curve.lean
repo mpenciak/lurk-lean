@@ -136,7 +136,7 @@ def pointNegGadget (p : CurvePoint (Lin F)) : CurvePoint (Lin F) :=
 
 /-- Constrain `p` to lie on `y² = x³ + b` (or be canonical infinity `(0, 0, 1)`), and constrain
 `p.isInf` to be boolean. 7 constraints, 3 allocations. -/
-def assertOnCurve (b : F) (p : CurvePoint (Lin F)) : Circuit F H Unit := scope "assertOnCurve" do
+@[specialize] def assertOnCurve (b : F) (p : CurvePoint (Lin F)) : Circuit F H Unit := scope "assertOnCurve" do
   assertBool p.isInf "isInf is boolean"
   let x2 ← square p.x
   let x3 ← mul x2 p.x
@@ -147,7 +147,7 @@ def assertOnCurve (b : F) (p : CurvePoint (Lin F)) : Circuit F H Unit := scope "
 
 /-- Conditional selection between two curve points: `p1` when `cond = 1`, `p2` when `cond = 0`.
 `cond` must already be boolean (`0` or `1`). 3 constraints, 3 allocations. -/
-def selectPoint (cond : Lin F) (p1 p2 : CurvePoint (Lin F)) :
+@[specialize] def selectPoint (cond : Lin F) (p1 p2 : CurvePoint (Lin F)) :
     Circuit F H (CurvePoint (Lin F)) := scope "selectPoint" do
   let x ← select cond p1.x p2.x
   let y ← select cond p1.y p2.y
@@ -155,7 +155,7 @@ def selectPoint (cond : Lin F) (p1 p2 : CurvePoint (Lin F)) :
   pure ⟨x, y, isInf⟩
 
 /-- Shape-friendly uncurried form of `selectPoint` for verification and composition. -/
-def selectPointIn (inp : Both Single (Both CurvePoint CurvePoint) (Lin F)) :
+@[specialize] def selectPointIn (inp : Both Single (Both CurvePoint CurvePoint) (Lin F)) :
     Circuit F H (CurvePoint (Lin F)) :=
   selectPoint inp.1 inp.2.1 inp.2.2
 
@@ -163,7 +163,7 @@ def selectPointIn (inp : Both Single (Both CurvePoint CurvePoint) (Lin F)) :
 Handles infinity (`p.isInf = 1`) and 2-torsion (`p.y + p.y = 0`), returning canonical infinity
 `(0, 0, 1)` in both cases. `p.isInf` must be boolean.
 With standard `isZero`: 9 constraints, 9 allocations. -/
-def pointDoubleWith (isZero' : Lin F → Circuit F H (Lin F))
+@[specialize] def pointDoubleWith (isZero' : Lin F → Circuit F H (Lin F))
     (p : CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) := scope "pointDouble" do
   let twoYZero ← isZero' (p.y + p.y)
   let outInf ← select p.isInf 1 twoYZero
@@ -183,7 +183,7 @@ def pointDoubleWith (isZero' : Lin F → Circuit F H (Lin F))
 
 /-- Complete point doubling on `y² = x³ + b` using standard `isZero`.
 9 constraints, 9 allocations. -/
-def pointDoubleGadget (p : CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) :=
+@[specialize] def pointDoubleGadget (p : CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) :=
   pointDoubleWith isZero p
 
 /-- Complete point addition on `y² = x³ + b`, parameterized by a zero-test gadget `isZero'`.
@@ -195,7 +195,7 @@ Handles all four cases:
 
 Both `p1.isInf` and `p2.isInf` must be boolean.
 With standard `isZero`: 19 constraints, 19 allocations. -/
-def pointAddWith (isZero' : Lin F → Circuit F H (Lin F))
+@[specialize] def pointAddWith (isZero' : Lin F → Circuit F H (Lin F))
     (pq : Both CurvePoint CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) :=
   scope "pointAdd" do
     let p1 := pq.1
@@ -221,11 +221,11 @@ def pointAddWith (isZero' : Lin F → Circuit F H (Lin F))
 
 /-- Complete point addition on `y² = x³ + b` using standard `isZero`.
 19 constraints, 19 allocations. -/
-def pointAddGadget (pq : Both CurvePoint CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) :=
+@[specialize] def pointAddGadget (pq : Both CurvePoint CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) :=
   pointAddWith isZero pq
 
 /-- Double-and-add loop helper for `scalarMulBitsWith`, parameterized by curve gadgets (D12). -/
-def scalarMulBitsAuxWith {k : Nat}
+@[specialize] def scalarMulBitsAuxWith {k : Nat}
     (double' : CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
@@ -241,7 +241,7 @@ def scalarMulBitsAuxWith {k : Nat}
 /-- Scalar multiplication `[s] · p` by a `k`-bit little-endian boolean vector, parameterized by
 `double'`, `add'`, and `selectPt'` gadgets. `p.isInf` and every bit in `bits` must be boolean.
 With standard gadgets: `31 * k` constraints, `31 * k` allocations. -/
-def scalarMulBitsWith {k : Nat}
+@[specialize] def scalarMulBitsWith {k : Nat}
     (double' : CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
@@ -252,14 +252,14 @@ def scalarMulBitsWith {k : Nat}
 
 /-- Scalar multiplication `[s] · p` using standard curve gadgets.
 `31 * k` constraints, `31 * k` allocations. -/
-def scalarMulBitsGadget {k : Nat} (inp : ScalarMulInput k (Lin F)) :
+@[specialize] def scalarMulBitsGadget {k : Nat} (inp : ScalarMulInput k (Lin F)) :
     Circuit F H (CurvePoint (Lin F)) :=
   scalarMulBitsWith pointDoubleGadget pointAddGadget selectPointIn inp
 
 /-- Complete point doubling for canonical points (`p.isInf = 1 → p.y = 0`).
 Because canonical infinity already has `2y = 0`, `outInf = twoYZero` directly, saving 1 constraint
 per doubling (`8c` vs `9c`). -/
-def pointDoubleCanonWith (isZero' : Lin F → Circuit F H (Lin F))
+@[specialize] def pointDoubleCanonWith (isZero' : Lin F → Circuit F H (Lin F))
     (p : CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) := scope "pointDoubleCanon" do
   let twoYZero ← isZero' (p.y + p.y)
   let xSq ← square p.x
@@ -276,12 +276,12 @@ def pointDoubleCanonWith (isZero' : Lin F → Circuit F H (Lin F))
   pure ⟨rx, ry, twoYZero⟩
 
 /-- Canonical-point doubling using standard `isZero`. 8 constraints, 8 allocations. -/
-def pointDoubleCanonGadget (p : CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) :=
+@[specialize] def pointDoubleCanonGadget (p : CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) :=
   pointDoubleCanonWith isZero p
 
 /-- 4-way point multiplexer selecting `tbl[b0 + 2*b1]` where `tbl = (p0, p1, p2, p3)`.
 9 constraints, 9 allocations. -/
-def selectPoint4
+@[specialize] def selectPoint4
     (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (b0 b1 : Lin F)
     (tbl : CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F)) :
@@ -295,7 +295,7 @@ def selectPoint4
 - when `b2 = 1`: `+tbl[b0 + 2*b1]` (`+1, +3, +5, +7`),
 - when `b2 = 0`: `-tbl[(1-b0) + 2*(1-b1)]` (`-7, -5, -3, -1`).
 12 constraints (`2 select + 9 selectPoint4 + 1 y-sign select`). -/
-def selectSignedOdd3
+@[specialize] def selectSignedOdd3
     (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (b0 b1 b2 : Lin F)
     (tbl : CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F)) :
@@ -308,7 +308,7 @@ def selectSignedOdd3
 
 /-- MSB-to-LSB 3-bit signed odd-digit window loop for `scalarMulBitsFastWith`.
 Processes `numWins` full 3-bit windows covering `bits[1 .. 3*numWins]`. -/
-def scalarMulBitsOddWindowAux {k : Nat}
+@[specialize] def scalarMulBitsOddWindowAux {k : Nat}
     (double' : CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
@@ -332,7 +332,7 @@ grouping `b_1..b_{k-1}` into 3-bit signed odd-digit windows over `{±P, ±3P, ±
 For `k < 4`, falls back to `scalarMulBitsWith`.
 For `k = 128` with `pointDoubleCanonGadget`/`pointAddGadget`/`selectPointIn`: 2,400 constraints
 (vs 3,968 for double-and-add). -/
-def scalarMulBitsFastWith {k : Nat}
+@[specialize] def scalarMulBitsFastWith {k : Nat}
     (double' : CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
     (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
@@ -361,7 +361,7 @@ def scalarMulBitsFastWith {k : Nat}
 
 /-- 3-bit signed odd-digit windowed scalar multiplication `[s] · p` for on-curve points.
 For `k = 128`: 2,400 constraints (vs 3,968 for `scalarMulBitsGadget`). -/
-def scalarMulBitsFast {k : Nat} (inp : ScalarMulInput k (Lin F)) :
+@[specialize] def scalarMulBitsFast {k : Nat} (inp : ScalarMulInput k (Lin F)) :
     Circuit F H (CurvePoint (Lin F)) :=
   scalarMulBitsFastWith pointDoubleCanonGadget pointAddGadget selectPointIn inp
 

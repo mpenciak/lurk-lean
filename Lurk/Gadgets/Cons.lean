@@ -62,7 +62,7 @@ def assertPtrEq (p q : Ptr (Lin F)) (label : String := "") : Circuit F H Unit :=
 /-- Return `1` if two pointers have equal tags and equal hashes, and `0` otherwise, given any
 equality gadget `isEq` implementing `isEqualSpec` (docs/decisions.md, D12).
 Five constraints when instantiated with `isEqual` (two per equality test plus one `boolAnd`). -/
-def isPtrEqualWith (isEq : Lin F × Lin F → Circuit F H (Lin F))
+@[specialize] def isPtrEqualWith (isEq : Lin F × Lin F → Circuit F H (Lin F))
     (pq : Ptr (Lin F) × Ptr (Lin F)) : Circuit F H (Lin F) :=
   scope "isPtrEqual" do
     let tagEq ← isEq (pq.1.tag, pq.2.tag)
@@ -70,12 +70,12 @@ def isPtrEqualWith (isEq : Lin F × Lin F → Circuit F H (Lin F))
     boolAnd tagEq hashEq
 
 /-- Return `1` if two pointers are equal and `0` otherwise. Five constraints. -/
-def isPtrEqual (p q : Ptr (Lin F)) : Circuit F H (Lin F) :=
+@[specialize] def isPtrEqual (p q : Ptr (Lin F)) : Circuit F H (Lin F) :=
   isPtrEqualWith (fun xy => isEqual xy.1 xy.2) (p, q)
 
 /-- Select pointer `a` if `cond = 1` and `b` if `cond = 0`. Two constraints.
 `cond` must already be constrained to `{0, 1}`. -/
-def selectPtr (cond : Lin F) (a b : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
+@[specialize] def selectPtr (cond : Lin F) (a b : Ptr (Lin F)) : Circuit F H (Ptr (Lin F)) :=
   scope "selectPtr" do
     let tag ← select cond a.tag b.tag
     let hash ← select cond a.hash b.hash

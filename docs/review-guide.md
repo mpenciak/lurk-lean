@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-113] Specialize gadget circuit builders and single-eval Basic.square (F3 part 4) (2026-11-23)
+
+- **Single-eval `Basic.square` (`Lurk/Gadgets/Basic.lean`)**: Verify `square` evaluates `x.eval env`
+  once (`let v := x.eval env; v * v`), definitionally equal to `mul x x` (all `proofs/` theorems
+  unchanged).
+- **Compiler-only `@[specialize]` annotations (`Lurk/Gadgets/{Bool,Mux,Bits,Cons,Poseidon,Transcript,Curve,NonNative,NovaFold}.lean`, `Lurk/Nova/AugmentedGadgets.lean`)**:
+  151 `[PrimeField F]` circuit-builder `def`s annotated with `@[specialize]` (zero semantic or
+  kernel-level changes; cuts Lurk `rc = 1` proving `83.17 s → 80.07 s` [`119.86 ms/cycle`] and
+  `rc = 10` `16.71 s → 16.47 s` [`24.65 ms/step`]).
+
 ## [RG-112] Optimize Nova folding gadgets: run-collapsed Bits, super-column NonNative, and windowed Curve scalarMul (F1 / C4 / AUD-17: -23,792c) (2026-11-23)
 
 - **Run-collapsed constant comparison (`Lurk/Gadgets/Bits.lean`, `proofs/LurkProofs/{Gadgets,Causality}/Bits.lean`)**:

@@ -197,7 +197,7 @@ def addLaneLin {rate : Nat} (v : Vector (Lin F) (rate + 1)) (idx : Nat) (x : Lin
   Vector.ofFn fun i : Fin (rate + 1) => if i.val = idx then v[i] + x else v[i]
 
 /-- In-circuit `absorbField` parameterized by any permutation gadget `perm`. -/
-def absorbFieldGadgetWith {rate : Nat} (_hr : 0 < rate)
+@[specialize] def absorbFieldGadgetWith {rate : Nat} (_hr : 0 < rate)
     (perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (st : TranscriptState rate (Lin F)) (x : Lin F) :
     Circuit F H (TranscriptState rate (Lin F)) :=
@@ -209,7 +209,7 @@ def absorbFieldGadgetWith {rate : Nat} (_hr : 0 < rate)
       pure { state := addLaneLin st.state (st.pos + 1) x, pos := st.pos + 1, squeezing := false }
 
 /-- In-circuit `absorbFields` parameterized by any permutation gadget `perm`. -/
-def absorbFieldsGadgetWith {rate : Nat} (hr : 0 < rate)
+@[specialize] def absorbFieldsGadgetWith {rate : Nat} (hr : 0 < rate)
     (perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))) :
     TranscriptState rate (Lin F) → List (Lin F) → Circuit F H (TranscriptState rate (Lin F))
   | st, [] => pure st
@@ -218,7 +218,7 @@ def absorbFieldsGadgetWith {rate : Nat} (hr : 0 < rate)
       absorbFieldsGadgetWith hr perm st1 xs
 
 /-- In-circuit `absorbPoint` for a Nova `CurvePoint (Lin F)` (`x`, `y`, `isInf`). -/
-def absorbPointGadgetWith {rate : Nat} (hr : 0 < rate)
+@[specialize] def absorbPointGadgetWith {rate : Nat} (hr : 0 < rate)
     (perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (st : TranscriptState rate (Lin F)) (p : CurvePoint (Lin F)) :
     Circuit F H (TranscriptState rate (Lin F)) :=
@@ -227,7 +227,7 @@ def absorbPointGadgetWith {rate : Nat} (hr : 0 < rate)
 
 /-- In-circuit `absorbLimbs` for a non-native `Limbs k (Lin F)` integer (its `k` limb wires,
 `limbs[0]` first). -/
-def absorbLimbsGadgetWith {rate k : Nat} (hr : 0 < rate)
+@[specialize] def absorbLimbsGadgetWith {rate k : Nat} (hr : 0 < rate)
     (perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (st : TranscriptState rate (Lin F)) (x : Limbs k (Lin F)) :
     Circuit F H (TranscriptState rate (Lin F)) :=
@@ -235,7 +235,7 @@ def absorbLimbsGadgetWith {rate k : Nat} (hr : 0 < rate)
     absorbFieldsGadgetWith hr perm st x.limbs.toList
 
 /-- In-circuit `absorbPtr` for a Lurk `Ptr (Lin F)` (`tag`, `hash`). -/
-def absorbPtrGadgetWith {rate : Nat} (hr : 0 < rate)
+@[specialize] def absorbPtrGadgetWith {rate : Nat} (hr : 0 < rate)
     (perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (st : TranscriptState rate (Lin F)) (p : Ptr (Lin F)) :
     Circuit F H (TranscriptState rate (Lin F)) :=
@@ -243,7 +243,7 @@ def absorbPtrGadgetWith {rate : Nat} (hr : 0 < rate)
     absorbFieldsGadgetWith hr perm st [p.tag, p.hash]
 
 /-- In-circuit `squeezeField` parameterized by any permutation gadget `perm`. -/
-def squeezeFieldGadgetWith {rate : Nat} (hr : 0 < rate)
+@[specialize] def squeezeFieldGadgetWith {rate : Nat} (hr : 0 < rate)
     (perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (st : TranscriptState rate (Lin F)) :
     Circuit F H (Lin F × TranscriptState rate (Lin F)) :=
@@ -257,7 +257,7 @@ def squeezeFieldGadgetWith {rate : Nat} (hr : 0 < rate)
       pure (st.state[st.pos + 1]'hlt, { state := st.state, pos := st.pos + 1, squeezing := true })
 
 /-- In-circuit `squeezeFields` parameterized by any permutation gadget `perm`. -/
-def squeezeFieldsGadgetWith {rate : Nat} (hr : 0 < rate)
+@[specialize] def squeezeFieldsGadgetWith {rate : Nat} (hr : 0 < rate)
     (perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))) :
     (k : Nat) → TranscriptState rate (Lin F) →
     Circuit F H (Vector (Lin F) k × TranscriptState rate (Lin F))
@@ -269,43 +269,43 @@ def squeezeFieldsGadgetWith {rate : Nat} (hr : 0 < rate)
         if h : i.val = 0 then out else rest[i.val - 1]'(by omega)), st2)
 
 /-- Poseidon-backed in-circuit `absorbField`. -/
-def absorbFieldGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+@[specialize] def absorbFieldGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
     (st : TranscriptState rate (Lin F)) (x : Lin F) (materializePeriod : Nat := 1) :
     Circuit F H (TranscriptState rate (Lin F)) :=
   absorbFieldGadgetWith hr (fun s => poseidonPermGadget params s materializePeriod) st x
 
 /-- Poseidon-backed in-circuit `absorbFields`. -/
-def absorbFieldsGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+@[specialize] def absorbFieldsGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
     (st : TranscriptState rate (Lin F)) (xs : List (Lin F)) (materializePeriod : Nat := 1) :
     Circuit F H (TranscriptState rate (Lin F)) :=
   absorbFieldsGadgetWith hr (fun s => poseidonPermGadget params s materializePeriod) st xs
 
 /-- Poseidon-backed in-circuit `absorbPoint`. -/
-def absorbPointGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+@[specialize] def absorbPointGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
     (st : TranscriptState rate (Lin F)) (p : CurvePoint (Lin F)) (materializePeriod : Nat := 1) :
     Circuit F H (TranscriptState rate (Lin F)) :=
   absorbPointGadgetWith hr (fun s => poseidonPermGadget params s materializePeriod) st p
 
 /-- Poseidon-backed in-circuit `absorbLimbs`. -/
-def absorbLimbsGadget {rate k : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+@[specialize] def absorbLimbsGadget {rate k : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
     (st : TranscriptState rate (Lin F)) (x : Limbs k (Lin F)) (materializePeriod : Nat := 1) :
     Circuit F H (TranscriptState rate (Lin F)) :=
   absorbLimbsGadgetWith hr (fun s => poseidonPermGadget params s materializePeriod) st x
 
 /-- Poseidon-backed in-circuit `absorbPtr`. -/
-def absorbPtrGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+@[specialize] def absorbPtrGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
     (st : TranscriptState rate (Lin F)) (p : Ptr (Lin F)) (materializePeriod : Nat := 1) :
     Circuit F H (TranscriptState rate (Lin F)) :=
   absorbPtrGadgetWith hr (fun s => poseidonPermGadget params s materializePeriod) st p
 
 /-- Poseidon-backed in-circuit `squeezeField`. -/
-def squeezeFieldGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+@[specialize] def squeezeFieldGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
     (st : TranscriptState rate (Lin F)) (materializePeriod : Nat := 1) :
     Circuit F H (Lin F × TranscriptState rate (Lin F)) :=
   squeezeFieldGadgetWith hr (fun s => poseidonPermGadget params s materializePeriod) st
 
 /-- Poseidon-backed in-circuit `squeezeFields`. -/
-def squeezeFieldsGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
+@[specialize] def squeezeFieldsGadget {rate : Nat} (hr : 0 < rate) (params : PoseidonParams F (rate + 1))
     (k : Nat) (st : TranscriptState rate (Lin F)) (materializePeriod : Nat := 1) :
     Circuit F H (Vector (Lin F) k × TranscriptState rate (Lin F)) :=
   squeezeFieldsGadgetWith hr (fun s => poseidonPermGadget params s materializePeriod) k st

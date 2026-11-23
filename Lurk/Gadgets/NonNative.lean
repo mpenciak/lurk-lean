@@ -151,18 +151,18 @@ variable {F H : Type} [PrimeField F]
 /-- Constrain `x` to represent a natural number strictly less than `2 ^ w`.
 Guards `2 ^ w ≤ PrimeField.modulus F`. Allocates `w` bit witnesses and enforces booleanity +
 recomposition via `toBits`. `w + 1` constraints, `w` allocations. -/
-def assertRangeBits (w : Nat) (x : Lin F) : Circuit F H Unit := scope "assertRangeBits" do
+@[specialize] def assertRangeBits (w : Nat) (x : Lin F) : Circuit F H Unit := scope "assertRangeBits" do
   let _ ← toBits w x
   pure ()
 
 /-- Constrain all `k` limbs of `x` to lie in `[0, 2 ^ w)`, using `Circuit.forVec`.
 `k * (w + 1)` constraints. -/
-def assertLimbsRange (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Circuit F H Unit :=
+@[specialize] def assertLimbsRange (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Circuit F H Unit :=
   scope "assertLimbsRange" (Circuit.forVec x.limbs (assertRangeBits w))
 
 /-- Constrain two `k`-limb integers to be limb-wise equal, using `Circuit.forVec`.
 `k` constraints. -/
-def assertLimbsEq {k : Nat} (a b : Limbs k (Lin F)) : Circuit F H Unit :=
+@[specialize] def assertLimbsEq {k : Nat} (a b : Limbs k (Lin F)) : Circuit F H Unit :=
   scope "assertLimbsEq" do
     Circuit.forVec (Vector.ofFn fun i : Fin k => (a.limbs[i], b.limbs[i])) fun pq =>
       assertEq pq.1 pq.2 "limb equality"
@@ -171,7 +171,7 @@ def assertLimbsEq {k : Nat} (a b : Limbs k (Lin F)) : Circuit F H Unit :=
 limbs of `x` encode an integer strictly less than the low `m` limbs of `mLimbs`, returning
 `none` when statically known to be `0` (`mLimbs` low `m` limbs are all `0`) and `some w` for a
 boolean wire `w` otherwise. -/
-def assertLimbsLessThanConstAux (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def assertLimbsLessThanConstAux (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x : Limbs k (Lin F)) : (m : Nat) → m ≤ k → Circuit F H (Option (Lin F))
   | 0, _ => pure none
   | m + 1, hm => do
@@ -199,7 +199,7 @@ def assertLimbsLessThanConstAux (w : Nat) {k : Nat} (mLimbs : Limbs k F)
 /-- Constrain a `w`-bounded `k`-limb integer `x` to satisfy `limbsToNat w x < limbsToNat w mLimbs`
 via lexicographic comparison over `w`-bit limbs.
 Guards `limbsBoundedBool w mLimbs` and `2 ^ w ≤ PrimeField.modulus F`. -/
-def assertLimbsLessThanConst (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def assertLimbsLessThanConst (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x : Limbs k (Lin F)) : Circuit F H Unit := scope "assertLimbsLessThanConst" do
   guard (limbsBoundedBool w mLimbs && 2 ^ w ≤ PrimeField.modulus F)
     s!"assertLimbsLessThanConst: invalid modulus limbs or 2^{w} > modulus {PrimeField.modulus F}"
@@ -211,7 +211,7 @@ def assertLimbsLessThanConst (w : Nat) {k : Nat} (mLimbs : Limbs k F)
 `[0, 2 ^ w)` (`assertLimbsRange`) and `limbsToNat w x < limbsToNat w mLimbs`
 (`assertLimbsLessThanConst`). `k * (w + 1)` range constraints plus the comparison. Used to check
 prover-supplied public inputs of a folded instance. -/
-def assertLimbsCanonical (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def assertLimbsCanonical (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x : Limbs k (Lin F)) : Circuit F H Unit := scope "assertLimbsCanonical" do
   assertLimbsRange w x
   assertLimbsLessThanConst w mLimbs x
@@ -233,7 +233,7 @@ decomposes each of the `k` limbs into `w` bits ONCE (`k * (w + 1)` constraints) 
 the concatenated `(k * w)`-bit vector against `limbsToNat w mLimbs` using `assertLessThanConstFast`
 (run-length compressed). Eliminates the redundant `k * (w + 1)` bit decompositions and reduces
 Pasta modulus comparisons from ~255c to ~80c. -/
-def assertLimbsCanonicalFast (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def assertLimbsCanonicalFast (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x : Limbs k (Lin F)) : Circuit F H Unit := scope "assertLimbsCanonicalFast" do
   guard (limbsBoundedBool w mLimbs && 2 ^ w ≤ PrimeField.modulus F)
     s!"assertLimbsCanonicalFast: invalid modulus limbs or 2^{w} > modulus {PrimeField.modulus F}"
@@ -242,7 +242,7 @@ def assertLimbsCanonicalFast (w : Nat) {k : Nat} (mLimbs : Limbs k F)
 
 /-- Carry-propagating addition over the first `m` limbs, returning the `m` sum limbs in a
 `Vector (Lin F) m` and the carry-out bit. -/
-def limbsAddAux (w : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
+@[specialize] def limbsAddAux (w : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
     (m : Nat) → m ≤ k → Circuit F H (Vector (Lin F) m × Lin F)
   | 0, _ => pure (#v[], 0)
   | m + 1, hm => do
@@ -267,7 +267,7 @@ def limbsAddAux (w : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
 /-- Multi-limb addition with carry propagation for `k` limbs of width `w`.
 Guards `2 ^ (w + 1) ≤ PrimeField.modulus F`; soundness requires `limbsBounded w` on both inputs.
 `k * (w + 3)` constraints, `k * (w + 2)` allocations. -/
-def limbsAdd (w : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
+@[specialize] def limbsAdd (w : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
     Circuit F H (LimbsAddOut k (Lin F)) := scope "limbsAdd" do
   guard (2 ^ (w + 1) ≤ PrimeField.modulus F)
     s!"limbsAdd: 2^{w + 1} exceeds field modulus {PrimeField.modulus F}"
@@ -275,7 +275,7 @@ def limbsAdd (w : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
   pure ⟨⟨sumVec⟩, carry⟩
 
 /-- Compute the schoolbook convolution column `∑_{i+j=t, i < m} a[i] * b[j]` in-circuit. -/
-def schoolbookColGadgetAux {k : Nat} (a b : Limbs k (Lin F)) (t : Nat) :
+@[specialize] def schoolbookColGadgetAux {k : Nat} (a b : Limbs k (Lin F)) (t : Nat) :
     (m : Nat) → m ≤ k → Circuit F H (Lin F)
   | 0, _ => pure 0
   | m + 1, hm => do
@@ -287,13 +287,13 @@ def schoolbookColGadgetAux {k : Nat} (a b : Limbs k (Lin F)) (t : Nat) :
       pure prev
 
 /-- Compute the schoolbook convolution column `t` (`∑_{i+j=t} a[i] * b[j]`) in-circuit. -/
-def schoolbookColGadget {k : Nat} (a b : Limbs k (Lin F)) (t : Nat) : Circuit F H (Lin F) :=
+@[specialize] def schoolbookColGadget {k : Nat} (a b : Limbs k (Lin F)) (t : Nat) : Circuit F H (Lin F) :=
   schoolbookColGadgetAux a b t k (Nat.le_refl k)
 
 /-- Propagate non-negative carries across the first `m` schoolbook columns (`m ≤ 2 * k`),
 returning the `m` normalized `w`-bit product limbs and the carry out of column `m - 1`.
 Every intermediate carry is range-checked to `cw` bits. -/
-def limbsMulCarryAux (w cw : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
+@[specialize] def limbsMulCarryAux (w cw : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
     (m : Nat) → m ≤ 2 * k → Circuit F H (Vector (Lin F) m × Lin F)
   | 0, _ => pure (#v[], 0)
   | m + 1, hm => do
@@ -316,7 +316,7 @@ def limbsMulCarryAux (w cw : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
 non-negative `cw`-bit carry propagation.
 Guards `1 ≤ w`, `k * 2 ^ w ≤ 2 ^ cw`, and `2 ^ (w + cw) ≤ PrimeField.modulus F`; soundness and
 completeness require `limbsBounded w` on both inputs. -/
-def limbsMul (w cw : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
+@[specialize] def limbsMul (w cw : Nat) {k : Nat} (ab : Both (Limbs k) (Limbs k) (Lin F)) :
     Circuit F H (Limbs (2 * k) (Lin F)) := scope "limbsMul" do
   guard (1 ≤ w && k * 2 ^ w ≤ 2 ^ cw && 2 ^ (w + cw) ≤ PrimeField.modulus F)
     s!"limbsMul: invalid parameters (w={w}, cw={cw}, k={k}, modulus={PrimeField.modulus F})"
@@ -331,7 +331,7 @@ constraining `r < m`. Prefer `limbsMulModWith` / `limbsMulMod` unless lazy reduc
 Guards that every limb of `mLimbs` is `< 2 ^ w` and `limbsToNat w mLimbs ≠ 0`. Parameterized by
 `mul'` and `add'` gadgets (docs/decisions.md, D12) so its proof composes purely through
 `limbsMulSpec` and `limbsAddSpec`. -/
-def limbsMulModLazyWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsMulModLazyWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F)))
     (add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
       Circuit F H (LimbsAddOut (2 * k) (Lin F)))
@@ -363,7 +363,7 @@ def limbsMulModLazyWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     pure ⟨q, r⟩
 
 /-- Default lazy non-native modular multiplication gadget using `limbsMul w cw` and `limbsAdd w`. -/
-def limbsMulModLazy (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsMulModLazy (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
   limbsMulModLazyWith w mLimbs (limbsMul w cw) (limbsAdd w) ab
 
@@ -374,7 +374,7 @@ canonical remainder check `val(r) < val(m)` (`assertLimbsLessThanConst`).
 Guards `limbsBoundedBool w mLimbs`, `limbsToNat w mLimbs ≠ 0`, and `2 ^ w ≤ PrimeField.modulus F`.
 Parameterized by `mul'` and `add'` gadgets (docs/decisions.md, D12) so its proof composes purely
 through `limbsMulSpec` and `limbsAddSpec`. -/
-def limbsMulModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsMulModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F)))
     (add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
       Circuit F H (LimbsAddOut (2 * k) (Lin F)))
@@ -409,7 +409,7 @@ def limbsMulModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
 
 /-- Default canonical non-native modular multiplication gadget using `limbsMul w cw` and
 `limbsAdd w`. -/
-def limbsMulMod (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsMulMod (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (LimbsMulModOut k (Lin F)) :=
   limbsMulModWith w mLimbs (limbsMul w cw) (limbsAdd w) ab
 
@@ -431,7 +431,7 @@ def limbsOfBitsLin (k w : Nat) (bits : Vector (Lin F) (k * w)) : Limbs k (Lin F)
 
 /-- Recompose a `(k * w)`-bit boolean vector (LSB-first) into `k` `w`-bit limbs (`0` constraints).
 Guards `2 ^ w ≤ PrimeField.modulus F`. -/
-def limbsOfBits (k w : Nat) (bits : Vector (Lin F) (k * w)) : Circuit F H (Limbs k (Lin F)) :=
+@[specialize] def limbsOfBits (k w : Nat) (bits : Vector (Lin F) (k * w)) : Circuit F H (Limbs k (Lin F)) :=
   scope "limbsOfBits" do
     guard (2 ^ w ≤ PrimeField.modulus F)
       s!"limbsOfBits: 2^{w} exceeds field modulus {PrimeField.modulus F}"
@@ -450,7 +450,7 @@ def limbsToField (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Lin F :=
   limbsToFieldAux w x.limbs k (Nat.le_refl k)
 
 /-- Circuit wrapper around `limbsToField` (`0` constraints, `0` allocations). -/
-def limbsToFieldGadget (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Circuit F H (Lin F) :=
+@[specialize] def limbsToFieldGadget (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Circuit F H (Lin F) :=
   pure (limbsToField w x)
 
 /-- Decompose a field element `x` into `k` little-endian `w`-bit limbs via canonical
@@ -459,7 +459,7 @@ def limbsToFieldGadget (w : Nat) {k : Nat} (x : Limbs k (Lin F)) : Circuit F H (
 
 Guards `PrimeField.modulus F ≤ 2 ^ fullBits` (via `toBitsCanonical`) and
 `2 ^ w ≤ PrimeField.modulus F` (via `limbsOfBits`). -/
-def fieldToLimbs (k w fullBits : Nat) (_hle : fullBits ≤ k * w) (x : Lin F) :
+@[specialize] def fieldToLimbs (k w fullBits : Nat) (_hle : fullBits ≤ k * w) (x : Lin F) :
     Circuit F H (Limbs k (Lin F)) :=
   scope "fieldToLimbs" do
     let bits ← toBitsCanonical fullBits x
@@ -474,7 +474,7 @@ returning canonical `r` with `val(r) = val(x) % val(m)`.
 Guards `limbsBoundedBool w mLimbs`, `limbsToNat w mLimbs ≠ 0`, and `2 ^ w ≤ PrimeField.modulus F`.
 Parameterized by `mul'` and `add'` gadgets (docs/decisions.md, D12) so its proof composes purely
 through `limbsMulSpec` and `limbsAddSpec`. -/
-def limbsReduceWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsReduceWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F)))
     (add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
       Circuit F H (LimbsAddOut (2 * k) (Lin F)))
@@ -505,7 +505,7 @@ def limbsReduceWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     pure r
 
 /-- Default non-native modular reduction gadget using `limbsMul w cw` and `limbsAdd w`. -/
-def limbsReduce (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsReduce (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
   limbsReduceWith w mLimbs (limbsMul w cw) (limbsAdd w) x
 
@@ -519,7 +519,7 @@ representing `(val(a) + val(b)) / val(m)`, constant-scaled `qBit * m`, and
 
 Guards `limbsBoundedBool w mLimbs`, `limbsToNat w mLimbs ≠ 0`, and `2 ^ w ≤ PrimeField.modulus F`.
 Parameterized by `add'` (docs/decisions.md, D12) so its proof composes purely through `limbsAddSpec`. -/
-def limbsAddModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsAddModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (add' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (LimbsAddOut k (Lin F)))
     (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
   scope "limbsAddMod" do
@@ -548,14 +548,14 @@ def limbsAddModWith (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     pure r
 
 /-- Default non-native modular addition gadget using `limbsAdd w`. -/
-def limbsAddMod (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsAddMod (w : Nat) {k : Nat} (mLimbs : Limbs k F)
     (ab : Both (Limbs k) (Limbs k) (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
   limbsAddModWith w mLimbs (limbsAdd w) ab
 
 /-- Non-native modular multiply-add gadget computing `(x₁ + r * x₂) % m` by composing a
 `limbsMulModSpec w mLimbs` gadget (`mulMod'`) and a `limbsAddModSpec w mLimbs` gadget (`addMod'`)
 (docs/decisions.md, D12). -/
-def limbsMulAddModWith {k : Nat}
+@[specialize] def limbsMulAddModWith {k : Nat}
     (mulMod' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (LimbsMulModOut k (Lin F)))
     (addMod' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F)))
     (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
@@ -565,7 +565,7 @@ def limbsMulAddModWith {k : Nat}
 
 /-- Default non-native modular multiply-add gadget computing `(x₁ + r * x₂) % m` using
 `limbsMulMod w cw` and `limbsAddMod w`. -/
-def limbsMulAddMod (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsMulAddMod (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
   limbsMulAddModWith (limbsMulMod w cw mLimbs) (limbsAddMod w mLimbs) x₁ r x₂
 
@@ -584,7 +584,7 @@ def schoolbookColConstLin {k : Nat} (q : Limbs k (Lin F)) (mLimbs : Limbs k F) (
   schoolbookColConstLinAux q mLimbs t k (Nat.le_refl k)
 
 /-- Positive column `t` of `x₁ + r * x₂` in-circuit. -/
-def mulAddPosColGadget {k : Nat} (x₁ r x₂ : Limbs k (Lin F)) (t : Nat) : Circuit F H (Lin F) := do
+@[specialize] def mulAddPosColGadget {k : Nat} (x₁ r x₂ : Limbs k (Lin F)) (t : Nat) : Circuit F H (Lin F) := do
   let prod ← schoolbookColGadget r x₂ t
   if h : t < k then
     pure (Lin.compact (prod + x₁.limbs[t]))
@@ -604,7 +604,7 @@ def mulAddNegColLin {k : Nat} (mLimbs : Limbs k F) (qLo : Limbs k (Lin F)) (qHi 
 /-- Propagate shifted non-negative carries across the first `m` base-`2^(2w)` super-columns
 `(2j, 2j+1)` of `x₁ + r * x₂ - (qLo + qHi * B^k) * m - rem = 0`.
 Each carry `c'_j = c_j + O` is offset by `O = 2^(cw + 1)` and range-checked to `cw + 2` bits. -/
-def mulAddSuperColCarryAux (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def mulAddSuperColCarryAux (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x₁ r x₂ qLo : Limbs k (Lin F)) (qHi : Lin F) (rem : Limbs k (Lin F)) :
     (m : Nat) → Circuit F H (Lin F)
   | 0 => pure (.const (((2 ^ (cw + 1) : Nat) : F)))
@@ -636,7 +636,7 @@ def mulAddSuperColCarryAux (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
 Verifies `x₁ + r * x₂ = (qLo + qHi * B^k) * m + rem` and `rem < m` directly in `k` base-`2^(2w)`
 super-columns with `k - 1` shifted carries and zero `q * m` multiplication constraints.
 For Pasta (`k = 4, w = 64, cw = 66`): ~845 constraints (vs ~4,300–5,000 for `limbsMulAddMod`). -/
-def limbsMulAddModGrouped (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsMulAddModGrouped (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
   scope "limbsMulAddModGrouped" do
     guard (limbsBoundedBool w mLimbs && limbsToNat w mLimbs != 0 &&
@@ -687,7 +687,7 @@ def limbsMulAddModGrouped (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
 `limbsMulAddModSpec w mLimbs` as `limbsMulAddMod`: uses the fused grouped-carry polynomial
 identity (`limbsMulAddModGrouped`) whenever `1 ≤ k` and `2^(2*w + cw + 3) ≤ modulus F` (true on
 both Pasta fields), and falls back to `limbsMulAddMod` on small test fields. -/
-def limbsMulAddModFast (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+@[specialize] def limbsMulAddModFast (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
   if 1 ≤ k ∧ 1 ≤ w ∧ k * 2 ^ w ≤ 2 ^ cw ∧ 2 ^ (2 * w + cw + 3) ≤ PrimeField.modulus F then
     limbsMulAddModGrouped w cw mLimbs x₁ r x₂

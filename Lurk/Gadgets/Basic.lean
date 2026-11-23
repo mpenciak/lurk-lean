@@ -38,8 +38,11 @@ def assertBool (b : Lin F) (label : String := "") : Circuit F H Unit :=
   enforce x y z
   pure z
 
-/-- The square of a wire. One constraint. -/
-@[specialize] def square (x : Lin F) : Circuit F H (Lin F) := mul x x
+/-- The square of a wire. One constraint. Evaluates `x.eval env` once per witness step. -/
+@[specialize] def square (x : Lin F) : Circuit F H (Lin F) := do
+  let z ← alloc fun _ env => let v := x.eval env; v * v
+  enforce x x z
+  pure z
 
 /-- `1` if `x` is zero and `0` otherwise. Two constraints.
 

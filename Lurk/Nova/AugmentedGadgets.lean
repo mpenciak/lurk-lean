@@ -87,24 +87,24 @@ variable {F H : Type} [PrimeField F]
 
 /-- Conditionally constrain `a = b` when `cond ≠ 0` (in particular, when `cond = 1`) via
 `cond * (a - b) = 0`. Holds unconditionally when `cond = 0`. 1 constraint, 0 allocations. -/
-def condAssertEq (cond a b : Lin F) (label : String := "") : Circuit F H Unit :=
+@[specialize] def condAssertEq (cond a b : Lin F) (label : String := "") : Circuit F H Unit :=
   enforce cond (a - b) 0 label
 
 /-- Conditionally constrain two length-`n` wire vectors to be element-wise equal when `cond ≠ 0`.
 `n` constraints, 0 allocations. -/
-def condAssertVecEq {n : Nat} (cond : Lin F) (a b : Vector (Lin F) n) : Circuit F H Unit :=
+@[specialize] def condAssertVecEq {n : Nat} (cond : Lin F) (a b : Vector (Lin F) n) : Circuit F H Unit :=
   scope "condAssertVecEq" do
     Circuit.forVec (Vector.ofFn fun i : Fin n => (a[i], b[i])) fun pq =>
       condAssertEq cond pq.1 pq.2 "conditional vector element equality"
 
 /-- Conditionally constrain two `k`-limb non-native integers to be limb-wise equal when `cond ≠ 0`.
 `k` constraints, 0 allocations. -/
-def condAssertLimbsEq {k : Nat} (cond : Lin F) (a b : Limbs k (Lin F)) : Circuit F H Unit :=
+@[specialize] def condAssertLimbsEq {k : Nat} (cond : Lin F) (a b : Limbs k (Lin F)) : Circuit F H Unit :=
   scope "condAssertLimbsEq" (condAssertVecEq cond a.limbs b.limbs)
 
 /-- Conditionally constrain two curve points to be coordinate-wise equal (`x`, `y`, `isInf`) when
 `cond ≠ 0`. 3 constraints, 0 allocations. -/
-def condAssertCurvePointEq (cond : Lin F) (p q : CurvePoint (Lin F)) : Circuit F H Unit :=
+@[specialize] def condAssertCurvePointEq (cond : Lin F) (p q : CurvePoint (Lin F)) : Circuit F H Unit :=
   scope "condAssertCurvePointEq" do
     condAssertEq cond p.x q.x "conditional point.x equality"
     condAssertEq cond p.y q.y "conditional point.y equality"
@@ -112,7 +112,7 @@ def condAssertCurvePointEq (cond : Lin F) (p q : CurvePoint (Lin F)) : Circuit F
 
 /-- Conditionally constrain two `CycleRelaxedR1CSInstance`s to be equal field-by-field when
 `cond ≠ 0`. `7 + arity * k` constraints, 0 allocations. -/
-def condAssertCycleRelaxedEq {arity k : Nat} (cond : Lin F)
+@[specialize] def condAssertCycleRelaxedEq {arity k : Nat} (cond : Lin F)
     (u1 u2 : CycleRelaxedR1CSInstance arity k (Lin F)) : Circuit F H Unit :=
   scope "condAssertCycleRelaxedEq" do
     condAssertCurvePointEq cond u1.commW u2.commW
@@ -122,14 +122,14 @@ def condAssertCycleRelaxedEq {arity k : Nat} (cond : Lin F)
       condAssertLimbsEq cond pq.1 pq.2
 
 /-- Constrain two length-`n` wire vectors to be element-wise equal. `n` constraints, 0 allocations. -/
-def assertVecEq {n : Nat} (a b : Vector (Lin F) n) : Circuit F H Unit :=
+@[specialize] def assertVecEq {n : Nat} (a b : Vector (Lin F) n) : Circuit F H Unit :=
   scope "assertVecEq" do
     Circuit.forVec (Vector.ofFn fun i : Fin n => (a[i], b[i])) fun pq =>
       assertEq pq.1 pq.2 "vector element equality"
 
 /-- Constrain two curve points to be coordinate-wise equal (`x`, `y`, `isInf`).
 3 constraints, 0 allocations. -/
-def assertCurvePointEq (p q : CurvePoint (Lin F)) : Circuit F H Unit :=
+@[specialize] def assertCurvePointEq (p q : CurvePoint (Lin F)) : Circuit F H Unit :=
   scope "assertCurvePointEq" do
     assertEq p.x q.x "point.x equality"
     assertEq p.y q.y "point.y equality"
@@ -137,7 +137,7 @@ def assertCurvePointEq (p q : CurvePoint (Lin F)) : Circuit F H Unit :=
 
 /-- Constrain two `CycleRelaxedR1CSInstance`s to be equal field-by-field.
 `7 + arity * k` constraints, 0 allocations. -/
-def assertCycleRelaxedEq {arity k : Nat}
+@[specialize] def assertCycleRelaxedEq {arity k : Nat}
     (u1 u2 : CycleRelaxedR1CSInstance arity k (Lin F)) : Circuit F H Unit :=
   scope "assertCycleRelaxedEq" do
     assertCurvePointEq u1.commW u2.commW
@@ -156,7 +156,7 @@ variable {F H : Type} [PrimeField F]
 
 /-- Conditional selection between two length-`n` wire vectors: `a` when `cond = 1`, `b` when
 `cond = 0`. `cond` must already be boolean (`0` or `1`). `n` constraints, `n` allocations. -/
-def selectVec {n : Nat} (cond : Lin F) (a b : Vector (Lin F) n) :
+@[specialize] def selectVec {n : Nat} (cond : Lin F) (a b : Vector (Lin F) n) :
     Circuit F H (Vector (Lin F) n) :=
   scope "selectVec" <|
     Circuit.mapVec (Vector.ofFn fun i : Fin n => (a[i], b[i])) fun pq =>
@@ -164,7 +164,7 @@ def selectVec {n : Nat} (cond : Lin F) (a b : Vector (Lin F) n) :
 
 /-- Conditional selection between two `k`-limb non-native integers: `a` when `cond = 1`, `b` when
 `cond = 0`. `cond` must already be boolean. `k` constraints, `k` allocations. -/
-def selectLimbs {k : Nat} (cond : Lin F) (a b : Limbs k (Lin F)) :
+@[specialize] def selectLimbs {k : Nat} (cond : Lin F) (a b : Limbs k (Lin F)) :
     Circuit F H (Limbs k (Lin F)) :=
   scope "selectLimbs" do
     let limbs ← selectVec cond a.limbs b.limbs
@@ -174,7 +174,7 @@ def selectLimbs {k : Nat} (cond : Lin F) (a b : Limbs k (Lin F)) :
 `cond = 0`), parameterized by curve-point and multi-limb selector gadgets (D12).
 `cond` must already be boolean. With standard selectors: `7 + arity * k` constraints and
 allocations. -/
-def selectCycleRelaxedWith {arity k : Nat}
+@[specialize] def selectCycleRelaxedWith {arity k : Nat}
     (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) →
       Circuit F H (CurvePoint (Lin F)))
     (selectLimbs' : Both Single (Both (Limbs k) (Limbs k)) (Lin F) →
@@ -191,7 +191,7 @@ def selectCycleRelaxedWith {arity k : Nat}
 
 /-- Default conditional selection between two `CycleRelaxedR1CSInstance`s, reusing `selectPointIn`
 from `Lurk/Gadgets/Curve.lean` and `selectLimbs`. `7 + arity * k` constraints and allocations. -/
-def selectCycleRelaxed {arity k : Nat} (cond : Lin F)
+@[specialize] def selectCycleRelaxed {arity k : Nat} (cond : Lin F)
     (a b : CycleRelaxedR1CSInstance arity k (Lin F)) :
     Circuit F H (CycleRelaxedR1CSInstance arity k (Lin F)) :=
   selectCycleRelaxedWith selectPointIn (fun inp => selectLimbs inp.1 inp.2.1 inp.2.2) cond a b
@@ -309,7 +309,7 @@ variable {F H : Type} [PrimeField F]
 `U.u`, and `limbsVecFlat U.x` into a SAFE pattern-bound duplex `Transcript`
 (`DomainTag.novaIVCStateIOPattern`, `DomainTag.novaIVCStateDomainSep`) parameterized by `perm'`,
 and squeezes `hFull`. -/
-def ivcStateHashFullGadgetWith {stateArity ioArity k rate : Nat} (hr : 0 < rate)
+@[specialize] def ivcStateHashFullGadgetWith {stateArity ioArity k rate : Nat} (hr : 0 < rate)
     (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (inp : IVCStateHashInput stateArity ioArity k (Lin F)) : Circuit F H (Lin F) :=
   scope "ivcStateHashFull" do
@@ -336,7 +336,7 @@ constraint), zero-pads `hBits` to `k * w` bits, and produces `hLimbs ← limbsOf
 
 Compile-time guards (D16): `hashBits ≤ k * w`, `2 ^ hashBits ≤ PrimeField.modulus F`, and
 `2 ^ w ≤ PrimeField.modulus F`. -/
-def ivcStateHashGadgetWith {stateArity ioArity k rate : Nat} (hr : 0 < rate)
+@[specialize] def ivcStateHashGadgetWith {stateArity ioArity k rate : Nat} (hr : 0 < rate)
     (w fullBits hashBits : Nat) (hle : hashBits ≤ fullBits)
     (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits))
@@ -360,7 +360,7 @@ def ivcStateHashGadgetWith {stateArity ioArity k rate : Nat} (hr : 0 < rate)
 /-- Concrete Pasta IVC state hash gadget backed by zero-extra-constraint `Lin.compact` Poseidon
 (`poseidonPermCompactGadget`), canonical 255-bit decomposition (`toBitsCanonical 255`),
 4 × 64-bit limbs (`limbsOfBits 4 64`), and `hashBits = novaHashBits = 250`. -/
-def ivcStateHashCompact {stateArity ioArity rate : Nat} (hr : 0 < rate)
+@[specialize] def ivcStateHashCompact {stateArity ioArity rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1))
     (inp : IVCStateHashInput stateArity ioArity 4 (Lin F)) :
     Circuit F H (IVCHashOut 4 (Lin F)) :=
@@ -379,7 +379,7 @@ public output `X2[0]` with zero cross-field wraparound ambiguity.
 
 Compile-time guards (D16): `hashBits ≤ k * w`, `2 ^ hashBits ≤ PrimeField.modulus F`, and
 `2 ^ w ≤ PrimeField.modulus F`. -/
-def assertNativeMatchesLimbsWith (w hashBits : Nat) {k : Nat}
+@[specialize] def assertNativeMatchesLimbsWith (w hashBits : Nat) {k : Nat}
     (toBits' : Lin F → Circuit F H (Vector (Lin F) hashBits))
     (limbsOfBits' : Vector (Lin F) (k * w) → Circuit F H (Limbs k (Lin F)))
     (xl : Both Single (Limbs k) (Lin F)) : Circuit F H Unit :=
@@ -396,7 +396,7 @@ def assertNativeMatchesLimbsWith (w hashBits : Nat) {k : Nat}
 
 /-- Default `assertNativeMatchesLimbs` gadget backed by `toBits hashBits` and `limbsOfBits k w`.
 `hashBits + k + 1` constraints, `hashBits` allocations. -/
-def assertNativeMatchesLimbs (w hashBits : Nat) {k : Nat}
+@[specialize] def assertNativeMatchesLimbs (w hashBits : Nat) {k : Nat}
     (x : Lin F) (l : Limbs k (Lin F)) : Circuit F H Unit :=
   assertNativeMatchesLimbsWith w hashBits (toBits hashBits) (limbsOfBits k w) (x, l)
 

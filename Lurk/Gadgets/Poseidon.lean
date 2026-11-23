@@ -200,7 +200,7 @@ section Gadgets
 variable {F H : Type} [PrimeField F]
 
 /-- S-box gadget: `x^5` (3 constraints) or `x^7` (4 constraints). -/
-def sboxGadget (exp : SboxExp) (x : Lin F) : Circuit F H (Lin F) :=
+@[specialize] def sboxGadget (exp : SboxExp) (x : Lin F) : Circuit F H (Lin F) :=
   scope "sbox" do
     match exp with
     | .pow5 =>
@@ -236,7 +236,7 @@ def mdsMulLin {t : Nat} (mds : Vector (Vector F t) t) (state : Vector (Lin F) t)
   Vector.ofFn fun i : Fin t => linDot mds[i] state
 
 /-- Apply a wire gadget `f` to indices `0 .. k-1` of a vector, in order. -/
-def mapPrefixAux {t : Nat} (f : Lin F → Circuit F H (Lin F)) (s : Vector (Lin F) t) :
+@[specialize] def mapPrefixAux {t : Nat} (f : Lin F → Circuit F H (Lin F)) (s : Vector (Lin F) t) :
     (k : Nat) → (hk : k ≤ t) → Circuit F H (Vector (Lin F) k)
   | 0, _ => pure #v[]
   | k + 1, hk => do
@@ -245,13 +245,13 @@ def mapPrefixAux {t : Nat} (f : Lin F → Circuit F H (Lin F)) (s : Vector (Lin 
       pure (init.push y)
 
 /-- Apply a wire gadget `f` to every lane of a length-`t` state vector. -/
-def mapVecCircuit {t : Nat} (f : Lin F → Circuit F H (Lin F)) (s : Vector (Lin F) t) :
+@[specialize] def mapVecCircuit {t : Nat} (f : Lin F → Circuit F H (Lin F)) (s : Vector (Lin F) t) :
     Circuit F H (Vector (Lin F) t) :=
   mapPrefixAux f s t (Nat.le_refl t)
 
 /-- Materialize lanes `1 .. k-1` of `s`, leaving lane 0 untouched (since lane 0 is already a fresh
 variable after the partial-round S-box). -/
-def materializeTailAux {t : Nat} (s : Vector (Lin F) t) :
+@[specialize] def materializeTailAux {t : Nat} (s : Vector (Lin F) t) :
     (k : Nat) → (hk : k ≤ t) → Circuit F H (Vector (Lin F) k)
   | 0, _ => pure #v[]
   | 1, hk => pure #v[s[0]]
@@ -261,12 +261,12 @@ def materializeTailAux {t : Nat} (s : Vector (Lin F) t) :
       pure (init.push y)
 
 /-- Materialize lanes `1 .. t-1` of `s`, leaving lane 0 untouched (`t - 1` constraints). -/
-def materializeTail {t : Nat} (s : Vector (Lin F) t) : Circuit F H (Vector (Lin F) t) :=
+@[specialize] def materializeTail {t : Nat} (s : Vector (Lin F) t) : Circuit F H (Vector (Lin F) t) :=
   materializeTailAux s t (Nat.le_refl t)
 
 /-- One full Poseidon round gadget: add round constants, apply `sboxGadget` to all `t` lanes,
 then apply `mdsMulLin`. -/
-def fullRoundGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
+@[specialize] def fullRoundGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
     (rc : Vector F t) (state : Vector (Lin F) t) : Circuit F H (Vector (Lin F) t) :=
   scope "fullRound" do
     let s1 := addRoundConstantsLin rc state
@@ -276,7 +276,7 @@ def fullRoundGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
 /-- One partial Poseidon round gadget: add round constants, apply `sboxGadget` to lane 0 only,
 optionally materialize lanes `1 .. t-1` to prevent exponential `Lin` tree blow-up, then apply
 `mdsMulLin`. -/
-def partialRoundGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
+@[specialize] def partialRoundGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
     (rc : Vector F t) (state : Vector (Lin F) t) (doMaterialize : Bool := true) :
     Circuit F H (Vector (Lin F) t) :=
   scope "partialRound" do
@@ -291,7 +291,7 @@ def partialRoundGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
       pure (mdsMulLin mds s1)
 
 /-- Apply `k` consecutive full round gadgets starting at round index `offset`. -/
-def fullRoundsLoopGadget {t : Nat} (params : PoseidonParams F t) (offset : Nat) :
+@[specialize] def fullRoundsLoopGadget {t : Nat} (params : PoseidonParams F t) (offset : Nat) :
     (k : Nat) → (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds) →
     Vector (Lin F) t → Circuit F H (Vector (Lin F) t)
   | 0, _, s => pure s
@@ -304,7 +304,7 @@ When `materializePeriod > 0`, materializes lanes `1 .. t-1` every `materializePe
 rounds using the relative partial-round index `offset - params.halfFullRounds` (`0 .. rp - 1`),
 so materialization phase does not shift with `halfFullRounds`. When `materializePeriod = 0`,
 never materializes. -/
-def partialRoundsLoopGadget {t : Nat} (params : PoseidonParams F t)
+@[specialize] def partialRoundsLoopGadget {t : Nat} (params : PoseidonParams F t)
     (materializePeriod : Nat) (offset : Nat) :
     (k : Nat) → (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds) →
     Vector (Lin F) t → Circuit F H (Vector (Lin F) t)
@@ -319,7 +319,7 @@ def partialRoundsLoopGadget {t : Nat} (params : PoseidonParams F t)
 
 `materializePeriod` controls how often lanes `1 .. t-1` are materialized during partial rounds
 to avoid exponential `Lin` tree growth (default `1`: every partial round). -/
-def poseidonPermGadget {t : Nat} (params : PoseidonParams F t)
+@[specialize] def poseidonPermGadget {t : Nat} (params : PoseidonParams F t)
     (state : Vector (Lin F) t) (materializePeriod : Nat := 1) :
     Circuit F H (Vector (Lin F) t) :=
   scope "poseidonPerm" do
@@ -331,7 +331,7 @@ def poseidonPermGadget {t : Nat} (params : PoseidonParams F t)
 
 /-- 2-to-1 Poseidon hash gadget (width `t = 3`, capacity = `DomainTag.merkleArity2`,
 output = lane 1). -/
-def poseidonHash2Gadget (params : PoseidonParams F 3) (x y : Lin F)
+@[specialize] def poseidonHash2Gadget (params : PoseidonParams F 3) (x y : Lin F)
     (materializePeriod : Nat := 1) : Circuit F H (Lin F) :=
   scope "poseidonHash2" do
     let out ← poseidonPermGadget params #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y]
@@ -340,7 +340,7 @@ def poseidonHash2Gadget (params : PoseidonParams F 3) (x y : Lin F)
 
 /-- 4-to-1 Poseidon hash gadget (width `t = 5`, capacity = `DomainTag.merkleArity4`,
 output = lane 1). -/
-def poseidonHash4Gadget (params : PoseidonParams F 5) (a b c d : Lin F)
+@[specialize] def poseidonHash4Gadget (params : PoseidonParams F 5) (a b c d : Lin F)
     (materializePeriod : Nat := 1) : Circuit F H (Lin F) :=
   scope "poseidonHash4" do
     let out ← poseidonPermGadget params #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d]
@@ -348,7 +348,7 @@ def poseidonHash4Gadget (params : PoseidonParams F 5) (a b c d : Lin F)
     pure out[1]
 
 /-- Absorb a list of rate-`r` blocks into a width-`(r + 1)` Poseidon sponge gadget. -/
-def poseidonSpongeAbsorbGadget {r : Nat} (params : PoseidonParams F (r + 1))
+@[specialize] def poseidonSpongeAbsorbGadget {r : Nat} (params : PoseidonParams F (r + 1))
     (materializePeriod : Nat := 1) :
     Vector (Lin F) (r + 1) → List (Vector (Lin F) r) → Circuit F H (Vector (Lin F) (r + 1))
   | state, [] => pure state
@@ -361,7 +361,7 @@ def poseidonSpongeAbsorbGadget {r : Nat} (params : PoseidonParams F (r + 1))
 
 /-- Sponge hash gadget over a list of rate-`r` blocks with `domainTag` in lane 0,
 squeezing lane 1. Always runs at least one permutation even when `blocks = []` (D18). -/
-def poseidonSpongeGadget {r : Nat} (hr : 0 < r) (params : PoseidonParams F (r + 1))
+@[specialize] def poseidonSpongeGadget {r : Nat} (hr : 0 < r) (params : PoseidonParams F (r + 1))
     (domainTag : F) (blocks : List (Vector (Lin F) r)) (materializePeriod : Nat := 1) :
     Circuit F H (Lin F) :=
   scope "poseidonSponge" do
@@ -373,23 +373,23 @@ def poseidonSpongeGadget {r : Nat} (hr : 0 < r) (params : PoseidonParams F (r + 
     pure (out[1]'(by omega))
 
 /-- Hash two Lurk pointers `(car, cdr)` in-circuit using 4-to-1 Poseidon (`t = 5`). -/
-def poseidonHashPtrsGadget (params : PoseidonParams F 5)
+@[specialize] def poseidonHashPtrsGadget (params : PoseidonParams F 5)
     (cd : Ptr (Lin F) × Ptr (Lin F)) (materializePeriod : Nat := 1) : Circuit F H (Lin F) :=
   poseidonHash4Gadget params cd.1.tag cd.1.hash cd.2.tag cd.2.hash materializePeriod
 
 /-- Construct a cons cell pointer using Poseidon-4. -/
-def consPoseidon (params : PoseidonParams F 5) (cd : Ptr (Lin F) × Ptr (Lin F))
+@[specialize] def consPoseidon (params : PoseidonParams F 5) (cd : Ptr (Lin F) × Ptr (Lin F))
     (materializePeriod : Nat := 1) : Circuit F H (Ptr (Lin F)) :=
   consWith (fun p => poseidonHashPtrsGadget params p materializePeriod) cd
 
 /-- Open a cons cell using Poseidon-4 (unchecked tag).
 Prefer `unconsPoseidon` unless `p.tag = consTag` has already been verified. -/
-def unconsPoseidonUnchecked [HasConsPreimage H F] (params : PoseidonParams F 5) (p : Ptr (Lin F))
+@[specialize] def unconsPoseidonUnchecked [HasConsPreimage H F] (params : PoseidonParams F 5) (p : Ptr (Lin F))
     (materializePeriod : Nat := 1) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
   unconsUnchecked (fun cd => poseidonHashPtrsGadget params cd materializePeriod) p
 
 /-- Open a cons cell using Poseidon-4 with tag check (`p.tag = consTag`, D19). -/
-def unconsPoseidon [HasConsPreimage H F] (params : PoseidonParams F 5) (p : Ptr (Lin F))
+@[specialize] def unconsPoseidon [HasConsPreimage H F] (params : PoseidonParams F 5) (p : Ptr (Lin F))
     (materializePeriod : Nat := 1) : Circuit F H (Ptr (Lin F) × Ptr (Lin F)) :=
   uncons (fun cd => poseidonHashPtrsGadget params cd materializePeriod) p
 
@@ -402,7 +402,7 @@ def compactState {t : Nat} (state : Vector (Lin F) t) : Vector (Lin F) t :=
 /-- One partial Poseidon round using zero-constraint `Lin.compact` after MDS mixing instead of
 materializing lanes `1 .. t-1`. Costs only the single lane-0 S-box (`3` constraints for `pow5`,
 `4` for `pow7`) while keeping `Lin` trees `O(nnz)` across arbitrary partial round counts (B8). -/
-def partialRoundCompactGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
+@[specialize] def partialRoundCompactGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
     (rc : Vector F t) (state : Vector (Lin F) t) : Circuit F H (Vector (Lin F) t) :=
   scope "partialRoundCompact" do
     let s1 := addRoundConstantsLin rc state
@@ -415,7 +415,7 @@ def partialRoundCompactGadget {t : Nat} (exp : SboxExp) (mds : Vector (Vector F 
       pure (compactState (mdsMulLin mds s1))
 
 /-- Apply `k` consecutive compacted partial round gadgets starting at round index `offset`. -/
-def partialRoundsCompactLoopGadget {t : Nat} (params : PoseidonParams F t) (offset : Nat) :
+@[specialize] def partialRoundsCompactLoopGadget {t : Nat} (params : PoseidonParams F t) (offset : Nat) :
     (k : Nat) → (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds) →
     Vector (Lin F) t → Circuit F H (Vector (Lin F) t)
   | 0, _, s => pure s
@@ -429,7 +429,7 @@ Achieves the optimal R1CS constraint count (`(2 * R_F * t + R_P) * sboxConstrain
 constraints for `t = 3, R_F = 8, R_P = 56, α = 5` and 288 constraints for `t = 5, R_F = 8,
 R_P = 56, α = 5`) with zero exponential `Lin` blow-up, and implements the exact same
 `poseidonPermSpec` as `poseidonPermGadget` (R4/D12 refinement). -/
-def poseidonPermCompactGadget {t : Nat} (params : PoseidonParams F t)
+@[specialize] def poseidonPermCompactGadget {t : Nat} (params : PoseidonParams F t)
     (state : Vector (Lin F) t) : Circuit F H (Vector (Lin F) t) :=
   scope "poseidonPermCompact" do
     let rf := params.halfFullRounds
@@ -439,13 +439,13 @@ def poseidonPermCompactGadget {t : Nat} (params : PoseidonParams F t)
     fullRoundsLoopGadget params (rf + rp) rf (by omega) s2
 
 /-- Compacted 2-to-1 Poseidon hash gadget (optimal 240c for `R_F = 8, R_P = 56, α = 5`). -/
-def poseidonHash2CompactGadget (params : PoseidonParams F 3) (x y : Lin F) : Circuit F H (Lin F) :=
+@[specialize] def poseidonHash2CompactGadget (params : PoseidonParams F 3) (x y : Lin F) : Circuit F H (Lin F) :=
   scope "poseidonHash2Compact" do
     let out ← poseidonPermCompactGadget params #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y]
     pure out[1]
 
 /-- Compacted 4-to-1 Poseidon hash gadget (optimal 288c for `R_F = 8, R_P = 56, α = 5`). -/
-def poseidonHash4CompactGadget (params : PoseidonParams F 5) (a b c d : Lin F) :
+@[specialize] def poseidonHash4CompactGadget (params : PoseidonParams F 5) (a b c d : Lin F) :
     Circuit F H (Lin F) :=
   scope "poseidonHash4Compact" do
     let out ← poseidonPermCompactGadget params
@@ -453,7 +453,7 @@ def poseidonHash4CompactGadget (params : PoseidonParams F 5) (a b c d : Lin F) :
     pure out[1]
 
 /-- Compacted 4-to-1 Poseidon hash gadget on two Lurk pointers `(car, cdr)`. -/
-def poseidonHashPtrsCompactGadget (params : PoseidonParams F 5)
+@[specialize] def poseidonHashPtrsCompactGadget (params : PoseidonParams F 5)
     (cd : Ptr (Lin F) × Ptr (Lin F)) : Circuit F H (Lin F) :=
   poseidonHash4CompactGadget params cd.1.tag cd.1.hash cd.2.tag cd.2.hash
 
