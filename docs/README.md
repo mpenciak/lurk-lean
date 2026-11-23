@@ -99,8 +99,9 @@ completeness) are implemented and passing `lake build --wfail`, `lake build --wf
   `PointerStep`), relocatable conditional & zero-gated `U64` VM gadgets (`CircuitGadgets`),
   16,452-constraint `lurkStepCircuit : Nova.StepCircuitWithAdvice 6 Store` (`0 blowupWarnings`,
   Primary 47,253c, Secondary 28,208c, end-to-end Pallas/Vesta Nova `RecursiveSNARK` proofs in
-  `Tests/LurkNovaIVC.lean`), and `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL (`D53`–`D60`,
-  `I26`–`I27`).
+  `Tests/LurkNovaIVC.lean`), `Tests/LurkBench.lean` + `bench/lurk_beta_compare.rs` end-to-end
+  Lurk-vs-`lurk-beta` benchmarks (`lake exe bench lurk`, [benchmarks.md](benchmarks.md)), and
+  `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL (`D53`–`D60`, `I26`–`I27`).
 - **Not yet built**: Nova protocol audit follow-ups ([audit-2026-11-23.md](audit-2026-11-23.md),
   `AUD-18`–`AUD-25` / C6 in [TODO.md](TODO.md)), deferred native curve/MSM optimization and
   verification (`E6`–`E7` per `D42`/`D45`), Nova `CompressedSNARK` via Spartan + IPA (`E8` per
@@ -120,9 +121,10 @@ Code layout:
   `AugmentedGadgets`, `Augmented`, `IVC`). `Tests/` is the modular test and benchmark library
   (`CircuitPolish`, `PubInput`, `GadgetsBits`, `GadgetsNonNative`, `GadgetsNova`,
   `GadgetsPoseidon`, `FieldPasta`, `FieldBench`, `CurvePasta`, `CurveMSM`, `CurveBench`,
-  `NovaRelaxedR1CS`, `NovaNIFS`, `NovaAugmentedGadgets`, `NovaAugmented`, `NovaIVC`, `NovaBench`)
-  with `Tests/Main.lean` as the test executable and `Tests/BenchMain.lean` as the `bench`
-  executable.
+  `NovaRelaxedR1CS`, `NovaNIFS`, `NovaAugmentedGadgets`, `NovaAugmented`, `NovaIVC`, `NovaBench`,
+  `LurkBench`) with `Tests/Main.lean` as the test executable and `Tests/BenchMain.lean` as the
+  `bench` executable (`lake exe bench [all|field|curve|nova|lurk|lurk-eval]`), plus
+  `bench/lurk_beta_compare.rs` for reproducing the upstream Rust `lurk-beta` baselines.
 - `proofs/` is a second Lake package, `lurkProofs`, that depends on the runtime and on Mathlib:
   `PastaPrime.lean` and `PastaField.lean` prove Pasta primality and fast-field `FieldModel`s;
   `PublicInput.lean` proves `LawfulPubShape` and end-to-end `compileWithPubShape`/`PubCircuit`

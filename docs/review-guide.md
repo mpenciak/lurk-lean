@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-103] Add Lurk VM + Nova IVC benchmark suite and Rust `lurk-beta` comparison baselines (2026-11-23)
+
+- **Lean Lurk benchmark suite** (`Tests/LurkBench.lean`, `Tests/BenchMain.lean`): Review the 5
+  selected workloads (`fib-3`, `go-base-10-1`, `func-comm`, `minroot-vdf-1`, `sha256-mix-1`), the
+  circuit-size breakdown (`Lurk step` / `Primary Nova overhead` / `Primary total` / `Secondary
+  total` / `Combined per cycle` + per-scope breakdown of `lurkStepCircuit`), the `0 blowupWarnings`
+  check, and the new CLI filter arguments on `lake exe bench [all|field|curve|nova|lurk|lurk-eval]`.
+- **Reproducible Rust `lurk-beta` harness** (`bench/lurk_beta_compare.rs`): Standalone Rust example
+  measuring the exact same 5 programs + upstream `sha256_ivc` coprocessor on Pallas/Vesta Nova at
+  `rc = 1` and `rc = 10` (does not affect `lake build` or `lake test`).
+- **Recorded high-water-mark baselines** (`docs/benchmarks.md`, `docs/README.md`): Verify the
+  side-by-side circuit size, setup time, proving/cycle time, and verification tables and the
+  5-part root-cause decomposition guiding future optimization passes.
+
 ## [RG-102] Update design docs for completed Lurk language, VM, proofs, and CLI (E5) (2026-11-23)
 
 - **New unreviewed implementation choices** (`docs/open-questions.md` `I26`, `I27`): Review `I26`

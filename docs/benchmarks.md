@@ -102,3 +102,107 @@ Setup time is dominated by `ppDigest` (`9.76 s`, hashing ~608k matrix entries ac
 with `t = 5` Poseidon in parallel); compilation and parallel Pedersen generator derivation together
 take `540 ms`, recursive proving runs at `~223 ms/step`, and constant-time IVC verification runs in
 `~170 ms` independent of step count.
+
+## Lean (`lurk2`) vs. Rust (`lurk-beta`) End-to-End Lurk VM + Nova `RecursiveSNARK` High-Water Mark — 2026-11-23
+
+End-to-end Lurk VM + cycle-of-curves Nova `RecursiveSNARK` high-water-mark baselines comparing our
+unoptimized Lean implementation (`Tests/LurkBench.lean`, `lake exe bench lurk`) against upstream
+Rust `lurk-beta` (`bench/lurk_beta_compare.rs`) on the same Pallas/Vesta curve cycle and hardware.
+
+### Environment & methodology
+
+- **Host**: AMD Ryzen 9 7950X (16 cores / 32 threads), Linux x86-64.
+- **Lean (`lurk2`)**: `lake exe bench lurk` (`Tests/LurkBench.lean`), 6-wire `lurkStepCircuit`
+  (`Lurk/VM/StepCircuit.lean`, 1 Lurk step per Nova fold cycle, non-zero Pedersen blinding per D50),
+  compiled with Lean `v4.36.0`. Quick eval-only step counts: `lake exe bench lurk-eval`.
+- **Rust (`lurk-beta`)**: `lurk-lab/lurk-beta` commit `399c4f3` (`2024-12-02`), `rustc 1.91.0`,
+  `--release`, `NovaProver<pasta_curves::pallas::Scalar, ...>` (`PallasEngine` — exact same
+  Pallas/Vesta curve cycle), measured at both **`rc = 1`** (1 Lurk frame per Nova fold cycle,
+  direct 1:1 comparison with Lean) and **`rc = 10`** (`lurk-beta`'s standard reduction-count
+  batching). Reproducible harness in [bench/lurk_beta_compare.rs](../bench/lurk_beta_compare.rs).
+- **Workloads**: 5 representative, nontrivial Lurk programs run from identical source text on both
+  implementations (verified bit-for-bit equal outputs), plus upstream `lurk-beta`'s `sha256_ivc`
+  coprocessor benchmark:
+  1. `fib-3` (`lurk-beta/benches/synthesis.rs`) — iterative tail-recursive Fibonacci → `2`
+  2. `go-base-10-1` (`lurk-beta/benches/end2end.rs`) — nested `letrec` accumulator with lexical
+     shadowing → `24`
+  3. `func-comm` (`lurk-beta/demo/functional-commitment.lurk`) — Poseidon `commit` over closure +
+     `open` + polynomial evaluation → `122`
+  4. `minroot-vdf-1` (`lurk-beta/demo/vdf.lurk`) — MinRoot VDF inverse round over quoted lists
+     (`car`/`cdr`/`cons`, `x^5`) → `454`
+  5. `sha256-mix-1` — pure-Lurk `U64` 32-bit `rotr7`/`rotr18` + modular addition mixing round with
+     SHA-256 constants (exercises `U64` `+`, `*`, `/`, `%`, `<`, `=`) → `4244615742u64`
+  6. `sha256_ivc` (`lurk-beta/examples/sha256_ivc.rs` / `benches/sha256.rs`, arity 1) — Rust-only
+     coprocessor baseline (`Sha256Coprocessor` via `eval`; `lurk2` has no coprocessors or `eval` per
+     D54).
+
+### 1. Circuit sizes (Lurk / Nova / Both)
+
+| Component | Lean `lurk2` (1 step/cycle) | Rust `lurk-beta` (`rc = 1`) | Lean / Rust (`rc = 1`) | Rust `lurk-beta` (`rc = 10`) | Rust `sha256_ivc` (`rc = 1`) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| **Lurk step alone** | `16,452` (407,092 nnz) | `10,973` (`10,991` MF) | **1.50×** | `109,127` (10 frames) | `56,546` (Lurk + SHA-256) |
+| **Primary Nova overhead** (`Primary - Lurk`) | `30,801` (373,480 nnz) | `11,358` | **2.71×** | `11,358` | `11,358` |
+| **Primary total** (`Lurk + Primary Nova`) | **`47,253`** (`47,178` aux, 780,572 nnz) | **`22,349`** (`20,321` vars) | **2.11×** | `120,485` (`100,205` vars) | `67,904` (`65,775` vars) |
+| **Secondary total** (`Secondary Nova`) | **`28,208`** (`28,068` aux, 298,155 nnz) | **`10,349`** (`10,329` vars) | **2.73×** | `10,349` (`10,329` vars) | `10,349` (`10,329` vars) |
+| **Combined per cycle** (`Primary + Secondary`) | **`75,461`** (`75,246` aux, 1,078,727 nnz) | **`32,698`** (`30,650` vars) | **2.31×** | `130,834` (`110,534` vars) | `78,253` (`76,104` vars) |
+
+Lean `lurkStepCircuit` per-scope breakdown (`16,452` constraints, `0 blowupWarnings`):
+
+| Sub-gadget Scope | Constraints | % of Step | Aux Vars | NNZ |
+| :--- | ---: | ---: | ---: | ---: |
+| `stepValCont` | 9,351 | 56.84% | 9,380 | 221,339 |
+| &nbsp;&nbsp;↳ `stepOp1` (inside `stepValCont`) | 1,449 | 8.81% | 1,451 | 25,541 |
+| &nbsp;&nbsp;↳ `stepOp2` (inside `stepValCont`) | 1,152 | 7.00% | 1,147 | 18,072 |
+| `stepCompoundExpr` | 6,064 | 36.86% | 6,080 | 161,855 |
+| `stepVarLookup` | 890 | 5.41% | 894 | 23,231 |
+| top-level dispatch & mux (`lurkStepBody`) | 147 | 0.89% | — | — |
+
+### 2. Setup time (`PublicParams`, uncached)
+
+| Implementation | Compile + Keygen | `ppDigest` | **Setup Total** |
+| :--- | ---: | ---: | ---: |
+| Lean `lurk2` (`Lurk.VM.setup`) | `781.21` + `333.73` = `1,114.94 ms` | `23,524.59 ms` | **`24,639.53 ms`** |
+| Rust `lurk-beta` (`rc = 1`) | — | — | **`710.94 ms`** |
+| Rust `lurk-beta` (`rc = 10`) | — | — | **`1,024.51 ms`** |
+| Rust `lurk-beta` `sha256_ivc` (`rc = 1` / `rc = 10`) | — | — | **`790.47 ms`** / **`2,031.90 ms`** |
+
+### 3. End-to-end proving & verification (Pallas/Vesta Nova `RecursiveSNARK`)
+
+| Benchmark | Lean Steps | Rust Frames | Step Ratio | Lean Prove (ms) | Rust `rc=1` Prove (ms) | Rust `rc=10` Prove (ms) | Lean ms/Cycle | Rust `rc=1` ms/Cycle | Cycle Ratio (`rc=1`) | Lean Verify (ms) | Rust `rc=1` Verify (ms) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fib-3` | 137 | 66 | 2.08× | 49,581.92 | 1,960.22 | 932.53 | 361.91 | 29.70 | 12.19× | 203.79 | 18.90 |
+| `go-base-10-1` | 124 | 53 | 2.34× | 44,735.52 | 1,460.49 | 349.92 | 360.77 | 27.56 | 13.09× | 207.99 | 17.36 |
+| `func-comm` | 30 | 24 | 1.25× | 10,666.92 | 650.47 | 147.43 | 355.56 | 27.10 | 13.12× | 204.27 | 18.82 |
+| `minroot-vdf-1` | 147 | 88 | 1.67× | 53,372.04 | 2,497.73 | 577.99 | 363.08 | 28.38 | 12.79× | 210.15 | 20.27 |
+| `sha256-mix-1` | 230 | 108 | 2.13× | 83,712.56 | 3,273.95 | 707.73 | 363.97 | 30.31 | 12.01× | 210.51 | 18.32 |
+| **Total / Avg** | **668** | **339** | **1.97×** | **242,068.96** | **9,842.86** | **2,715.60** | **362.38** | **29.03** | **12.48×** | **~207 ms** | **~18.7 ms** |
+
+Lean cycle breakdown across the 5 benchmarks: base step (`i = 0 → 1`) takes `265–278 ms`; recursive
+steps (`i ≥ 1`) average `359–364 ms/cycle` (min `329 ms`, max `387 ms`); native pointer-VM
+evaluation takes `3.4–16.1 ms` (vs. `0.6–4.0 ms` in Rust).
+
+Upstream Rust `lurk-beta` `sha256_ivc` coprocessor baseline (arity 1, Pallas/Vesta Nova, 44 frames):
+
+- **`rc = 1`**: `44` cycles, eval `4.48 ms`, prove `1,761.49 ms` (`40.03 ms/cycle`), verify `27.60 ms`.
+- **`rc = 10`**: `5` cycles, eval `4.59 ms`, prove `1,876.57 ms` (`375.31 ms/cycle`, `42.65 ms/frame`), verify `98.31 ms`.
+
+### 4. High-water-mark takeaways & optimization levers
+
+The overall `24.6×` (`rc = 1`) / `89.1×` (`rc = 10`) end-to-end proving gap decomposes cleanly into
+five independent optimization targets:
+
+1. **Nova folding circuit size (`2.71×`–`2.73×`, `59,009` vs. `21,707` constraints)**: our
+   unoptimized non-native `limbsMulMod`, `scalarMulBits`, and `toBitsStrict` gadgets (`AUD-17` in
+   `TODO.md` C4) dominate Primary and Secondary Nova overhead.
+2. **Lurk step circuit size (`1.50×`, `16,452` vs. `10,973` constraints)**: `stepValCont` (`9,351c`,
+   56.8%) and `stepCompoundExpr` (`6,064c`, 36.9%) currently allocate dedicated Poseidon hashes per
+   rule rather than sharing hash slots across mutually exclusive branches (R4 / R11).
+3. **Per-cycle prover throughput (`12.48×` at `rc = 1`, `362.4 ms` vs. `29.0 ms`)**: combines the
+   `2.31×` larger combined R1CS circuit, `~2.5×` slower parallel Pippenger MSM (`E6`), and sequential
+   witness generation / sparse matrix-vector products (`R1CS` + `NIFS` cross-term) vs. `arecibo`'s
+   `rayon`-parallelized synthesis and SpMV.
+4. **VM step count (`1.97×`, `668` vs. `339` frames) & multi-frame batching (`3.6×` on `lurk-beta`
+   from `rc = 1` → `rc = 10`)**: curried unary applications and 1-hop de Bruijn lookups double frame
+   count, and folding 1 step per Nova cycle pays the full Nova folding overhead on every Lurk step.
+5. **Setup `ppDigest` (`23.5 s`, 95.5% of setup)**: hashing `1.08M` sparse R1CS entries via `t = 5`
+   Poseidon accounts for almost the entire `34.7×` setup gap (`24.64 s` vs. `0.71 s`).
