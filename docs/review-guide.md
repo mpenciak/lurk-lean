@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-95] Formalize BigStep semantics and BigStep ≃ CEK* adequacy (E5c) (2026-11-23)
+
+- **Big-step relational semantics & adequacy** (`proofs/LurkProofs/Lang/BigStep.lean`): Verify the
+  fuel-free inductive `BigStep` relation (including all error-propagation rules and omission of
+  `.missingPreimage`), the adequacy biconditionals `bigStep_val_iff_cek` and `bigStep_err_iff_cek`
+  (`BigStep ≃ CEK*`, D57), oracle monotonicity (`CEK.Steps.mono`, `BigStep.mono`), and `evalFuel`
+  soundness/completeness (`evalFuel_terminal_sound`, `evalFuel_error_sound`,
+  `evalFuel_val_complete`, `evalFuel_err_complete` under explicit `CommitHashInjective` with zero
+  `sorry`s and standard Lean axioms only).
+
 ## [RG-94] Add Lurk domain tags, pointer VM tags, CEK machine, and eval tests (E5b) (2026-11-23)
 
 - **Poseidon domain tags & pointer tags** (`Lurk/Gadgets/DomainTag.lean`,
