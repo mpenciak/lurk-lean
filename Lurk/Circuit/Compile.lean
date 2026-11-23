@@ -45,7 +45,7 @@ def Lin.inRange (numPub numAux : Nat) : Lin F → Bool
   | .neg a | .scale _ a => a.inRange numPub numAux
 
 /-- The terms of `coef * l`, appended to `acc`, without merging or sorting. -/
-def Lin.collect [PrimeField F] (numAux : Nat) (coef : F) : Lin F → Row F → Row F
+@[specialize] def Lin.collect [PrimeField F] (numAux : Nat) (coef : F) : Lin F → Row F → Row F
   | .var v, acc => acc.push (v.col numAux, coef)
   | .const c, acc => acc.push (oneCol numAux, coef * c)
   | .add a b, acc => collect numAux coef b (collect numAux coef a acc)
@@ -55,7 +55,7 @@ def Lin.collect [PrimeField F] (numAux : Nat) (coef : F) : Lin F → Row F → R
 
 /-- Merge adjacent entries with equal column indices and drop zero coefficients (tail-recursive).
 Preserves ascending column order when given an ascending sorted list. -/
-def mergeRowAux [PrimeField F] (acc : List (Nat × F)) :
+@[specialize] def mergeRowAux [PrimeField F] (acc : List (Nat × F)) :
     List (Nat × F) → List (Nat × F)
   | [] => acc.reverse
   | (j, c) :: rest =>
@@ -72,7 +72,7 @@ def mergeRowAux [PrimeField F] (acc : List (Nat × F)) :
 /-- The sparse row of a linear combination: terms merged by column, zeros dropped, sorted by
 column index. Uses `List.mergeSort` for guaranteed `O(n log n)` time on duplicate columns and
 direct permutation reasoning (`List.mergeSort_perm`). -/
-def Lin.toRow [PrimeField F] (numAux : Nat) (l : Lin F) : Row F :=
+@[specialize] def Lin.toRow [PrimeField F] (numAux : Nat) (l : Lin F) : Row F :=
   let sorted := (l.collect numAux 1 #[]).toList.mergeSort fun x y => x.1 ≤ y.1
   (mergeRowAux [] sorted).toArray
 
@@ -221,7 +221,7 @@ structure CompileState (F H : Type) where
   outer : Array Frame := #[]
 
 /-- Process one operation during compilation. -/
-def compileStep [PrimeField F] (numPub numAux : Nat) (st : CompileState F H) (op : Op F H) :
+@[specialize] def compileStep [PrimeField F] (numPub numAux : Nat) (st : CompileState F H) (op : Op F H) :
     Except String (CompileState F H) :=
   match op with
   | .alloc gen =>
@@ -271,7 +271,7 @@ def compileStep [PrimeField F] (numPub numAux : Nat) (st : CompileState F H) (op
   | .fail msg => .error msg
 
 /-- Process a list of operations sequentially from an initial `CompileState`. -/
-def compileOpsLoop [PrimeField F] (numPub numAux : Nat) :
+@[specialize] def compileOpsLoop [PrimeField F] (numPub numAux : Nat) :
     CompileState F H → List (Op F H) → Except String (CompileState F H)
   | st, [] => .ok st
   | st, op :: ops => do
@@ -283,7 +283,7 @@ def compileOpsLoop [PrimeField F] (numPub numAux : Nat) :
 Fails if a scope is closed without being opened or left open, if a scope name contains `[`, `]`,
 or `/`, if a constraint mentions a variable that does not exist, or if a compile-time parameter
 guard fails (`Op.fail`). The builder's own combinators cannot produce unbalanced scopes. -/
-def compileOps [PrimeField F] (numPub : Nat) (ops : List (Op F H)) :
+@[specialize] def compileOps [PrimeField F] (numPub : Nat) (ops : List (Op F H)) :
     Except String (Compiled F H) := do
   let numAux := allocCount ops
   let st ← compileOpsLoop numPub numAux {} ops
@@ -300,7 +300,7 @@ def compileOps [PrimeField F] (numPub : Nat) (ops : List (Op F H)) :
 This is a low-level internal helper kept for backwards compatibility with existing gadget proofs and
 tests; top-level circuits should prefer `PubCircuit.compile` or `compileWithPubShape` from
 `Lurk.Circuit.PubInput` (docs/decisions.md, D36, D51). -/
-def Circuit.compile [PrimeField F] (numPub : Nat) (circuit : Circuit F H α) :
+@[specialize] def Circuit.compile [PrimeField F] (numPub : Nat) (circuit : Circuit F H α) :
     Except String (Compiled F H) :=
   compileOps numPub (circuit.ops 0)
 

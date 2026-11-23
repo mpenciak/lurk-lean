@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-109] Parallelize isSatRelaxed commitments and PublicParams circuit compilation (F3 part 3) (2026-11-23)
+
+- **Concurrent `isSatRelaxed` / `isSat` verification & zero-`E` fast-path** (`Lurk/Nova/RelaxedR1CS.lean`):
+  Verify `Pallas.isSatRelaxed`/`Vesta.isSatRelaxed` upfront shape/length guards, concurrent
+  `isSatRelaxedConstraintsFast` / `commW` / `commE` `Task.spawn` execution, and all-zero `E`
+  fast-path `(ck.h.scalarMul wit.rE).toAffine` (cuts Lurk `verify` from `~207 ms → ~111 ms` and
+  Nova `cubicStep` `verify` from `173 ms → 104 ms`).
+- **Specialized parallel circuit compilation** (`Lurk/Circuit/Compile.lean`, `Lurk/Nova/IVC.lean`):
+  Verify `@[specialize]` on `Lin.collect`/`mergeRowAux`/`Lin.toRow`/`compileStep`/`compileOpsLoop`/
+  `compileOps`/`Circuit.compile` and parallel 3-way `Task.spawn` compilation in
+  `PublicParams.setupWithAdvice` preserve identical `Except` error handling and `fromComponents`
+  digest binding.
+
 ## [RG-108] Parallelize RecursiveSNARK.proveStep DAG, Twin-MSM, and verify (F3 part 2) (2026-11-23)
 
 - **Fused Primary cross-term + satisfaction check** (`Lurk/Nova/RelaxedR1CS.lean`): Verify

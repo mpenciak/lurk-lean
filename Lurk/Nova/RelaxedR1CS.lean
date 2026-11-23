@@ -870,20 +870,35 @@ checks shape well-formedness, generator sufficiency (`shape.numAux ≤ ck.gens.s
 `(A z) ∘ (B z) = C z`, and `inst.commW == commitBlindedAffine ck wit.W wit.rW`. -/
 def isSat (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
     (inst : R1CSInstance) (wit : R1CSWitness VestaFp) : Bool :=
-  shape.numAux ≤ ck.gens.size &&
-  isSatConstraintsFast shape wit.W inst.x &&
-  inst.commW == Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW
+  if !(shape.numAux ≤ ck.gens.size && shape.isWellFormed &&
+       wit.W.size == shape.numAux && inst.x.size == shape.numPub) then
+    false
+  else
+    let satTask : Task Bool := Task.spawn fun _ => isSatConstraintsFast shape wit.W inst.x
+    let commWOk := inst.commW == Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW
+    satTask.get && commWOk
 
 /-- Verify that `(inst, wit)` is a satisfying Pallas-committed Relaxed R1CS pair:
 checks shape well-formedness, generator sufficiency (`shape.minGenerators ≤ ck.gens.size`),
 vector sizes, `(A z) ∘ (B z) = u · (C z) + E`, `inst.commW == commitBlindedAffine ck wit.W wit.rW`,
-and `inst.commE == commitBlindedAffine ck wit.E wit.rE`. -/
+and `inst.commE == commitBlindedAffine ck wit.E wit.rE`. Runs constraint checking and both
+Pedersen commitments concurrently via `Task.spawn`. -/
 def isSatRelaxed (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
     (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness VestaFp) : Bool :=
-  shape.minGenerators ≤ ck.gens.size &&
-  isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x &&
-  inst.commW == Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW &&
-  inst.commE == Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE
+  if !(shape.minGenerators ≤ ck.gens.size && shape.isWellFormed &&
+       wit.W.size == shape.numAux && wit.E.size == shape.numCons &&
+       inst.x.size == shape.numPub) then
+    false
+  else
+    let satTask : Task Bool :=
+      Task.spawn fun _ => isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x
+    let commWTask : Task Bool :=
+      Task.spawn fun _ => inst.commW == Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW
+    let commE :=
+      if wit.E.all (· == VestaFp.zero) then (ck.h.scalarMul wit.rE).toAffine
+      else Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE
+    let commEOk := inst.commE == commE
+    satTask.get && commWTask.get && commEOk
 
 end Pallas
 
@@ -1252,20 +1267,35 @@ checks shape well-formedness, generator sufficiency (`shape.numAux ≤ ck.gens.s
 `(A z) ∘ (B z) = C z`, and `inst.commW == commitBlindedAffine ck wit.W wit.rW`. -/
 def isSat (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
     (inst : R1CSInstance) (wit : R1CSWitness PallasFp) : Bool :=
-  shape.numAux ≤ ck.gens.size &&
-  isSatConstraintsFast shape wit.W inst.x &&
-  inst.commW == Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW
+  if !(shape.numAux ≤ ck.gens.size && shape.isWellFormed &&
+       wit.W.size == shape.numAux && inst.x.size == shape.numPub) then
+    false
+  else
+    let satTask : Task Bool := Task.spawn fun _ => isSatConstraintsFast shape wit.W inst.x
+    let commWOk := inst.commW == Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW
+    satTask.get && commWOk
 
 /-- Verify that `(inst, wit)` is a satisfying Vesta-committed Relaxed R1CS pair:
 checks shape well-formedness, generator sufficiency (`shape.minGenerators ≤ ck.gens.size`),
 vector sizes, `(A z) ∘ (B z) = u · (C z) + E`, `inst.commW == commitBlindedAffine ck wit.W wit.rW`,
-and `inst.commE == commitBlindedAffine ck wit.E wit.rE`. -/
+and `inst.commE == commitBlindedAffine ck wit.E wit.rE`. Runs constraint checking and both
+Pedersen commitments concurrently via `Task.spawn`. -/
 def isSatRelaxed (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
     (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness PallasFp) : Bool :=
-  shape.minGenerators ≤ ck.gens.size &&
-  isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x &&
-  inst.commW == Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW &&
-  inst.commE == Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE
+  if !(shape.minGenerators ≤ ck.gens.size && shape.isWellFormed &&
+       wit.W.size == shape.numAux && wit.E.size == shape.numCons &&
+       inst.x.size == shape.numPub) then
+    false
+  else
+    let satTask : Task Bool :=
+      Task.spawn fun _ => isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x
+    let commWTask : Task Bool :=
+      Task.spawn fun _ => inst.commW == Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW
+    let commE :=
+      if wit.E.all (· == PallasFp.zero) then (ck.h.scalarMul wit.rE).toAffine
+      else Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE
+    let commEOk := inst.commE == commE
+    satTask.get && commWTask.get && commEOk
 
 end Vesta
 

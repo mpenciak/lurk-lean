@@ -139,11 +139,17 @@ def fromPrecomputed {arity : Nat} {UserH : Type}
 def setupWithAdvice {arity : Nat} {UserH : Type}
     (step : StepCircuitWithAdvice arity UserH) :
     Except String (PublicParams arity UserH) := do
+  let secTask : Task (Except String (Compiled PallasFp SecondaryAdvice)) :=
+    Task.spawn fun _ => compileWithPubShape (In := Vec 2) secondaryAugmentedBody
+  let stepTask : Task (Vector (Lin VestaFp) arity × Except String (Compiled VestaFp UserH)) :=
+    Task.spawn fun _ =>
+      let stepCircuit := step.synthesize id (PubShape.pubWires (T := Vec arity) 0)
+      let (stepOutWires, stepOps) := stepCircuit.build 0
+      (stepOutWires, compileOps arity stepOps)
   let compiledPrimary ← compileWithPubShape (In := Vec 2) (primaryAugmentedBody step)
-  let compiledSecondary ← compileWithPubShape (In := Vec 2) secondaryAugmentedBody
-  let stepCircuit := step.synthesize id (PubShape.pubWires (T := Vec arity) 0)
-  let (stepOutWires, stepOps) := stepCircuit.build 0
-  let compiledStep ← compileOps arity stepOps
+  let compiledSecondary ← secTask.get
+  let (stepOutWires, compiledStepRes) := stepTask.get
+  let compiledStep ← compiledStepRes
   let shapePrimary := R1CSShape.ofCompiled compiledPrimary
   let shapeSecondary := R1CSShape.ofCompiled compiledSecondary
   let ckPrimaryTask : Task Lurk.Pallas.GeneratorParams :=
