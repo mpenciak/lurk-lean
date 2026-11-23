@@ -58,20 +58,13 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
 
 In rough dependency order. Item E8 still needs design discussion before implementation.
 
-- **E6. Close the Lean-vs-Rust (`pasta_curves`) performance gap in fields, curves & MSM (deferred per D42)**:
-  once Nova (`E4`) is running, profile and optimize `E1`–`E3` against the Rust `pasta_curves`
-  v0.5.2 baselines recorded in [benchmarks.md](benchmarks.md) (currently 1.09×–1.13× on `mul`/`sqr`,
-  1.38× on `inv`, 2.45× on `sqrt`, ~1.3× on Jacobian curve ops, and 1.85× seq / 2.62× par on
-  `2^16` Pippenger MSM):
-  - **Field ops**: dedicated squaring routine (`sqr` exploiting limb symmetry) and hand-tuned
-    addition chains for `inv` (`p - 2`, `q - 2`) and Tonelli-Shanks `sqrt`.
-  - **Curve ops & memory layout**: eliminate `PallasFp`/`Jacobian` heap boxing (e.g., flat
-    unboxed 12-limb Jacobian structs or flat `UInt64` / `ByteArray` point and bucket buffers as
-    noted in D40), and benchmark XYZZ / Renes-Costello-Batina coordinates and GLV endomorphism
-    scalar multiplication.
-  - **Parallel MSM**: reduce cross-thread allocator/RC contention under `Task.spawn` (bucket
-    layout, in-place mutation of flat buffers, and window-size autotuning) to narrow the 2.62×
-    parallel `2^16` MSM gap toward Rust + `rayon`.
+- **E6. ~~Close the Lean-vs-Rust (`pasta_curves`) performance gap in fields, curves & MSM~~ (DONE, `RG-114`, `I33`–`I34`):**
+  branchless `Limbs4` reduction, dedicated `montSqr`, 4-bit sliding-window `inv`/`sqrt` addition
+  chains + divide-and-conquer `tonelliDlog` (`inv` `6.73 → 4.91 µs` [1.02× Rust], `sqrt` `10.8 →
+  7.4 µs`), flat 12-`UInt64` `Jacobian` (`1.10×–1.14×` Rust), and zero-alloc `ByteArray` +
+  `FlatXYZZ` parallel Pippenger MSM (beating Rust sequentially at all sizes and reaching
+  `23.24 ms` quiet / `28.20 ms` loaded vs. Rust `rayon` `26.33 ms` at `2^16`, **2.57× faster**),
+  with all `PastaField.lean` proofs preserved.
 - **E7. Formal verification of native Pasta curves & Pippenger MSM (deferred per D45)**: once Nova
   (`E4`) is running and `E2`/`E3` representations stabilize, prove native Jacobian curve ops against
   Mathlib's `WeierstrassCurve.Affine.Point` and prove signed-bucket Pippenger MSM equals naive

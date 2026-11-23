@@ -530,7 +530,7 @@ def runOracleTests : IO Nat := do
   let rec go (i : Nat) (acc : PallasFp) : PallasFp :=
     match i with
     | 0 => acc
-    | k + 1 => go k (PallasFp.mul acc acc)
+    | k + 1 => go k (PallasFp.sqr acc)
   go n a
 
 @[noinline] private def benchInv4 (n : Nat) (a step : PallasFp) : PallasFp :=

@@ -272,46 +272,73 @@ theorem subWithBorrow_spec (a b : Limbs4) :
   change a.l0.toNat + _ = b.l0.toNat + 0 + _ at h0
   omega
 
-/-- Conditional subtraction: if `x ≥ m` then `x - m` else `x`. -/
+private theorem uint64_select_zero (d x : UInt64) :
+    (d &&& ~~~(0 - (0 : UInt64))) ||| (x &&& (0 - (0 : UInt64))) = d := by
+  apply UInt64.eq_of_toBitVec_eq
+  change (d.toBitVec &&& ~~~(0#64 - 0#64)) ||| (x.toBitVec &&& (0#64 - 0#64)) = d.toBitVec
+  have h1 : ~~~(0#64 - 0#64) = BitVec.allOnes 64 := rfl
+  have h0 : (0#64 - 0#64) = 0#64 := rfl
+  rw [h1, h0, BitVec.and_allOnes, BitVec.and_zero, BitVec.or_zero]
+
+private theorem uint64_select_one (d x : UInt64) :
+    (d &&& ~~~(0 - (1 : UInt64))) ||| (x &&& (0 - (1 : UInt64))) = x := by
+  apply UInt64.eq_of_toBitVec_eq
+  change (d.toBitVec &&& ~~~(0#64 - 1#64)) ||| (x.toBitVec &&& (0#64 - 1#64)) = x.toBitVec
+  have h1 : (0#64 - 1#64) = BitVec.allOnes 64 := rfl
+  have h0 : ~~~(0#64 - 1#64) = 0#64 := rfl
+  rw [h0, h1, BitVec.and_zero, BitVec.and_allOnes, BitVec.zero_or]
+
+private theorem uint64_and_mask_zero (x : UInt64) : x &&& (0 - (0 : UInt64)) = 0 := by
+  apply UInt64.eq_of_toBitVec_eq
+  change x.toBitVec &&& (0#64 - 0#64) = 0#64
+  simp
+
+private theorem uint64_and_mask_one (x : UInt64) : x &&& (0 - (1 : UInt64)) = x := by
+  apply UInt64.eq_of_toBitVec_eq
+  change x.toBitVec &&& (0#64 - 1#64) = x.toBitVec
+  have h1 : (0#64 - 1#64) = BitVec.allOnes 64 := rfl
+  rw [h1, BitVec.and_allOnes]
+
+/-- Branchless conditional subtraction: if `x ≥ m` then `x - m` else `x`.
+Avoids `if` returning `Limbs4` so Lean's LCNF compiler keeps all 4 limbs unboxed in registers
+with zero heap allocations. -/
 @[inline] def condSub (m x : Limbs4) : Limbs4 :=
   let (d0, b0) := sbb x.l0 m.l0 0
   let (d1, b1) := sbb x.l1 m.l1 b0
   let (d2, b2) := sbb x.l2 m.l2 b1
   let (d3, b3) := sbb x.l3 m.l3 b2
-  if b3 == 0 then ⟨d0, d1, d2, d3⟩ else ⟨x.l0, x.l1, x.l2, x.l3⟩
+  let mask := 0 - b3
+  let invMask := ~~~mask
+  ⟨(d0 &&& invMask) ||| (x.l0 &&& mask),
+   (d1 &&& invMask) ||| (x.l1 &&& mask),
+   (d2 &&& invMask) ||| (x.l2 &&& mask),
+   (d3 &&& invMask) ||| (x.l3 &&& mask)⟩
 
 theorem condSub_toNat (m x : Limbs4) :
     (condSub m x).toNat = if x.toNat < m.toNat then x.toNat else x.toNat - m.toNat := by
   unfold condSub
   have hspec := subWithBorrow_spec x m
-  have hsub_def : subWithBorrow x m =
-      (⟨(sbb x.l0 m.l0 0).1,
-        (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).1,
-        (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).1,
-        (sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).1⟩,
-       (sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).2) := rfl
+  have hb0 : (sbb x.l0 m.l0 0).2.toNat ≤ 1 := sbb_borrow_le_one _ _ _ (by decide)
+  have hb1 : (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2.toNat ≤ 1 := sbb_borrow_le_one _ _ _ hb0
+  have hb2 : (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2.toNat ≤ 1 :=
+    sbb_borrow_le_one _ _ _ hb1
+  have hb3 : (subWithBorrow x m).2.toNat ≤ 1 := sbb_borrow_le_one _ _ _ hb2
   have hx := x.toNat_lt
   have hm := m.toNat_lt
   have hd := (subWithBorrow x m).1.toNat_lt
   have hx_eta : (⟨x.l0, x.l1, x.l2, x.l3⟩ : Limbs4) = x := by cases x; rfl
   dsimp only
-  rw [hx_eta]
-  by_cases hbr : (subWithBorrow x m).2 == 0
-  · have hbr' : (sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).2 == 0 := hbr
-    simp only [hbr', ↓reduceIte]
-    have hbr0 : (subWithBorrow x m).2.toNat = 0 := by
-      have := beq_iff_eq.mp hbr
-      simp [this]
+  rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hb3 with hbr0 | hbr1
+  · have hbeq : (sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).2 = 0 :=
+      UInt64.toNat_inj.mp hbr0
+    rw [hbeq, uint64_select_zero, uint64_select_zero, uint64_select_zero, uint64_select_zero]
     rw [hbr0] at hspec
     change (subWithBorrow x m).1.toNat = _
     split <;> omega
-  · have hbr' : ((sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).2 == 0) = false :=
-      Bool.eq_false_iff.mpr hbr
-    simp only [hbr', Bool.false_eq_true, ↓reduceIte]
-    have hbrne : (subWithBorrow x m).2.toNat ≠ 0 := by
-      intro h0
-      apply hbr
-      exact beq_iff_eq.mpr (UInt64.toNat_inj.mp h0)
+  · have hbeq : (sbb x.l3 m.l3 (sbb x.l2 m.l2 (sbb x.l1 m.l1 (sbb x.l0 m.l0 0).2).2).2).2 = 1 :=
+      UInt64.toNat_inj.mp hbr1
+    rw [hbeq, uint64_select_one, uint64_select_one, uint64_select_one, uint64_select_one, hx_eta]
+    rw [hbr1] at hspec
     split <;> omega
 
 theorem condSub_toNat_lt {m x : Limbs4} (hx : x.toNat < 2 * m.toNat) :
@@ -344,37 +371,59 @@ theorem addMod_toNat_lt {m a b : Limbs4} (hm : m.toNat < 2 ^ 255)
   rw [addMod_toNat hm ha hb]
   exact Nat.mod_lt _ (by omega)
 
-/-- Modular subtraction `(a - b) mod m`, assuming `a, b < m`. -/
+/-- Branchless modular subtraction `(a - b) mod m`, assuming `a, b < m`.
+Avoids `if` returning `Limbs4` so Lean's LCNF compiler keeps all 4 limbs unboxed in registers. -/
 @[inline] def subMod (m a b : Limbs4) : Limbs4 :=
   let (d, borrow) := subWithBorrow a b
-  if borrow == 0 then d else (addWithCarry d m).1
+  let mask := 0 - borrow
+  let (r0, c0) := adc d.l0 (m.l0 &&& mask) 0
+  let (r1, c1) := adc d.l1 (m.l1 &&& mask) c0
+  let (r2, c2) := adc d.l2 (m.l2 &&& mask) c1
+  let (r3, _) := adc d.l3 (m.l3 &&& mask) c2
+  ⟨r0, r1, r2, r3⟩
 
 theorem subMod_toNat {m a b : Limbs4} (ha : a.toNat < m.toNat) (hb : b.toNat < m.toNat) :
     (subMod m a b).toNat = (a.toNat + (m.toNat - b.toNat)) % m.toNat := by
   unfold subMod
   dsimp only
   have hsub := subWithBorrow_spec a b
+  have hb0 : (sbb a.l0 b.l0 0).2.toNat ≤ 1 := sbb_borrow_le_one _ _ _ (by decide)
+  have hb1 : (sbb a.l1 b.l1 (sbb a.l0 b.l0 0).2).2.toNat ≤ 1 := sbb_borrow_le_one _ _ _ hb0
+  have hb2 : (sbb a.l2 b.l2 (sbb a.l1 b.l1 (sbb a.l0 b.l0 0).2).2).2.toNat ≤ 1 :=
+    sbb_borrow_le_one _ _ _ hb1
+  have hb3 : (subWithBorrow a b).2.toNat ≤ 1 := sbb_borrow_le_one _ _ _ hb2
   have hd := (subWithBorrow a b).1.toNat_lt
   have hm := m.toNat_lt
-  by_cases hbr : (subWithBorrow a b).2 == 0
-  · simp only [hbr, ↓reduceIte]
-    have hbr0 : (subWithBorrow a b).2.toNat = 0 := by
-      have := beq_iff_eq.mp hbr
-      simp [this]
+  rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hb3 with hbr0 | hbr1
+  · have hbeq : (subWithBorrow a b).2 = 0 := UInt64.toNat_inj.mp hbr0
+    rw [hbeq, uint64_and_mask_zero, uint64_and_mask_zero, uint64_and_mask_zero, uint64_and_mask_zero]
+    have hadd := addWithCarry_spec (subWithBorrow a b).1 zero
+    have hres : (⟨(adc (subWithBorrow a b).1.l0 0 0).1,
+      (adc (subWithBorrow a b).1.l1 0 (adc (subWithBorrow a b).1.l0 0 0).2).1,
+      (adc (subWithBorrow a b).1.l2 0 (adc (subWithBorrow a b).1.l1 0 (adc (subWithBorrow a b).1.l0 0 0).2).2).1,
+      (adc (subWithBorrow a b).1.l3 0 (adc (subWithBorrow a b).1.l2 0 (adc (subWithBorrow a b).1.l1 0 (adc (subWithBorrow a b).1.l0 0 0).2).2).2).1⟩ : Limbs4) =
+      (addWithCarry (subWithBorrow a b).1 zero).1 := rfl
+    rw [hres]
+    rw [toNat_zero, Nat.add_zero] at hadd
+    have hc0 : (addWithCarry (subWithBorrow a b).1 zero).2.toNat = 0 := by omega
+    rw [hc0, Nat.zero_mul, Nat.add_zero] at hadd
+    rw [← hadd]
     rw [hbr0] at hsub
     have hge : b.toNat ≤ a.toNat := by omega
     have h1 : a.toNat + (m.toNat - b.toNat) = (a.toNat - b.toNat) + m.toNat := by
-      clear hsub hd hm hbr hbr0; omega
+      clear hsub hb0 hb1 hb2 hb3 hd hm hbr0 hbeq hadd hres hc0; omega
     have hlt : a.toNat - b.toNat < m.toNat := by
-      clear hsub hd hm hbr hbr0 h1; omega
+      clear hsub hb0 hb1 hb2 hb3 hd hm hbr0 hbeq hadd hres hc0 h1; omega
     rw [h1, Nat.add_mod_right, Nat.mod_eq_of_lt hlt]
     omega
-  · simp only [hbr, Bool.false_eq_true, ↓reduceIte]
-    have hbrne : (subWithBorrow a b).2.toNat ≠ 0 := by
-      intro h0
-      apply hbr
-      exact beq_iff_eq.mpr (UInt64.toNat_inj.mp h0)
-    have hbr1 : (subWithBorrow a b).2.toNat = 1 := by omega
+  · have hbeq : (subWithBorrow a b).2 = 1 := UInt64.toNat_inj.mp hbr1
+    rw [hbeq, uint64_and_mask_one, uint64_and_mask_one, uint64_and_mask_one, uint64_and_mask_one]
+    have hres : (⟨(adc (subWithBorrow a b).1.l0 m.l0 0).1,
+      (adc (subWithBorrow a b).1.l1 m.l1 (adc (subWithBorrow a b).1.l0 m.l0 0).2).1,
+      (adc (subWithBorrow a b).1.l2 m.l2 (adc (subWithBorrow a b).1.l1 m.l1 (adc (subWithBorrow a b).1.l0 m.l0 0).2).2).1,
+      (adc (subWithBorrow a b).1.l3 m.l3 (adc (subWithBorrow a b).1.l2 m.l2 (adc (subWithBorrow a b).1.l1 m.l1 (adc (subWithBorrow a b).1.l0 m.l0 0).2).2).2).1⟩ : Limbs4) =
+      (addWithCarry (subWithBorrow a b).1 m).1 := rfl
+    rw [hres]
     rw [hbr1] at hsub
     have hadd := addWithCarry_spec (subWithBorrow a b).1 m
     have hr_lt := (addWithCarry (subWithBorrow a b).1 m).1.toNat_lt
@@ -387,41 +436,56 @@ theorem subMod_toNat_lt {m a b : Limbs4} (ha : a.toNat < m.toNat) (hb : b.toNat 
   rw [subMod_toNat ha hb]
   exact Nat.mod_lt _ (by omega)
 
-/-- Modular negation `(-a) mod m`, assuming `a < m`. -/
+/-- Branchless modular negation `(-a) mod m`, assuming `a < m`.
+Avoids `if` returning `Limbs4` so Lean's LCNF compiler keeps all 4 limbs unboxed in registers. -/
 @[inline] def negMod (m a : Limbs4) : Limbs4 :=
-  if a == zero then zero else (subWithBorrow m a).1
+  let (d, _) := subWithBorrow m a
+  let nz := a.l0 ||| a.l1 ||| a.l2 ||| a.l3
+  let mask : UInt64 := 0 - (decide (nz != 0)).toUInt64
+  ⟨d.l0 &&& mask, d.l1 &&& mask, d.l2 &&& mask, d.l3 &&& mask⟩
 
 theorem negMod_toNat {m a : Limbs4} (ha : a.toNat < m.toNat) :
     (negMod m a).toNat = (m.toNat - a.toNat) % m.toNat := by
   unfold negMod
-  by_cases hz : a == zero
-  · simp only [hz, ↓reduceIte]
-    have ha0 : a = zero := beq_iff_eq.mp hz
-    subst ha0
-    rw [toNat_zero, Nat.sub_zero, Nat.mod_self]
-  · simp only [hz, Bool.false_eq_true, ↓reduceIte]
+  dsimp only
+  by_cases hnz : (a.l0 ||| a.l1 ||| a.l2 ||| a.l3) = 0
+  · have hdec : (decide ((a.l0 ||| a.l1 ||| a.l2 ||| a.l3) != 0)).toUInt64 = 0 := by
+      simp [hnz, Bool.toUInt64]
+    rw [hdec, uint64_and_mask_zero, uint64_and_mask_zero, uint64_and_mask_zero, uint64_and_mask_zero]
+    have hall : a.l0 = 0 ∧ a.l1 = 0 ∧ a.l2 = 0 ∧ a.l3 = 0 := by
+      have hbv : a.l0.toBitVec ||| a.l1.toBitVec ||| a.l2.toBitVec ||| a.l3.toBitVec = 0#64 :=
+        congrArg UInt64.toBitVec hnz
+      simp only [BitVec.or_eq_zero_iff] at hbv
+      rcases hbv with ⟨⟨⟨h0, h1⟩, h2⟩, h3⟩
+      exact ⟨UInt64.eq_of_toBitVec_eq h0, UInt64.eq_of_toBitVec_eq h1,
+             UInt64.eq_of_toBitVec_eq h2, UInt64.eq_of_toBitVec_eq h3⟩
+    rcases hall with ⟨hl0, hl1, hl2, hl3⟩
+    have ha0 : a.toNat = 0 := by unfold toNat; simp [hl0, hl1, hl2, hl3]
+    rw [ha0, Nat.sub_zero, Nat.mod_self]
+    decide
+  · have hdec : (decide ((a.l0 ||| a.l1 ||| a.l2 ||| a.l3) != 0)).toUInt64 = 1 := by
+      simp [hnz, Bool.toUInt64]
+    rw [hdec, uint64_and_mask_one, uint64_and_mask_one, uint64_and_mask_one, uint64_and_mask_one]
     have hne : a.toNat ≠ 0 := by
       intro h0
-      apply hz
-      apply beq_iff_eq.mpr
+      apply hnz
       unfold toNat at h0
-      cases a with
-      | mk l0 l1 l2 l3 =>
-        dsimp only at h0
-        have : l0.toNat = 0 ∧ l1.toNat = 0 ∧ l2.toNat = 0 ∧ l3.toNat = 0 := by omega
-        rcases this with ⟨h0, h1, h2, h3⟩
-        have hl0 : l0 = 0 := UInt64.toNat_inj.mp h0
-        have hl1 : l1 = 0 := UInt64.toNat_inj.mp h1
-        have hl2 : l2 = 0 := UInt64.toNat_inj.mp h2
-        have hl3 : l3 = 0 := UInt64.toNat_inj.mp h3
-        subst hl0; subst hl1; subst hl2; subst hl3
-        rfl
+      have : a.l0.toNat = 0 ∧ a.l1.toNat = 0 ∧ a.l2.toNat = 0 ∧ a.l3.toNat = 0 := by omega
+      rcases this with ⟨h0, h1, h2, h3⟩
+      have hl0 : a.l0 = 0 := UInt64.toNat_inj.mp h0
+      have hl1 : a.l1 = 0 := UInt64.toNat_inj.mp h1
+      have hl2 : a.l2 = 0 := UInt64.toNat_inj.mp h2
+      have hl3 : a.l3 = 0 := UInt64.toNat_inj.mp h3
+      simp [hl0, hl1, hl2, hl3]
     have hsub := subWithBorrow_spec m a
     have hd := (subWithBorrow m a).1.toNat_lt
     have hm := m.toNat_lt
     have hbr0 : (subWithBorrow m a).2.toNat = 0 := by omega
     rw [hbr0] at hsub
-    rw [Nat.mod_eq_of_lt (by omega)]
+    have heta : (⟨(subWithBorrow m a).1.l0, (subWithBorrow m a).1.l1,
+        (subWithBorrow m a).1.l2, (subWithBorrow m a).1.l3⟩ : Limbs4) = (subWithBorrow m a).1 := by
+      cases (subWithBorrow m a).1; rfl
+    rw [heta, Nat.mod_eq_of_lt (by omega)]
     omega
 
 theorem negMod_toNat_lt {m a : Limbs4} (ha : a.toNat < m.toNat) :
@@ -573,6 +637,363 @@ theorem montMul_toNat_lt {m : Limbs4} {negInv : UInt64} {a b : Limbs4}
   have h3 := (montMulStep_spec (negInv := negInv) (ai := a.l2) hm h2 hb).2
   have h4 := (montMulStep_spec (negInv := negInv) (ai := a.l3) hm h3 hb).2
   exact condSub_toNat_lt h4
+
+/-! ## Dedicated 4-limb squaring and 8-limb Montgomery reduction -/
+
+/-- Exact 512-bit square `a * a = lo + hi * 2^256`, exploiting limb symmetry (10 multiplies
+instead of 16). -/
+@[inline] def sqrWide (a : Limbs4) : Limbs4 × Limbs4 :=
+  -- Off-diagonal products: a0*a1, a0*a2, a0*a3, a1*a2, a1*a3, a2*a3
+  let (r1, c) := mac 0 a.l0 a.l1 0
+  let (r2, c) := mac 0 a.l0 a.l2 c
+  let (r3, r4) := mac 0 a.l0 a.l3 c
+  let (r3, c) := mac r3 a.l1 a.l2 0
+  let (r4, r5) := mac r4 a.l1 a.l3 c
+  let (r5, r6) := mac r5 a.l2 a.l3 0
+  -- Double the off-diagonals
+  let (r1, c) := adc r1 r1 0
+  let (r2, c) := adc r2 r2 c
+  let (r3, c) := adc r3 r3 c
+  let (r4, c) := adc r4 r4 c
+  let (r5, c) := adc r5 r5 c
+  let (r6, r7) := adc r6 r6 c
+  -- Add diagonal squares a0^2, a1^2, a2^2, a3^2
+  let r0 := a.l0 * a.l0
+  let c := mulHi a.l0 a.l0
+  let (r1, c) := adc r1 c 0
+  let (r2, c) := mac r2 a.l1 a.l1 c
+  let (r3, c) := adc r3 c 0
+  let (r4, c) := mac r4 a.l2 a.l2 c
+  let (r5, c) := adc r5 c 0
+  let (r6, c) := mac r6 a.l3 a.l3 c
+  let r7 := r7 + c
+  (⟨r0, r1, r2, r3⟩, ⟨r4, r5, r6, r7⟩)
+
+theorem sqrWide_spec (a : Limbs4) :
+    (sqrWide a).1.toNat + (sqrWide a).2.toNat * 2 ^ 256 = a.toNat * a.toNat := by
+  unfold sqrWide toNat
+  dsimp only
+  -- Off-diagonals
+  have ho1 := mac_spec 0 a.l0 a.l1 0
+  generalize mac 0 a.l0 a.l1 0 = o1 at ho1 ⊢
+  have ho2 := mac_spec 0 a.l0 a.l2 o1.2
+  generalize mac 0 a.l0 a.l2 o1.2 = o2 at ho2 ⊢
+  have ho3 := mac_spec 0 a.l0 a.l3 o2.2
+  generalize mac 0 a.l0 a.l3 o2.2 = o3 at ho3 ⊢
+  have ho4 := mac_spec o3.1 a.l1 a.l2 0
+  generalize mac o3.1 a.l1 a.l2 0 = o4 at ho4 ⊢
+  have ho5 := mac_spec o3.2 a.l1 a.l3 o4.2
+  generalize mac o3.2 a.l1 a.l3 o4.2 = o5 at ho5 ⊢
+  have ho6 := mac_spec o5.2 a.l2 a.l3 0
+  generalize mac o5.2 a.l2 a.l3 0 = o6 at ho6 ⊢
+  -- Doubling
+  have hd1 := adc_spec o1.1 o1.1 0
+  generalize adc o1.1 o1.1 0 = d1 at hd1 ⊢
+  have hd2 := adc_spec o2.1 o2.1 d1.2
+  generalize adc o2.1 o2.1 d1.2 = d2 at hd2 ⊢
+  have hd3 := adc_spec o4.1 o4.1 d2.2
+  generalize adc o4.1 o4.1 d2.2 = d3 at hd3 ⊢
+  have hd4 := adc_spec o5.1 o5.1 d3.2
+  generalize adc o5.1 o5.1 d3.2 = d4 at hd4 ⊢
+  have hd5 := adc_spec o6.1 o6.1 d4.2
+  generalize adc o6.1 o6.1 d4.2 = d5 at hd5 ⊢
+  have hd6 := adc_spec o6.2 o6.2 d5.2
+  generalize adc o6.2 o6.2 d5.2 = d6 at hd6 ⊢
+  -- Diagonals
+  have hsq0 := mul_split a.l0 a.l0
+  have hs1 := adc_spec d1.1 (mulHi a.l0 a.l0) 0
+  generalize adc d1.1 (mulHi a.l0 a.l0) 0 = s1 at hs1 ⊢
+  have hs2 := mac_spec d2.1 a.l1 a.l1 s1.2
+  generalize mac d2.1 a.l1 a.l1 s1.2 = s2 at hs2 ⊢
+  have hs3 := adc_spec d3.1 s2.2 0
+  generalize adc d3.1 s2.2 0 = s3 at hs3 ⊢
+  have hs4 := mac_spec d4.1 a.l2 a.l2 s3.2
+  generalize mac d4.1 a.l2 a.l2 s3.2 = s4 at hs4 ⊢
+  have hs5 := adc_spec d5.1 s4.2 0
+  generalize adc d5.1 s4.2 0 = s5 at hs5 ⊢
+  have hs6 := mac_spec d6.1 a.l3 a.l3 s5.2
+  generalize mac d6.1 a.l3 a.l3 s5.2 = s6 at hs6 ⊢
+  have h0_zero : (0 : UInt64).toNat = 0 := rfl
+  rw [h0_zero] at ho1 ho2 ho3 ho4 ho6 hd1 hs1 hs3 hs5
+  have hsum_exact :
+      (a.l0 * a.l0).toNat + s1.1.toNat * 2 ^ 64 + s2.1.toNat * 2 ^ 128 + s3.1.toNat * 2 ^ 192 +
+      (s4.1.toNat + s5.1.toNat * 2 ^ 64 + s6.1.toNat * 2 ^ 128 + (d6.2.toNat + s6.2.toNat) * 2 ^ 192) * 2 ^ 256 =
+      (a.l0.toNat + a.l1.toNat * 2 ^ 64 + a.l2.toNat * 2 ^ 128 + a.l3.toNat * 2 ^ 192) *
+      (a.l0.toNat + a.l1.toNat * 2 ^ 64 + a.l2.toNat * 2 ^ 128 + a.l3.toNat * 2 ^ 192) := by
+    have hexpand :
+        (a.l0.toNat + a.l1.toNat * 2 ^ 64 + a.l2.toNat * 2 ^ 128 + a.l3.toNat * 2 ^ 192) *
+        (a.l0.toNat + a.l1.toNat * 2 ^ 64 + a.l2.toNat * 2 ^ 128 + a.l3.toNat * 2 ^ 192) =
+        a.l0.toNat * a.l0.toNat +
+        2 * (a.l0.toNat * a.l1.toNat) * 2 ^ 64 +
+        (a.l1.toNat * a.l1.toNat + 2 * (a.l0.toNat * a.l2.toNat)) * 2 ^ 128 +
+        (2 * (a.l0.toNat * a.l3.toNat) + 2 * (a.l1.toNat * a.l2.toNat)) * 2 ^ 192 +
+        (a.l2.toNat * a.l2.toNat + 2 * (a.l1.toNat * a.l3.toNat)) * 2 ^ 256 +
+        2 * (a.l2.toNat * a.l3.toNat) * 2 ^ 64 * 2 ^ 256 +
+        a.l3.toNat * a.l3.toNat * 2 ^ 128 * 2 ^ 256 := by
+      have hexp : ∀ x0 x1 x2 x3 : Nat,
+          (x0 + x1 * 2 ^ 64 + x2 * 2 ^ 128 + x3 * 2 ^ 192) *
+          (x0 + x1 * 2 ^ 64 + x2 * 2 ^ 128 + x3 * 2 ^ 192) =
+          x0 * x0 +
+          2 * (x0 * x1) * 2 ^ 64 +
+          (x1 * x1 + 2 * (x0 * x2)) * 2 ^ 128 +
+          (2 * (x0 * x3) + 2 * (x1 * x2)) * 2 ^ 192 +
+          (x2 * x2 + 2 * (x1 * x3)) * 2 ^ 256 +
+          2 * (x2 * x3) * 2 ^ 64 * 2 ^ 256 +
+          x3 * x3 * 2 ^ 128 * 2 ^ 256 := by
+        intro x0 x1 x2 x3
+        simp only [Nat.add_mul, Nat.mul_add]
+        have h10 : x1 * 2 ^ 64 * x0 = x0 * x1 * 2 ^ 64 := by rw [Nat.mul_right_comm, Nat.mul_comm x1 x0]
+        have h01 : x0 * (x1 * 2 ^ 64) = x0 * x1 * 2 ^ 64 := (Nat.mul_assoc _ _ _).symm
+        have h20 : x2 * 2 ^ 128 * x0 = x0 * x2 * 2 ^ 128 := by rw [Nat.mul_right_comm, Nat.mul_comm x2 x0]
+        have h02 : x0 * (x2 * 2 ^ 128) = x0 * x2 * 2 ^ 128 := (Nat.mul_assoc _ _ _).symm
+        have h30 : x3 * 2 ^ 192 * x0 = x0 * x3 * 2 ^ 192 := by rw [Nat.mul_right_comm, Nat.mul_comm x3 x0]
+        have h03 : x0 * (x3 * 2 ^ 192) = x0 * x3 * 2 ^ 192 := (Nat.mul_assoc _ _ _).symm
+        have h11 : x1 * 2 ^ 64 * (x1 * 2 ^ 64) = x1 * x1 * 2 ^ 128 := by
+          calc x1 * 2 ^ 64 * (x1 * 2 ^ 64) = (x1 * x1) * (2 ^ 64 * 2 ^ 64) := by ac_rfl
+            _ = x1 * x1 * 2 ^ 128 := rfl
+        have h12 : x1 * 2 ^ 64 * (x2 * 2 ^ 128) = x1 * x2 * 2 ^ 192 := by
+          calc x1 * 2 ^ 64 * (x2 * 2 ^ 128) = (x1 * x2) * (2 ^ 64 * 2 ^ 128) := by ac_rfl
+            _ = x1 * x2 * 2 ^ 192 := rfl
+        have h21 : x2 * 2 ^ 128 * (x1 * 2 ^ 64) = x1 * x2 * 2 ^ 192 := by
+          calc x2 * 2 ^ 128 * (x1 * 2 ^ 64) = (x1 * x2) * (2 ^ 128 * 2 ^ 64) := by ac_rfl
+            _ = x1 * x2 * 2 ^ 192 := rfl
+        have h13 : x1 * 2 ^ 64 * (x3 * 2 ^ 192) = x1 * x3 * 2 ^ 256 := by
+          calc x1 * 2 ^ 64 * (x3 * 2 ^ 192) = (x1 * x3) * (2 ^ 64 * 2 ^ 192) := by ac_rfl
+            _ = x1 * x3 * 2 ^ 256 := rfl
+        have h31 : x3 * 2 ^ 192 * (x1 * 2 ^ 64) = x1 * x3 * 2 ^ 256 := by
+          calc x3 * 2 ^ 192 * (x1 * 2 ^ 64) = (x1 * x3) * (2 ^ 192 * 2 ^ 64) := by ac_rfl
+            _ = x1 * x3 * 2 ^ 256 := rfl
+        have h22 : x2 * 2 ^ 128 * (x2 * 2 ^ 128) = x2 * x2 * 2 ^ 256 := by
+          calc x2 * 2 ^ 128 * (x2 * 2 ^ 128) = (x2 * x2) * (2 ^ 128 * 2 ^ 128) := by ac_rfl
+            _ = x2 * x2 * 2 ^ 256 := rfl
+        have hp128_192 : 2 ^ 128 * 2 ^ 192 = 2 ^ 64 * 2 ^ 256 := by
+          have h192 : 2 ^ 192 = 2 ^ 128 * 2 ^ 64 := rfl
+          have h256 : 2 ^ 128 * 2 ^ 128 = 2 ^ 256 := rfl
+          rw [h192, ← Nat.mul_assoc, h256, Nat.mul_comm]
+        have hp192_192 : 2 ^ 192 * 2 ^ 192 = 2 ^ 128 * 2 ^ 256 := by
+          have h192 : 2 ^ 192 = 2 ^ 128 * 2 ^ 64 := rfl
+          have h256 : 2 ^ 64 * 2 ^ 192 = 2 ^ 256 := rfl
+          rw [h192, Nat.mul_assoc, h256]
+        have h23 : x2 * 2 ^ 128 * (x3 * 2 ^ 192) = x2 * x3 * 2 ^ 64 * 2 ^ 256 := by
+          calc x2 * 2 ^ 128 * (x3 * 2 ^ 192) = (x2 * x3) * (2 ^ 128 * 2 ^ 192) := by ac_rfl
+            _ = (x2 * x3) * (2 ^ 64 * 2 ^ 256) := by rw [hp128_192]
+            _ = x2 * x3 * 2 ^ 64 * 2 ^ 256 := by ac_rfl
+        have h32 : x3 * 2 ^ 192 * (x2 * 2 ^ 128) = x2 * x3 * 2 ^ 64 * 2 ^ 256 := by
+          calc x3 * 2 ^ 192 * (x2 * 2 ^ 128) = (x2 * x3) * (2 ^ 128 * 2 ^ 192) := by ac_rfl
+            _ = (x2 * x3) * (2 ^ 64 * 2 ^ 256) := by rw [hp128_192]
+            _ = x2 * x3 * 2 ^ 64 * 2 ^ 256 := by ac_rfl
+        have h33 : x3 * 2 ^ 192 * (x3 * 2 ^ 192) = x3 * x3 * 2 ^ 128 * 2 ^ 256 := by
+          calc x3 * 2 ^ 192 * (x3 * 2 ^ 192) = (x3 * x3) * (2 ^ 192 * 2 ^ 192) := by ac_rfl
+            _ = (x3 * x3) * (2 ^ 128 * 2 ^ 256) := by rw [hp192_192]
+            _ = x3 * x3 * 2 ^ 128 * 2 ^ 256 := by ac_rfl
+        rw [h10, h01, h20, h02, h30, h03, h11, h12, h21, h13, h31, h22, h23, h32, h33]
+        omega
+      exact hexp a.l0.toNat a.l1.toNat a.l2.toNat a.l3.toNat
+    rw [hexpand]
+    omega
+  have ha_lt : a.l0.toNat + a.l1.toNat * 2 ^ 64 + a.l2.toNat * 2 ^ 128 + a.l3.toNat * 2 ^ 192 < 2 ^ 256 := by
+    have h0 := a.l0.toNat_lt_size; have h1 := a.l1.toNat_lt_size
+    have h2 := a.l2.toNat_lt_size; have h3 := a.l3.toNat_lt_size
+    have hsz : UInt64.size = 2 ^ 64 := rfl
+    rw [hsz] at h0 h1 h2 h3
+    omega
+  have ha2_lt : (a.l0.toNat + a.l1.toNat * 2 ^ 64 + a.l2.toNat * 2 ^ 128 + a.l3.toNat * 2 ^ 192) *
+      (a.l0.toNat + a.l1.toNat * 2 ^ 64 + a.l2.toNat * 2 ^ 128 + a.l3.toNat * 2 ^ 192) < 2 ^ 256 * 2 ^ 256 :=
+    Nat.mul_lt_mul'' ha_lt ha_lt
+  have htop_lt : d6.2.toNat + s6.2.toNat < 2 ^ 64 := by
+    have h1 : (d6.2.toNat + s6.2.toNat) * (2 ^ 192 * 2 ^ 256) < 2 ^ 64 * (2 ^ 192 * 2 ^ 256) := by
+      clear ho1 ho2 ho3 ho4 ho5 ho6 hd1 hd2 hd3 hd4 hd5 hd6 hsq0 hs1 hs2 hs3 hs4 hs5 hs6 ha_lt
+      omega
+    exact Nat.lt_of_mul_lt_mul_right h1
+  rw [UInt64.toNat_add, Nat.mod_eq_of_lt htop_lt]
+  exact hsum_exact
+
+/-- One step of 8-limb Montgomery reduction: eliminates `r0` using `k = r0 * negInv`, returning
+`(r1', r2', r3', r4', carryOut)`. -/
+@[inline] def montReduceWideStep (m : Limbs4) (negInv : UInt64)
+    (r0 r1 r2 r3 r4 carryIn : UInt64) : UInt64 × UInt64 × UInt64 × UInt64 × UInt64 :=
+  let k := r0 * negInv
+  let (_, c0) := mac r0 k m.l0 0
+  let (u1, c1) := mac r1 k m.l1 c0
+  let (u2, c2) := mac r2 k m.l2 c1
+  let (u3, c3) := mac r3 k m.l3 c2
+  let (u4, c4) := adc r4 c3 carryIn
+  (u1, u2, u3, u4, c4)
+
+theorem montReduceWideStep_spec (m : Limbs4) (negInv r0 r1 r2 r3 r4 carryIn : UInt64) :
+    let k := r0 * negInv
+    let z0 := (mac r0 k m.l0 0).1
+    let res := montReduceWideStep m negInv r0 r1 r2 r3 r4 carryIn
+    r0.toNat + r1.toNat * 2 ^ 64 + r2.toNat * 2 ^ 128 + r3.toNat * 2 ^ 192 +
+      (r4.toNat + carryIn.toNat) * 2 ^ 256 + k.toNat * m.toNat =
+      z0.toNat + (res.1.toNat + res.2.1.toNat * 2 ^ 64 + res.2.2.1.toNat * 2 ^ 128 +
+        res.2.2.2.1.toNat * 2 ^ 192 + res.2.2.2.2.toNat * 2 ^ 256) * 2 ^ 64 := by
+  dsimp only
+  unfold montReduceWideStep toNat
+  dsimp only
+  let k := r0 * negInv
+  let q0 := mac r0 k m.l0 0
+  let q1 := mac r1 k m.l1 q0.2
+  let q2 := mac r2 k m.l2 q1.2
+  let q3 := mac r3 k m.l3 q2.2
+  let q4 := adc r4 q3.2 carryIn
+  have h0 : r0.toNat + k.toNat * m.l0.toNat = q0.1.toNat + q0.2.toNat * 2 ^ 64 := by
+    simpa [q0] using mac_spec r0 k m.l0 0
+  have h1 : r1.toNat + k.toNat * m.l1.toNat + q0.2.toNat = q1.1.toNat + q1.2.toNat * 2 ^ 64 := by
+    simpa [q1] using mac_spec r1 k m.l1 q0.2
+  have h2 : r2.toNat + k.toNat * m.l2.toNat + q1.2.toNat = q2.1.toNat + q2.2.toNat * 2 ^ 64 := by
+    simpa [q2] using mac_spec r2 k m.l2 q1.2
+  have h3 : r3.toNat + k.toNat * m.l3.toNat + q2.2.toNat = q3.1.toNat + q3.2.toNat * 2 ^ 64 := by
+    simpa [q3] using mac_spec r3 k m.l3 q2.2
+  have h4 : r4.toNat + q3.2.toNat + carryIn.toNat = q4.1.toNat + q4.2.toNat * 2 ^ 64 := by
+    simpa [q4] using adc_spec r4 q3.2 carryIn
+  have hmul : k.toNat * (m.l0.toNat + m.l1.toNat * 2 ^ 64 + m.l2.toNat * 2 ^ 128 + m.l3.toNat * 2 ^ 192) =
+      k.toNat * m.l0.toNat + (k.toNat * m.l1.toNat) * 2 ^ 64 +
+        (k.toNat * m.l2.toNat) * 2 ^ 128 + (k.toNat * m.l3.toNat) * 2 ^ 192 := by
+    simp only [Nat.mul_add, Nat.mul_assoc]
+  change r0.toNat + r1.toNat * 2 ^ 64 + r2.toNat * 2 ^ 128 + r3.toNat * 2 ^ 192 +
+      (r4.toNat + carryIn.toNat) * 2 ^ 256 +
+      k.toNat * (m.l0.toNat + m.l1.toNat * 2 ^ 64 + m.l2.toNat * 2 ^ 128 + m.l3.toNat * 2 ^ 192) =
+      q0.1.toNat + (q1.1.toNat + q2.1.toNat * 2 ^ 64 + q3.1.toNat * 2 ^ 128 +
+        q4.1.toNat * 2 ^ 192 + q4.2.toNat * 2 ^ 256) * 2 ^ 64
+  rw [hmul]
+  omega
+
+/-- 8-limb Montgomery reduction: computes `(lo + hi * 2^256) * 2^(-256) mod m` assuming
+`lo + hi * 2^256 < m * 2^256` and `m < 2^255`. -/
+@[inline] def montReduceWide (m : Limbs4) (negInv : UInt64) (lo hi : Limbs4) : Limbs4 :=
+  let (a1, a2, a3, a4, c1) := montReduceWideStep m negInv lo.l0 lo.l1 lo.l2 lo.l3 hi.l0 0
+  let (b2, b3, b4, b5, c2) := montReduceWideStep m negInv a1 a2 a3 a4 hi.l1 c1
+  let (d3, d4, d5, d6, c3) := montReduceWideStep m negInv b2 b3 b4 b5 hi.l2 c2
+  let (e4, e5, e6, e7, _)  := montReduceWideStep m negInv d3 d4 d5 d6 hi.l3 c3
+  condSub m ⟨e4, e5, e6, e7⟩
+
+theorem montReduceWide_spec {m : Limbs4} {negInv : UInt64} {lo hi : Limbs4}
+    (hm : m.toNat < 2 ^ 255) (hbound : lo.toNat + hi.toNat * 2 ^ 256 < m.toNat * 2 ^ 256) :
+    let s1 := montReduceWideStep m negInv lo.l0 lo.l1 lo.l2 lo.l3 hi.l0 0
+    let s2 := montReduceWideStep m negInv s1.1 s1.2.1 s1.2.2.1 s1.2.2.2.1 hi.l1 s1.2.2.2.2
+    let s3 := montReduceWideStep m negInv s2.1 s2.2.1 s2.2.2.1 s2.2.2.2.1 hi.l2 s2.2.2.2.2
+    let s4 := montReduceWideStep m negInv s3.1 s3.2.1 s3.2.2.1 s3.2.2.2.1 hi.l3 s3.2.2.2.2
+    let k0 := lo.l0 * negInv
+    let k1 := s1.1 * negInv
+    let k2 := s2.1 * negInv
+    let k3 := s3.1 * negInv
+    let z0 := (mac lo.l0 k0 m.l0 0).1
+    let z1 := (mac s1.1 k1 m.l0 0).1
+    let z2 := (mac s2.1 k2 m.l0 0).1
+    let z3 := (mac s3.1 k3 m.l0 0).1
+    let t : Limbs4 := ⟨s4.1, s4.2.1, s4.2.2.1, s4.2.2.2.1⟩
+    lo.toNat + hi.toNat * 2 ^ 256 +
+      (k0.toNat + k1.toNat * 2 ^ 64 + k2.toNat * 2 ^ 128 + k3.toNat * 2 ^ 192) * m.toNat =
+      z0.toNat + z1.toNat * 2 ^ 64 + z2.toNat * 2 ^ 128 + z3.toNat * 2 ^ 192 +
+        t.toNat * 2 ^ 256 ∧
+    t.toNat < 2 * m.toNat := by
+  dsimp only
+  have h1 := montReduceWideStep_spec m negInv lo.l0 lo.l1 lo.l2 lo.l3 hi.l0 0
+  dsimp only at h1
+  generalize montReduceWideStep m negInv lo.l0 lo.l1 lo.l2 lo.l3 hi.l0 0 = s1 at h1 ⊢
+  have h2 := montReduceWideStep_spec m negInv s1.1 s1.2.1 s1.2.2.1 s1.2.2.2.1 hi.l1 s1.2.2.2.2
+  dsimp only at h2
+  generalize montReduceWideStep m negInv s1.1 s1.2.1 s1.2.2.1 s1.2.2.2.1 hi.l1 s1.2.2.2.2 = s2 at h2 ⊢
+  have h3 := montReduceWideStep_spec m negInv s2.1 s2.2.1 s2.2.2.1 s2.2.2.2.1 hi.l2 s2.2.2.2.2
+  dsimp only at h3
+  generalize montReduceWideStep m negInv s2.1 s2.2.1 s2.2.2.1 s2.2.2.2.1 hi.l2 s2.2.2.2.2 = s3 at h3 ⊢
+  have h4 := montReduceWideStep_spec m negInv s3.1 s3.2.1 s3.2.2.1 s3.2.2.2.1 hi.l3 s3.2.2.2.2
+  dsimp only at h4
+  generalize montReduceWideStep m negInv s3.1 s3.2.1 s3.2.2.1 s3.2.2.2.1 hi.l3 s3.2.2.2.2 = s4 at h4 ⊢
+  have h0_zero : (0 : UInt64).toNat = 0 := rfl
+  rw [h0_zero] at h1
+  let k0 := lo.l0 * negInv
+  let k1 := s1.1 * negInv
+  let k2 := s2.1 * negInv
+  let k3 := s3.1 * negInv
+  let t : Limbs4 := ⟨s4.1, s4.2.1, s4.2.2.1, s4.2.2.2.1⟩
+  have hcomb :
+      lo.toNat + hi.toNat * 2 ^ 256 +
+        (k0.toNat + k1.toNat * 2 ^ 64 + k2.toNat * 2 ^ 128 + k3.toNat * 2 ^ 192) * m.toNat =
+      (mac lo.l0 k0 m.l0 0).1.toNat + (mac s1.1 k1 m.l0 0).1.toNat * 2 ^ 64 +
+        (mac s2.1 k2 m.l0 0).1.toNat * 2 ^ 128 + (mac s3.1 k3 m.l0 0).1.toNat * 2 ^ 192 +
+        (t.toNat + s4.2.2.2.2.toNat * 2 ^ 256) * 2 ^ 256 := by
+    have hmul :
+        (k0.toNat + k1.toNat * 2 ^ 64 + k2.toNat * 2 ^ 128 + k3.toNat * 2 ^ 192) * m.toNat =
+        k0.toNat * m.toNat + (k1.toNat * m.toNat) * 2 ^ 64 +
+          (k2.toNat * m.toNat) * 2 ^ 128 + (k3.toNat * m.toNat) * 2 ^ 192 := by
+      simp only [Nat.add_mul, Nat.mul_right_comm _ _ m.toNat]
+    rw [hmul]
+    have hlo : lo.toNat = lo.l0.toNat + lo.l1.toNat * 2 ^ 64 + lo.l2.toNat * 2 ^ 128 + lo.l3.toNat * 2 ^ 192 := rfl
+    have hhi : hi.toNat = hi.l0.toNat + hi.l1.toNat * 2 ^ 64 + hi.l2.toNat * 2 ^ 128 + hi.l3.toNat * 2 ^ 192 := rfl
+    have ht : t.toNat = s4.1.toNat + s4.2.1.toNat * 2 ^ 64 + s4.2.2.1.toNat * 2 ^ 128 + s4.2.2.2.1.toNat * 2 ^ 192 := rfl
+    rw [hlo, hhi, ht]
+    dsimp only [k0, k1, k2, k3]
+    clear hm hbound hlo hhi ht hmul
+    have hc12 :
+        lo.l0.toNat + lo.l1.toNat * 2 ^ 64 + lo.l2.toNat * 2 ^ 128 + lo.l3.toNat * 2 ^ 192 +
+          hi.l0.toNat * 2 ^ 256 + hi.l1.toNat * 2 ^ 320 +
+          k0.toNat * m.toNat + (k1.toNat * m.toNat) * 2 ^ 64 =
+        (mac lo.l0 k0 m.l0 0).1.toNat + (mac s1.1 k1 m.l0 0).1.toNat * 2 ^ 64 +
+          (s2.1.toNat + s2.2.1.toNat * 2 ^ 64 + s2.2.2.1.toNat * 2 ^ 128 +
+            s2.2.2.2.1.toNat * 2 ^ 192 + s2.2.2.2.2.toNat * 2 ^ 256) * 2 ^ 128 := by
+      dsimp only [k0, k1]; clear h3 h4; omega
+    have hc123 :
+        lo.l0.toNat + lo.l1.toNat * 2 ^ 64 + lo.l2.toNat * 2 ^ 128 + lo.l3.toNat * 2 ^ 192 +
+          hi.l0.toNat * 2 ^ 256 + hi.l1.toNat * 2 ^ 320 + hi.l2.toNat * 2 ^ 384 +
+          k0.toNat * m.toNat + (k1.toNat * m.toNat) * 2 ^ 64 + (k2.toNat * m.toNat) * 2 ^ 128 =
+        (mac lo.l0 k0 m.l0 0).1.toNat + (mac s1.1 k1 m.l0 0).1.toNat * 2 ^ 64 +
+          (mac s2.1 k2 m.l0 0).1.toNat * 2 ^ 128 +
+          (s3.1.toNat + s3.2.1.toNat * 2 ^ 64 + s3.2.2.1.toNat * 2 ^ 128 +
+            s3.2.2.2.1.toNat * 2 ^ 192 + s3.2.2.2.2.toNat * 2 ^ 256) * 2 ^ 192 := by
+      dsimp only [k0, k1, k2] at hc12 ⊢; clear h1 h2 h4; omega
+    dsimp only [k0, k1, k2, k3] at hc123 ⊢
+    clear h1 h2 h3 hc12
+    omega
+  have hk0 : k0.toNat < 2 ^ 64 := k0.toNat_lt_size
+  have hk1 : k1.toNat < 2 ^ 64 := k1.toNat_lt_size
+  have hk2 : k2.toNat < 2 ^ 64 := k2.toNat_lt_size
+  have hk3 : k3.toNat < 2 ^ 64 := k3.toNat_lt_size
+  have hksum : k0.toNat + k1.toNat * 2 ^ 64 + k2.toNat * 2 ^ 128 + k3.toNat * 2 ^ 192 < 2 ^ 256 := by
+    omega
+  have hkm : (k0.toNat + k1.toNat * 2 ^ 64 + k2.toNat * 2 ^ 128 + k3.toNat * 2 ^ 192) * m.toNat ≤
+      (2 ^ 256 - 1) * m.toNat :=
+    Nat.mul_le_mul_right _ (Nat.le_sub_one_of_lt hksum)
+  have hkm_lt : (k0.toNat + k1.toNat * 2 ^ 64 + k2.toNat * 2 ^ 128 + k3.toNat * 2 ^ 192) * m.toNat <
+      m.toNat * 2 ^ 256 := by
+    have h1' : (2 ^ 256 - 1) * m.toNat + m.toNat = 2 ^ 256 * m.toNat := by
+      rw [Nat.sub_mul, Nat.one_mul]
+      exact Nat.sub_add_cancel (Nat.le_mul_of_pos_left m.toNat (by decide))
+    have hm_pos : 0 < m.toNat := by
+      cases Nat.eq_zero_or_pos m.toNat with
+      | inl h0 => rw [h0] at hbound; omega
+      | inr hp => exact hp
+    omega
+  have hS4_lt : t.toNat + s4.2.2.2.2.toNat * 2 ^ 256 < 2 * m.toNat := by
+    have hmul_lt : (t.toNat + s4.2.2.2.2.toNat * 2 ^ 256) * 2 ^ 256 < (2 * m.toNat) * 2 ^ 256 := by
+      clear h1 h2 h3 h4 hk0 hk1 hk2 hk3 hksum hkm
+      omega
+    exact Nat.lt_of_mul_lt_mul_right hmul_lt
+  have hc4_zero : s4.2.2.2.2.toNat = 0 := by omega
+  rw [hc4_zero, Nat.zero_mul, Nat.add_zero] at hcomb hS4_lt
+  exact ⟨hcomb, hS4_lt⟩
+
+/-- Dedicated 4-limb Montgomery squaring: computes `a * a * 2^(-256) mod m` using limb symmetry
+(10 product multiplies + 16 reduction multiplies instead of 32 in `montMul`).
+Requires `a < m < 2^255` and `(m.l0 * negInv + 1) mod 2^64 = 0`. -/
+@[inline] def montSqr (m : Limbs4) (negInv : UInt64) (a : Limbs4) : Limbs4 :=
+  let sw := sqrWide a
+  montReduceWide m negInv sw.1 sw.2
+
+theorem montSqr_eq (m : Limbs4) (negInv : UInt64) (a : Limbs4) :
+    montSqr m negInv a = montReduceWide m negInv (sqrWide a).1 (sqrWide a).2 := rfl
+
+theorem montSqr_toNat_lt {m : Limbs4} {negInv : UInt64} {a : Limbs4}
+    (hm : m.toNat < 2 ^ 255) (ha : a.toNat < m.toNat) :
+    (montSqr m negInv a).toNat < m.toNat := by
+  unfold montSqr montReduceWide
+  dsimp only
+  have hsq := sqrWide_spec a
+  have hbound : (sqrWide a).1.toNat + (sqrWide a).2.toNat * 2 ^ 256 < m.toNat * 2 ^ 256 := by
+    rw [hsq]
+    exact Nat.mul_lt_mul'' ha (by omega)
+  exact condSub_toNat_lt (montReduceWide_spec hm hbound).2
 
 /-- One iteration of 4-limb Montgomery reduction:
 computes `t' = (t + k * m) / 2^64` where `k = (t.l0 * negInv) mod 2^64`. -/

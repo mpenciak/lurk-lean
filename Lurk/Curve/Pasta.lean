@@ -11,8 +11,10 @@ Fast native arithmetic for the Pasta cycle of short Weierstrass elliptic curves 
 - `Pallas`: base field `PallasFp` (`𝔽_p`), scalar field `VestaFp` (`𝔽_q`), prime order `Pasta.q`.
 - `Vesta`: base field `VestaFp` (`𝔽_q`), scalar field `PallasFp` (`𝔽_p`), prime order `Pasta.p`.
 
-Uses Jacobian coordinates `(X, Y, Z)` representing `(X / Z², Y / Z³)` for `Z ≠ 0` and the point at
-infinity `𝒪` for `Z = 0` (canonical form `(1, 1, 0)`):
+Uses flat 12-`UInt64` Jacobian coordinates `(X, Y, Z)` (single 104-byte unboxed allocation with zero
+nested `PallasFp`/`VestaFp` heap boxes and in-place `ResetReuse` mutation when uniquely owned)
+representing `(X / Z², Y / Z³)` for `Z ≠ 0` and the point at infinity `𝒪` for `Z = 0` (canonical
+form `(1, 1, 0)`):
 - `dbl-2009-l` doubling (`a = 0`, 2M + 5S),
 - `madd-2007-bl` mixed Jacobian + Affine addition (7M + 4S),
 - `add-2007-bl` Jacobian + Jacobian addition (11M + 5S),
@@ -24,6 +26,9 @@ infinity `𝒪` for `Z = 0` (canonical form `(1, 1, 0)`):
 @[expose] public section
 
 namespace Lurk
+
+@[inline] def limbs4IsZero (a : Limbs4) : Bool :=
+  (a.l0 ||| a.l1 ||| a.l2 ||| a.l3) == 0
 
 /-! ## Pallas curve (`y² = x³ + 5` over `PallasFp`, scalar field `VestaFp`) -/
 
@@ -39,13 +44,51 @@ structure Affine where
   isInf : Bool := false
   deriving DecidableEq, Inhabited
 
-/-- Jacobian projective point `(X, Y, Z)` on Pallas representing `(X / Z², Y / Z³)` when `Z ≠ 0`,
-and the point at infinity `𝒪` when `Z = 0`. -/
+/-- Flat unboxed Jacobian projective point `(X, Y, Z)` on Pallas representing `(X / Z², Y / Z³)`
+when `Z ≠ 0`, and the point at infinity `𝒪` when `Z = 0`. Stored as 12 `UInt64` limbs with erased
+canonical bounds so it compiles to a single 104-byte scalar-only heap block (0 child pointers). -/
 structure Jacobian where
-  x : PallasFp
-  y : PallasFp
-  z : PallasFp
-  deriving DecidableEq, Inhabited
+  x0 : UInt64
+  x1 : UInt64
+  x2 : UInt64
+  x3 : UInt64
+  y0 : UInt64
+  y1 : UInt64
+  y2 : UInt64
+  y3 : UInt64
+  z0 : UInt64
+  z1 : UInt64
+  z2 : UInt64
+  z3 : UInt64
+  xLt : (Limbs4.mk x0 x1 x2 x3).toNat < Pasta.p
+  yLt : (Limbs4.mk y0 y1 y2 y3).toNat < Pasta.p
+  zLt : (Limbs4.mk z0 z1 z2 z3).toNat < Pasta.p
+  deriving DecidableEq
+
+namespace Jacobian
+
+/-- Construct a flat `Jacobian` point from three `PallasFp` coordinates. -/
+@[inline] def mkFp (x y z : PallasFp) : Jacobian :=
+  ⟨x.val.l0, x.val.l1, x.val.l2, x.val.l3,
+   y.val.l0, y.val.l1, y.val.l2, y.val.l3,
+   z.val.l0, z.val.l1, z.val.l2, z.val.l3,
+   x.isLt, y.isLt, z.isLt⟩
+
+/-- Extract `X` coordinate as `PallasFp`. -/
+@[inline] def x (p : Jacobian) : PallasFp := ⟨⟨p.x0, p.x1, p.x2, p.x3⟩, p.xLt⟩
+
+/-- Extract `Y` coordinate as `PallasFp`. -/
+@[inline] def y (p : Jacobian) : PallasFp := ⟨⟨p.y0, p.y1, p.y2, p.y3⟩, p.yLt⟩
+
+/-- Extract `Z` coordinate as `PallasFp`. -/
+@[inline] def z (p : Jacobian) : PallasFp := ⟨⟨p.z0, p.z1, p.z2, p.z3⟩, p.zLt⟩
+
+/-- Canonical Jacobian point at infinity `(1, 1, 0)`. -/
+@[inline] def inf : Jacobian := mkFp PallasFp.one PallasFp.one PallasFp.zero
+
+instance : Inhabited Jacobian := ⟨inf⟩
+
+end Jacobian
 
 namespace Affine
 
@@ -66,8 +109,8 @@ def isOnCurve (p : Affine) : Bool :=
 
 /-- Lift an affine point to Jacobian coordinates (`Z = 1` for finite points, `(1, 1, 0)` for `𝒪`). -/
 @[inline] def toJacobian (p : Affine) : Jacobian :=
-  if p.isInf then ⟨PallasFp.one, PallasFp.one, PallasFp.zero⟩
-  else ⟨p.x, p.y, PallasFp.one⟩
+  if p.isInf then Jacobian.inf
+  else Jacobian.mkFp p.x p.y PallasFp.one
 
 /-- Lossless conversion to in-circuit `CurvePoint PallasFp`. -/
 @[inline] def toCurvePoint (p : Affine) : CurvePoint PallasFp :=
@@ -89,105 +132,134 @@ end Affine
 
 namespace Jacobian
 
-/-- Canonical Jacobian point at infinity `(1, 1, 0)`. -/
-@[inline] def inf : Jacobian := ⟨PallasFp.one, PallasFp.one, PallasFp.zero⟩
-
 /-- Standard generator `G = (-1, 2, 1)` in Jacobian coordinates. -/
 def generator : Jacobian := Affine.generator.toJacobian
 
 /-- Whether `p` represents the point at infinity (`Z = 0`). -/
-@[inline] def isInf (p : Jacobian) : Bool := p.z == PallasFp.zero
+@[inline] def isInf (p : Jacobian) : Bool :=
+  (p.z0 ||| p.z1 ||| p.z2 ||| p.z3) == 0
 
 /-- Lift an affine point to Jacobian coordinates. -/
 @[inline] def ofAffine (p : Affine) : Jacobian := p.toJacobian
 
 /-- Check whether `p` is infinity or satisfies `Y² = X³ + 5 Z⁶`. -/
 def isOnCurve (p : Jacobian) : Bool :=
-  if p.z == PallasFp.zero then true
+  if p.isInf then true
   else
     let z2 := p.z.sqr
     let z6 := z2.sqr * z2
     p.y.sqr == p.x.sqr * p.x + b * z6
 
 /-- Point negation `-(X, Y, Z) = (X, -Y, Z)`. -/
-@[inline] def neg (p : Jacobian) : Jacobian :=
-  ⟨p.x, p.y.neg, p.z⟩
+@[inline] def neg : Jacobian → Jacobian
+  | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
+    let ny := PallasFp.neg ⟨⟨y0, y1, y2, y3⟩, hy⟩
+    ⟨x0, x1, x2, x3, ny.val.l0, ny.val.l1, ny.val.l2, ny.val.l3, z0, z1, z2, z3, hx, ny.isLt, hz⟩
 
 /-- Projective equality `p == q` on the curve without field inversion. -/
 def eq (p q : Jacobian) : Bool :=
-  if p.z == PallasFp.zero then q.z == PallasFp.zero
-  else if q.z == PallasFp.zero then false
+  if p.isInf then q.isInf
+  else if q.isInf then false
   else
-    let pz2 := p.z.sqr
-    let qz2 := q.z.sqr
+    let pz := p.z
+    let qz := q.z
+    let pz2 := pz.sqr
+    let qz2 := qz.sqr
     if p.x * qz2 != q.x * pz2 then false
-    else p.y * (qz2 * q.z) == q.y * (pz2 * p.z)
+    else p.y * (qz2 * qz) == q.y * (pz2 * pz)
 
 /-- Fast `a = 0` Jacobian doubling (`dbl-2009-l`, 2M + 5S).
-Handles infinity (`Z = 0`) and 2-torsion (`Y = 0`). -/
-def double (p : Jacobian) : Jacobian :=
-  if p.z == PallasFp.zero || p.y == PallasFp.zero then inf
-  else
-    let a := p.x.sqr
-    let bVal := p.y.sqr
-    let c := bVal.sqr
-    let xPlusB := p.x + bVal
-    let d := (xPlusB.sqr - a - c).double
-    let e := a.double + a
-    let f := e.sqr
-    let x3 := f - d.double
-    let c8 := c.double.double.double
-    let y3 := e * (d - x3) - c8
-    let z3 := p.y.double * p.z
-    ⟨x3, y3, z3⟩
+Handles infinity (`Z = 0`) and 2-torsion (`Y = 0`). Destructures `p` for in-place `ResetReuse`. -/
+def double : Jacobian → Jacobian
+  | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
+    if (z0 ||| z1 ||| z2 ||| z3) == 0 || (y0 ||| y1 ||| y2 ||| y3) == 0 then inf
+    else
+      let px : PallasFp := ⟨⟨x0, x1, x2, x3⟩, hx⟩
+      let py : PallasFp := ⟨⟨y0, y1, y2, y3⟩, hy⟩
+      let pz : PallasFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
+      let a := px.sqr
+      let bVal := py.sqr
+      let c := bVal.sqr
+      let xPlusB := px + bVal
+      let d := (xPlusB.sqr - a - c).double
+      let e := a.double + a
+      let f := e.sqr
+      let x3 := f - d.double
+      let c8 := c.double.double.double
+      let y3 := e * (d - x3) - c8
+      let z3 := py.double * pz
+      mkFp x3 y3 z3
 
 /-- Fast mixed Jacobian + Affine addition (`madd-2007-bl`, 7M + 4S).
-Handles `q.isInf`, `p.isInf`, `p = q` (doubling), and `p = -q` (infinity). -/
+Handles `q.isInf`, `p.isInf`, `p = q` (doubling), and `p = -q` (infinity). Destructures `p` for
+in-place `ResetReuse`. -/
 def addMixed (p : Jacobian) (q : Affine) : Jacobian :=
   if q.isInf then p
-  else if p.z == PallasFp.zero then ⟨q.x, q.y, PallasFp.one⟩
   else
-    let z1z1 := p.z.sqr
-    let u2 := q.x * z1z1
-    let s2 := q.y * p.z * z1z1
-    let h := u2 - p.x
-    let r := (s2 - p.y).double
-    if h == PallasFp.zero then
-      if r == PallasFp.zero then p.double else inf
-    else
-      let hh := h.sqr
-      let i := hh.double.double
-      let j := h * i
-      let v := p.x * i
-      let x3 := r.sqr - j - v.double
-      let y3 := r * (v - x3) - p.y.double * j
-      let z3 := (p.z + h).sqr - z1z1 - hh
-      ⟨x3, y3, z3⟩
+    match p with
+    | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
+      if (z0 ||| z1 ||| z2 ||| z3) == 0 then
+        mkFp q.x q.y PallasFp.one
+      else
+        let px : PallasFp := ⟨⟨x0, x1, x2, x3⟩, hx⟩
+        let py : PallasFp := ⟨⟨y0, y1, y2, y3⟩, hy⟩
+        let pz : PallasFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
+        let z1z1 := pz.sqr
+        let u2 := q.x * z1z1
+        let s2 := q.y * pz * z1z1
+        let h := u2 - px
+        let r := (s2 - py).double
+        if limbs4IsZero h.val then
+          if limbs4IsZero r.val then
+            double ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩
+          else inf
+        else
+          let hh := h.sqr
+          let i := hh.double.double
+          let j := h * i
+          let v := px * i
+          let x3 := r.sqr - j - v.double
+          let y3 := r * (v - x3) - py.double * j
+          let z3 := (pz + h).sqr - z1z1 - hh
+          mkFp x3 y3 z3
 
+set_option maxRecDepth 20000 in
 /-- Fast Jacobian + Jacobian addition (`add-2007-bl`, 11M + 5S).
-Handles `p.isInf`, `q.isInf`, `p = q` (doubling), and `p = -q` (infinity). -/
+Handles `p.isInf`, `q.isInf`, `p = q` (doubling), and `p = -q` (infinity). Destructures `p` for
+in-place `ResetReuse`. -/
 def add (p q : Jacobian) : Jacobian :=
-  if p.z == PallasFp.zero then q
-  else if q.z == PallasFp.zero then p
+  if q.isInf then p
   else
-    let z1z1 := p.z.sqr
-    let z2z2 := q.z.sqr
-    let u1 := p.x * z2z2
-    let u2 := q.x * z1z1
-    let s1 := p.y * q.z * z2z2
-    let s2 := q.y * p.z * z1z1
-    let h := u2 - u1
-    let r := (s2 - s1).double
-    if h == PallasFp.zero then
-      if r == PallasFp.zero then p.double else inf
-    else
-      let i := h.double.sqr
-      let j := h * i
-      let v := u1 * i
-      let x3 := r.sqr - j - v.double
-      let y3 := r * (v - x3) - s1.double * j
-      let z3 := ((p.z + q.z).sqr - z1z1 - z2z2) * h
-      ⟨x3, y3, z3⟩
+    match p with
+    | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
+      if (z0 ||| z1 ||| z2 ||| z3) == 0 then q
+      else
+        let px : PallasFp := ⟨⟨x0, x1, x2, x3⟩, hx⟩
+        let py : PallasFp := ⟨⟨y0, y1, y2, y3⟩, hy⟩
+        let pz : PallasFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
+        let qx := q.x
+        let qy := q.y
+        let qz := q.z
+        let z1z1 := pz.sqr
+        let z2z2 := qz.sqr
+        let u1 := px * z2z2
+        let u2 := qx * z1z1
+        let s1 := py * qz * z2z2
+        let s2 := qy * pz * z1z1
+        let h := u2 - u1
+        let r := (s2 - s1).double
+        if limbs4IsZero h.val then
+          if limbs4IsZero r.val then
+            double ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩
+          else inf
+        else
+          let i := h.double.sqr
+          let j := h * i
+          let v := u1 * i
+          let x3 := r.sqr - j - v.double
+          let y3 := r * (v - x3) - s1.double * j
+          let z3 := ((pz + qz).sqr - z1z1 - z2z2) * h
+          mkFp x3 y3 z3
 
 /-- Point subtraction `p - q`. -/
 @[inline] def sub (p q : Jacobian) : Jacobian :=
@@ -195,7 +267,7 @@ def add (p q : Jacobian) : Jacobian :=
 
 /-- Convert a single Jacobian point to canonical affine form (1 field inversion). -/
 def toAffine (p : Jacobian) : Affine :=
-  if p.z == PallasFp.zero then Affine.inf
+  if p.isInf then Affine.inf
   else
     let zInv := p.z⁻¹
     let zInv2 := zInv.sqr
@@ -204,7 +276,7 @@ def toAffine (p : Jacobian) : Affine :=
 
 /-- Scalar multiplication `[s] · p` by a 256-bit little-endian `Limbs4` scalar (MSB-to-LSB). -/
 def scalarMulLimbs4 (p : Jacobian) (s : Limbs4) : Jacobian := Id.run do
-  if p.z == PallasFp.zero then return inf
+  if p.isInf then return inf
   let mut acc := inf
   let limbs : Array UInt64 := #[s.l3, s.l2, s.l1, s.l0]
   for limb in limbs do
@@ -258,15 +330,15 @@ def batchToAffine (pts : Array Jacobian) : Array Affine := Id.run do
   let mut acc : PallasFp := PallasFp.one
   for i in [:n] do
     prods := prods.push acc
-    let z := pts[i]!.z
-    if z != PallasFp.zero then
-      acc := acc * z
+    let p := pts[i]!
+    if !p.isInf then
+      acc := acc * p.z
   let mut invAcc := acc⁻¹
   let mut out : Array Affine := Array.replicate n Affine.inf
   for k in [:n] do
     let i := n - 1 - k
     let p := pts[i]!
-    if p.z != PallasFp.zero then
+    if !p.isInf then
       let zInv := invAcc * prods[i]!
       invAcc := invAcc * p.z
       let zInv2 := zInv.sqr
@@ -290,13 +362,51 @@ structure Affine where
   isInf : Bool := false
   deriving DecidableEq, Inhabited
 
-/-- Jacobian projective point `(X, Y, Z)` on Vesta representing `(X / Z², Y / Z³)` when `Z ≠ 0`,
-and the point at infinity `𝒪` when `Z = 0`. -/
+/-- Flat unboxed Jacobian projective point `(X, Y, Z)` on Vesta representing `(X / Z², Y / Z³)`
+when `Z ≠ 0`, and the point at infinity `𝒪` when `Z = 0`. Stored as 12 `UInt64` limbs with erased
+canonical bounds so it compiles to a single 104-byte scalar-only heap block (0 child pointers). -/
 structure Jacobian where
-  x : VestaFp
-  y : VestaFp
-  z : VestaFp
-  deriving DecidableEq, Inhabited
+  x0 : UInt64
+  x1 : UInt64
+  x2 : UInt64
+  x3 : UInt64
+  y0 : UInt64
+  y1 : UInt64
+  y2 : UInt64
+  y3 : UInt64
+  z0 : UInt64
+  z1 : UInt64
+  z2 : UInt64
+  z3 : UInt64
+  xLt : (Limbs4.mk x0 x1 x2 x3).toNat < Pasta.q
+  yLt : (Limbs4.mk y0 y1 y2 y3).toNat < Pasta.q
+  zLt : (Limbs4.mk z0 z1 z2 z3).toNat < Pasta.q
+  deriving DecidableEq
+
+namespace Jacobian
+
+/-- Construct a flat `Jacobian` point from three `VestaFp` coordinates. -/
+@[inline] def mkFp (x y z : VestaFp) : Jacobian :=
+  ⟨x.val.l0, x.val.l1, x.val.l2, x.val.l3,
+   y.val.l0, y.val.l1, y.val.l2, y.val.l3,
+   z.val.l0, z.val.l1, z.val.l2, z.val.l3,
+   x.isLt, y.isLt, z.isLt⟩
+
+/-- Extract `X` coordinate as `VestaFp`. -/
+@[inline] def x (p : Jacobian) : VestaFp := ⟨⟨p.x0, p.x1, p.x2, p.x3⟩, p.xLt⟩
+
+/-- Extract `Y` coordinate as `VestaFp`. -/
+@[inline] def y (p : Jacobian) : VestaFp := ⟨⟨p.y0, p.y1, p.y2, p.y3⟩, p.yLt⟩
+
+/-- Extract `Z` coordinate as `VestaFp`. -/
+@[inline] def z (p : Jacobian) : VestaFp := ⟨⟨p.z0, p.z1, p.z2, p.z3⟩, p.zLt⟩
+
+/-- Canonical Jacobian point at infinity `(1, 1, 0)`. -/
+@[inline] def inf : Jacobian := mkFp VestaFp.one VestaFp.one VestaFp.zero
+
+instance : Inhabited Jacobian := ⟨inf⟩
+
+end Jacobian
 
 namespace Affine
 
@@ -317,8 +427,8 @@ def isOnCurve (p : Affine) : Bool :=
 
 /-- Lift an affine point to Jacobian coordinates (`Z = 1` for finite points, `(1, 1, 0)` for `𝒪`). -/
 @[inline] def toJacobian (p : Affine) : Jacobian :=
-  if p.isInf then ⟨VestaFp.one, VestaFp.one, VestaFp.zero⟩
-  else ⟨p.x, p.y, VestaFp.one⟩
+  if p.isInf then Jacobian.inf
+  else Jacobian.mkFp p.x p.y VestaFp.one
 
 /-- Lossless conversion to in-circuit `CurvePoint VestaFp`. -/
 @[inline] def toCurvePoint (p : Affine) : CurvePoint VestaFp :=
@@ -340,105 +450,134 @@ end Affine
 
 namespace Jacobian
 
-/-- Canonical Jacobian point at infinity `(1, 1, 0)`. -/
-@[inline] def inf : Jacobian := ⟨VestaFp.one, VestaFp.one, VestaFp.zero⟩
-
 /-- Standard generator `G = (-1, 2, 1)` in Jacobian coordinates. -/
 def generator : Jacobian := Affine.generator.toJacobian
 
 /-- Whether `p` represents the point at infinity (`Z = 0`). -/
-@[inline] def isInf (p : Jacobian) : Bool := p.z == VestaFp.zero
+@[inline] def isInf (p : Jacobian) : Bool :=
+  (p.z0 ||| p.z1 ||| p.z2 ||| p.z3) == 0
 
 /-- Lift an affine point to Jacobian coordinates. -/
 @[inline] def ofAffine (p : Affine) : Jacobian := p.toJacobian
 
 /-- Check whether `p` is infinity or satisfies `Y² = X³ + 5 Z⁶`. -/
 def isOnCurve (p : Jacobian) : Bool :=
-  if p.z == VestaFp.zero then true
+  if p.isInf then true
   else
     let z2 := p.z.sqr
     let z6 := z2.sqr * z2
     p.y.sqr == p.x.sqr * p.x + b * z6
 
 /-- Point negation `-(X, Y, Z) = (X, -Y, Z)`. -/
-@[inline] def neg (p : Jacobian) : Jacobian :=
-  ⟨p.x, p.y.neg, p.z⟩
+@[inline] def neg : Jacobian → Jacobian
+  | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
+    let ny := VestaFp.neg ⟨⟨y0, y1, y2, y3⟩, hy⟩
+    ⟨x0, x1, x2, x3, ny.val.l0, ny.val.l1, ny.val.l2, ny.val.l3, z0, z1, z2, z3, hx, ny.isLt, hz⟩
 
 /-- Projective equality `p == q` on the curve without field inversion. -/
 def eq (p q : Jacobian) : Bool :=
-  if p.z == VestaFp.zero then q.z == VestaFp.zero
-  else if q.z == VestaFp.zero then false
+  if p.isInf then q.isInf
+  else if q.isInf then false
   else
-    let pz2 := p.z.sqr
-    let qz2 := q.z.sqr
+    let pz := p.z
+    let qz := q.z
+    let pz2 := pz.sqr
+    let qz2 := qz.sqr
     if p.x * qz2 != q.x * pz2 then false
-    else p.y * (qz2 * q.z) == q.y * (pz2 * p.z)
+    else p.y * (qz2 * qz) == q.y * (pz2 * pz)
 
 /-- Fast `a = 0` Jacobian doubling (`dbl-2009-l`, 2M + 5S).
-Handles infinity (`Z = 0`) and 2-torsion (`Y = 0`). -/
-def double (p : Jacobian) : Jacobian :=
-  if p.z == VestaFp.zero || p.y == VestaFp.zero then inf
-  else
-    let a := p.x.sqr
-    let bVal := p.y.sqr
-    let c := bVal.sqr
-    let xPlusB := p.x + bVal
-    let d := (xPlusB.sqr - a - c).double
-    let e := a.double + a
-    let f := e.sqr
-    let x3 := f - d.double
-    let c8 := c.double.double.double
-    let y3 := e * (d - x3) - c8
-    let z3 := p.y.double * p.z
-    ⟨x3, y3, z3⟩
+Handles infinity (`Z = 0`) and 2-torsion (`Y = 0`). Destructures `p` for in-place `ResetReuse`. -/
+def double : Jacobian → Jacobian
+  | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
+    if (z0 ||| z1 ||| z2 ||| z3) == 0 || (y0 ||| y1 ||| y2 ||| y3) == 0 then inf
+    else
+      let px : VestaFp := ⟨⟨x0, x1, x2, x3⟩, hx⟩
+      let py : VestaFp := ⟨⟨y0, y1, y2, y3⟩, hy⟩
+      let pz : VestaFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
+      let a := px.sqr
+      let bVal := py.sqr
+      let c := bVal.sqr
+      let xPlusB := px + bVal
+      let d := (xPlusB.sqr - a - c).double
+      let e := a.double + a
+      let f := e.sqr
+      let x3 := f - d.double
+      let c8 := c.double.double.double
+      let y3 := e * (d - x3) - c8
+      let z3 := py.double * pz
+      mkFp x3 y3 z3
 
 /-- Fast mixed Jacobian + Affine addition (`madd-2007-bl`, 7M + 4S).
-Handles `q.isInf`, `p.isInf`, `p = q` (doubling), and `p = -q` (infinity). -/
+Handles `q.isInf`, `p.isInf`, `p = q` (doubling), and `p = -q` (infinity). Destructures `p` for
+in-place `ResetReuse`. -/
 def addMixed (p : Jacobian) (q : Affine) : Jacobian :=
   if q.isInf then p
-  else if p.z == VestaFp.zero then ⟨q.x, q.y, VestaFp.one⟩
   else
-    let z1z1 := p.z.sqr
-    let u2 := q.x * z1z1
-    let s2 := q.y * p.z * z1z1
-    let h := u2 - p.x
-    let r := (s2 - p.y).double
-    if h == VestaFp.zero then
-      if r == VestaFp.zero then p.double else inf
-    else
-      let hh := h.sqr
-      let i := hh.double.double
-      let j := h * i
-      let v := p.x * i
-      let x3 := r.sqr - j - v.double
-      let y3 := r * (v - x3) - p.y.double * j
-      let z3 := (p.z + h).sqr - z1z1 - hh
-      ⟨x3, y3, z3⟩
+    match p with
+    | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
+      if (z0 ||| z1 ||| z2 ||| z3) == 0 then
+        mkFp q.x q.y VestaFp.one
+      else
+        let px : VestaFp := ⟨⟨x0, x1, x2, x3⟩, hx⟩
+        let py : VestaFp := ⟨⟨y0, y1, y2, y3⟩, hy⟩
+        let pz : VestaFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
+        let z1z1 := pz.sqr
+        let u2 := q.x * z1z1
+        let s2 := q.y * pz * z1z1
+        let h := u2 - px
+        let r := (s2 - py).double
+        if limbs4IsZero h.val then
+          if limbs4IsZero r.val then
+            double ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩
+          else inf
+        else
+          let hh := h.sqr
+          let i := hh.double.double
+          let j := h * i
+          let v := px * i
+          let x3 := r.sqr - j - v.double
+          let y3 := r * (v - x3) - py.double * j
+          let z3 := (pz + h).sqr - z1z1 - hh
+          mkFp x3 y3 z3
 
+set_option maxRecDepth 20000 in
 /-- Fast Jacobian + Jacobian addition (`add-2007-bl`, 11M + 5S).
-Handles `p.isInf`, `q.isInf`, `p = q` (doubling), and `p = -q` (infinity). -/
+Handles `p.isInf`, `q.isInf`, `p = q` (doubling), and `p = -q` (infinity). Destructures `p` for
+in-place `ResetReuse`. -/
 def add (p q : Jacobian) : Jacobian :=
-  if p.z == VestaFp.zero then q
-  else if q.z == VestaFp.zero then p
+  if q.isInf then p
   else
-    let z1z1 := p.z.sqr
-    let z2z2 := q.z.sqr
-    let u1 := p.x * z2z2
-    let u2 := q.x * z1z1
-    let s1 := p.y * q.z * z2z2
-    let s2 := q.y * p.z * z1z1
-    let h := u2 - u1
-    let r := (s2 - s1).double
-    if h == VestaFp.zero then
-      if r == VestaFp.zero then p.double else inf
-    else
-      let i := h.double.sqr
-      let j := h * i
-      let v := u1 * i
-      let x3 := r.sqr - j - v.double
-      let y3 := r * (v - x3) - s1.double * j
-      let z3 := ((p.z + q.z).sqr - z1z1 - z2z2) * h
-      ⟨x3, y3, z3⟩
+    match p with
+    | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
+      if (z0 ||| z1 ||| z2 ||| z3) == 0 then q
+      else
+        let px : VestaFp := ⟨⟨x0, x1, x2, x3⟩, hx⟩
+        let py : VestaFp := ⟨⟨y0, y1, y2, y3⟩, hy⟩
+        let pz : VestaFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
+        let qx := q.x
+        let qy := q.y
+        let qz := q.z
+        let z1z1 := pz.sqr
+        let z2z2 := qz.sqr
+        let u1 := px * z2z2
+        let u2 := qx * z1z1
+        let s1 := py * qz * z2z2
+        let s2 := qy * pz * z1z1
+        let h := u2 - u1
+        let r := (s2 - s1).double
+        if limbs4IsZero h.val then
+          if limbs4IsZero r.val then
+            double ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩
+          else inf
+        else
+          let i := h.double.sqr
+          let j := h * i
+          let v := u1 * i
+          let x3 := r.sqr - j - v.double
+          let y3 := r * (v - x3) - s1.double * j
+          let z3 := ((pz + qz).sqr - z1z1 - z2z2) * h
+          mkFp x3 y3 z3
 
 /-- Point subtraction `p - q`. -/
 @[inline] def sub (p q : Jacobian) : Jacobian :=
@@ -446,7 +585,7 @@ def add (p q : Jacobian) : Jacobian :=
 
 /-- Convert a single Jacobian point to canonical affine form (1 field inversion). -/
 def toAffine (p : Jacobian) : Affine :=
-  if p.z == VestaFp.zero then Affine.inf
+  if p.isInf then Affine.inf
   else
     let zInv := p.z⁻¹
     let zInv2 := zInv.sqr
@@ -455,7 +594,7 @@ def toAffine (p : Jacobian) : Affine :=
 
 /-- Scalar multiplication `[s] · p` by a 256-bit little-endian `Limbs4` scalar (MSB-to-LSB). -/
 def scalarMulLimbs4 (p : Jacobian) (s : Limbs4) : Jacobian := Id.run do
-  if p.z == VestaFp.zero then return inf
+  if p.isInf then return inf
   let mut acc := inf
   let limbs : Array UInt64 := #[s.l3, s.l2, s.l1, s.l0]
   for limb in limbs do
@@ -509,15 +648,15 @@ def batchToAffine (pts : Array Jacobian) : Array Affine := Id.run do
   let mut acc : VestaFp := VestaFp.one
   for i in [:n] do
     prods := prods.push acc
-    let z := pts[i]!.z
-    if z != VestaFp.zero then
-      acc := acc * z
+    let p := pts[i]!
+    if !p.isInf then
+      acc := acc * p.z
   let mut invAcc := acc⁻¹
   let mut out : Array Affine := Array.replicate n Affine.inf
   for k in [:n] do
     let i := n - 1 - k
     let p := pts[i]!
-    if p.z != VestaFp.zero then
+    if !p.isInf then
       let zInv := invAcc * prods[i]!
       invAcc := invAcc * p.z
       let zInv2 := zInv.sqr

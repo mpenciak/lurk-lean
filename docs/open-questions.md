@@ -39,6 +39,16 @@ None currently awaiting confirmation. Earlier proposals P1 to P8 were confirmed 
   baseline gadgets and wired into `cycleNovaNIFSVerify{,Checked}Compact` and `ivcStateHashCompact`,
   shrinking total Nova folding overhead from `59,009c → 35,217c` (`-23,792c`, `-40.3%`) while
   keeping baseline gadgets and existing count tests intact.
+- **I33. Branchless 64-bit masked `Limbs4` reduction & non-exposed `PallasFp.inv`/`VestaFp.inv` (Implemented, not reviewed, 2026-11-23; implements E6).**
+  `Lurk/Field/Limbs4.lean` uses branchless `0 - borrow` 64-bit masks (`condSub`, `subMod`,
+  `negMod`) to eliminate 86% of intermediate heap allocations, and `Lurk/Field/Pasta.lean` places
+  the 4-bit sliding-window addition-chain `inv` in a non-exposed `public section` with `inv_zero`/
+  `inv_of_ne_zero` equational lemmas so downstream proof kernels never zeta-reduce the 27-step DAG.
+- **I34. Flat 12-`UInt64` `Jacobian` + parallel-chunked `ByteArray` / `FlatXYZZ` MSM buckets (Implemented, not reviewed, 2026-11-23; implements E6).**
+  `Lurk/Curve/Pasta.lean` uses a scalar-only 12-`UInt64` `Jacobian` struct, and `Lurk/Curve/MSM.lean`
+  packs bases/scalars in parallel into flat `ByteArray`s (read via `USize` `ByteArray.uget` with
+  zero atomic RC traffic), mutates 16-`UInt64` `FlatXYZZ` buckets in-place via `Array.modify`, and
+  uses L2-resident windows (`c = 12` at `2^14`, `c = 13` with 3 sub-window splits at `n ≥ 32768`).
 
 Earlier choices I1 to I18 were confirmed as D22 to D39, I19 to I21
 were confirmed as D46 to D48, and I22 to I27 were confirmed/resolved as D61 to D66 (see

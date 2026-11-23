@@ -29,6 +29,27 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-114] Optimize Pasta fields, flat 12-UInt64 Jacobian curves, and zero-alloc XYZZ Pippenger MSM (E6) (2026-11-23)
+
+- **Branchless 4-limb field arithmetic, dedicated `montSqr`, & addition chains** (`Lurk/Field/Limbs4.lean`,
+  `Lurk/Field/Pasta.lean`, `proofs/LurkProofs/PastaField.lean`, `I33`): Verify branchless mask
+  proofs (`condSub_toNat`, `subMod_toNat`, `negMod_toNat`), symmetric squaring (`sqrWide_spec`,
+  `montReduceWideStep_spec`, `montSqr_toNat_lt`, `montSqr_eq`), non-exposed `inv` + `inv_zero`/
+  `inv_of_ne_zero` equational API (`inv` `6.73 µs → 4.91 µs` vs. Rust `4.82 µs`), divide-and-conquer
+  `tonelliDlog` (`sqrt` `10.8 µs → 7.4 µs`, preserving `D46` `sqrtCanonical` even-root convention),
+  and `instFieldModel` / `primeField_from_fieldModel_eq_runtime := rfl` (zero new `@[extern]`, zero
+  Mathlib in runtime).
+- **Flat 12-`UInt64` Jacobian curves** (`Lurk/Curve/Pasta.lean`, `I34`): Verify scalar-only
+  104-byte `Pallas.Jacobian`/`Vesta.Jacobian` preserves all public APIs (`x`, `y`, `z`, `mkFp`,
+  `isOnCurve`, `double`, `addMixed`, `add`, `batchToAffine`) while closing the curve gap to
+  `1.10×–1.14×` vs. Rust `pasta_curves` and beating Rust by 26% on `scalarMul` (`61.4 µs` vs. `83.4 µs`).
+- **Zero-alloc `ByteArray` + `FlatXYZZ` parallel Pippenger MSM** (`Lurk/Curve/MSM.lean`, `I34`):
+  Verify `ugetU64LE` bounds proofs, `FlatXYZZ` formulas (`madd-2008-s`, `add-2008-s`, `dbl-2008-s-1`,
+  `toJacobian`), `(0, 0)` infinity sentinel encoding (`y² = x³ + 5`), and `msmWithWindowSplits`
+  chunk partitioning. Beats Rust `pasta_curves` sequentially at all sizes (`2^16`: `283.4 ms` vs.
+  `303.0 ms`) and reaches parity/faster in parallel (`2^16`: `23.24 ms` quiet / `28.20 ms` loaded
+  vs. Rust `rayon` `26.33 ms`, **2.57× faster** than baseline).
+
 ## [RG-113] Specialize gadget circuit builders and single-eval Basic.square (F3 part 4) (2026-11-23)
 
 - **Single-eval `Basic.square` (`Lurk/Gadgets/Basic.lean`)**: Verify `square` evaluates `x.eval env`

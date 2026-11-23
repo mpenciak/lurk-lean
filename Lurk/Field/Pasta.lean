@@ -124,7 +124,7 @@ namespace PallasFp
   ⟨Pasta.pRMod, Pasta.pLimbs_toNat ▸ Pasta.pRMod_lt⟩
 
 /-- Convert a `Nat` to `PallasFp` (reduces modulo `Pasta.p` and enters Montgomery form). -/
-@[inline] def ofNat (n : Nat) : PallasFp :=
+@[noinline] def ofNat (n : Nat) : PallasFp :=
   ⟨Limbs4.montMul Pasta.pLimbs Pasta.pNegInv (Limbs4.ofNat (n % Pasta.p)) Pasta.pR2Mod,
     Pasta.pLimbs_toNat ▸ Limbs4.montMul_toNat_lt Pasta.pLimbs_lt Pasta.pR2Mod_lt⟩
 
@@ -176,9 +176,20 @@ theorem toNat_lt (x : PallasFp) : x.toNat < Pasta.p := by
     Pasta.pLimbs_toNat ▸ Limbs4.montMul_toNat_lt Pasta.pLimbs_lt
       (Pasta.pLimbs_toNat.symm ▸ b.isLt)⟩
 
-/-- Field squaring `a * a`. -/
+/-- Field squaring `a * a` (dedicated 4-limb Montgomery squaring). -/
 @[inline] def sqr (a : PallasFp) : PallasFp :=
-  mul a a
+  ⟨Limbs4.montSqr Pasta.pLimbs Pasta.pNegInv a.val,
+    Pasta.pLimbs_toNat ▸ Limbs4.montSqr_toNat_lt Pasta.pLimbs_lt
+      (Pasta.pLimbs_toNat.symm ▸ a.isLt)⟩
+
+/-- Out-of-line specialized multiplication for addition chains (`inv`, `powTMinus1Div2`) so
+code size stays compact while keeping `Pasta.pLimbs` constant-folded. -/
+@[noinline] def mulChain (a b : PallasFp) : PallasFp := mul a b
+
+/-- Repeated squaring `x ^ (2^n)` using dedicated `sqr`. -/
+@[noinline] def sqrN (x : PallasFp) : Nat → PallasFp
+  | 0 => x
+  | k + 1 => sqrN (sqr x) k
 
 /-- Exponentiation `a ^ e` by repeated squaring in Montgomery form. -/
 def pow (a : PallasFp) (e : Nat) : PallasFp :=
@@ -192,52 +203,197 @@ def powLimbs4 (a : PallasFp) (e : Limbs4) : PallasFp :=
     Pasta.pLimbs_toNat ▸ Limbs4.montPowLimbs4_toNat_lt Pasta.pLimbs_lt Pasta.pRMod_lt
       (Pasta.pLimbs_toNat.symm ▸ a.isLt)⟩
 
-/-- Multiplicative inverse via Fermat's little theorem `a ^ (Pasta.p - 2)`. Sends `0` to `0`. -/
+end PallasFp
+end Lurk
+end
+
+public section
+namespace Lurk.PallasFp
+
+/-- Multiplicative inverse via Fermat's little theorem `a ^ (Pasta.p - 2)` using a 4-bit
+sliding-window addition chain (255 squarings + 32 multiplications) with a fast-zero check.
+Sends `0` to `0`. Kept in a non-exposed `public section` so downstream kernels never zeta-reduce
+the 27-step addition-chain DAG; use `inv_zero` and `inv_of_ne_zero` for equational proofs. -/
 def inv (a : PallasFp) : PallasFp :=
-  ⟨Limbs4.montPowLimbs4 Pasta.pLimbs Pasta.pNegInv Pasta.pRMod a.val Pasta.pMinus2Limbs,
-    Pasta.pLimbs_toNat ▸ Limbs4.montPowLimbs4_toNat_lt Pasta.pLimbs_lt Pasta.pRMod_lt
-      (Pasta.pLimbs_toNat.symm ▸ a.isLt)⟩
+  if a == zero then zero
+  else
+    let x2 := sqrN a 1
+    let x3 := mulChain x2 a
+    let x4 := sqrN x2 1
+    let x7 := mulChain x4 x3
+    let x9 := mulChain x7 x2
+    let x13 := mulChain x9 x4
+    let x15 := mulChain x13 x2
+    let acc := a
+    let acc := mulChain (sqrN acc 129) a
+    let acc := mulChain (sqrN acc 7) x9
+    let acc := mulChain (sqrN acc 7) x13
+    let acc := mulChain (sqrN acc 4) x3
+    let acc := mulChain (sqrN acc 7) x15
+    let acc := mulChain (sqrN acc 2) x3
+    let acc := mulChain (sqrN acc 10) x9
+    let acc := mulChain (sqrN acc 5) x9
+    let acc := mulChain (sqrN acc 4) x9
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 3) a
+    let acc := mulChain (sqrN acc 7) x13
+    let acc := mulChain (sqrN acc 2) x3
+    let acc := mulChain (sqrN acc 4) x3
+    let acc := mulChain (sqrN acc 6) x9
+    let acc := mulChain (sqrN acc 5) x13
+    let acc := mulChain (sqrN acc 4) x3
+    let acc := mulChain (sqrN acc 7) x7
+    let acc := mulChain (sqrN acc 3) x3
+    let acc := mulChain (sqrN acc 6) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    mulChain (sqrN acc 4) x15
+
+/-- Equational lemma: `PallasFp.inv PallasFp.zero = PallasFp.zero`. -/
+theorem inv_zero : inv zero = zero := by
+  unfold inv
+  simp only [beq_self_eq_true, ↓reduceIte]
+
+/-- Equational lemma unfolding `PallasFp.inv` on non-zero elements. -/
+theorem inv_of_ne_zero {a : PallasFp} (h : (a == zero) = false) :
+    inv a =
+      let x2 := sqrN a 1
+      let x3 := mulChain x2 a
+      let x4 := sqrN x2 1
+      let x7 := mulChain x4 x3
+      let x9 := mulChain x7 x2
+      let x13 := mulChain x9 x4
+      let x15 := mulChain x13 x2
+      let acc := a
+      let acc := mulChain (sqrN acc 129) a
+      let acc := mulChain (sqrN acc 7) x9
+      let acc := mulChain (sqrN acc 7) x13
+      let acc := mulChain (sqrN acc 4) x3
+      let acc := mulChain (sqrN acc 7) x15
+      let acc := mulChain (sqrN acc 2) x3
+      let acc := mulChain (sqrN acc 10) x9
+      let acc := mulChain (sqrN acc 5) x9
+      let acc := mulChain (sqrN acc 4) x9
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 3) a
+      let acc := mulChain (sqrN acc 7) x13
+      let acc := mulChain (sqrN acc 2) x3
+      let acc := mulChain (sqrN acc 4) x3
+      let acc := mulChain (sqrN acc 6) x9
+      let acc := mulChain (sqrN acc 5) x13
+      let acc := mulChain (sqrN acc 4) x3
+      let acc := mulChain (sqrN acc 7) x7
+      let acc := mulChain (sqrN acc 3) x3
+      let acc := mulChain (sqrN acc 6) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      mulChain (sqrN acc 4) x15 := by
+  unfold inv
+  simp only [h, Bool.false_eq_true, ↓reduceIte]
+
+end Lurk.PallasFp
+end
+
+@[expose] public section
+namespace Lurk
+namespace PallasFp
 
 /-- Primitive `2^32`-th root of unity `5^t_p` in `PallasFp`. -/
 def rootOfUnity : PallasFp :=
   ⟨Pasta.pRootOfUnityMont, Pasta.pLimbs_toNat ▸ Pasta.pRootOfUnityMont_lt⟩
 
-def sqrN (x : PallasFp) : Nat → PallasFp
-  | 0 => x
-  | k + 1 => sqrN (sqr x) k
+/-- Precomputed table `rootTable[k] = rootOfUnity ^ (2^k)` for `k = 0..31`. -/
+def rootTable : Array PallasFp := Id.run do
+  let mut arr := Array.mkEmpty 32
+  let mut cur := rootOfUnity
+  for _ in [:32] do
+    arr := arr.push cur
+    cur := sqr cur
+  return arr
 
-def findOrder (b : PallasFp) (m : Nat) : Nat :=
-  go (sqr b) 1
-where
-  go (t : PallasFp) (i : Nat) : Nat :=
-    if i >= m then m
-    else if t == one then i
-    else go (sqr t) (i + 1)
-  termination_by m - i
+/-- Compute `a ^ ((t_p - 1) / 2)` via a 4-bit sliding-window addition chain (222 squarings + 24 muls). -/
+def powTMinus1Div2 (a : PallasFp) : PallasFp :=
+  let x2 := sqrN a 1
+  let x3 := mulChain x2 a
+  let x4 := sqrN x2 1
+  let x7 := mulChain x4 x3
+  let x9 := mulChain x7 x2
+  let x13 := mulChain x9 x4
+  let x15 := mulChain x13 x2
+  let acc := a
+  let acc := mulChain (sqrN acc 129) a
+  let acc := mulChain (sqrN acc 7) x9
+  let acc := mulChain (sqrN acc 7) x13
+  let acc := mulChain (sqrN acc 4) x3
+  let acc := mulChain (sqrN acc 7) x15
+  let acc := mulChain (sqrN acc 2) x3
+  let acc := mulChain (sqrN acc 10) x9
+  let acc := mulChain (sqrN acc 5) x9
+  let acc := mulChain (sqrN acc 4) x9
+  let acc := mulChain (sqrN acc 4) x15
+  let acc := mulChain (sqrN acc 3) a
+  let acc := mulChain (sqrN acc 7) x13
+  let acc := mulChain (sqrN acc 2) x3
+  let acc := mulChain (sqrN acc 4) x3
+  let acc := mulChain (sqrN acc 6) x9
+  let acc := mulChain (sqrN acc 5) x13
+  let acc := mulChain (sqrN acc 4) x3
+  let acc := mulChain (sqrN acc 7) x7
+  let acc := mulChain (sqrN acc 3) x3
+  sqrN acc 1
 
-def tonelliLoop (x b c : PallasFp) (m : Nat) : Option PallasFp :=
-  if b == one then some x
+/-- Multiply `acc` by `(rootOfUnity ^ (2^startIdx)) ^ e` for an `nBits`-bit integer `e`. -/
+def mulRootPow (acc : PallasFp) (startIdx : Nat) (e : UInt32) (nBits : Nat) : PallasFp :=
+  Id.run do
+    let mut res := acc
+    let mut bits := e
+    let mut idx := startIdx
+    for _ in [:nBits] do
+      if bits == 0 then break
+      if (bits &&& 1) != 0 then
+        res := mul res (rootTable.getD idx one)
+      bits := bits >>> 1
+      idx := idx + 1
+    return res
+
+/-- Divide-and-conquer discrete logarithm in the `2^k`-torsion subgroup: given `b^(2^k) = 1`,
+returns `e < 2^k` such that `b * (rootOfUnity ^ (2^(32 - k))) ^ e = 1` in `O(k log k)` squarings. -/
+def tonelliDlog (b : PallasFp) (k : Nat) : UInt32 :=
+  if _hk : k ≤ 1 then
+    if k == 0 || b == one then 0 else 1
+  else if b == one then 0
   else
-    let i := findOrder b m
-    if _h : i < m then
-      let t := sqrN c (m - i - 1)
-      let c' := sqr t
-      tonelliLoop (mul x t) (mul b c') c' i
-    else
-      none
-termination_by m
+    let m := k / 2
+    let r := k - m
+    let bHi := sqrN b r
+    let eLo := tonelliDlog bHi m
+    let b' := if eLo == 0 then b else mulRootPow b (32 - k) eLo m
+    let eHi := tonelliDlog b' r
+    eLo ||| (eHi <<< m.toUInt32)
+termination_by k
+decreasing_by all_goals omega
 
-/-- Square root in `PallasFp` via Tonelli-Shanks (`2`-adicity `32`). Returns `some y` with
-`y * y = a` if `a` is a quadratic residue (including `0 ↦ some 0`), or `none` otherwise. -/
+/-- Square root in `PallasFp` via divide-and-conquer Tonelli-Shanks (`2`-adicity `32`). Returns
+`some y` with `y * y = a` if `a` is a quadratic residue (including `0 ↦ some 0`), or `none`. -/
 def sqrt (a : PallasFp) : Option PallasFp :=
   if a == zero then some zero
   else
-    let w := powLimbs4 a Pasta.pTMinus1Div2Limbs
+    let w := powTMinus1Div2 a
     let x := mul a w
     let b := mul x w
-    match tonelliLoop x b rootOfUnity 32 with
-    | some y => if sqr y == a then some y else none
-    | none => none
+    if b == one then some x
+    else
+      let e := tonelliDlog b 31
+      let y := mulRootPow x 0 e 31
+      if sqr y == a then some y else none
 
 /-- Canonical square root in `PallasFp`: returns the unique root `y` with `y.isEven = true`
 (even canonical representative in `[0, Pasta.p)`), or `none` if `a` is a quadratic non-residue. -/
@@ -305,7 +461,7 @@ namespace VestaFp
   ⟨Pasta.qRMod, Pasta.qLimbs_toNat ▸ Pasta.qRMod_lt⟩
 
 /-- Convert a `Nat` to `VestaFp` (reduces modulo `Pasta.q` and enters Montgomery form). -/
-@[inline] def ofNat (n : Nat) : VestaFp :=
+@[noinline] def ofNat (n : Nat) : VestaFp :=
   ⟨Limbs4.montMul Pasta.qLimbs Pasta.qNegInv (Limbs4.ofNat (n % Pasta.q)) Pasta.qR2Mod,
     Pasta.qLimbs_toNat ▸ Limbs4.montMul_toNat_lt Pasta.qLimbs_lt Pasta.qR2Mod_lt⟩
 
@@ -357,9 +513,20 @@ theorem toNat_lt (x : VestaFp) : x.toNat < Pasta.q := by
     Pasta.qLimbs_toNat ▸ Limbs4.montMul_toNat_lt Pasta.qLimbs_lt
       (Pasta.qLimbs_toNat.symm ▸ b.isLt)⟩
 
-/-- Field squaring `a * a`. -/
+/-- Field squaring `a * a` (dedicated 4-limb Montgomery squaring). -/
 @[inline] def sqr (a : VestaFp) : VestaFp :=
-  mul a a
+  ⟨Limbs4.montSqr Pasta.qLimbs Pasta.qNegInv a.val,
+    Pasta.qLimbs_toNat ▸ Limbs4.montSqr_toNat_lt Pasta.qLimbs_lt
+      (Pasta.qLimbs_toNat.symm ▸ a.isLt)⟩
+
+/-- Out-of-line specialized multiplication for addition chains (`inv`, `powTMinus1Div2`) so
+code size stays compact while keeping `Pasta.qLimbs` constant-folded. -/
+@[noinline] def mulChain (a b : VestaFp) : VestaFp := mul a b
+
+/-- Repeated squaring `x ^ (2^n)` using dedicated `sqr`. -/
+@[noinline] def sqrN (x : VestaFp) : Nat → VestaFp
+  | 0 => x
+  | k + 1 => sqrN (sqr x) k
 
 /-- Exponentiation `a ^ e` by repeated squaring in Montgomery form. -/
 def pow (a : VestaFp) (e : Nat) : VestaFp :=
@@ -373,52 +540,197 @@ def powLimbs4 (a : VestaFp) (e : Limbs4) : VestaFp :=
     Pasta.qLimbs_toNat ▸ Limbs4.montPowLimbs4_toNat_lt Pasta.qLimbs_lt Pasta.qRMod_lt
       (Pasta.qLimbs_toNat.symm ▸ a.isLt)⟩
 
-/-- Multiplicative inverse via Fermat's little theorem `a ^ (Pasta.q - 2)`. Sends `0` to `0`. -/
+end VestaFp
+end Lurk
+end
+
+public section
+namespace Lurk.VestaFp
+
+/-- Multiplicative inverse via Fermat's little theorem `a ^ (Pasta.q - 2)` using a 4-bit
+sliding-window addition chain (255 squarings + 32 multiplications) with a fast-zero check.
+Sends `0` to `0`. Kept in a non-exposed `public section` so downstream kernels never zeta-reduce
+the 27-step addition-chain DAG; use `inv_zero` and `inv_of_ne_zero` for equational proofs. -/
 def inv (a : VestaFp) : VestaFp :=
-  ⟨Limbs4.montPowLimbs4 Pasta.qLimbs Pasta.qNegInv Pasta.qRMod a.val Pasta.qMinus2Limbs,
-    Pasta.qLimbs_toNat ▸ Limbs4.montPowLimbs4_toNat_lt Pasta.qLimbs_lt Pasta.qRMod_lt
-      (Pasta.qLimbs_toNat.symm ▸ a.isLt)⟩
+  if a == zero then zero
+  else
+    let x2 := sqrN a 1
+    let x3 := mulChain x2 a
+    let x4 := sqrN x2 1
+    let x5 := mulChain x4 a
+    let x9 := mulChain x5 x4
+    let x13 := mulChain x9 x4
+    let x15 := mulChain x13 x2
+    let acc := a
+    let acc := mulChain (sqrN acc 129) a
+    let acc := mulChain (sqrN acc 7) x9
+    let acc := mulChain (sqrN acc 7) x13
+    let acc := mulChain (sqrN acc 4) x3
+    let acc := mulChain (sqrN acc 7) x15
+    let acc := mulChain (sqrN acc 2) x3
+    let acc := mulChain (sqrN acc 10) x9
+    let acc := mulChain (sqrN acc 4) x9
+    let acc := mulChain (sqrN acc 5) x9
+    let acc := mulChain (sqrN acc 4) x5
+    let acc := mulChain (sqrN acc 7) x13
+    let acc := mulChain (sqrN acc 4) x13
+    let acc := mulChain (sqrN acc 1) a
+    let acc := mulChain (sqrN acc 5) x3
+    let acc := mulChain (sqrN acc 4) a
+    let acc := mulChain (sqrN acc 7) x13
+    let acc := mulChain (sqrN acc 4) x13
+    let acc := mulChain (sqrN acc 3) x3
+    let acc := mulChain (sqrN acc 3) a
+    let acc := mulChain (sqrN acc 9) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    let acc := mulChain (sqrN acc 4) x15
+    mulChain (sqrN acc 4) x15
+
+/-- Equational lemma: `VestaFp.inv VestaFp.zero = VestaFp.zero`. -/
+theorem inv_zero : inv zero = zero := by
+  unfold inv
+  simp only [beq_self_eq_true, ↓reduceIte]
+
+/-- Equational lemma unfolding `VestaFp.inv` on non-zero elements. -/
+theorem inv_of_ne_zero {a : VestaFp} (h : (a == zero) = false) :
+    inv a =
+      let x2 := sqrN a 1
+      let x3 := mulChain x2 a
+      let x4 := sqrN x2 1
+      let x5 := mulChain x4 a
+      let x9 := mulChain x5 x4
+      let x13 := mulChain x9 x4
+      let x15 := mulChain x13 x2
+      let acc := a
+      let acc := mulChain (sqrN acc 129) a
+      let acc := mulChain (sqrN acc 7) x9
+      let acc := mulChain (sqrN acc 7) x13
+      let acc := mulChain (sqrN acc 4) x3
+      let acc := mulChain (sqrN acc 7) x15
+      let acc := mulChain (sqrN acc 2) x3
+      let acc := mulChain (sqrN acc 10) x9
+      let acc := mulChain (sqrN acc 4) x9
+      let acc := mulChain (sqrN acc 5) x9
+      let acc := mulChain (sqrN acc 4) x5
+      let acc := mulChain (sqrN acc 7) x13
+      let acc := mulChain (sqrN acc 4) x13
+      let acc := mulChain (sqrN acc 1) a
+      let acc := mulChain (sqrN acc 5) x3
+      let acc := mulChain (sqrN acc 4) a
+      let acc := mulChain (sqrN acc 7) x13
+      let acc := mulChain (sqrN acc 4) x13
+      let acc := mulChain (sqrN acc 3) x3
+      let acc := mulChain (sqrN acc 3) a
+      let acc := mulChain (sqrN acc 9) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      let acc := mulChain (sqrN acc 4) x15
+      mulChain (sqrN acc 4) x15 := by
+  unfold inv
+  simp only [h, Bool.false_eq_true, ↓reduceIte]
+
+end Lurk.VestaFp
+end
+
+@[expose] public section
+namespace Lurk
+namespace VestaFp
 
 /-- Primitive `2^32`-th root of unity `5^t_q` in `VestaFp`. -/
 def rootOfUnity : VestaFp :=
   ⟨Pasta.qRootOfUnityMont, Pasta.qLimbs_toNat ▸ Pasta.qRootOfUnityMont_lt⟩
 
-def sqrN (x : VestaFp) : Nat → VestaFp
-  | 0 => x
-  | k + 1 => sqrN (sqr x) k
+/-- Precomputed table `rootTable[k] = rootOfUnity ^ (2^k)` for `k = 0..31`. -/
+def rootTable : Array VestaFp := Id.run do
+  let mut arr := Array.mkEmpty 32
+  let mut cur := rootOfUnity
+  for _ in [:32] do
+    arr := arr.push cur
+    cur := sqr cur
+  return arr
 
-def findOrder (b : VestaFp) (m : Nat) : Nat :=
-  go (sqr b) 1
-where
-  go (t : VestaFp) (i : Nat) : Nat :=
-    if i >= m then m
-    else if t == one then i
-    else go (sqr t) (i + 1)
-  termination_by m - i
+/-- Compute `a ^ ((t_q - 1) / 2)` via a 4-bit sliding-window addition chain (222 squarings + 24 muls). -/
+def powTMinus1Div2 (a : VestaFp) : VestaFp :=
+  let x2 := sqrN a 1
+  let x3 := mulChain x2 a
+  let x4 := sqrN x2 1
+  let x5 := mulChain x4 a
+  let x9 := mulChain x5 x4
+  let x13 := mulChain x9 x4
+  let x15 := mulChain x13 x2
+  let acc := a
+  let acc := mulChain (sqrN acc 129) a
+  let acc := mulChain (sqrN acc 7) x9
+  let acc := mulChain (sqrN acc 7) x13
+  let acc := mulChain (sqrN acc 4) x3
+  let acc := mulChain (sqrN acc 7) x15
+  let acc := mulChain (sqrN acc 2) x3
+  let acc := mulChain (sqrN acc 10) x9
+  let acc := mulChain (sqrN acc 4) x9
+  let acc := mulChain (sqrN acc 5) x9
+  let acc := mulChain (sqrN acc 4) x5
+  let acc := mulChain (sqrN acc 7) x13
+  let acc := mulChain (sqrN acc 4) x13
+  let acc := mulChain (sqrN acc 1) a
+  let acc := mulChain (sqrN acc 5) x3
+  let acc := mulChain (sqrN acc 4) a
+  let acc := mulChain (sqrN acc 7) x13
+  let acc := mulChain (sqrN acc 4) x13
+  let acc := mulChain (sqrN acc 3) x3
+  let acc := mulChain (sqrN acc 3) a
+  sqrN acc 4
 
-def tonelliLoop (x b c : VestaFp) (m : Nat) : Option VestaFp :=
-  if b == one then some x
+/-- Multiply `acc` by `(rootOfUnity ^ (2^startIdx)) ^ e` for an `nBits`-bit integer `e`. -/
+def mulRootPow (acc : VestaFp) (startIdx : Nat) (e : UInt32) (nBits : Nat) : VestaFp :=
+  Id.run do
+    let mut res := acc
+    let mut bits := e
+    let mut idx := startIdx
+    for _ in [:nBits] do
+      if bits == 0 then break
+      if (bits &&& 1) != 0 then
+        res := mul res (rootTable.getD idx one)
+      bits := bits >>> 1
+      idx := idx + 1
+    return res
+
+/-- Divide-and-conquer discrete logarithm in the `2^k`-torsion subgroup: given `b^(2^k) = 1`,
+returns `e < 2^k` such that `b * (rootOfUnity ^ (2^(32 - k))) ^ e = 1` in `O(k log k)` squarings. -/
+def tonelliDlog (b : VestaFp) (k : Nat) : UInt32 :=
+  if _hk : k ≤ 1 then
+    if k == 0 || b == one then 0 else 1
+  else if b == one then 0
   else
-    let i := findOrder b m
-    if _h : i < m then
-      let t := sqrN c (m - i - 1)
-      let c' := sqr t
-      tonelliLoop (mul x t) (mul b c') c' i
-    else
-      none
-termination_by m
+    let m := k / 2
+    let r := k - m
+    let bHi := sqrN b r
+    let eLo := tonelliDlog bHi m
+    let b' := if eLo == 0 then b else mulRootPow b (32 - k) eLo m
+    let eHi := tonelliDlog b' r
+    eLo ||| (eHi <<< m.toUInt32)
+termination_by k
+decreasing_by all_goals omega
 
-/-- Square root in `VestaFp` via Tonelli-Shanks (`2`-adicity `32`). Returns `some y` with
-`y * y = a` if `a` is a quadratic residue (including `0 ↦ some 0`), or `none` otherwise. -/
+/-- Square root in `VestaFp` via divide-and-conquer Tonelli-Shanks (`2`-adicity `32`). Returns
+`some y` with `y * y = a` if `a` is a quadratic residue (including `0 ↦ some 0`), or `none`. -/
 def sqrt (a : VestaFp) : Option VestaFp :=
   if a == zero then some zero
   else
-    let w := powLimbs4 a Pasta.qTMinus1Div2Limbs
+    let w := powTMinus1Div2 a
     let x := mul a w
     let b := mul x w
-    match tonelliLoop x b rootOfUnity 32 with
-    | some y => if sqr y == a then some y else none
-    | none => none
+    if b == one then some x
+    else
+      let e := tonelliDlog b 31
+      let y := mulRootPow x 0 e 31
+      if sqr y == a then some y else none
 
 /-- Canonical square root in `VestaFp`: returns the unique root `y` with `y.isEven = true`
 (even canonical representative in `[0, Pasta.q)`), or `none` if `a` is a quadratic non-residue. -/
