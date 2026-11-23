@@ -29,6 +29,18 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-97] Add conditional VM circuit gadgets and formal Verified proofs (E5e/E5f part 1) (2026-11-23)
+
+- **Relocatable conditional & zero-gated VM gadgets** (`Lurk/VM/CircuitGadgets.lean`): Verify
+  `poseidonHashPtrsCompact`, `poseidonCommHashCompact`, `condUnconsPair`, `condOpenComm` (using
+  `proj : H → UserH` and `Lin.eval env` per Nova relocatability `AUD-22`), and zero-gated `u64Add`,
+  `u64SubLt`, `u64Mul`, `u64DivRem`, and `u64Truncate` (zero-gating inputs before sub-modulus
+  `toBits` so 255-bit wires on inactive mux branches never break completeness; D59).
+- **Formal `Spec`, `GadgetCausal`, and `Verified` proofs** (`proofs/LurkProofs/VM/CircuitGadgets.lean`,
+  `proofs/LurkProofs/Causality/VMGadgets.lean`): Verify the `Spec` preconditions/postconditions
+  (including field-modulus bounds `2^65`, `2^128`, `2^129`, and `active ∈ {0, 1}` handling) and
+  `Verified` bundles for all 9 gadgets with zero `sorry`s.
+
 ## [RG-96] Add content-addressed pointer VM Store, PointerStep, and differential tests (E5d) (2026-11-23)
 
 - **Content-addressed `Store` & pointer machine** (`Lurk/VM/Store.lean`, `Lurk/VM/PointerStep.lean`):

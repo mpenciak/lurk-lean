@@ -40,3 +40,5 @@ public import LurkProofs.Gadgets.NovaAugmented
 public import LurkProofs.Gadgets.Transcript
 public import LurkProofs.Examples.Refinement
 public import LurkProofs.Lang.BigStep
+public import LurkProofs.VM.CircuitGadgets
+public import LurkProofs.Causality.VMGadgets
