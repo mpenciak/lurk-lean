@@ -29,6 +29,25 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-83] Add native Nova NIFS prover and verifier on the Pallas/Vesta cycle (2026-11-22)
+
+- **Cycle-aware NIFS & transcript pairing** (`Lurk/Nova/NIFS.lean` — `nifsArity`/`nifsLimbs`/
+  `nifsChallBits`, `qLimbsInPallasFp`/`pLimbsInVestaFp`, `Lurk.Nova.Pallas.NIFS`,
+  `Lurk.Nova.Vesta.NIFS`): Verify Pallas/Vesta pairing (Pallas folds `VestaFp` circuits using a
+  SAFE Neptune Poseidon transcript over `PallasFp` with 128-bit challenge truncated into `VestaFp`;
+  Vesta is the exact dual), delegation to `cycleNovaNIFSChallengeWith` guaranteeing bit-for-bit
+  agreement with `cycleNovaNIFSVerifyCheckedCompact` (D17, D18, D37, D39), deterministic `rT := 0`
+  default and blinded folding (D50), zero Mathlib (D4), and `module` structure (D31).
+- **Verifier input checks** (`Lurk/Nova/NIFS.lean` — `Pallas.NIFS.verify`, `Vesta.NIFS.verify`):
+  Verify curve membership and canonical infinity (`Affine.isOnCurve`) on all four commitments
+  (`U1.commW`, `U1.commE`, `u2.commW`, `proof.commT`), matching public-input arity
+  (`U1.x.size == u2.x.size`), and the cycle `u` no-wrap invariant
+  (`U1.u.toNat + 2^128 < min(Pasta.p, Pasta.q)`).
+- **Tests** (`Tests/NovaNIFS.lean`): Verify 4-step blinded folding chains on real compiled
+  `arity = 2` circuits across both curves, `Pasta.p < x < Pasta.q` cross-modulus case, manual
+  30-element SAFE transcript check, bit-for-bit agreement with `cycleNovaNIFSVerify` and in-circuit
+  `cycleNovaNIFSVerifyCheckedCompact`, and negative rejection tests.
+
 ## [RG-82] Add native Relaxed R1CS for Nova on the Pallas/Vesta cycle (2026-11-22)
 
 - **Field-generic Relaxed R1CS & blinding** (`Lurk/Nova/RelaxedR1CS.lean` — `R1CSShape`,
