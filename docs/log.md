@@ -71,6 +71,11 @@ Chronological log of sessions that changed the design.
   with `Task.spawn` window parallelism), D44 (pure-Lean Neptune Poseidon try-and-increment Pedersen
   generators), and D45 (differential-test `E2`/`E3` first; defer formal proofs to TODO E7 after E4).
 - 2026-11-22. Matej confirmed implementation choices I19–I21 from E2–E3 as decisions D46–D48.
+- 2026-11-22. Settled design decisions for Nova (`E4`): D49 (scope `E4` to Pallas/Vesta cycle
+  `RecursiveSNARK` IVC; defer Spartan/IPA `CompressedSNARK` to TODO `E8`), D50 (blinded Pedersen
+  commitments via `commitBlinded` from the start), D51 (resolve tracked public-input allocation
+  `D36` at the start of `E4`), and D52 (reuse verified `cycleNovaNIFSVerifyCheckedCompact` + verify
+  new augmented-circuit helpers; end-to-end test native `RecursiveSNARK`).
 - 2026-11-22. Implemented native Pasta curves, parallel signed-bucket Pippenger MSM, and Pedersen
   commitments (`RG-73`–`RG-77`, closing TODO E2–E3): added Tonelli-Shanks `sqrt`/`sqrtCanonical`
   (I19) to `PallasFp`/`VestaFp`, native Jacobian `a = 0` curves (`Lurk/Curve/Pasta.lean`),

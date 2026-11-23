@@ -574,3 +574,51 @@ across generator indices, and keeps $H$ independent of $n$.
 `Task.spawn` windows read-only and independent), uses `optimalWindowBits` (`c = 4..16` across $n$),
 and runs sequentially for $n < 64$ to avoid thread-spawn overhead on tiny inputs. Deeper heuristic
 and layout tuning remains deferred to TODO `E6` (D42).
+
+### D49. Scope `E4` to full Pallas/Vesta `RecursiveSNARK` (IVC); defer Spartan/IPA `CompressedSNARK` (Decided, 2026-11-22)
+
+`E4` delivers the complete cycle-of-curves Nova IVC prover and verifier (`RecursiveSNARK`):
+native Relaxed R1CS (`Shape`, `Instance`, `Witness`, `RelaxedInstance`, `RelaxedWitness`),
+native NIFS prove/verify, `PublicParams` (including `ppDigest` hashing the primary and secondary
+R1CS shapes and generator parameters), primary and secondary augmented step circuits wired to
+`cycleNovaNIFSVerifyCheckedCompact` (D17), and `RecursiveSNARK.proveStep` / `verify` (verifying
+the final folded primary and secondary relaxed R1CS witnesses and IVC public I/O hashes directly).
+Final succinct compression via Spartan + IPA (`CompressedSNARK`) is tracked as a separate follow-up
+item (`E8`) so it does not block `E5` (the Lurk VM step circuit).
+
+Reason: `RecursiveSNARK` is the complete recursive folding engine needed to run and test multi-step
+Lurk reductions; Spartan+IPA is an orthogonal final compression layer.
+
+### D50. Blinded (hiding) Pedersen commitments in Nova from the start (Decided, 2026-11-22)
+
+`RelaxedR1CSWitness` and native NIFS carry blinding scalars (`r_W`, `r_E`, `r_T`) committed via
+`Pedersen.commitBlinded` (`Lurk/Curve/Pedersen.lean`) and folded as `r_W' = r_W₁ + r · r_W₂`,
+`r_E' = r_E₁ + r · r_T`, with caller-supplied / zero-blinding support for deterministic tests.
+
+Reason: `commitBlinded` is already implemented in `E3`, folding blinding scalars adds two field
+operations, and keeping blinding in the core witness/instance types avoids a later refactor when
+adding zero-knowledge compression (`E8`).
+
+### D51. Resolve tracked public-input allocation (`D36`) at the start of `E4` (Decided, 2026-11-22; refines D36)
+
+Replace raw `pubInput (i : Nat)` indices and the separate `numPub` parameter to `compile` with
+tracked public-input allocation / structured public-input layout at the start of `E4`, so Nova's
+primary and secondary augmented circuits (and later the Lurk VM step circuit in `E5`) allocate and
+specify public inputs safely by construction.
+
+Reason: Nova's augmented circuits are the first top-level circuits with structured public I/O
+(`h_primary`, `h_secondary`); fixing `D36` now avoids writing ad-hoc raw-index plumbing twice.
+
+### D52. Verification scope for `E4`: verified in-circuit gadgets + end-to-end native IVC tests (Decided, 2026-11-22)
+
+In `E4`, the in-circuit folding verifier reuses our already-verified
+`cycleNovaNIFSVerifyCheckedCompact` (`Causality/NovaFold.lean`), and any new augmented-circuit
+helper gadgets (such as IVC state-hash and base-case mux gadgets) are given `Spec` and `Verified`
+proofs in `proofs/`. The native Nova prover and verifier (`RelaxedR1CS`, NIFS, `RecursiveSNARK`)
+are validated via comprehensive end-to-end positive and negative tests (multi-step IVC folding on
+Pallas/Vesta with a concrete test step circuit, plus tampered commitment/witness/state/step-count
+rejection tests); formalizing the native Nova protocol algebra in `proofs/` is deferred alongside
+`E7`.
+
+Reason: keeps our circuit soundness guarantees intact while getting the full recursive prover
+running end to end before investing in native-prover protocol proofs.

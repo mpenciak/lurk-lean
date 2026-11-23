@@ -27,14 +27,20 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
 
 ## E. The rest of the proving stack
 
-In rough dependency order. Items E4–E5 still need design discussion before implementation.
+In rough dependency order. Item E4 is designed (D49–D52); E5 and E8 still need design discussion
+before implementation.
 
-- **E4. Nova**: relaxed R1CS, the folding scheme, and the verifier circuit. The verifier circuit
-  needs in-circuit curve arithmetic and non-native field arithmetic as gadgets.
+- **E4. Nova `RecursiveSNARK` (designed: D49–D52)**:
+  - Resolve D36 (tracked public-input allocation/layout in `Lurk/Circuit/` per D51).
+  - Native Relaxed R1CS (`Shape`, `Instance`, `Witness`, `RelaxedInstance`, `RelaxedWitness` with
+    blinding scalars per D50), sparse matrix-vector products, cross-term `T`, and native NIFS
+    prove/verify matching `cycleNovaNIFSVerifyCheckedCompact` (`ppDigest`, SAFE transcript, limbs).
+  - Pallas/Vesta cycle IVC (`PublicParams`, primary & secondary augmented step circuits, verified
+    augmented-circuit helper gadgets per D52, `RecursiveSNARK.proveStep` / `verify`, and positive +
+    negative end-to-end multi-step IVC tests and benchmarks).
 - **E5. The Lurk language and its reduction step**: decide the language subset, write the evaluator,
-  and write the step circuit. Before building the step circuit, resolve D36 (former `I15`: replace
-  raw `pubInput i` / separate `numPub` with tracked public-input allocation or layout). This is
-  where the top-level correctness statement lives, including how hash collision resistance is
+  and write the step circuit (reusing the tracked public-input allocation landed in E4 / D51). This
+  is where the top-level correctness statement lives, including how hash collision resistance is
   modelled (Q5 in `docs/open-questions.md`).
 - **E6. Close the Lean-vs-Rust (`pasta_curves`) performance gap in fields, curves & MSM (deferred per D42)**:
   once Nova (`E4`) is running, profile and optimize `E1`–`E3` against the Rust `pasta_curves`
@@ -54,3 +60,6 @@ In rough dependency order. Items E4–E5 still need design discussion before imp
   (`E4`) is running and `E2`/`E3` representations stabilize, prove native Jacobian curve ops against
   Mathlib's `WeierstrassCurve.Affine.Point` and prove signed-bucket Pippenger MSM equals naive
   $\sum s_i \cdot P_i$.
+- **E8. Nova `CompressedSNARK` via Spartan + IPA (deferred per D49)**: succinct zero-knowledge
+  compression of the final folded `RecursiveSNARK` relaxed R1CS witnesses over Pallas/Vesta
+  (sumcheck + IPA polynomial commitment opening).

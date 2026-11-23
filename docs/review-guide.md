@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-80] Record design decisions D49–D52 for Nova RecursiveSNARK (E4) (2026-11-22)
+
+- **Nova design decisions** (`docs/decisions.md` D49–D52): Verify D49 (`E4` scoped to Pallas/Vesta
+  cycle `RecursiveSNARK` IVC with Spartan/IPA `CompressedSNARK` deferred to `E8`), D50 (blinded
+  Pedersen commitments via `commitBlinded` from the start), D51 (resolve `D36` tracked public-input
+  allocation at the start of `E4`), and D52 (verify new augmented-circuit helper gadgets while
+  end-to-end testing native `RecursiveSNARK`).
+- **Roadmap & log updates** (`docs/TODO.md`, `docs/log.md`): Verify `E4`/`E5` reflect D49–D52,
+  `E8` tracks deferred Spartan/IPA compression, and `docs/log.md` records the session.
+
 ## [RG-79] Confirm implementation choices I19–I21 as decisions D46–D48 (2026-11-22)
 
 - **Promoted decisions & cleared unreviewed choices** (`docs/decisions.md` D46–D48,
