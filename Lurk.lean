@@ -33,3 +33,8 @@ public import Lurk.Nova.Digest
 public import Lurk.Nova.AugmentedGadgets
 public import Lurk.Nova.Augmented
 public import Lurk.Nova.IVC
+public import Lurk.Lang.SExpr
+public import Lurk.Lang.AST
+public import Lurk.Lang.Elaborate
+public import Lurk.Lang.Parser
+public import Lurk.Lang.DSL

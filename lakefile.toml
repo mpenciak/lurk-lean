@@ -5,6 +5,11 @@ testDriver = "tests"
 [leanOptions]
 autoImplicit = false
 
+[[require]]
+name = "ParseIt"
+git = "https://github.com/fgdorais/lean4-parseit"
+rev = "v1.0.0"
+
 [[lean_lib]]
 name = "Lurk"
 

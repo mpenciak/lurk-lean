@@ -274,6 +274,15 @@ instance : PrimeField PallasFp where
 
 instance : ToString PallasFp := ⟨fun a => toString a.toNat⟩
 
+instance : Repr PallasFp where
+  reprPrec a _ := s!"PallasFp.ofNat {a.toNat}"
+
+instance : Hashable PallasFp where
+  hash a :=
+    mixHash (hash a.val.l0) <|
+    mixHash (hash a.val.l1) <|
+    mixHash (hash a.val.l2) (hash a.val.l3)
+
 end PallasFp
 
 /-! ## `VestaFp` (modulus `Pasta.q`: Vesta base field / Pallas scalar field) -/
@@ -445,6 +454,15 @@ instance : PrimeField VestaFp where
   decEq := inferInstance
 
 instance : ToString VestaFp := ⟨fun a => toString a.toNat⟩
+
+instance : Repr VestaFp where
+  reprPrec a _ := s!"VestaFp.ofNat {a.toNat}"
+
+instance : Hashable VestaFp where
+  hash a :=
+    mixHash (hash a.val.l0) <|
+    mixHash (hash a.val.l1) <|
+    mixHash (hash a.val.l2) (hash a.val.l3)
 
 end VestaFp
 

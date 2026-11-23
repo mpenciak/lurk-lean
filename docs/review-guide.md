@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-93] Add Lurk surface syntax, core AST, elaborator, ParseIt parser, and DSL (E5a) (2026-11-23)
+
+- **Dependency & field instances** (`lakefile.toml`, `lake-manifest.json`, `proofs/lake-manifest.json`,
+  `Lurk/Field/Pasta.lean`): Verify `ParseIt` is pinned to `v1.0.0` (`b85d32afc...`) with zero Mathlib
+  imports (D4, D53), and check the new `Repr` and `Hashable` instances on `PallasFp`/`VestaFp`
+  (hashing canonical Montgomery limbs `l0..l3`).
+- **Surface `SExpr` & core `Expr`/`Val` AST** (`Lurk/Lang/SExpr.lean`, `Lurk/Lang/AST.lean`): Verify
+  `SExpr.WellFormed` (`"nil"` normalization), `Op1` (`0..8`) / `Op2` (`0..12`) opcode tables,
+  curried de Bruijn `Expr`/`Val` (`Val.recClosure`, manual `DecidableEq`), `Expr.WellFormed`
+  (`idx < Pasta.q`), and `Expr.ClosedAt`.
+- **Shared elaborator, `ParseIt` parser, and `[lurk| ...]` DSL** (`Lurk/Lang/Elaborate.lean`,
+  `Lurk/Lang/Parser.lean`, `Lurk/Lang/DSL.lean`): Verify `SurfaceSExpr Hole` + `elaborateSurface`
+  drives both `parseAndElaborate` and `[lurk| ...]` (with `public meta import` for Lean 4.36 module
+  phase separation and pure-`Nat` Montgomery range checks at macro-expansion time), reserved keyword
+  and syntactic-lambda `letrec` checks, negative-`u64` / out-of-range literal rejection, and
+  `ToLurkSExpr`/`ToLurkExpr` antiquotation instances (`Tests/LurkParserDSL.lean`).
+
 ## [RG-92] Add Lurk language and VM design (E5) (2026-11-23)
 
 - **Authoritative `E5` design blueprint** (`docs/lurk-design.md`): Verify the end-to-end Lurk
