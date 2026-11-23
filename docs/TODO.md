@@ -12,11 +12,11 @@ When an item is finished, delete it here and record any decision it produced in 
 
 ## Suggested order
 
-This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and E1–E4 are complete.)
+This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and E1–E5 are complete.)
 
-1. Continue the proving stack with the Lurk language and VM step circuit (E5), followed by deferred
-   native curve/MSM optimization (E6), native curve/MSM verification (E7), and Nova `CompressedSNARK`
-   (E8).
+1. Continue with Nova protocol audit follow-ups (C6), deferred native curve/MSM optimization (E6),
+   native curve/MSM verification (E7), Nova `CompressedSNARK` (E8), and probabilistic cryptographic
+   soundness modelling (E9).
 
 ## C. Audit follow-ups
 
@@ -55,26 +55,8 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
 
 ## E. The rest of the proving stack
 
-In rough dependency order. Item E5's design is settled in [lurk-design.md](lurk-design.md); item E8
-still needs design discussion before implementation.
+In rough dependency order. Item E8 still needs design discussion before implementation.
 
-- **E5. The Lurk language, backend VM, step circuit, and proofs** (design settled in
-  [lurk-design.md](lurk-design.md); requirements `R5`–`R11`, decisions `D53`–`D60`):
-  - **`E5a`**: Add `fgdorais/lean4-parseit` (`v1.0.0`) to `lakefile.toml`; implement `SExpr`, core
-    de Bruijn `Expr` / `Val`, shared elaborator, `ParseIt` parser, `[lurk_sexp| ...]` / `[lurk| ...]`
-    DSL with `$(x)` antiquotations, and `Tests/LurkParserDSL.lean`.
-  - **`E5b`**: Add `lurkCommTag` / `lurkSymTag` to `DomainTag.lean`; implement tree-level `CEK.step?`,
-    `evalFuel`, symbol/commitment Poseidon helpers, and `Tests/LurkEval.lean`.
-  - **`E5c`**: Formalize inductive `BigStep` semantics and prove `BigStep ≃ CEK*` and `evalFuel`
-    agreement in `proofs/LurkProofs/Lang/BigStep.lean`.
-  - **`E5d`**: Implement the 6-wire pointer VM (`Tag`, `Store`, `PointerStep`) and differential tests
-    against `CEK.step?` in `Tests/LurkVM.lean`.
-  - **`E5e`**: Implement conditional VM gadgets (`condUnconsPair`, `condOpenComm`, zero-gated `U64`
-    ops), `lurkStepCircuit : StepCircuitWithAdvice 6 Store`, and end-to-end `Nova.RecursiveSNARK`
-    tests (`Tests/LurkVM.lean`, `Tests/LurkNovaIVC.lean`).
-  - **`E5f`**: Prove `PoseidonCollision` tree-encoding injectivity and end-to-end `R1CS.isSat`
-    soundness (with collision extraction, `D60`) and completeness for `lurkStepCircuit` in
-    `proofs/LurkProofs/VM/`.
 - **E6. Close the Lean-vs-Rust (`pasta_curves`) performance gap in fields, curves & MSM (deferred per D42)**:
   once Nova (`E4`) is running, profile and optimize `E1`–`E3` against the Rust `pasta_curves`
   v0.5.2 baselines recorded in [benchmarks.md](benchmarks.md) (currently 1.09×–1.13× on `mul`/`sqr`,

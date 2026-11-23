@@ -110,6 +110,39 @@ synthesis of `step` at aux offset `0` (`evalStep`, `numPub = arity`) and offset 
 index-relocatable witness hints (`AUD-22`), and `RecursiveSNARK.verify`'s step-count guard should
 enforce `numSteps * 2^128 < min(Pasta.p, Pasta.q)` (`AUD-20`).
 
+### I26. `ShortSyms` (`≤ 93` UTF-8 bytes) boundary in `hashSym` collision extraction (Implemented, not reviewed, 2026-11-23)
+
+In `Lurk/Lang/CEK.lean`, `hashSym` folds 3-limb (93-byte) blocks through lane-1 `poseidonPerm`
+starting from `acc₀ = VestaFp.ofNat s.utf8ByteSize`, without a final length-binding permutation. As
+a result, two symbols with *different* non-zero block counts `k₁ ≠ k₂` can produce equal digests if
+`acc₀` of the shorter string equals an intermediate `hashSymStep` output of the longer string (a
+preimage rather than a two-input `poseidonPerm` collision). To keep `CEK.lean` aligned with
+`docs/lurk-design.md` Section 6.1 while keeping `PoseidonCollision` strictly a two-input
+`poseidonPerm` collision (`D60`), `proofs/LurkProofs/VM/Collision.lean` proves
+`hashSym_eq_imp_eq_or_collision_of_same_blocks` for arbitrary equal-block-count symbols and
+`hashSym_eq_imp_eq_or_collision` unconditionally for single-block symbols (`utf8ByteSize ≤ 93`),
+carrying `*.ShortSyms` alongside `*.WellFormed` in `StepSoundness.lean`.
+
+Reason: 93 UTF-8 bytes covers all practical Lurk identifiers while keeping the collision-extraction
+proposition purely a single-permutation collision with zero extra hashing cost; adding a final
+length-binding permutation (e.g., absorbing `utf8ByteSize` at the *end* of the fold) would lift the
+93-byte bound for arbitrary-length symbols if desired later.
+
+### I27. Lurk CLI and interactive REPL via `leanprover/lean4-cli` (`v4.36.0`) (Implemented, not reviewed, 2026-11-23)
+
+Added `leanprover/lean4-cli` (`v4.36.0`) to `lakefile.toml` (pure Lean, zero Mathlib imports,
+preserving `D4`) and implemented `Lurk/CLI.lean` + `Main.lean` (`[[lean_exe]] name = "lurk"`)
+mirroring `lurk-beta`'s core workflows without `lurk-beta`-specific quirks: `lurk [FILE]` (or
+`eval`, `repl`, `prove`, `parse`, `-l/--limit`, `--prove`, `--trace`/`--steps`), plus an interactive
+multi-line REPL supporting `!(def ...)`, `!(defrec ...)`, `!(load ...)`, `!(assert ...)`,
+`!(assert-eq ...)`, `!(assert-error ...)`, `!(commit ...)`, `!(hide ...)`, `!(open ...)`,
+`!(prove ...)` (lazily caching `Nova.PublicParams 6 Store`), `!(limit ...)`, `!(clear)`, `!(help)`,
+and `!(quit)` / `:q`.
+
+Reason: keeping the entry point in a thin `Main.lean` lets `Tests/LurkCLI.lean` import and test
+`Lurk.CLI` directly without clashing on top-level `main`, and `lean4-cli` provides standard flag,
+subcommand, and help parsing with minimal boilerplate.
+
 ## Open questions
 
 - **Q7. What to build next.** The candidate work and a suggested order are in [TODO.md](TODO.md). The

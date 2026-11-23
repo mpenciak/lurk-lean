@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-102] Update design docs for completed Lurk language, VM, proofs, and CLI (E5) (2026-11-23)
+
+- **New unreviewed implementation choices** (`docs/open-questions.md` `I26`, `I27`): Review `I26`
+  (`ShortSyms` `≤ 93`-byte single-block symbol boundary in `hashSym` collision extraction vs.
+  adding a length-binding finalizer) and `I27` (`leanprover/lean4-cli` `v4.36.0` dependency and
+  `lurk-beta`-inspired CLI/REPL surface in `Lurk/CLI.lean` + `Main.lean`).
+- **Project status, backlog, and log** (`docs/TODO.md`, `docs/README.md`, `docs/log.md`): Verify
+  `E5` removal from `docs/TODO.md`, updated `1,419/1,419` passing test count, `16,452c` step /
+  `47,253c` Primary / `28,208c` Secondary constraint counts, and session log entry (`RG-93`–`RG-102`).
+
 ## [RG-101] Add Lurk CLI and interactive REPL via lean4-cli (2026-11-23)
 
 - **Dependency & executable entry point** (`lakefile.toml`, `lake-manifest.json`,

@@ -106,3 +106,14 @@ Chronological log of sessions that changed the design.
   `D53`–`D60` (revising `D13` for `fgdorais/lean4-parseit` `v1.0.0`, closing `Q5` via deterministic
   `neptuneVestaT5` collision extraction, and adding `E9` in `TODO.md` for future probability-monad
   cryptographic modelling) and wrote the standalone blueprint `docs/lurk-design.md`.
+- 2026-11-23. Completed milestone `E5` (`E5a`–`E5f`) plus the `lean4-cli` Lurk CLI (`RG-93`–`RG-102`,
+  closing TODO `E5`): implemented `ParseIt` (`v1.0.0`) parser, `[lurk_sexp| ...]` / `[lurk| ...]`
+  DSL, shared `SurfaceSExpr` elaborator, tree CEK machine & `evalFuel`, `BigStep ≃ CEK*` adequacy,
+  6-wire pointer VM (`Tag`, `Store`, `PointerStep`), verified conditional & zero-gated `U64` VM
+  gadgets, 16,452-constraint relocatable `lurkStepCircuit` (`0 blowupWarnings`) with end-to-end
+  Pallas/Vesta Nova `RecursiveSNARK` proofs (`Tests/LurkNovaIVC.lean`), full `PoseidonCollision`
+  extraction and compiled `R1CS.isSat` step soundness/completeness/`BigStep` bridge proofs
+  (`proofs/LurkProofs/VM/{Collision,CircuitGadgets,StepOps,StepRules,StepSoundness}.lean`, zero
+  `sorry`, standard Lean axioms only), and the `lurk` CLI & REPL (`Lurk/CLI.lean`, `Main.lean`,
+  `Tests/LurkCLI.lean`), recording `I26` (`ShortSyms` `≤ 93`-byte symbol boundary) and `I27`
+  (`lean4-cli` `v4.36.0` CLI) with `1,419/1,419` passing `lake test` checks.

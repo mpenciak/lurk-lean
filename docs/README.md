@@ -17,10 +17,12 @@ Every entry carries a status:
 
 The circuit DSL (with tracked public-input allocation), fast 4-limb Pasta fields, native Pasta
 curves, parallel Pippenger MSM, Pedersen commitments, full cycle-of-curves Nova `RecursiveSNARK`
-(IVC), proof automation, end-to-end compiler/witness verification, and a full verified gadget
-library are implemented and passing `lake build --wfail`, `lake test` (1,142/1,142 checks),
-`lake exe bench`, and `cd proofs && lake build --wfail` (zero `sorry`, standard Lean axioms only,
-Lean `module` system enabled across both packages):
+(IVC), the Lurk language frontend/DSL/CEK machine/pointer VM/R1CS step circuit/CLI, proof
+automation, end-to-end compiler/witness verification, and the full formal verification suite
+(`BigStep ≃ CEK*`, `PoseidonCollision` extraction, and `lurkStepCircuit` `R1CS.isSat` soundness &
+completeness) are implemented and passing `lake build --wfail`, `lake build --wfail lurk`,
+`lake test` (1,419/1,419 checks), `lake exe bench`, and `cd proofs && lake build --wfail` (zero
+`sorry`, standard Lean axioms only, Lean `module` system enabled across both packages):
 
 - **Fast Pasta fields (`Lurk/Field/`)**: `PrimeField` (`Basic.lean`), slow `Nat` reference oracle
   `Fp p` (`Reference.lean`), and verified 4-limb `UInt64` CIOS Montgomery arithmetic (`Limbs4.lean`,
@@ -90,12 +92,20 @@ Lean `module` system enabled across both packages):
   `AssertSpec.Verified` bundles + complete causality coverage (`Causality/*.lean`) with end-to-end
   runtime `Fp p` `R1CS.isSat` soundness and completeness theorems for core gadgets and both
   single-field and cycle-aware `NovaFold` (`Causality/NovaFold.lean`, AUD-8).
+- **Lurk language, pointer VM, step circuit, & CLI (`Lurk/Lang/`, `Lurk/VM/`, `Lurk/CLI.lean`, `Main.lean`)**:
+  `ParseIt` (`v1.0.0`) `.lurk` parser, `[lurk_sexp| ...]` / `[lurk| ...]` Lean DSL with `$(x)`
+  antiquotations, shared `SurfaceSExpr` → curried de Bruijn `Expr` elaborator, total 1-step
+  `CEK.step?` + `CommMap`-threaded `evalFuel`, 6-wire content-addressed pointer VM (`Tag`, `Store`,
+  `PointerStep`), relocatable conditional & zero-gated `U64` VM gadgets (`CircuitGadgets`),
+  16,452-constraint `lurkStepCircuit : Nova.StepCircuitWithAdvice 6 Store` (`0 blowupWarnings`,
+  Primary 47,253c, Secondary 28,208c, end-to-end Pallas/Vesta Nova `RecursiveSNARK` proofs in
+  `Tests/LurkNovaIVC.lean`), and `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL (`D53`–`D60`,
+  `I26`–`I27`).
 - **Not yet built**: Nova protocol audit follow-ups ([audit-2026-11-23.md](audit-2026-11-23.md),
-  `AUD-18`–`AUD-25` / C6 in [TODO.md](TODO.md)), the Lurk language/VM step circuit (`E5`, design
-  settled in [lurk-design.md](lurk-design.md) per `R5`–`R11` and `D53`–`D60`), deferred native
-  curve/MSM optimization and verification (`E6`–`E7` per `D42`/`D45`), Nova `CompressedSNARK` via
-  Spartan + IPA (`E8` per `D49`), and optional probabilistic cryptographic soundness modelling via
-  probability monads (`E9` per `D60`).
+  `AUD-18`–`AUD-25` / C6 in [TODO.md](TODO.md)), deferred native curve/MSM optimization and
+  verification (`E6`–`E7` per `D42`/`D45`), Nova `CompressedSNARK` via Spartan + IPA (`E8` per
+  `D49`), and optional probabilistic cryptographic soundness modelling via probability monads (`E9`
+  per `D60`).
 
 Code layout:
 
