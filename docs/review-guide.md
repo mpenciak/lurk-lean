@@ -29,6 +29,31 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-87] Add Nova Primary and Secondary augmented step circuits (2026-11-22)
+
+- **Primary augmented circuit** (`Lurk/Nova/Augmented.lean` — `primaryAugmentedBody`,
+  `PrimaryAdvice`, `StepCircuit`, `StepCircuitWithAdvice`): Verify Pallas/Vesta pairing (`VestaFp`
+  circuit folding Secondary `Vesta` instances mod `pLimbsVesta = Pasta.p` via
+  `cycleNovaNIFSVerifyCheckedCompact`), base-case vs. recursive constraints (`zi = z0`,
+  `u2.x[0] = hIn.hLimbs` when `i ≠ 0`, `U2Next = select isBase default U2Folded`),
+  `pubIO[0] = hOut.hNative`, and `pubIO[1] = select isBase 0 (limbsToField 64 u2.x[1])` (injective
+  since `u2.x[1] < Pasta.p < Pasta.q = modulus VestaFp`).
+- **Secondary augmented circuit** (`Lurk/Nova/Augmented.lean` — `secondaryAugmentedBody`,
+  `SecondaryAdvice`): Verify `PallasFp` circuit folding Primary `Pallas` instances mod
+  `qLimbsPallas = Pasta.q`, base-case constraints (`U1 = default`, `u1.x[1] = 0`), recursive check
+  (`u1.x[1] = hIn.hLimbs` when `i ≠ 0`), `pubIO[0]` forwarded via
+  `assertNativeMatchesLimbs 64 250` (eliminating `q > p` wraparound), and `pubIO[1] = hOut.hNative`.
+- **Tracked compilation & native hash helpers** (`Lurk/Nova/Augmented.lean` — `ivcHashPrimary`,
+  `ivcHashSecondary`, `compilePrimaryAugmented*`, `compileSecondaryAugmented`): Verify bit-for-bit
+  agreement with in-circuit `ivcStateHashCompact`, tracked `compileWithPubShape (In := Vec 2)`
+  allocation with zero raw `pubInput` / `numPub` (D51), zero Mathlib (D4), and `module` structure
+  (D31, D49, D52).
+- **Tests** (`Tests/NovaAugmented.lean`): Verify full 2-step mutually recursive IVC cycle (`i = 0`
+  Primary → `i = 0` Secondary → `i = 1` Primary → `i = 1` Secondary), advice-carrying
+  `StepCircuitWithAdvice`, `Compiled.isSatPub (In := Vec 2)`, and negative rejection tests
+  (`zi ≠ z0`, `U1 ≠ default`, `u1.x[1] ≠ 0`, `hIn` mismatches, `2^250` overflow, off-curve
+  commitments, non-canonical `u2.x[1] = Pasta.p`, wrong `pubIO`).
+
 ## [RG-86] Verify Nova augmented-circuit helper gadgets (2026-11-22)
 
 - **Structural equality & selector specs** (`proofs/LurkProofs/Gadgets/NovaAugmented.lean` —

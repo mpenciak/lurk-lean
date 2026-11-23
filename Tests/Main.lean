@@ -15,6 +15,7 @@ public import Tests.CurveMSM
 public import Tests.NovaRelaxedR1CS
 public import Tests.NovaNIFS
 public import Tests.NovaAugmentedGadgets
+public import Tests.NovaAugmented
 
 /-!
 # Tests for the circuit DSL
@@ -230,6 +231,9 @@ def main : IO UInt32 := do
 
   let augGadgetsFailed ← Tests.NovaAugmentedGadgets.run
   failed.modify (· + augGadgetsFailed)
+
+  let augFailed ← Tests.NovaAugmented.run
+  failed.modify (· + augFailed)
 
   let n ← failed.get
   IO.println (if n == 0 then "\nall tests passed" else s!"\n{n} test(s) failed")

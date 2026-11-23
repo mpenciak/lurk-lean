@@ -31,3 +31,4 @@ public import Lurk.Nova.RelaxedR1CS
 public import Lurk.Nova.NIFS
 public import Lurk.Nova.Digest
 public import Lurk.Nova.AugmentedGadgets
+public import Lurk.Nova.Augmented
