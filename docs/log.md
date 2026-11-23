@@ -96,3 +96,8 @@ Chronological log of sessions that changed the design.
   (`Lurk/Nova/Augmented.lean`), end-to-end `PublicParams` and `RecursiveSNARK.{proveStep,verify}`
   (`Lurk/Nova/IVC.lean`, I25), and `Tests/NovaBench.lean` (~223 ms/step blinded recursive prove,
   ~170 ms verify, `1,142/1,142` passing `lake test` checks, zero `sorry` / zero warnings).
+- 2026-11-23. Completed full Nova protocol and security audit against the Nova paper and
+  `microsoft/Nova` (`docs/audit-2026-11-23.md`, `AUD-18`–`AUD-25`, `RG-91`): verified core
+  `RecursiveSNARK` IVC soundness and recorded follow-up items in `docs/TODO.md` (`C6`) and audit
+  notes on `I23`–`I25` in `docs/open-questions.md` (`AUD-18` state-hash ZK blinding salt `r_i` for
+  `E8` and `AUD-19` commitment-key/`arity` binding in `computePPDigest` awaiting Matej's decision).

@@ -90,8 +90,10 @@ Lean `module` system enabled across both packages):
   `AssertSpec.Verified` bundles + complete causality coverage (`Causality/*.lean`) with end-to-end
   runtime `Fp p` `R1CS.isSat` soundness and completeness theorems for core gadgets and both
   single-field and cycle-aware `NovaFold` (`Causality/NovaFold.lean`, AUD-8).
-- **Not yet built**: the Lurk language/VM step circuit (E5), deferred native curve/MSM optimization
-  and verification (E6–E7 per D42/D45), and Nova `CompressedSNARK` via Spartan + IPA (E8 per D49).
+- **Not yet built**: Nova protocol audit follow-ups ([audit-2026-11-23.md](audit-2026-11-23.md),
+  `AUD-18`–`AUD-25` / C6 in [TODO.md](TODO.md)), the Lurk language/VM step circuit (E5), deferred
+  native curve/MSM optimization and verification (E6–E7 per D42/D45), and Nova `CompressedSNARK` via
+  Spartan + IPA (E8 per D49).
 
 Code layout:
 
@@ -131,5 +133,6 @@ Code layout:
 | [review-guide.md](review-guide.md) | Per-commit human review guides (`RG` entries). |
 | [gadget-guide.md](gadget-guide.md) | Practical developer guide to writing and verifying gadgets. |
 | [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` deferred to R4. |
+| [audit-2026-11-23.md](audit-2026-11-23.md) | Full Nova protocol and security audit against the Nova paper and `microsoft/Nova` (`AUD-18`–`AUD-25`; open in `TODO.md` C6). |
 | [log.md](log.md) | Chronological log of sessions that changed the design. |
 | [TODO.md](TODO.md) | Planned work and items under consideration. |

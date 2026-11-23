@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-91] Add Nova protocol and security audit (2026-11-23)
+
+- **Protocol & security audit report** (`docs/audit-2026-11-23.md`): Review the 3-way parity matrix
+  (Nova paper vs. `microsoft/Nova` vs. `lurk2`) and findings `AUD-18`–`AUD-25`, especially the two
+  items requiring design decisions before implementation:
+  - `AUD-18` (`NEW-1`): whether to add random per-step state-hash blinding scalars `r_i` / `r_next`
+    to `IVCStateHashInput`, `Augmented.lean`, `BlindingSchedule`, and `RecursiveSNARK` now (preventing
+    `rU2.x[0] * (rU2.u)⁻¹ mod p` from leaking `z_1` in a 2-step `CompressedSNARK` per `D50`) or
+    explicitly defer the circuit change to `E8`.
+  - `AUD-19` (`NEW-2`): whether `computePPDigest` should absorb full affine coordinates of all
+    `ckPrimary` / `ckSecondary` generators + `arity` (matching `microsoft/Nova` and `D49` for
+    arbitrary/ceremony/IPA keys) or compact `D44` generator descriptors, plus `PublicParams`
+    encapsulation.
+- **Planned follow-ups & `I`-entry notes** (`docs/TODO.md` `C6` & `E8`, `docs/open-questions.md`
+  `I23`–`I25`, `docs/README.md`, `docs/log.md`): Verify that actionable audit items (`AUD-18`–`AUD-25`)
+  are tracked cleanly in `TODO.md` and cross-referenced on the unreviewed E4 choices `I23`–`I25`.
+
 ## [RG-90] Update design docs and benchmarks for Nova `RecursiveSNARK` (E4) (2026-11-22)
 
 - **Unreviewed implementation choices** (`docs/open-questions.md` `I22`–`I25`): Review the four

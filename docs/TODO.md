@@ -25,6 +25,33 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
   targets for `limbsMulMod`, `scalarMulBits`, and `toBitsStrict`) remains deferred to the R4
   optimization workflow; delete this item once those optimization targets are resolved or folded
   into R4 benchmarks.
+- **C6. Nova protocol and security audit follow-ups (`AUD-18`–`AUD-25`).** From
+  [audit-2026-11-23.md](audit-2026-11-23.md):
+  - **`AUD-18` (needs decision, blocks `E8` ZK)**: add random per-step state-hash blinding salt
+    `r_i` / `r_next` to `IVCStateHashInput`, `PrimaryAdvice`, `SecondaryAdvice`, `Augmented.lean`,
+    `BlindingSchedule`, and `RecursiveSNARK` (and update `NovaAugmented.lean` proofs) so a 2-step
+    `CompressedSNARK` cannot leak `h1Out_1 = H_P(ppDigest, 1, z_0, z_1, default)` via
+    `rU2.x[0] * (rU2.u)⁻¹ mod p` (or explicitly defer the circuit change to `E8`).
+  - **`AUD-19` (needs decision)**: bind `arity`, `ckPrimary`, and `ckSecondary` into
+    `computePPDigest` (`Lurk/Nova/Digest.lean`, resolving the gap against `D49` and `microsoft/Nova`),
+    and encapsulate `PublicParams` (or validate `pp` in `verify`) so `pp.digest` cannot diverge from
+    `(shapePrimary, shapeSecondary, ckPrimary, ckSecondary)`.
+  - **`AUD-20`**: tighten the step-count guard in `RecursiveSNARK.verify` (and `proveStep`) from
+    `numSteps < min(Pasta.p, Pasta.q)` to `numSteps * 2^128 < min(Pasta.p, Pasta.q)` (`D39`
+    `cycleNovaFoldNoWrap`).
+  - **`AUD-21`**: guard against silent vector truncation when `vals.size > params.gens.size` in
+    `Pedersen.commit*` / `commitWitness` / `commitT` / `NIFS.prove`, and enforce equal witness
+    vector lengths in `RelaxedR1CSWitness.fold`.
+  - **`AUD-22`**: document and enforce the `StepCircuit` / `StepCircuitWithAdvice` relocatability
+    contract (no raw `.var (.pub _)` wires when given `.aux` inputs; causal index-relocatable witness
+    hints) across standalone `evalStep` and `primaryAugmentedBody`, and formalize `LawfulStepCircuit`
+    in `proofs/`.
+  - **`AUD-23`**: formally verify `Lurk/Nova/Augmented.lean` (`primaryAugmentedBody`,
+    `secondaryAugmentedBody`), native-to-`CurvePoint` equivalence (alongside `E7`), and native
+    `RelaxedR1CS` / `NIFS` / `RecursiveSNARK` soundness in `proofs/LurkProofs/`.
+  - **`AUD-24`–`AUD-25`**: switch `computePPDigest`'s `t = 3` combiner to SAFE `Transcript` /
+    `ioPatternTag`, export `DomainTag`'s registry list with a distinctness test, and apply minor
+    boundary/macro cleanups in `Pedersen.lean`, `MSM.lean`, `Limbs4.lean`, and `RelaxedR1CS.lean`.
 
 ## E. The rest of the proving stack
 
@@ -54,4 +81,5 @@ In rough dependency order. Items E5 and E8 still need design discussion before i
   $\sum s_i \cdot P_i$.
 - **E8. Nova `CompressedSNARK` via Spartan + IPA (deferred per D49)**: succinct zero-knowledge
   compression of the final folded `RecursiveSNARK` relaxed R1CS witnesses over Pallas/Vesta
-  (sumcheck + IPA polynomial commitment opening).
+  (sumcheck + IPA polynomial commitment opening; requires resolving `AUD-18` state-hash blinding salt
+  `r_i` and `AUD-19` commitment-key binding in `ppDigest`, including power-of-two IPA key sizes).

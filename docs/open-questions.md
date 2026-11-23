@@ -58,6 +58,11 @@ embeds injectively into both `PallasFp` and `VestaFp`; `assertNativeMatchesLimbs
 `Pasta.q > Pasta.p` wraparound attack where distinct `VestaFp` limb encodings could alias modulo `p`
 in the Secondary circuit. Rejected: full 255-bit hashes (require cross-field range reduction or risk
 wraparound aliasing); unchecked `limbsToField` forwarding in Secondary (unsound when `q > p`).
+*Audit note (2026-11-23, [audit-2026-11-23.md](audit-2026-11-23.md) `AUD-18`)*: unlike
+`microsoft/Nova` (`H(vk, i, z_0, z_i, U, r_i)`), `IVCStateHashInput` currently omits a random
+per-step blinding scalar `r_i`, which allows a 2-step `CompressedSNARK` (`E8`) observer to recover
+`H_P(ppDigest, 1, z_0, z_1, default) = rU2.x[0] * (rU2.u)⁻¹ mod p` and test low-entropy intermediate
+states `z_1` offline; needs Matej's decision on adding `r_i` / `r_next` now vs. in `E8`.
 
 ### I24. Dual-field parallel `t = 5` SAFE Poseidon `ppDigest` (Implemented, not reviewed, 2026-11-22)
 
@@ -76,6 +81,11 @@ tens of thousands of matrix entries; `t = 5` (`rate = 4`) plus streaming absorpt
 parallelism keeps setup hashing fast (~68 ms for two 250-constraint shapes) while remaining
 bit-for-bit identical to `Transcript` with zero external dependencies (D4). Rejected: external
 SHA-256/Blake3 FFI (violates D4/D2); serial `t = 3` hashing (slower setup).
+*Audit note (2026-11-23, [audit-2026-11-23.md](audit-2026-11-23.md) `AUD-19`, `AUD-24`)*:
+`computePPDigest` currently hashes only `shapePrimary` and `shapeSecondary`, omitting `arity`,
+`ckPrimary`, and `ckSecondary` (diverging from `D49` and `microsoft/Nova`), and combines `(h1, h2)`
+with a raw `UInt32` capacity tag rather than SAFE `ioPatternTag`; needs Matej's decision on
+full-generator vs. descriptor key binding.
 
 ### I25. Pallas/Vesta cycle role assignment, standalone compiled `evalStep`, and `BlindingSchedule` (Implemented, not reviewed, 2026-11-22)
 
@@ -94,6 +104,11 @@ VM step; executing the compiled `evalStep` eliminates native-vs-circuit evaluato
 construction; and `BlindingSchedule` keeps `proveStep` pure and deterministic in tests while
 supporting full Pedersen hiding in production. Rejected: requiring callers to pass a separate native
 evaluator alongside `StepCircuit` (drift risk); coupling `proveStep` to `IO` randomness directly.
+*Audit note (2026-11-23, [audit-2026-11-23.md](audit-2026-11-23.md) `AUD-20`, `AUD-22`)*: dual
+synthesis of `step` at aux offset `0` (`evalStep`, `numPub = arity`) and offset `n₀ > 0`
+(`primaryAugmentedBody`, `numPub = 2`) requires `StepCircuit`s not to call raw `pubInput` and to use
+index-relocatable witness hints (`AUD-22`), and `RecursiveSNARK.verify`'s step-count guard should
+enforce `numSteps * 2^128 < min(Pasta.p, Pasta.q)` (`AUD-20`).
 
 ## Open questions
 
