@@ -700,16 +700,17 @@ def cycleNovaNIFSVerifyCompact {arity k rate : Nat} (hr : 0 < rate)
     Circuit F H (CycleRelaxedR1CSInstance arity k (Lin F)) :=
   cycleNovaNIFSVerifyGadgetWith hr w mLimbs fullBits challBits hle
     (poseidonPermCompactGadget params)
-    (toBitsCanonical fullBits)
+    (toBitsCanonicalFast fullBits)
     (limbsOfBits k w)
     scalarMulBitsGadget
     pointAddGadget
-    (fun t => limbsMulAddMod w cw mLimbs t.1 t.2.1 t.2.2)
+    (fun t => limbsMulAddModFast w cw mLimbs t.1 t.2.1 t.2.2)
     inp
 
 /-- Checked concrete cycle-aware Nova NIFS verifier: `cycleNovaNIFSVerifyCompact` preceded by
-`assertOnCurve b` on `fresh.commW` / `commT` and `assertLimbsCanonical w mLimbs` on every
-`fresh.x[j]`. -/
+`assertOnCurve b` on `fresh.commW` / `commT` and `assertLimbsCanonicalFast w mLimbs` on every
+`fresh.x[j]`. Uses 3-bit signed odd-digit windowed `scalarMulBitsFast` when `b ≠ 0` and
+`3 < PrimeField.modulus F` (falling back to `scalarMulBitsGadget` otherwise). -/
 def cycleNovaNIFSVerifyCheckedCompact {arity k rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (b : F) (w cw : Nat) (mLimbs : Limbs k F)
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
@@ -717,13 +718,13 @@ def cycleNovaNIFSVerifyCheckedCompact {arity k rate : Nat} (hr : 0 < rate)
     Circuit F H (CycleRelaxedR1CSInstance arity k (Lin F)) :=
   cycleNovaNIFSVerifyCheckedWith hr w mLimbs fullBits challBits hle
     (assertOnCurve b)
-    (assertLimbsCanonical w mLimbs)
+    (assertLimbsCanonicalFast w mLimbs)
     (poseidonPermCompactGadget params)
-    (toBitsCanonical fullBits)
+    (toBitsCanonicalFast fullBits)
     (limbsOfBits k w)
-    scalarMulBitsGadget
+    (if b != 0 && decide (3 < PrimeField.modulus F) then scalarMulBitsFast else scalarMulBitsGadget)
     pointAddGadget
-    (fun t => limbsMulAddMod w cw mLimbs t.1 t.2.1 t.2.2)
+    (fun t => limbsMulAddModFast w cw mLimbs t.1 t.2.1 t.2.2)
     inp
 
 end CycleGadgets

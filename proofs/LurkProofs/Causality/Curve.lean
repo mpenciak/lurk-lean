@@ -309,6 +309,261 @@ theorem scalarMulBitsGadget_causal {k : Nat} :
       (scalarMulBitsGadget (k := k)) :=
   scalarMulBitsWith_causal pointDoubleGadget_causal pointAddGadget_causal selectPointIn_causal
 
+theorem pointDoubleCanonWith_causal {isZero' : Lin F → Circuit F H (Lin F)}
+    (hz : GadgetCausal (In := Single) (Out := Single) isZero') :
+    GadgetCausal (In := CurvePoint) (Out := CurvePoint) (pointDoubleCanonWith isZero') := by
+  intro n p hp
+  simp only [pointDoubleCanonWith, allWires_curvePoint, opsCausal_scope, output_scope,
+    size_scope] at hp ⊢
+  obtain ⟨hpx, hpy, _⟩ := hp
+  let Qout : Nat → CurvePoint (Lin F) → Prop :=
+    fun m out => AllWires.all (Lin.auxBelow m) out
+  refine causal_bind_lin (Q := Qout)
+    (hz n (p.y + p.y) ⟨hpy, hpy⟩) fun m1 twoYZero hm01 htwoY => ?_
+  refine causal_bind_lin (Q := Qout)
+    (square_causal (F := F) (H := H) m1 p.x (hpx.mono hm01)) fun m2 xSq hm12 hxSq => ?_
+  have hm02 : n ≤ m2 := Nat.le_trans hm01 hm12
+  let num : Lin F := .scale ((3 : Nat) : F) xSq
+  let den : Lin F := p.y + p.y + twoYZero
+  have hnum : num.auxBelow m2 := hxSq
+  have hden : den.auxBelow m2 := ⟨⟨hpy.mono hm02, hpy.mono hm02⟩, htwoY.mono hm12⟩
+  have hlamAlloc : OpsCausal m2 ((alloc (H := H) fun _ env =>
+      num.eval env * (den.eval env)⁻¹).ops m2) ∧
+      ((alloc (H := H) fun _ env => num.eval env * (den.eval env)⁻¹).output m2).auxBelow
+        (m2 + (alloc (H := H) fun _ env => num.eval env * (den.eval env)⁻¹).size m2) := by
+    refine ⟨?_, by simp⟩
+    simp only [opsCausal_alloc_circuit]
+    exact GenCausal.of_lin₂_map (fun _ a b => a * b⁻¹) hnum hden
+  refine causal_bind_lin (Q := Qout) hlamAlloc fun m3 lam hm23 hlam => ?_
+  refine causal_seq (Q := Qout) (by simp) fun m4 hm34 => ?_
+  have hm04 : n ≤ m4 := Nat.le_trans hm02 (Nat.le_trans hm23 hm34)
+  have hm14 : m1 ≤ m4 := Nat.le_trans hm12 (Nat.le_trans hm23 hm34)
+  refine causal_bind_lin (Q := Qout)
+    (square_causal (F := F) (H := H) m4 lam (hlam.mono hm34)) fun m5 lamSq hm45 hlamSq => ?_
+  have hm05 : n ≤ m5 := Nat.le_trans hm04 hm45
+  have hm15 : m1 ≤ m5 := Nat.le_trans hm14 hm45
+  have hm35 : m3 ≤ m5 := Nat.le_trans hm34 hm45
+  let x3 : Lin F := lamSq - p.x - p.x
+  have hx3 : x3.auxBelow m5 := ⟨⟨hlamSq, hpx.mono hm05⟩, hpx.mono hm05⟩
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m5 (lam, p.x - x3)
+      ⟨hlam.mono hm35, ⟨hpx.mono hm05, hx3⟩⟩) fun m6 lamDx hm56 hlamDx => ?_
+  have hm06 : n ≤ m6 := Nat.le_trans hm05 hm56
+  have hm16 : m1 ≤ m6 := Nat.le_trans hm15 hm56
+  let y3 : Lin F := lamDx - p.y
+  have hy3 : y3.auxBelow m6 := ⟨hlamDx, hpy.mono hm06⟩
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m6 (1 - twoYZero, x3)
+      ⟨⟨trivial, htwoY.mono hm16⟩, hx3.mono hm56⟩) fun m7 rx hm67 hrx => ?_
+  have hm17 : m1 ≤ m7 := Nat.le_trans hm16 hm67
+  refine causal_bind_lin (Q := Qout)
+    (mul_causal (F := F) (H := H) m7 (1 - twoYZero, y3)
+      ⟨⟨trivial, htwoY.mono hm17⟩, hy3.mono hm67⟩) fun m8 ry hm78 hry => ?_
+  simp only [Circuit.ops_pure, opsCausal_nil, Circuit.output_pure, Circuit.size_pure,
+    Nat.add_zero, true_and, Qout, allWires_curvePoint]
+  exact ⟨hrx.mono hm78, hry, htwoY.mono (Nat.le_trans hm17 hm78)⟩
+
+theorem pointDoubleCanonGadget_causal :
+    GadgetCausal (F := F) (H := H) (In := CurvePoint) (Out := CurvePoint)
+      pointDoubleCanonGadget :=
+  pointDoubleCanonWith_causal isZero_causal
+
+omit [PrimeField F] in
+private theorem selectPoint4_causal
+    {selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    (hs : GadgetCausal (In := Both Single (Both CurvePoint CurvePoint)) (Out := CurvePoint) selectPt')
+    (n : Nat) (b0 b1 : Lin F)
+    (tbl : CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F))
+    (hb0 : b0.auxBelow n) (hb1 : b1.auxBelow n)
+    (h1 : AllWires.all (Lin.auxBelow n) tbl.1)
+    (h3 : AllWires.all (Lin.auxBelow n) tbl.2.1)
+    (h5 : AllWires.all (Lin.auxBelow n) tbl.2.2.1)
+    (h7 : AllWires.all (Lin.auxBelow n) tbl.2.2.2) :
+    OpsCausal n ((selectPoint4 selectPt' b0 b1 tbl).ops n) ∧
+      AllWires.all (Lin.auxBelow (n + (selectPoint4 selectPt' b0 b1 tbl).size n))
+        ((selectPoint4 selectPt' b0 b1 tbl).output n) := by
+  simp only [selectPoint4]
+  let Qpt : Nat → CurvePoint (Lin F) → Prop := fun s pt => AllWires.all (Lin.auxBelow s) pt
+  refine causal_bind (P := Qpt) (Q := Qpt) (hs n (b0, (tbl.2.1, tbl.1)) ⟨hb0, h3, h1⟩)
+    fun m1 lo hm01 hlo => ?_
+  refine causal_bind (P := Qpt) (Q := Qpt)
+    (hs m1 (b0, (tbl.2.2.2, tbl.2.2.1))
+      ⟨hb0.mono hm01, curvePoint_auxBelow_mono h7 hm01, curvePoint_auxBelow_mono h5 hm01⟩)
+    fun m2 hi hm12 hhi => ?_
+  exact hs m2 (b1, (hi, lo))
+    ⟨hb1.mono (Nat.le_trans hm01 hm12), hhi, curvePoint_auxBelow_mono hlo hm12⟩
+
+private theorem selectSignedOdd3_causal
+    {selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    (hs : GadgetCausal (In := Both Single (Both CurvePoint CurvePoint)) (Out := CurvePoint) selectPt')
+    (n : Nat) (b0 b1 b2 : Lin F)
+    (tbl : CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F))
+    (hb0 : b0.auxBelow n) (hb1 : b1.auxBelow n) (hb2 : b2.auxBelow n)
+    (h1 : AllWires.all (Lin.auxBelow n) tbl.1)
+    (h3 : AllWires.all (Lin.auxBelow n) tbl.2.1)
+    (h5 : AllWires.all (Lin.auxBelow n) tbl.2.2.1)
+    (h7 : AllWires.all (Lin.auxBelow n) tbl.2.2.2) :
+    OpsCausal n ((selectSignedOdd3 selectPt' b0 b1 b2 tbl).ops n) ∧
+      AllWires.all (Lin.auxBelow (n + (selectSignedOdd3 selectPt' b0 b1 b2 tbl).size n))
+        ((selectSignedOdd3 selectPt' b0 b1 b2 tbl).output n) := by
+  simp only [selectSignedOdd3]
+  let Qpt : Nat → CurvePoint (Lin F) → Prop := fun s pt => AllWires.all (Lin.auxBelow s) pt
+  refine causal_bind_lin (Q := Qpt)
+    (select_causal (F := F) (H := H) n (b2, b0, 1 - b0) ⟨hb2, hb0, ⟨trivial, hb0⟩⟩)
+    fun m1 s0 hm01 hs0 => ?_
+  refine causal_bind_lin (Q := Qpt)
+    (select_causal (F := F) (H := H) m1 (b2, b1, 1 - b1)
+      ⟨hb2.mono hm01, hb1.mono hm01, ⟨trivial, hb1.mono hm01⟩⟩)
+    fun m2 s1 hm12 hs1 => ?_
+  have hm02 : n ≤ m2 := Nat.le_trans hm01 hm12
+  refine causal_bind (P := Qpt) (Q := Qpt)
+    (selectPoint4_causal hs m2 s0 s1 tbl (hs0.mono hm12) hs1
+      (curvePoint_auxBelow_mono h1 hm02) (curvePoint_auxBelow_mono h3 hm02)
+      (curvePoint_auxBelow_mono h5 hm02) (curvePoint_auxBelow_mono h7 hm02))
+    fun m3 q hm23 hq => ?_
+  have hm03 : n ≤ m3 := Nat.le_trans hm02 hm23
+  simp only [Qpt, allWires_curvePoint] at hq
+  refine causal_bind_lin (Q := Qpt)
+    (select_causal (F := F) (H := H) m3 (b2, q.y, -q.y) ⟨hb2.mono hm03, hq.2.1, hq.2.1⟩)
+    fun m4 y hm34 hy => ?_
+  simp only [Circuit.ops_pure, opsCausal_nil, Circuit.output_pure, Circuit.size_pure,
+    Nat.add_zero, true_and, Qpt, allWires_curvePoint]
+  exact ⟨hq.1.mono hm34, hy, hq.2.2.mono hm34⟩
+
+private theorem scalarMulBitsOddWindowAux_causal {k : Nat}
+    {double' : CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    (hd : GadgetCausal (In := CurvePoint) (Out := CurvePoint) double')
+    (ha : GadgetCausal (In := Both CurvePoint CurvePoint) (Out := CurvePoint) add')
+    (hs : GadgetCausal (In := Both Single (Both CurvePoint CurvePoint)) (Out := CurvePoint) selectPt')
+    (bits : Vector (Lin F) k)
+    (tbl : CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F)) :
+    ∀ (nw : Nat) (hw : 3 * nw + 1 ≤ k) (n : Nat) (acc : CurvePoint (Lin F)),
+      (∀ (i : Nat) (hi : i < k), bits[i].auxBelow n) →
+      AllWires.all (Lin.auxBelow n) tbl.1 →
+      AllWires.all (Lin.auxBelow n) tbl.2.1 →
+      AllWires.all (Lin.auxBelow n) tbl.2.2.1 →
+      AllWires.all (Lin.auxBelow n) tbl.2.2.2 →
+      AllWires.all (Lin.auxBelow n) acc →
+      OpsCausal n ((scalarMulBitsOddWindowAux double' add' selectPt' bits tbl nw hw acc).ops n) ∧
+        AllWires.all
+          (Lin.auxBelow (n + (scalarMulBitsOddWindowAux double' add' selectPt' bits tbl nw hw acc).size n))
+          ((scalarMulBitsOddWindowAux double' add' selectPt' bits tbl nw hw acc).output n)
+  | 0, _, n, acc, _, _, _, _, _, hacc => by
+      simpa [scalarMulBitsOddWindowAux] using hacc
+  | w + 1, hw, n, acc, hbits, h1, h3, h5, h7, hacc => by
+      simp only [scalarMulBitsOddWindowAux]
+      let Qpt : Nat → CurvePoint (Lin F) → Prop := fun s pt => AllWires.all (Lin.auxBelow s) pt
+      refine causal_bind (P := Qpt) (Q := Qpt) (hd n acc hacc) fun m1 d1 hm01 hd1 => ?_
+      refine causal_bind (P := Qpt) (Q := Qpt) (hd m1 d1 hd1) fun m2 d2 hm12 hd2 => ?_
+      refine causal_bind (P := Qpt) (Q := Qpt) (hd m2 d2 hd2) fun m3 d3 hm23 hd3 => ?_
+      have hm03 : n ≤ m3 := Nat.le_trans hm01 (Nat.le_trans hm12 hm23)
+      refine causal_bind (P := Qpt) (Q := Qpt)
+        (selectSignedOdd3_causal hs m3
+          (bits[3 * w + 1]'(by omega)) (bits[3 * w + 2]'(by omega)) (bits[3 * w + 3]'(by omega))
+          tbl ((hbits _ _).mono hm03) ((hbits _ _).mono hm03) ((hbits _ _).mono hm03)
+          (curvePoint_auxBelow_mono h1 hm03) (curvePoint_auxBelow_mono h3 hm03)
+          (curvePoint_auxBelow_mono h5 hm03) (curvePoint_auxBelow_mono h7 hm03))
+        fun m4 term hm34 hterm => ?_
+      refine causal_bind (P := Qpt) (Q := Qpt)
+        (ha m4 (d3, term) ⟨curvePoint_auxBelow_mono hd3 hm34, hterm⟩)
+        fun m5 next hm45 hnext => ?_
+      have hm05 : n ≤ m5 := Nat.le_trans hm03 (Nat.le_trans hm34 hm45)
+      exact scalarMulBitsOddWindowAux_causal hd ha hs bits tbl w (by omega) m5 next
+        (fun i hi => (hbits i hi).mono hm05)
+        (curvePoint_auxBelow_mono h1 hm05) (curvePoint_auxBelow_mono h3 hm05)
+        (curvePoint_auxBelow_mono h5 hm05) (curvePoint_auxBelow_mono h7 hm05)
+        hnext
+
+theorem scalarMulBitsFastWith_causal {k : Nat}
+    {double' : CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    (hd : GadgetCausal (In := CurvePoint) (Out := CurvePoint) double')
+    (ha : GadgetCausal (In := Both CurvePoint CurvePoint) (Out := CurvePoint) add')
+    (hs : GadgetCausal (In := Both Single (Both CurvePoint CurvePoint)) (Out := CurvePoint) selectPt') :
+    GadgetCausal (In := ScalarMulInput k) (Out := CurvePoint)
+      (scalarMulBitsFastWith double' add' selectPt') := by
+  intro n inp hinp
+  simp only [scalarMulBitsFastWith, allWires_scalarMulInput, opsCausal_scope,
+    output_scope, size_scope] at hinp ⊢
+  by_cases hk : 4 ≤ k
+  · simp only [dite_eq_left hk]
+    let Qpt : Nat → CurvePoint (Lin F) → Prop := fun s pt => AllWires.all (Lin.auxBelow s) pt
+    refine causal_bind (P := Qpt) (Q := Qpt) (hd n inp.point hinp.1) fun m1 p2 hm01 hp2 => ?_
+    refine causal_bind (P := Qpt) (Q := Qpt)
+      (ha m1 (p2, inp.point) ⟨hp2, curvePoint_auxBelow_mono hinp.1 hm01⟩)
+      fun m2 p3 hm12 hp3 => ?_
+    refine causal_bind (P := Qpt) (Q := Qpt)
+      (ha m2 (p3, p2) ⟨hp3, curvePoint_auxBelow_mono hp2 hm12⟩)
+      fun m3 p5 hm23 hp5 => ?_
+    have hm13 : m1 ≤ m3 := Nat.le_trans hm12 hm23
+    refine causal_bind (P := Qpt) (Q := Qpt)
+      (ha m3 (p5, p2) ⟨hp5, curvePoint_auxBelow_mono hp2 hm13⟩)
+      fun m4 p7 hm34 hp7 => ?_
+    have hm04 : n ≤ m4 := Nat.le_trans hm01 (Nat.le_trans hm13 hm34)
+    have hp1_4 : AllWires.all (Lin.auxBelow m4) inp.point := curvePoint_auxBelow_mono hinp.1 hm04
+    have hp3_4 : AllWires.all (Lin.auxBelow m4) p3 := curvePoint_auxBelow_mono hp3 (Nat.le_trans hm23 hm34)
+    have hp5_4 : AllWires.all (Lin.auxBelow m4) p5 := curvePoint_auxBelow_mono hp5 hm34
+    let tbl := (inp.point, p3, p5, p7)
+    have hTail : ∀ (m5 : Nat) (acc0 : CurvePoint (Lin F)), m4 ≤ m5 → Qpt m5 acc0 →
+        OpsCausal m5 ((do
+          let accOdd ← scalarMulBitsOddWindowAux double' add' selectPt' inp.bits tbl ((k - 1) / 3) (by omega) acc0
+          let accSub ← add' (accOdd, pointNegGadget inp.point)
+          selectPt' (inp.bits[0]'(by omega), (accOdd, accSub))).ops m5) ∧
+        Qpt (m5 + (do
+          let accOdd ← scalarMulBitsOddWindowAux double' add' selectPt' inp.bits tbl ((k - 1) / 3) (by omega) acc0
+          let accSub ← add' (accOdd, pointNegGadget inp.point)
+          selectPt' (inp.bits[0]'(by omega), (accOdd, accSub))).size m5)
+          ((do
+            let accOdd ← scalarMulBitsOddWindowAux double' add' selectPt' inp.bits tbl ((k - 1) / 3) (by omega) acc0
+            let accSub ← add' (accOdd, pointNegGadget inp.point)
+            selectPt' (inp.bits[0]'(by omega), (accOdd, accSub))).output m5) := by
+      intro m5 acc0 hm45 hacc0
+      have hm05 : n ≤ m5 := Nat.le_trans hm04 hm45
+      refine causal_bind (P := Qpt) (Q := Qpt)
+        (scalarMulBitsOddWindowAux_causal hd ha hs inp.bits tbl ((k - 1) / 3) (by omega) m5 acc0
+          (fun i hi => (hinp.2 i hi).mono hm05)
+          (curvePoint_auxBelow_mono hp1_4 hm45) (curvePoint_auxBelow_mono hp3_4 hm45)
+          (curvePoint_auxBelow_mono hp5_4 hm45) (curvePoint_auxBelow_mono hp7 hm45) hacc0)
+        fun m6 accOdd hm56 haccOdd => ?_
+      have hm06 : n ≤ m6 := Nat.le_trans hm05 hm56
+      have hneg6 : AllWires.all (Lin.auxBelow m6) (pointNegGadget inp.point) := by
+        have hp6 := curvePoint_auxBelow_mono hinp.1 hm06
+        simp only [pointNegGadget, allWires_curvePoint] at hp6 ⊢
+        exact hp6
+      refine causal_bind (P := Qpt) (Q := Qpt)
+        (ha m6 (accOdd, pointNegGadget inp.point) ⟨haccOdd, hneg6⟩)
+        fun m7 accSub hm67 haccSub => ?_
+      exact hs m7 (inp.bits[0]'(by omega), (accOdd, accSub))
+        ⟨(hinp.2 0 (by omega)).mono (Nat.le_trans hm06 hm67),
+         curvePoint_auxBelow_mono haccOdd hm67, haccSub⟩
+    by_cases hr0 : (k - 1) % 3 = 0
+    · simp only [hr0, ↓reduceIte]
+      refine causal_bind (P := Qpt) (Q := Qpt)
+        ⟨by simp, by simpa only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero] using hp1_4⟩
+        fun m5 acc0 hm45 hacc0 => hTail m5 acc0 hm45 hacc0
+    · by_cases hr1 : (k - 1) % 3 = 1
+      · simp only [hr1, Nat.one_ne_zero, ↓reduceIte]
+        refine causal_bind (P := Qpt) (Q := Qpt)
+          (hs m4 (inp.bits[k - 1]'(by omega), (p3, inp.point))
+            ⟨(hinp.2 (k - 1) (by omega)).mono hm04, hp3_4, hp1_4⟩)
+          fun m5 acc0 hm45 hacc0 => hTail m5 acc0 hm45 hacc0
+      · simp only [hr0, hr1, ↓reduceIte]
+        refine causal_bind (P := Qpt) (Q := Qpt)
+          (selectPoint4_causal hs m4 (inp.bits[k - 2]'(by omega)) (inp.bits[k - 1]'(by omega))
+            tbl ((hinp.2 (k - 2) (by omega)).mono hm04) ((hinp.2 (k - 1) (by omega)).mono hm04)
+            hp1_4 hp3_4 hp5_4 hp7)
+          fun m5 acc0 hm45 hacc0 => hTail m5 acc0 hm45 hacc0
+  · simp only [dite_eq_right hk]
+    exact scalarMulBitsWith_causal hd ha hs n inp hinp
+
+theorem scalarMulBitsFast_causal {k : Nat} :
+    GadgetCausal (F := F) (H := H) (In := ScalarMulInput k) (Out := CurvePoint)
+      (scalarMulBitsFast (k := k)) :=
+  scalarMulBitsFastWith_causal pointDoubleCanonGadget_causal pointAddGadget_causal selectPointIn_causal
+
 end Causality
 
 /-! ## Bundled verification (`Verified` / `AssertSpec.Verified`) -/

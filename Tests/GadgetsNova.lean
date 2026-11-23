@@ -331,9 +331,11 @@ private def runCycleNovaTests {F : Type} [PrimeField F] (fieldName : String)
       IO.println s!"  blowup: {bw}"
     expect s!"{fieldName}: {label}: zero blowupWarnings and linear linNodes (< 4 * nnz)"
       (c.blowupWarnings.isEmpty && st.linNodes < 4 * nnz)
-  -- The checked verifier adds 2 assertOnCurve (7c each) + 2 canonical public-input checks.
-  expect s!"{fieldName}: cycleNovaNIFSVerifyCheckedCompact adds checks for fresh.commW, commT and fresh.x"
-    (cycChkC.shape.numConstraints > cycC.shape.numConstraints + 14)
+  -- The checked verifier adds 2 assertOnCurve (14c) + 2 assertLimbsCanonicalFast (~682c),
+  -- which unlocks 3-bit signed odd-digit windowed scalarMulBitsFast (-3,136c vs double-and-add),
+  -- so the checked verifier is strictly smaller than the unchecked one while enforcing all checks.
+  expect s!"{fieldName}: cycleNovaNIFSVerifyCheckedCompact is smaller via on-curve windowed scalarMul"
+    (cycChkC.shape.numConstraints < cycC.shape.numConstraints)
 
   -- Honest folds, compared against pure `Nat` reference arithmetic.
   let checkFold (label : String) (inp : CycleNovaNIFSInput 2 4 F) : IO Unit := do

@@ -153,6 +153,97 @@ def toBitsCanonical (k : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) := do
     s!"toBitsCanonical: field modulus {PrimeField.modulus F} exceeds 2^{k}"
   toBitsStrict k (PrimeField.modulus F) x
 
+/-- Sum of `len` bits starting at index `start`: `∑_{j < len} bits[start + j]`. -/
+def sumBitsRange {k : Nat} (bits : Vector (Lin F) k) (start : Nat) : Nat → Lin F
+  | 0 => 0
+  | j + 1 => sumBitsRange bits start j + bits.getD (start + j) 0
+
+/-- Count how many consecutive bits of `bound` ending at `m - 1` (going down) equal `bit`. -/
+def constBitRunLen (bound : Nat) (bit : Bool) : Nat → Nat
+  | 0 => 0
+  | m + 1 => if bound.testBit m == bit then 1 + constBitRunLen bound bit m else 0
+
+/-- Run-length-compressed LSB-to-MSB helper for `lessThanConstFast`. Collapses runs of `r ≥ 3`
+consecutive equal bits of `bound` (when `r + 1 < PrimeField.modulus F`) into a single `isZero`
+check (2 constraints instead of `r` boolean gates), drastically reducing constraints on structured
+moduli like Pasta `p` and `q` (`2^254 + small`, with a 126-zero run and a 31-zero run). -/
+def lessThanConstFastAux {k : Nat} (bound : Nat) (bits : Vector (Lin F) k) :
+    (m : Nat) → Circuit F H (Option (Lin F))
+  | 0 => pure none
+  | m + 1 =>
+    let bit := bound.testBit m
+    let r := constBitRunLen bound bit (m + 1)
+    if h : 3 ≤ r ∧ r + 1 < PrimeField.modulus F then
+      have _ : m + 1 - r < m + 1 := by omega
+      do
+        let prev ← lessThanConstFastAux bound bits (m + 1 - r)
+        let s := Lin.compact (sumBitsRange bits (m + 1 - r) r)
+        if bit then
+          let sumInv := Lin.compact (.const (r : F) - s)
+          match prev with
+          | none => do
+            let allOne ← isZero sumInv
+            pure (some (1 - allOne))
+          | some w => do
+            let noneLt ← isZero (Lin.compact (sumInv + w))
+            pure (some (1 - noneLt))
+        else
+          match prev with
+          | none => pure none
+          | some w => do
+            let res ← isZero (Lin.compact (s + (1 - w)))
+            pure (some res)
+    else
+      do
+        let prev ← lessThanConstFastAux bound bits m
+        let b := bits.getD m 0
+        if bit then
+          match prev with
+          | none => pure (some (1 - b))
+          | some w => do
+            let res ← boolOr (1 - b) w
+            pure (some res)
+        else
+          match prev with
+          | none => pure none
+          | some w => do
+            let res ← boolAnd (1 - b) w
+            pure (some res)
+
+/-- Run-length-compressed constant comparison implementing the same `lessThanConstSpec k bound` as
+`lessThanConst`. -/
+def lessThanConstFast (k bound : Nat) (bits : Vector (Lin F) k) : Circuit F H (Lin F) :=
+  scope "lessThanConstFast" do
+    if 2 ^ k ≤ bound then
+      pure 1
+    else
+      match ← lessThanConstFastAux bound bits k with
+      | none => pure 0
+      | some w => pure w
+
+/-- Run-length-compressed assertion implementing the same `assertLessThanConstSpec k bound` as
+`assertLessThanConst`. -/
+def assertLessThanConstFast (k bound : Nat) (bits : Vector (Lin F) k) : Circuit F H Unit :=
+  scope "assertLessThanConstFast" do
+    let lt ← lessThanConstFast k bound bits
+    assertEq lt 1 "bits < bound"
+
+/-- Run-length-compressed full-width bit decomposition implementing `toBitsStrictSpec k bound`. -/
+def toBitsStrictFast (k bound : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) :=
+  scope "toBitsStrictFast" do
+    guard (bound ≤ PrimeField.modulus F)
+      s!"toBitsStrictFast: bound {bound} exceeds field modulus {PrimeField.modulus F}"
+    let bits ← toBitsUnchecked k x
+    assertLessThanConstFast k bound bits
+    pure bits
+
+/-- Run-length-compressed canonical full-width bit decomposition implementing
+`toBitsStrictModulusSpec k`. -/
+def toBitsCanonicalFast (k : Nat) (x : Lin F) : Circuit F H (Vector (Lin F) k) := do
+  guard (PrimeField.modulus F ≤ 2 ^ k)
+    s!"toBitsCanonicalFast: field modulus {PrimeField.modulus F} exceeds 2^{k}"
+  toBitsStrictFast k (PrimeField.modulus F) x
+
 /-- Unchecked `k`-bit comparison returning `1` if `toNat x < toNat y` and `0` otherwise.
 `k + 2` constraints, `k + 1` allocations.
 

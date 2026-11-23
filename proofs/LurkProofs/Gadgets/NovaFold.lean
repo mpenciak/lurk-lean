@@ -4,6 +4,7 @@ public import LurkProofs.Field
 public import LurkProofs.Tactics
 public import LurkProofs.Gadgets.Bits
 public import LurkProofs.Gadgets.Curve
+import LurkProofs.Gadgets.CurveGroup
 public import LurkProofs.Gadgets.NonNative
 public import LurkProofs.Gadgets.Poseidon
 public import LurkProofs.Gadgets.Transcript
@@ -791,45 +792,66 @@ def cycleNovaFoldSpec {arity k chBits : Nat} (w : Nat) (mLimbs : Limbs k F) :
       FieldModel.toNat out.u = FieldModel.toNat inp.running.u + FieldModel.toNat inp.r ∧
       FieldModel.toNat inp.r < 2 ^ chBits ∧ FieldModel.toNat out.u < limbsToNat w mLimbs)
 
-theorem cycleNovaFoldWith_sound {arity k chBits w : Nat} {mLimbs : Limbs k F}
+private def scalarMulSpecPred (P : CurvePoint F → Prop) {k : Nat} :
+    Spec F H (ScalarMulInput k) CurvePoint where
+  pre inp := P inp.point ∧ ∀ i (hi : i < k), IsBool inp.bits[i]
+  post inp out := out = scalarMulBits inp.point inp.bits
+
+private def cycleNovaFoldSpecPred (P : CurvePoint F → Prop) {arity k chBits : Nat}
+    (w : Nat) (mLimbs : Limbs k F) :
+    Spec F H (CycleNovaFoldInput arity k chBits) (CycleRelaxedR1CSInstance arity k) where
+  pre inp := cycleNovaFoldPointsValid inp ∧ P inp.fresh.commW ∧ P inp.commT ∧
+    cycleNovaFoldChallengeValid inp ∧
+    limbsBounded w inp.rLimbs ∧
+    ∀ j (hj : j < arity), limbsBounded w inp.running.x[j] ∧ limbsBounded w inp.fresh.x[j]
+  advice _ inp := ∀ j (hj : j < arity),
+    cycleMulAddAdvice w mLimbs inp.running.x[j] inp.rLimbs inp.fresh.x[j]
+  post inp out :=
+    out = cycleNovaFold w mLimbs inp ∧
+    (cycleNovaFoldNoWrap w mLimbs inp →
+      FieldModel.toNat out.u = FieldModel.toNat inp.running.u + FieldModel.toNat inp.r ∧
+      FieldModel.toNat inp.r < 2 ^ chBits ∧ FieldModel.toNat out.u < limbsToNat w mLimbs)
+
+private theorem cycleNovaFoldWith_sound_pred {P : CurvePoint F → Prop} {arity k chBits w : Nat}
+    {mLimbs : Limbs k F}
     {scalarMul' : ScalarMulInput chBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
     {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
     {mulAddMod' : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F))}
-    (hsm : Sound scalarMul' scalarMulBitsSpec)
+    (hsm : Sound scalarMul' (scalarMulSpecPred P))
     (hadd : Sound add' pointAddSpec)
     (hmul : Sound mulAddMod' (limbsMulAddModSpec w mLimbs)) :
     Sound (cycleNovaFoldWith (arity := arity) scalarMul' add' mulAddMod')
-      (cycleNovaFoldSpec w mLimbs) := by
+      (cycleNovaFoldSpecPred P w mLimbs) := by
   intro n env inp hpre hc
-  obtain ⟨⟨hW1, hE1, hW2, hT⟩, hchal, hrL, hxb⟩ := hpre
+  obtain ⟨⟨hW1, hE1, hW2, hT⟩, hW2P, hTP, hchal, hrL, hxb⟩ := hpre
   simp only [evalShape_cycleNovaFoldInput, evalShape_cycleRelaxedR1CS, evalShape_cycleR1CS,
-    evalShape_curvePoint, Vector.getElem_map] at hW1 hE1 hW2 hT hxb hrL
+    evalShape_curvePoint, Vector.getElem_map] at hW1 hE1 hW2 hT hW2P hTP hxb hrL
   dsimp only [cycleNovaFoldWith] at hc ⊢
   simp only [constraintsHold_scope, output_scope] at hc ⊢
-  let P : CycleRelaxedR1CSInstance arity k (Lin F) → Prop := fun o =>
-    (cycleNovaFoldSpec (H := H) w mLimbs).post
+  let Q : CycleRelaxedR1CSInstance arity k (Lin F) → Prop := fun o =>
+    (cycleNovaFoldSpecPred (H := H) P w mLimbs).post
       (evalShape (In := CycleNovaFoldInput arity k chBits) env inp)
       (evalShape (In := CycleRelaxedR1CSInstance arity k) env o)
-  refine bind_sound_step (P := P) (x := ⟨inp.fresh.commW, inp.rBits⟩) hsm hc ⟨hW2, hchal.1⟩
+  refine bind_sound_step (P := Q) (x := ⟨inp.fresh.commW, inp.rBits⟩) hsm hc ⟨hW2P, hchal.1⟩
     fun rW2 n1 hSmW hc => ?_
-  simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmW
+  simp only [scalarMulSpecPred, evalShape_scalarMulInput, evalShape_curvePoint] at hSmW
   have hRW2Inf : IsBool (rW2.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmW
     simp only at hEq
     rw [hEq]
     exact isInf_bool_scalarMulBits hW2
-  refine bind_sound_step (P := P) (x := (inp.running.commW, rW2)) hadd hc ⟨hW1, hRW2Inf⟩
+  refine bind_sound_step (P := Q) (x := (inp.running.commW, rW2)) hadd hc ⟨hW1, hRW2Inf⟩
     fun commW' n2 hAddW hc => ?_
   simp only [pointAddSpec, evalShape_both, evalShape_curvePoint] at hAddW
-  refine bind_sound_step (P := P) (x := ⟨inp.commT, inp.rBits⟩) hsm hc ⟨hT, hchal.1⟩
+  refine bind_sound_step (P := Q) (x := ⟨inp.commT, inp.rBits⟩) hsm hc ⟨hTP, hchal.1⟩
     fun rT n3 hSmE hc => ?_
-  simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmE
+  simp only [scalarMulSpecPred, evalShape_scalarMulInput, evalShape_curvePoint] at hSmE
   have hRTInf : IsBool (rT.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmE
     simp only at hEq
     rw [hEq]
     exact isInf_bool_scalarMulBits hT
-  refine bind_sound_step (P := P) (x := (inp.running.commE, rT)) hadd hc ⟨hE1, hRTInf⟩
+  refine bind_sound_step (P := Q) (x := (inp.running.commE, rT)) hadd hc ⟨hE1, hRTInf⟩
     fun commE' n4 hAddE hc => ?_
   simp only [pointAddSpec, evalShape_both, evalShape_curvePoint] at hAddE
   have hXpre : (cycleFoldXSpec (H := H) w mLimbs).pre
@@ -837,10 +859,10 @@ theorem cycleNovaFoldWith_sound {arity k chBits w : Nat} {mLimbs : Limbs k F}
         (inp.running.x, (inp.rLimbs, inp.fresh.x))) := by
     simp only [cycleFoldXSpec, evalShape_both, evalShape_vecOf, Vector.getElem_map]
     exact ⟨fun j hj => (hxb j hj).1, hrL, fun j hj => (hxb j hj).2⟩
-  refine bind_sound_step (P := P) (x := (inp.running.x, (inp.rLimbs, inp.fresh.x)))
+  refine bind_sound_step (P := Q) (x := (inp.running.x, (inp.rLimbs, inp.fresh.x)))
     (cycleFoldXWith_sound hmul) hc hXpre fun xs' n5 hX hc => ?_
   simp only [cycleFoldXSpec, evalShape_both, evalShape_vecOf] at hX
-  simp only [P, cycleNovaFoldSpec, Circuit.output_pure]
+  simp only [Q, cycleNovaFoldSpecPred, Circuit.output_pure]
   have hEq : evalShape (In := CycleRelaxedR1CSInstance arity k) env
       (⟨commW', commE', inp.running.u + inp.r, xs'⟩ : CycleRelaxedR1CSInstance arity k (Lin F)) =
       cycleNovaFold w mLimbs (evalShape (In := CycleNovaFoldInput arity k chBits) env inp) := by
@@ -856,31 +878,45 @@ theorem cycleNovaFoldWith_sound {arity k chBits w : Nat} {mLimbs : Limbs k F}
     rw [hEq]
     exact cycleNovaFold_u_noWrap w mLimbs hchal hnw⟩
 
-theorem cycleNovaFoldWith_complete {arity k chBits w : Nat} {mLimbs : Limbs k F}
+theorem cycleNovaFoldWith_sound {arity k chBits w : Nat} {mLimbs : Limbs k F}
     {scalarMul' : ScalarMulInput chBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
     {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
     {mulAddMod' : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F))}
-    (hsm : Implements scalarMul' scalarMulBitsSpec)
+    (hsm : Sound scalarMul' scalarMulBitsSpec)
+    (hadd : Sound add' pointAddSpec)
+    (hmul : Sound mulAddMod' (limbsMulAddModSpec w mLimbs)) :
+    Sound (cycleNovaFoldWith (arity := arity) scalarMul' add' mulAddMod')
+      (cycleNovaFoldSpec w mLimbs) := by
+  intro n env inp hpre hc
+  exact cycleNovaFoldWith_sound_pred (P := fun p => IsBool p.isInf) hsm hadd hmul n env inp
+    ⟨hpre.1, hpre.1.2.2.1, hpre.1.2.2.2, hpre.2⟩ hc
+
+private theorem cycleNovaFoldWith_complete_pred {P : CurvePoint F → Prop} {arity k chBits w : Nat}
+    {mLimbs : Limbs k F}
+    {scalarMul' : ScalarMulInput chBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {mulAddMod' : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F))}
+    (hsm : Implements scalarMul' (scalarMulSpecPred P))
     (hadd : Implements add' pointAddSpec)
     (hmul : Implements mulAddMod' (limbsMulAddModSpec w mLimbs)) :
     Complete (cycleNovaFoldWith (arity := arity) scalarMul' add' mulAddMod')
-      (cycleNovaFoldSpec w mLimbs) := by
+      (cycleNovaFoldSpecPred P w mLimbs) := by
   intro n h env inp hpre hadv hh
-  obtain ⟨⟨hW1, hE1, hW2, hT⟩, hchal, hrL, hxb⟩ := hpre
+  obtain ⟨⟨hW1, hE1, hW2, hT⟩, hW2P, hTP, hchal, hrL, hxb⟩ := hpre
   simp only [evalShape_cycleNovaFoldInput, evalShape_cycleRelaxedR1CS, evalShape_cycleR1CS,
-    evalShape_curvePoint, Vector.getElem_map] at hW1 hE1 hW2 hT hxb hrL
+    evalShape_curvePoint, Vector.getElem_map] at hW1 hE1 hW2 hT hW2P hTP hxb hrL
   dsimp only [cycleNovaFoldWith] at hh ⊢
   simp only [honest_scope, constraintsHold_scope] at hh ⊢
-  refine bind_complete_step hsm hh ⟨hW2, hchal.1⟩ trivial fun rW2 n1 hSmW hh => ?_
-  simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmW
+  refine bind_complete_step hsm hh ⟨hW2P, hchal.1⟩ trivial fun rW2 n1 hSmW hh => ?_
+  simp only [scalarMulSpecPred, evalShape_scalarMulInput, evalShape_curvePoint] at hSmW
   have hRW2Inf : IsBool (rW2.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmW
     simp only at hEq
     rw [hEq]
     exact isInf_bool_scalarMulBits hW2
   refine bind_complete_step hadd hh ⟨hW1, hRW2Inf⟩ trivial fun commW' n2 hAddW hh => ?_
-  refine bind_complete_step hsm hh ⟨hT, hchal.1⟩ trivial fun rT n3 hSmE hh => ?_
-  simp only [scalarMulBitsSpec, evalShape_scalarMulInput, evalShape_curvePoint] at hSmE
+  refine bind_complete_step hsm hh ⟨hTP, hchal.1⟩ trivial fun rT n3 hSmE hh => ?_
+  simp only [scalarMulSpecPred, evalShape_scalarMulInput, evalShape_curvePoint] at hSmE
   have hRTInf : IsBool (rT.isInf.eval env) := by
     have hEq := congrArg CurvePoint.isInf hSmE
     simp only at hEq
@@ -896,12 +932,25 @@ theorem cycleNovaFoldWith_complete {arity k chBits w : Nat} {mLimbs : Limbs k F}
       (evalShape (In := Triple (VecOf (Limbs k) arity) (Limbs k) (VecOf (Limbs k) arity)) env
         (inp.running.x, (inp.rLimbs, inp.fresh.x))) := by
     simp only [cycleFoldXSpec, evalShape_both, evalShape_vecOf, Vector.getElem_map]
-    simp only [cycleNovaFoldSpec, evalShape_cycleNovaFoldInput, evalShape_cycleRelaxedR1CS,
+    simp only [cycleNovaFoldSpecPred, evalShape_cycleNovaFoldInput, evalShape_cycleRelaxedR1CS,
       evalShape_cycleR1CS, Vector.getElem_map] at hadv
     exact hadv
   refine bind_complete_step (cycleFoldXWith_implements hmul) hh hXpre hXadv
     fun xs' n5 hX hh => ?_
   circuit_simp
+
+theorem cycleNovaFoldWith_complete {arity k chBits w : Nat} {mLimbs : Limbs k F}
+    {scalarMul' : ScalarMulInput chBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {mulAddMod' : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F))}
+    (hsm : Implements scalarMul' scalarMulBitsSpec)
+    (hadd : Implements add' pointAddSpec)
+    (hmul : Implements mulAddMod' (limbsMulAddModSpec w mLimbs)) :
+    Complete (cycleNovaFoldWith (arity := arity) scalarMul' add' mulAddMod')
+      (cycleNovaFoldSpec w mLimbs) := by
+  intro n h env inp hpre hadv hh
+  exact cycleNovaFoldWith_complete_pred (P := fun p => IsBool p.isInf) hsm hadd hmul n h env inp
+    ⟨hpre.1, hpre.1.2.2.1, hpre.1.2.2.2, hpre.2⟩ hadv hh
 
 theorem cycleNovaFoldWith_implements {arity k chBits w : Nat} {mLimbs : Limbs k F}
     {scalarMul' : ScalarMulInput chBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
@@ -1123,7 +1172,25 @@ private theorem cycleNovaNIFSVerifyWith_x_canonical {arity k rate : Nat} (hr : 0
   rw [limbsToNat_natToLimbs hw hlt]
   exact Nat.mod_lt _ hmPos
 
-theorem cycleNovaNIFSVerifyGadgetWith_sound {arity k rate : Nat} (hr : 0 < rate)
+private def cycleNovaNIFSVerifySpecPred (P : CurvePoint F → Prop) {arity k rate : Nat} (hr : 0 < rate)
+    (nativePerm : Vector F (rate + 1) → Vector F (rate + 1))
+    (w : Nat) (mLimbs : Limbs k F) (challBits : Nat) :
+    Spec F H (CycleNovaNIFSInput arity k) (CycleRelaxedR1CSInstance arity k) where
+  pre inp := cycleNovaNIFSPointsValid inp ∧ P inp.fresh.commW ∧ P inp.commT ∧
+    ∀ j (hj : j < arity), limbsBounded w inp.running.x[j] ∧ limbsBounded w inp.fresh.x[j]
+  advice _ inp := ∀ j (hj : j < arity), limbsToNat w inp.running.x[j] < limbsToNat w mLimbs
+  post inp out :=
+    out = cycleNovaNIFSVerifyWith hr nativePerm w mLimbs challBits inp ∧
+    (∀ j (hj : j < arity), limbsBounded w out.x[j] ∧ limbsToNat w out.x[j] < limbsToNat w mLimbs) ∧
+    ((FieldModel.toNat inp.running.u + 2 ^ challBits < FieldModel.modulus F ∧
+      FieldModel.toNat inp.running.u + 2 ^ challBits < limbsToNat w mLimbs) →
+      FieldModel.toNat out.u =
+        FieldModel.toNat inp.running.u +
+          FieldModel.toNat (cycleNovaNIFSChallengeWith hr nativePerm inp) % 2 ^ challBits ∧
+      FieldModel.toNat out.u < limbsToNat w mLimbs)
+
+private theorem cycleNovaNIFSVerifyGadgetWith_sound_pred {P : CurvePoint F → Prop}
+    {arity k rate : Nat} (hr : 0 < rate)
     (w : Nat) (mLimbs : Limbs k F) (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
@@ -1136,14 +1203,14 @@ theorem cycleNovaNIFSVerifyGadgetWith_sound {arity k rate : Nat} (hr : 0 < rate)
       perm' (Transcript.permSpec nativePerm))
     (hbits : Sound (Out := Vec fullBits) toBitsStrict' (toBitsStrictModulusSpec fullBits))
     (hlimbs : Sound (In := Vec (k * w)) (Out := Limbs k) limbsOfBits' (limbsOfBitsSpec k w))
-    (hsm : Sound scalarMul' scalarMulBitsSpec)
+    (hsm : Sound scalarMul' (scalarMulSpecPred P))
     (hadd : Sound add' pointAddSpec)
     (hmul : Sound mulAddMod' (limbsMulAddModSpec w mLimbs)) :
     Sound (cycleNovaNIFSVerifyGadgetWith (arity := arity) hr w mLimbs fullBits challBits hle
         perm' toBitsStrict' limbsOfBits' scalarMul' add' mulAddMod')
-      (cycleNovaNIFSVerifySpec hr nativePerm w mLimbs challBits) := by
+      (cycleNovaNIFSVerifySpecPred P hr nativePerm w mLimbs challBits) := by
   intro n env inp hpre hc
-  simp only [cycleNovaNIFSVerifySpec]
+  simp only [cycleNovaNIFSVerifySpecPred]
   by_cases hg : (challBits ≤ k * w && 2 ^ challBits ≤ limbsToNat w mLimbs &&
       2 ^ w ≤ PrimeField.modulus F && limbsBoundedBool w mLimbs) = true
   · have hg' := hg
@@ -1155,16 +1222,16 @@ theorem cycleNovaNIFSVerifyGadgetWith_sound {arity k rate : Nat} (hr : 0 < rate)
     simp only [constraintsHold_scope, output_scope, hg, guard_true, pure_bind] at hc ⊢
     have hsCh := cycleNovaNIFSChallengeGadgetWith_sound (arity := arity) (k := k) hr hperm
     have hsMat := (materialize_implements (F := F) (H := H) "challenge r_lo").sound
-    let P : CycleRelaxedR1CSInstance arity k (Lin F) → Prop := fun o =>
-      (cycleNovaNIFSVerifySpec (H := H) hr nativePerm w mLimbs challBits).post
+    let Q : CycleRelaxedR1CSInstance arity k (Lin F) → Prop := fun o =>
+      (cycleNovaNIFSVerifySpecPred (H := H) P hr nativePerm w mLimbs challBits).post
         (evalShape (In := CycleNovaNIFSInput arity k) env inp)
         (evalShape (In := CycleRelaxedR1CSInstance arity k) env o)
-    refine bind_sound_step (P := P) hsCh hc trivial fun rFull _ hCh hc => ?_
-    refine bind_sound_step (P := P) hbits hc trivial fun rAllBits _ hBits hc => ?_
+    refine bind_sound_step (P := Q) hsCh hc trivial fun rFull _ hCh hc => ?_
+    refine bind_sound_step (P := Q) hbits hc trivial fun rAllBits _ hBits hc => ?_
     set rBits : Vector (Lin F) challBits :=
       Vector.ofFn fun i : Fin challBits => rAllBits[i.val]'(Nat.lt_of_lt_of_le i.isLt hle)
       with hrBitsDef
-    refine bind_sound_step (P := P) hsMat hc trivial fun rLo n3 hMat hc => ?_
+    refine bind_sound_step (P := Q) hsMat hc trivial fun rLo n3 hMat hc => ?_
     set padded : Vector (Lin F) (k * w) :=
       Vector.ofFn fun i : Fin (k * w) => if h : i.val < challBits then rBits[i.val] else 0
       with hpaddedDef
@@ -1203,20 +1270,19 @@ theorem cycleNovaNIFSVerifyGadgetWith_sound {arity k rate : Nat} (hr : 0 < rate)
         simpa [IsBool, Vector.getElem_map] using hrBitsBool i.val hi
       · simp only [hi, ↓reduceDIte]
         exact Or.inl (Lin.eval_zero env)
-    refine bind_sound_step (P := P) hlimbs hc hpadBool fun rLimbs n4 hLimbs hcFold => ?_
+    refine bind_sound_step (P := Q) hlimbs hc hpadBool fun rLimbs n4 hLimbs hcFold => ?_
     simp only [limbsOfBitsSpec] at hLimbs
     obtain ⟨hLimbBd, _, hLimbEq⟩ := hLimbs
     set foldInp : CycleNovaFoldInput arity k challBits (Lin F) :=
       ⟨inp.running, inp.fresh, inp.commT, rLo, rBits, rLimbs⟩ with hfoldInp
-    have hFoldPre : (cycleNovaFoldSpec (H := H) w mLimbs).pre
+    have hFoldPre : (cycleNovaFoldSpecPred (H := H) P w mLimbs).pre
         (evalShape (In := CycleNovaFoldInput arity k challBits) env foldInp) := by
-      refine ⟨?_, ⟨hrBitsBool, ?_⟩, hLimbBd, ?_⟩
-      · exact hpre.1
+      refine ⟨hpre.1, hpre.2.1, hpre.2.2.1, ⟨hrBitsBool, ?_⟩, hLimbBd, ?_⟩
       · simpa [foldInp, evalShape_cycleNovaFoldInput] using hrLoEq
       · intro j hj
         simpa [foldInp, evalShape_cycleNovaFoldInput, evalShape_cycleRelaxedR1CS,
-          evalShape_cycleR1CS, Vector.getElem_map] using hpre.2 j hj
-    have hsFold := cycleNovaFoldWith_sound hsm hadd hmul n4 env foldInp hFoldPre hcFold
+          evalShape_cycleR1CS, Vector.getElem_map] using hpre.2.2.2 j hj
+    have hsFold := cycleNovaFoldWith_sound_pred hsm hadd hmul n4 env foldInp hFoldPre hcFold
     have hFoldEq := hsFold.1
     have hpadMap : padded.map (Lin.eval env) =
         Vector.ofFn fun i : Fin (k * w) =>
@@ -1252,7 +1318,32 @@ theorem cycleNovaNIFSVerifyGadgetWith_sound {arity k rate : Nat} (hr : 0 < rate)
     simp only [constraintsHold_scope, hgF, guard_false] at hc
     circuit_simp at hc
 
-theorem cycleNovaNIFSVerifyGadgetWith_complete {arity k rate : Nat} (hr : 0 < rate)
+theorem cycleNovaNIFSVerifyGadgetWith_sound {arity k rate : Nat} (hr : 0 < rate)
+    (w : Nat) (mLimbs : Limbs k F) (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    {toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits)}
+    {limbsOfBits' : Vector (Lin F) (k * w) → Circuit F H (Limbs k (Lin F))}
+    {scalarMul' : ScalarMulInput challBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {mulAddMod' : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F))}
+    (hperm : Sound (In := Vec (rate + 1)) (Out := Vec (rate + 1))
+      perm' (Transcript.permSpec nativePerm))
+    (hbits : Sound (Out := Vec fullBits) toBitsStrict' (toBitsStrictModulusSpec fullBits))
+    (hlimbs : Sound (In := Vec (k * w)) (Out := Limbs k) limbsOfBits' (limbsOfBitsSpec k w))
+    (hsm : Sound scalarMul' scalarMulBitsSpec)
+    (hadd : Sound add' pointAddSpec)
+    (hmul : Sound mulAddMod' (limbsMulAddModSpec w mLimbs)) :
+    Sound (cycleNovaNIFSVerifyGadgetWith (arity := arity) hr w mLimbs fullBits challBits hle
+        perm' toBitsStrict' limbsOfBits' scalarMul' add' mulAddMod')
+      (cycleNovaNIFSVerifySpec hr nativePerm w mLimbs challBits) := by
+  intro n env inp hpre hc
+  exact cycleNovaNIFSVerifyGadgetWith_sound_pred (P := fun p => IsBool p.isInf)
+    hr w mLimbs fullBits challBits hle hperm hbits hlimbs hsm hadd hmul n env inp
+    ⟨hpre.1, hpre.1.2.2.1, hpre.1.2.2.2, hpre.2⟩ hc
+
+private theorem cycleNovaNIFSVerifyGadgetWith_complete_pred {P : CurvePoint F → Prop}
+    {arity k rate : Nat} (hr : 0 < rate)
     (w : Nat) (mLimbs : Limbs k F) (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
     (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs)
     (hch : challBits ≤ k * w) (hchm : 2 ^ challBits ≤ limbsToNat w mLimbs)
@@ -1267,18 +1358,18 @@ theorem cycleNovaNIFSVerifyGadgetWith_complete {arity k rate : Nat} (hr : 0 < ra
       perm' (Transcript.permSpec nativePerm))
     (hbits : Implements (Out := Vec fullBits) toBitsStrict' (toBitsStrictModulusSpec fullBits))
     (hlimbs : Implements (In := Vec (k * w)) (Out := Limbs k) limbsOfBits' (limbsOfBitsSpec k w))
-    (hsm : Implements scalarMul' scalarMulBitsSpec)
+    (hsm : Implements scalarMul' (scalarMulSpecPred P))
     (hadd : Implements add' pointAddSpec)
     (hmul : Implements mulAddMod' (limbsMulAddModSpec w mLimbs)) :
     Complete (cycleNovaNIFSVerifyGadgetWith (arity := arity) hr w mLimbs fullBits challBits hle
         perm' toBitsStrict' limbsOfBits' scalarMul' add' mulAddMod')
-      (cycleNovaNIFSVerifySpec hr nativePerm w mLimbs challBits) := by
+      (cycleNovaNIFSVerifySpecPred P hr nativePerm w mLimbs challBits) := by
   intro n h env inp hpre hadv hh
   have hmPos : 0 < limbsToNat w mLimbs := Nat.lt_of_lt_of_le (Nat.two_pow_pos _) hchm
   have hg : (challBits ≤ k * w && 2 ^ challBits ≤ limbsToNat w mLimbs &&
       2 ^ w ≤ PrimeField.modulus F && limbsBoundedBool w mLimbs) = true := by
     simp [hch, hchm, hw, limbsBoundedBool_eq_true.mpr hmBd]
-  simp only [cycleNovaNIFSVerifySpec, evalShape_cycleNovaNIFSInput, evalShape_cycleRelaxedR1CS,
+  simp only [cycleNovaNIFSVerifySpecPred, evalShape_cycleNovaNIFSInput, evalShape_cycleRelaxedR1CS,
     evalShape_cycleR1CS, Vector.getElem_map] at hadv
   dsimp only [cycleNovaNIFSVerifyGadgetWith] at hh ⊢
   simp only [honest_scope, constraintsHold_scope, hg, guard_true, pure_bind] at hh ⊢
@@ -1324,14 +1415,13 @@ theorem cycleNovaNIFSVerifyGadgetWith_complete {arity k rate : Nat} (hr : 0 < ra
   obtain ⟨hLimbBd, hLimbVal, hLimbEq⟩ := hLimbs
   set foldInp : CycleNovaFoldInput arity k challBits (Lin F) :=
     ⟨inp.running, inp.fresh, inp.commT, rLo, rBits, rLimbs⟩ with hfoldInp
-  have hFoldPre : (cycleNovaFoldSpec (H := H) w mLimbs).pre
+  have hFoldPre : (cycleNovaFoldSpecPred (H := H) P w mLimbs).pre
       (evalShape (In := CycleNovaFoldInput arity k challBits) env foldInp) := by
-    refine ⟨?_, ⟨hrBitsBool, ?_⟩, hLimbBd, ?_⟩
-    · exact hpre.1
+    refine ⟨hpre.1, hpre.2.1, hpre.2.2.1, ⟨hrBitsBool, ?_⟩, hLimbBd, ?_⟩
     · simpa [foldInp, evalShape_cycleNovaFoldInput] using hrLoEq
     · intro j hj
       simpa [foldInp, evalShape_cycleNovaFoldInput, evalShape_cycleRelaxedR1CS,
-        evalShape_cycleR1CS, Vector.getElem_map] using hpre.2 j hj
+        evalShape_cycleR1CS, Vector.getElem_map] using hpre.2.2.2 j hj
   have hpadMap : padded.map (Lin.eval env) =
       Vector.ofFn fun i : Fin (k * w) =>
         if h : i.val < challBits then (rBits.map (Lin.eval env))[i.val] else 0 := by
@@ -1350,15 +1440,41 @@ theorem cycleNovaNIFSVerifyGadgetWith_complete {arity k rate : Nat} (hr : 0 < ra
     simp only [evalShape_vec] at hLimbVal
     rw [hLimbVal, hnatPad]
     exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos _)) hchm
-  have hFoldAdv : (cycleNovaFoldSpec (H := H) w mLimbs).advice h
+  have hFoldAdv : (cycleNovaFoldSpecPred (H := H) P w mLimbs).advice h
       (evalShape (In := CycleNovaFoldInput arity k challBits) env foldInp) := by
     intro j hj
     have hx2 : limbsBounded w (evalShape (In := Limbs k) env inp.fresh.x[j]) := by
-      simpa [Vector.getElem_map] using (hpre.2 j hj).2
+      simpa [Vector.getElem_map] using (hpre.2.2.2 j hj).2
     simp only [foldInp, evalShape_cycleNovaFoldInput, evalShape_cycleRelaxedR1CS,
       evalShape_cycleR1CS, Vector.getElem_map]
     exact limbsMulAddMod_advice_of_lt (H := H) h hmPos (hadv j hj) hrlt hx2
-  exact cycleNovaFoldWith_complete hsm hadd hmul n4 h env foldInp hFoldPre hFoldAdv hhFold
+  exact cycleNovaFoldWith_complete_pred hsm hadd hmul n4 h env foldInp hFoldPre hFoldAdv hhFold
+
+theorem cycleNovaNIFSVerifyGadgetWith_complete {arity k rate : Nat} (hr : 0 < rate)
+    (w : Nat) (mLimbs : Limbs k F) (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs)
+    (hch : challBits ≤ k * w) (hchm : 2 ^ challBits ≤ limbsToNat w mLimbs)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    {toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits)}
+    {limbsOfBits' : Vector (Lin F) (k * w) → Circuit F H (Limbs k (Lin F))}
+    {scalarMul' : ScalarMulInput challBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {mulAddMod' : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F))}
+    (hperm : Implements (In := Vec (rate + 1)) (Out := Vec (rate + 1))
+      perm' (Transcript.permSpec nativePerm))
+    (hbits : Implements (Out := Vec fullBits) toBitsStrict' (toBitsStrictModulusSpec fullBits))
+    (hlimbs : Implements (In := Vec (k * w)) (Out := Limbs k) limbsOfBits' (limbsOfBitsSpec k w))
+    (hsm : Implements scalarMul' scalarMulBitsSpec)
+    (hadd : Implements add' pointAddSpec)
+    (hmul : Implements mulAddMod' (limbsMulAddModSpec w mLimbs)) :
+    Complete (cycleNovaNIFSVerifyGadgetWith (arity := arity) hr w mLimbs fullBits challBits hle
+        perm' toBitsStrict' limbsOfBits' scalarMul' add' mulAddMod')
+      (cycleNovaNIFSVerifySpec hr nativePerm w mLimbs challBits) := by
+  intro n h env inp hpre hadv hh
+  exact cycleNovaNIFSVerifyGadgetWith_complete_pred (P := fun p => IsBool p.isInf)
+    hr w mLimbs fullBits challBits hle hw hmBd hch hchm hperm hbits hlimbs hsm hadd hmul
+    n h env inp ⟨hpre.1, hpre.1.2.2.1, hpre.1.2.2.2, hpre.2⟩ hadv hh
 
 theorem cycleNovaNIFSVerifyGadgetWith_implements {arity k rate : Nat} (hr : 0 < rate)
     (w : Nat) (mLimbs : Limbs k F) (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
@@ -1407,11 +1523,11 @@ theorem cycleNovaNIFSVerifyCompact_implements {arity k rate : Nat} (hr : 0 < rat
   exact cycleNovaNIFSVerifyGadgetWith_implements hr w mLimbs fullBits challBits hle hw hmBd
     hch hchm
     (poseidonPermCompactGadget_implements params)
-    (toBitsCanonical_implements fullBits hFull)
+    (toBitsCanonicalFast_implements fullBits hFull)
     (limbsOfBits_implements k w hw)
     scalarMulBitsGadget_implements
     pointAddGadget_implements
-    (limbsMulAddMod_implements hw1 hcw hmod hmBd hmPos hAddMod)
+    (limbsMulAddModFast_implements hw1 hcw hmod hmBd hmPos hAddMod)
 
 /-! ### `cycleNovaNIFSVerifyCheckedWith` (prover-supplied inputs checked in-circuit) -/
 
@@ -1599,11 +1715,113 @@ theorem cycleNovaNIFSVerifyCheckedWith_implements {arity k rate : Nat} (hr : 0 <
    cycleNovaNIFSVerifyCheckedWith_complete hr b w mLimbs fullBits challBits hle hw hmBd hch hchm
       hoc hcanon hperm hbits hlimbs hsm hadd hmul⟩
 
+private theorem cycleNovaNIFSVerifyCheckedWith_onCurve_implements {arity k rate : Nat} (hr : 0 < rate)
+    (b : F) (w : Nat) (mLimbs : Limbs k F) (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs)
+    (hch : challBits ≤ k * w) (hchm : 2 ^ challBits ≤ limbsToNat w mLimbs)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {assertOnCurve' : CurvePoint (Lin F) → Circuit F H Unit}
+    {assertCanon' : Limbs k (Lin F) → Circuit F H Unit}
+    {perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    {toBitsStrict' : Lin F → Circuit F H (Vector (Lin F) fullBits)}
+    {limbsOfBits' : Vector (Lin F) (k * w) → Circuit F H (Limbs k (Lin F))}
+    {scalarMul' : ScalarMulInput challBits (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))}
+    {mulAddMod' : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F))}
+    (hoc : (assertOnCurveSpec (F := F) (H := H) b).Implements assertOnCurve')
+    (hcanon : (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).Implements assertCanon')
+    (hperm : Implements (In := Vec (rate + 1)) (Out := Vec (rate + 1))
+      perm' (Transcript.permSpec nativePerm))
+    (hbits : Implements (Out := Vec fullBits) toBitsStrict' (toBitsStrictModulusSpec fullBits))
+    (hlimbs : Implements (In := Vec (k * w)) (Out := Limbs k) limbsOfBits' (limbsOfBitsSpec k w))
+    (hsm : Implements scalarMul' (scalarMulBitsOnCurveSpec b))
+    (hadd : Implements add' pointAddSpec)
+    (hmul : Implements mulAddMod' (limbsMulAddModSpec w mLimbs)) :
+    Implements (cycleNovaNIFSVerifyCheckedWith (arity := arity) hr w mLimbs fullBits challBits hle
+        assertOnCurve' assertCanon' perm' toBitsStrict' limbsOfBits' scalarMul' add' mulAddMod')
+      (cycleNovaNIFSVerifyCheckedSpec hr nativePerm b w mLimbs challBits) := by
+  have hsm' : Implements scalarMul' (scalarMulSpecPred (onCurve b)) :=
+    ⟨fun n env inp hpre hc => hsm.sound n env inp ⟨hpre.1, fun j => hpre.2 j.val j.isLt⟩ hc,
+     fun n h env inp hpre hadv hh => hsm.complete n h env inp ⟨hpre.1, fun j => hpre.2 j.val j.isLt⟩ hadv hh⟩
+  constructor
+  · intro n env inp hpre hc
+    simp only [cycleNovaNIFSVerifyCheckedSpec, evalShape_cycleNovaNIFSInput,
+      evalShape_cycleRelaxedR1CS, Vector.getElem_map] at hpre
+    obtain ⟨hr1, hr2, hxr⟩ := hpre
+    simp only [cycleNovaNIFSVerifyCheckedSpec]
+    dsimp only [cycleNovaNIFSVerifyCheckedWith] at hc ⊢
+    simp only [constraintsHold_scope, output_scope, Circuit.constraintsHold_bind_eq,
+      Circuit.output_bind_eq] at hc ⊢
+    obtain ⟨hc1, hc2, hc3, hc4⟩ := hc
+    have h1 := hoc.sound.apply (n := n) (env := env) (x := inp.fresh.commW) trivial hc1
+    have h2 := hoc.sound.apply (env := env) (x := inp.commT) trivial hc2
+    simp only [assertOnCurveSpec] at h1 h2
+    have hxs : ∀ j (hj : j < arity),
+        limbsBounded w (evalShape (In := Limbs k) env inp.fresh.x[j]) ∧
+        limbsToNat w (evalShape (In := Limbs k) env inp.fresh.x[j]) < limbsToNat w mLimbs := by
+      intro j hj
+      obtain ⟨m', hm'⟩ := Circuit.constraintsHold_forVec_get env _ inp.fresh.x assertCanon' hc3 j hj
+      exact hcanon.sound.apply (n := m') (env := env) (x := inp.fresh.x[j]) trivial hm'
+    have hvpre : (cycleNovaNIFSVerifySpecPred (H := H) (onCurve b) hr nativePerm w mLimbs challBits).pre
+        (evalShape (In := CycleNovaNIFSInput arity k) env inp) := by
+      refine ⟨⟨hr1.1, hr2.1, h1.1, h2.1⟩, h1, h2, ?_⟩
+      intro j hj
+      simp only [evalShape_cycleNovaNIFSInput, evalShape_cycleRelaxedR1CS, evalShape_cycleR1CS,
+        Vector.getElem_map]
+      exact ⟨hxr j hj, (hxs j hj).1⟩
+    have hv := cycleNovaNIFSVerifyGadgetWith_sound_pred (P := onCurve b) hr w mLimbs fullBits
+      challBits hle hperm.sound hbits.sound hlimbs.sound hsm'.sound hadd.sound hmul.sound _ env inp
+      hvpre hc4
+    simp only [cycleNovaNIFSVerifySpecPred] at hv
+    obtain ⟨hOutEq, hOutX, hOutU⟩ := hv
+    have hoc' := onCurve_cycleNovaNIFSVerifyWith hr nativePerm w mLimbs challBits
+      (inp := evalShape (In := CycleNovaNIFSInput arity k) env inp) ⟨hr1, hr2, h1, h2⟩
+    rw [← hOutEq] at hoc'
+    refine ⟨⟨h1, h2⟩, ?_, hOutEq, hoc'.1, hoc'.2, hOutX, hOutU⟩
+    intro j hj
+    simpa only [evalShape_cycleNovaNIFSInput, evalShape_cycleR1CS, Vector.getElem_map] using
+      hxs j hj
+  · intro n h env inp hpre hadv hh
+    simp only [cycleNovaNIFSVerifyCheckedSpec, evalShape_cycleNovaNIFSInput,
+      evalShape_cycleRelaxedR1CS, evalShape_cycleR1CS, Vector.getElem_map] at hpre hadv
+    obtain ⟨hr1, hr2, hxr⟩ := hpre
+    obtain ⟨⟨hf1, hf2⟩, hxf, hxrun⟩ := hadv
+    dsimp only [cycleNovaNIFSVerifyCheckedWith] at hh ⊢
+    simp only [honest_scope, constraintsHold_scope, Circuit.honest_bind_eq,
+      Circuit.constraintsHold_bind_eq] at hh ⊢
+    obtain ⟨hh1, hh2, hh3, hh4⟩ := hh
+    have hc1 := hoc.complete.apply (n := n) (h := h) (env := env) (x := inp.fresh.commW)
+      trivial hf1 trivial hh1
+    have h1 := hoc.sound.apply (n := n) (env := env) (x := inp.fresh.commW) trivial hc1
+    have hc2 := hoc.complete.apply (h := h) (env := env) (x := inp.commT) trivial hf2 trivial hh2
+    have h2 := hoc.sound.apply (env := env) (x := inp.commT) trivial hc2
+    simp only [assertOnCurveSpec] at h1 h2
+    have hc3 := Circuit.constraintsHold_forVec_of_honest h env _ inp.fresh.x assertCanon' hh3
+      (by
+        intro i hi m hhm
+        exact hcanon.complete.apply (n := m) (h := h) (env := env) (x := inp.fresh.x[i]) trivial
+          (hxf i hi) trivial hhm)
+    have hvpre : (cycleNovaNIFSVerifySpecPred (H := H) (onCurve b) hr nativePerm w mLimbs challBits).pre
+        (evalShape (In := CycleNovaNIFSInput arity k) env inp) := by
+      refine ⟨⟨hr1.1, hr2.1, h1.1, h2.1⟩, h1, h2, ?_⟩
+      intro j hj
+      simp only [evalShape_cycleNovaNIFSInput, evalShape_cycleRelaxedR1CS, evalShape_cycleR1CS,
+        Vector.getElem_map]
+      exact ⟨hxr j hj, (hxf j hj).1⟩
+    have hvadv : (cycleNovaNIFSVerifySpecPred (H := H) (onCurve b) hr nativePerm w mLimbs challBits).advice h
+        (evalShape (In := CycleNovaNIFSInput arity k) env inp) := by
+      intro j hj
+      simp only [evalShape_cycleNovaNIFSInput, evalShape_cycleRelaxedR1CS, Vector.getElem_map]
+      exact hxrun j hj
+    exact ⟨hc1, hc2, hc3, cycleNovaNIFSVerifyGadgetWith_complete_pred (P := onCurve b)
+      hr w mLimbs fullBits challBits hle hw hmBd hch hchm hperm hbits hlimbs hsm' hadd hmul
+      _ h env inp hvpre hvadv hh4⟩
+
 /-- Concrete end-to-end verification theorem for `cycleNovaNIFSVerifyCheckedCompact`: backed by
-`assertOnCurve b`, `assertLimbsCanonical w mLimbs`, zero-constraint `Lin.compact` Poseidon,
-canonical `toBitsCanonical fullBits`, `limbsOfBits k w`, `scalarMulBitsGadget`, `pointAddGadget` and
-`limbsMulAddMod w cw mLimbs`. `Sound` assumes nothing about the prover-supplied `fresh.commW`,
-`commT` or `fresh.x`. -/
+`assertOnCurve b`, `assertLimbsCanonicalFast w mLimbs`, zero-constraint `Lin.compact` Poseidon,
+canonical `toBitsCanonicalFast fullBits`, `limbsOfBits k w`, `scalarMulBitsFast` (when `b ≠ 0`),
+`pointAddGadget` and `limbsMulAddModFast w cw mLimbs`. `Sound` assumes nothing about the
+prover-supplied `fresh.commW`, `commT` or `fresh.x`. -/
 theorem cycleNovaNIFSVerifyCheckedCompact_implements {arity k rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (b : F) (w cw : Nat) (mLimbs : Limbs k F)
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
@@ -1619,16 +1837,49 @@ theorem cycleNovaNIFSVerifyCheckedCompact_implements {arity k rate : Nat} (hr : 
   have hw : 2 ^ w ≤ FieldModel.modulus F := by
     have : 2 ^ w ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (Nat.le_succ w)
     omega
-  exact cycleNovaNIFSVerifyCheckedWith_implements hr b w mLimbs fullBits challBits hle hw hmBd
-    hch hchm
-    (assertOnCurve_implements b)
-    (assertLimbsCanonical_implements hw hmBd)
-    (poseidonPermCompactGadget_implements params)
-    (toBitsCanonical_implements fullBits hFull)
-    (limbsOfBits_implements k w hw)
-    scalarMulBitsGadget_implements
-    pointAddGadget_implements
-    (limbsMulAddMod_implements hw1 hcw hmod hmBd hmPos hAddMod)
+  have h3 : 3 < FieldModel.modulus F := by
+    have : 2 ^ 2 ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (by omega)
+    omega
+  by_cases hb0 : b = 0
+  · have hcond : (b != 0 && decide (3 < PrimeField.modulus F)) = false := by simp [hb0]
+    have hfn : cycleNovaNIFSVerifyCheckedCompact (arity := arity) (F := F) (H := H) hr params b w cw
+        mLimbs fullBits challBits hle =
+      cycleNovaNIFSVerifyCheckedWith hr w mLimbs fullBits challBits hle
+        (assertOnCurve b) (assertLimbsCanonicalFast w mLimbs) (poseidonPermCompactGadget params)
+        (toBitsCanonicalFast fullBits) (limbsOfBits k w) scalarMulBitsGadget pointAddGadget
+        (fun t => limbsMulAddModFast w cw mLimbs t.1 t.2.1 t.2.2) := by
+      funext inp; simp only [cycleNovaNIFSVerifyCheckedCompact, hcond, Bool.false_eq_true, ↓reduceIte]
+    rw [hfn]
+    exact cycleNovaNIFSVerifyCheckedWith_implements hr b w mLimbs fullBits challBits hle hw hmBd
+      hch hchm
+      (assertOnCurve_implements b)
+      (assertLimbsCanonicalFast_implements hw hmBd)
+      (poseidonPermCompactGadget_implements params)
+      (toBitsCanonicalFast_implements fullBits hFull)
+      (limbsOfBits_implements k w hw)
+      scalarMulBitsGadget_implements
+      pointAddGadget_implements
+      (limbsMulAddModFast_implements hw1 hcw hmod hmBd hmPos hAddMod)
+  · have hcond : (b != 0 && decide (3 < PrimeField.modulus F)) = true := by
+      simp [hb0, h3, FieldModel.primeField_modulus]
+    have hfn : cycleNovaNIFSVerifyCheckedCompact (arity := arity) (F := F) (H := H) hr params b w cw
+        mLimbs fullBits challBits hle =
+      cycleNovaNIFSVerifyCheckedWith hr w mLimbs fullBits challBits hle
+        (assertOnCurve b) (assertLimbsCanonicalFast w mLimbs) (poseidonPermCompactGadget params)
+        (toBitsCanonicalFast fullBits) (limbsOfBits k w) scalarMulBitsFast pointAddGadget
+        (fun t => limbsMulAddModFast w cw mLimbs t.1 t.2.1 t.2.2) := by
+      funext inp; simp only [cycleNovaNIFSVerifyCheckedCompact, hcond, ↓reduceIte]
+    rw [hfn]
+    exact cycleNovaNIFSVerifyCheckedWith_onCurve_implements hr b w mLimbs fullBits challBits hle hw hmBd
+      hch hchm
+      (assertOnCurve_implements b)
+      (assertLimbsCanonicalFast_implements hw hmBd)
+      (poseidonPermCompactGadget_implements params)
+      (toBitsCanonicalFast_implements fullBits hFull)
+      (limbsOfBits_implements k w hw)
+      (scalarMulBitsFast_implements h3 hb0)
+      pointAddGadget_implements
+      (limbsMulAddModFast_implements hw1 hcw hmod hmBd hmPos hAddMod)
 
 end GadgetProofs
 

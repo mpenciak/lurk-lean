@@ -772,4 +772,624 @@ theorem lessThanChecked_implements (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.mo
       (lessThanCheckedSpec k) :=
   ⟨lessThanChecked_sound k, lessThanChecked_complete k hk⟩
 
+/-! ## `lessThanConstFast`, `assertLessThanConstFast`, `toBitsStrictFast`, `toBitsCanonicalFast` -/
+
+section LessThanConstFast
+
+variable {F H : Type} [FieldModel F]
+
+private theorem natCast_eq_zero_iff_of_lt {a : Nat} (ha : a < FieldModel.modulus F) :
+    ((a : Nat) : F) = 0 ↔ a = 0 := by
+  constructor
+  · intro h
+    have h1 := congrArg FieldModel.toNat h
+    rw [FieldModel.toNat_natCast_of_lt ha, FieldModel.toNat_zero] at h1
+    exact h1
+  · rintro rfl; simp
+
+private theorem constBitRunLen_le (bound : Nat) (bit : Bool) :
+    ∀ m, constBitRunLen bound bit m ≤ m
+  | 0 => by simp [constBitRunLen]
+  | m + 1 => by
+    simp only [constBitRunLen]
+    split
+    · have := constBitRunLen_le bound bit m; omega
+    · omega
+
+private theorem constBitRunLen_testBit (bound : Nat) (bit : Bool) :
+    ∀ m i, m - constBitRunLen bound bit m ≤ i → i < m → bound.testBit i = bit
+  | 0, _, _, hi => absurd hi (Nat.not_lt_zero _)
+  | m + 1, i, hlo, hhi => by
+    simp only [constBitRunLen] at hlo
+    split at hlo
+    · rename_i hEq
+      have htb : bound.testBit m = bit := beq_iff_eq.mp hEq
+      by_cases him : i = m
+      · exact him ▸ htb
+      · have hilt : i < m := by omega
+        have hlo' : m - constBitRunLen bound bit m ≤ i := by
+          have := constBitRunLen_le bound bit m
+          omega
+        exact constBitRunLen_testBit bound bit m i hlo' hilt
+    · omega
+
+/-- Natural number count of 1-bits in `[start, start + len)`. -/
+private def countBitsRange {k : Nat} (bits : Vector F k) (start : Nat) : Nat → Nat
+  | 0 => 0
+  | j + 1 => countBitsRange bits start j + (if bits.getD (start + j) 0 = 1 then 1 else 0)
+
+private theorem countBitsRange_le {k : Nat} (bits : Vector F k) (start : Nat) :
+    ∀ len, countBitsRange bits start len ≤ len
+  | 0 => by simp [countBitsRange]
+  | j + 1 => by
+    have ih := countBitsRange_le bits start j
+    simp only [countBitsRange]
+    split <;> omega
+
+private theorem countBitsRange_eq_zero_iff {k : Nat} (bits : Vector F k) (start : Nat) :
+    ∀ len, countBitsRange bits start len = 0 ↔
+      ∀ j, j < len → bits.getD (start + j) 0 ≠ 1
+  | 0 => by simp [countBitsRange]
+  | j + 1 => by
+    simp only [countBitsRange]
+    constructor
+    · intro h i hi
+      have h1 : countBitsRange bits start j = 0 := by omega
+      have h2 : (if bits.getD (start + j) 0 = 1 then 1 else 0) = 0 := by omega
+      by_cases hij : i = j
+      · subst hij; intro heq; simp [heq] at h2
+      · exact (countBitsRange_eq_zero_iff bits start j).mp h1 i (by omega)
+    · intro h
+      have h1 : countBitsRange bits start j = 0 :=
+        (countBitsRange_eq_zero_iff bits start j).mpr fun i hi => h i (Nat.lt_succ_of_lt hi)
+      have h2 : bits.getD (start + j) 0 ≠ 1 := h j (Nat.lt_succ_self j)
+      simp [h1, h2]
+
+private theorem countBitsRange_eq_len_iff {k : Nat} (bits : Vector F k) (start : Nat) :
+    ∀ len, countBitsRange bits start len = len ↔
+      ∀ j, j < len → bits.getD (start + j) 0 = 1
+  | 0 => by simp [countBitsRange]
+  | j + 1 => by
+    simp only [countBitsRange]
+    have hle := countBitsRange_le bits start j
+    constructor
+    · intro h i hi
+      have h1 : countBitsRange bits start j = j := by
+        by_cases hb : bits.getD (start + j) 0 = 1 <;> simp [hb] at h <;> omega
+      have h2 : (if bits.getD (start + j) 0 = 1 then 1 else 0) = 1 := by
+        by_cases hb : bits.getD (start + j) 0 = 1
+        · simp [hb]
+        · simp [hb] at h; omega
+      by_cases hij : i = j
+      · subst hij; by_contra hne; simp [hne] at h2
+      · exact (countBitsRange_eq_len_iff bits start j).mp h1 i (by omega)
+    · intro h
+      have h1 : countBitsRange bits start j = j :=
+        (countBitsRange_eq_len_iff bits start j).mpr fun i hi => h i (Nat.lt_succ_of_lt hi)
+      have h2 : bits.getD (start + j) 0 = 1 := h j (Nat.lt_succ_self j)
+      simp [h1, h2]
+
+private theorem eval_sumBitsRange {k : Nat} (bits : Vector (Lin F) k) (env : Env F) (start : Nat) :
+    ∀ len, start + len ≤ k →
+      (∀ i, i < start + len → IsBool ((bits.getD i 0).eval env)) →
+      (sumBitsRange bits start len).eval env =
+        ((countBitsRange (bits.map (Lin.eval env)) start len : Nat) : F)
+  | 0, _, _ => by simp [sumBitsRange, countBitsRange]
+  | j + 1, hle, hbool => by
+    have ih := eval_sumBitsRange bits env start j (by omega)
+      (fun i hi => hbool i (by omega))
+    have hbj : IsBool ((bits.getD (start + j) 0).eval env) := hbool (start + j) (by omega)
+    have hget : (bits.map (Lin.eval env)).getD (start + j) 0 =
+        (bits.getD (start + j) 0).eval env :=
+      vector_map_getD (Lin.eval env) bits (start + j) (by omega) 0 0
+    simp only [sumBitsRange, countBitsRange, Lin.eval_add, Nat.cast_add, ih, hget]
+    rcases hbj with h | h <;> simp [h]
+
+private theorem lt_mod_pow2_run_false {k : Nat} (bits : Vector F k) (bound start : Nat) :
+    ∀ len,
+      (∀ j, j < len → bound.testBit (start + j) = false) →
+      (bitsPrefixNat bits (start + len) < bound % 2 ^ (start + len) ↔
+        (∀ j, j < len → bits.getD (start + j) 0 ≠ 1) ∧
+          bitsPrefixNat bits start < bound % 2 ^ start)
+  | 0, _ => by simp
+  | j + 1, hzero => by
+    have ih := lt_mod_pow2_run_false bits bound start j (fun i hi => hzero i (Nat.lt_succ_of_lt hi))
+    have htb : bound.testBit (start + j) = false := hzero j (Nat.lt_succ_self j)
+    have hx_lt : bitsPrefixNat bits (start + j) < 2 ^ (start + j) := bitsPrefixNat_lt _ _
+    set b_nat := if bits.getD (start + j) 0 = 1 then 1 else 0
+    have hb_nat : b_nat = 0 ∨ b_nat = 1 := by
+      by_cases h : bits.getD (start + j) 0 = 1 <;> simp [b_nat, h]
+    have hrec := lt_mod_pow2_succ (bitsPrefixNat bits (start + j)) bound (start + j) hx_lt b_nat hb_nat
+    simp only [htb, Bool.false_eq_true, ↓reduceIte] at hrec
+    have hstep : bitsPrefixNat bits (start + (j + 1)) < bound % 2 ^ (start + (j + 1)) ↔
+        b_nat = 0 ∧ bitsPrefixNat bits (start + j) < bound % 2 ^ (start + j) := by
+      simpa [Nat.add_assoc, bitsPrefixNat, b_nat] using hrec
+    rw [hstep, ih]
+    constructor
+    · rintro ⟨hb0, hall, hlt⟩
+      refine ⟨fun i hi => ?_, hlt⟩
+      by_cases hij : i = j
+      · subst hij; intro heq; simp [b_nat, heq] at hb0
+      · exact hall i (by omega)
+    · rintro ⟨hall, hlt⟩
+      refine ⟨?_, fun i hi => hall i (Nat.lt_succ_of_lt hi), hlt⟩
+      have hne : bits.getD (start + j) 0 ≠ 1 := hall j (Nat.lt_succ_self j)
+      simp [b_nat, hne]
+
+private theorem lt_mod_pow2_run_true {k : Nat} (bits : Vector F k) (bound start : Nat) :
+    ∀ len,
+      (∀ j, j < len → bound.testBit (start + j) = true) →
+      (bitsPrefixNat bits (start + len) < bound % 2 ^ (start + len) ↔
+        (∃ j, j < len ∧ bits.getD (start + j) 0 ≠ 1) ∨
+          bitsPrefixNat bits start < bound % 2 ^ start)
+  | 0, _ => by simp
+  | j + 1, hone => by
+    have ih := lt_mod_pow2_run_true bits bound start j (fun i hi => hone i (Nat.lt_succ_of_lt hi))
+    have htb : bound.testBit (start + j) = true := hone j (Nat.lt_succ_self j)
+    have hx_lt : bitsPrefixNat bits (start + j) < 2 ^ (start + j) := bitsPrefixNat_lt _ _
+    set b_nat := if bits.getD (start + j) 0 = 1 then 1 else 0
+    have hb_nat : b_nat = 0 ∨ b_nat = 1 := by
+      by_cases h : bits.getD (start + j) 0 = 1 <;> simp [b_nat, h]
+    have hrec := lt_mod_pow2_succ (bitsPrefixNat bits (start + j)) bound (start + j) hx_lt b_nat hb_nat
+    simp only [htb, ↓reduceIte] at hrec
+    have hstep : bitsPrefixNat bits (start + (j + 1)) < bound % 2 ^ (start + (j + 1)) ↔
+        b_nat = 0 ∨ bitsPrefixNat bits (start + j) < bound % 2 ^ (start + j) := by
+      simpa [Nat.add_assoc, bitsPrefixNat, b_nat] using hrec
+    rw [hstep, ih]
+    constructor
+    · rintro (hb0 | ⟨⟨i, hi, hne⟩ | hlt⟩)
+      · left; exact ⟨j, Nat.lt_succ_self j, fun heq => by simp [b_nat, heq] at hb0⟩
+      · left; exact ⟨i, Nat.lt_succ_of_lt hi, hne⟩
+      · right; exact hlt
+    · rintro (⟨i, hi, hne⟩ | hlt)
+      · by_cases hij : i = j
+        · subst hij; left; simp [b_nat, hne]
+        · right; left; exact ⟨i, by omega, hne⟩
+      · right; right; exact hlt
+
+private theorem lessThanConstFastAux_sound {k : Nat} (bound : Nat) (bits : Vector (Lin F) k)
+    (env : Env F) :
+    ∀ m, m ≤ k → ∀ n,
+      (∀ i, i < m → IsBool ((bits.getD i 0).eval env)) →
+      ConstraintsHold env ((lessThanConstFastAux (H := H) bound bits m).ops n) →
+      match (lessThanConstFastAux (H := H) bound bits m).output n with
+      | none => ¬ (bitsPrefixNat (bits.map (Lin.eval env)) m < bound % 2 ^ m)
+      | some w =>
+        w.eval env =
+          if bitsPrefixNat (bits.map (Lin.eval env)) m < bound % 2 ^ m then 1 else 0 := by
+  intro m
+  induction m using Nat.strong_induction_on with
+  | ind m ih_strong =>
+    cases m with
+    | zero =>
+      intro _ n _ _
+      simp [lessThanConstFastAux, bitsPrefixNat, Nat.mod_one]
+    | succ m =>
+      intro hm n hbool hc
+      set bit := bound.testBit m
+      set r := constBitRunLen bound bit (m + 1)
+      have hr_le : r ≤ m + 1 := constBitRunLen_le bound bit (m + 1)
+      by_cases hrun : 3 ≤ r ∧ r + 1 < PrimeField.modulus F
+      · have hrun_mod : r + 1 < FieldModel.modulus F := hrun.2
+        have hlt_m : m + 1 - r < m + 1 := by omega
+        have hstart_le : m + 1 - r ≤ k := by omega
+        have hbool_prev : ∀ i, i < m + 1 - r → IsBool ((bits.getD i 0).eval env) :=
+          fun i hi => hbool i (by omega)
+        rw [lessThanConstFastAux] at hc ⊢
+        rw [dite_eq_left (show 3 ≤ constBitRunLen bound (bound.testBit m) (m + 1) ∧
+            constBitRunLen bound (bound.testBit m) (m + 1) + 1 < PrimeField.modulus F from hrun)]
+          at hc ⊢
+        simp only [Circuit.ops_bind, Circuit.output_bind, constraintsHold_append] at hc ⊢
+        rcases hc with ⟨hc_prev, hc_step⟩
+        have ih := ih_strong (m + 1 - r) hlt_m hstart_le n hbool_prev hc_prev
+        set start := m + 1 - r
+        have hstart_add : start + r = m + 1 := by omega
+        have hsum := eval_sumBitsRange bits env start r (by omega) (fun i hi => hbool i (by omega))
+        set cnt := countBitsRange (bits.map (Lin.eval env)) start r
+        have hcnt_le : cnt ≤ r := countBitsRange_le _ _ _
+        have hrun_bits : ∀ j, j < r → bound.testBit (start + j) = bit := fun j hj =>
+          constBitRunLen_testBit bound bit (m + 1) (start + j) (by omega) (by omega)
+        by_cases hbit : bound.testBit m = true
+        · have hr_eq : constBitRunLen bound true (m + 1) = r := by simp [r, bit, hbit]
+          simp only [bit, hbit, hr_eq, ↓reduceIte] at hc_step hrun_bits ⊢
+          have hlt_iff := lt_mod_pow2_run_true (bits.map (Lin.eval env)) bound start r hrun_bits
+          rw [hstart_add] at hlt_iff
+          have hinv_eval : ((r : F) - (cnt : F)) = ((r - cnt : Nat) : F) := by
+            rw [Nat.cast_sub hcnt_le]
+          have hex_iff : r - cnt = 0 ↔ ¬ ∃ j, j < r ∧
+              (bits.map (Lin.eval env)).getD (start + j) 0 ≠ 1 := by
+            have h1 : r - cnt = 0 ↔ cnt = r := by omega
+            rw [h1, countBitsRange_eq_len_iff]
+            push Not; rfl
+          cases hout : (lessThanConstFastAux (H := H) bound bits start).output n with
+          | none =>
+            rw [hout] at ih; dsimp only at ih
+            simp only [hout, Circuit.ops_bind, Circuit.output_bind, Circuit.output_pure,
+              constraintsHold_append, Lin.eval_sub, Lin.eval_one] at hc_step ⊢
+            have hiz := isZero_sound (H := H) _ env _ trivial hc_step.1
+            simp only [isZeroSpec, evalShape_single, Lin.eval_compact, Lin.eval_sub,
+              Lin.eval_const, hsum, hinv_eval] at hiz
+            rw [hiz]
+            have hzero_iff : (((r - cnt : Nat) : F) = 0) ↔
+                ¬ (bitsPrefixNat (bits.map (Lin.eval env)) (m + 1) < bound % 2 ^ (m + 1)) := by
+              rw [natCast_eq_zero_iff_of_lt (by omega), hex_iff, hlt_iff]
+              simp only [ih, or_false]
+            by_cases h : bitsPrefixNat (bits.map (Lin.eval env)) (m + 1) < bound % 2 ^ (m + 1) <;>
+              simp [h, hzero_iff]
+          | some w =>
+            rw [hout] at ih; dsimp only at ih
+            simp only [hout, Circuit.ops_bind, Circuit.output_bind, Circuit.output_pure,
+              constraintsHold_append, Lin.eval_sub, Lin.eval_one] at hc_step ⊢
+            have hw_bool : IsBool (w.eval env) := ih ▸ IsBool.ite _
+            have hiz := isZero_sound (H := H) _ env _ trivial hc_step.1
+            simp only [isZeroSpec, evalShape_single, Lin.eval_compact, Lin.eval_add,
+              Lin.eval_sub, Lin.eval_const, hsum, hinv_eval] at hiz
+            rw [hiz]
+            set wn := if w.eval env = 1 then 1 else 0
+            have hwn_eval : w.eval env = (wn : F) := by
+              rcases hw_bool with hw | hw <;> simp [wn, hw]
+            have htot_eq : ((r - cnt : Nat) : F) + w.eval env = (((r - cnt) + wn : Nat) : F) := by
+              rw [hwn_eval, Nat.cast_add]
+            have htot_lt : (r - cnt) + wn < FieldModel.modulus F := by
+              have : wn ≤ 1 := by simp [wn]; split <;> omega
+              omega
+            have hw0 : w.eval env = 0 ↔
+                ¬ (bitsPrefixNat (bits.map (Lin.eval env)) start < bound % 2 ^ start) := by
+              rw [ih]; split <;> simp_all [one_ne_zero]
+            have hzero_iff : (((r - cnt : Nat) : F) + w.eval env = 0) ↔
+                ¬ (bitsPrefixNat (bits.map (Lin.eval env)) (m + 1) < bound % 2 ^ (m + 1)) := by
+              rw [htot_eq, natCast_eq_zero_iff_of_lt htot_lt]
+              have hwn0 : wn = 0 ↔ w.eval env = 0 := by
+                rcases hw_bool with hw | hw <;> simp [wn, hw]
+              rw [Nat.add_eq_zero_iff, hex_iff, hwn0, hw0, hlt_iff]
+              simp only [not_or]
+            by_cases h : bitsPrefixNat (bits.map (Lin.eval env)) (m + 1) < bound % 2 ^ (m + 1) <;>
+              simp [h, hzero_iff]
+        · have hbit_f : bound.testBit m = false := Bool.eq_false_iff.mpr hbit
+          have hr_eq : constBitRunLen bound false (m + 1) = r := by simp [r, bit, hbit_f]
+          simp only [bit, hbit_f, hr_eq, Bool.false_eq_true, ↓reduceIte] at hc_step hrun_bits ⊢
+          have hlt_iff := lt_mod_pow2_run_false (bits.map (Lin.eval env)) bound start r hrun_bits
+          rw [hstart_add] at hlt_iff
+          cases hout : (lessThanConstFastAux (H := H) bound bits start).output n with
+          | none =>
+            rw [hout] at ih
+            simp only [Circuit.output_pure]
+            intro hlt
+            exact ih (hlt_iff.mp hlt).2
+          | some w =>
+            rw [hout] at ih; dsimp only at ih
+            simp only [hout, Circuit.ops_bind, Circuit.output_bind, Circuit.output_pure,
+              constraintsHold_append] at hc_step ⊢
+            have hw_bool : IsBool (w.eval env) := ih ▸ IsBool.ite _
+            have hiz := isZero_sound (H := H) _ env _ trivial hc_step.1
+            simp only [isZeroSpec, evalShape_single, Lin.eval_compact, Lin.eval_add,
+              Lin.eval_sub, Lin.eval_one, hsum] at hiz
+            rw [hiz]
+            set wn := if w.eval env = 1 then 0 else 1
+            have hwn_eval : (1 : F) - w.eval env = (wn : F) := by
+              rcases hw_bool with hw | hw <;> simp [wn, hw]
+            have htot_eq : (cnt : F) + (1 - w.eval env) = ((cnt + wn : Nat) : F) := by
+              rw [hwn_eval, Nat.cast_add]
+            have htot_lt : cnt + wn < FieldModel.modulus F := by
+              have : wn ≤ 1 := by simp [wn]; split <;> omega
+              omega
+            have hzero_iff : ((cnt : F) + (1 - w.eval env) = 0) ↔
+                (cnt = 0 ∧ w.eval env = 1) := by
+              rw [htot_eq, natCast_eq_zero_iff_of_lt htot_lt]
+              rcases hw_bool with hw | hw <;> simp [wn, hw]
+            have hcnt0 : cnt = 0 ↔ ∀ j, j < r → (bits.map (Lin.eval env)).getD (start + j) 0 ≠ 1 :=
+              countBitsRange_eq_zero_iff _ _ _
+            have hw1 : w.eval env = 1 ↔
+                bitsPrefixNat (bits.map (Lin.eval env)) start < bound % 2 ^ start := by
+              by_cases hlt : bitsPrefixNat (bits.map (Lin.eval env)) start < bound % 2 ^ start <;>
+                simp [ih, hlt, zero_ne_one]
+            have hcond : ((cnt : F) + (1 - w.eval env) = 0) ↔
+                bitsPrefixNat (bits.map (Lin.eval env)) (m + 1) < bound % 2 ^ (m + 1) := by
+              rw [hzero_iff, hcnt0, hw1, ← hlt_iff]
+            by_cases h : bitsPrefixNat (bits.map (Lin.eval env)) (m + 1) < bound % 2 ^ (m + 1) <;>
+              simp [h, hcond]
+      · -- Single-bit fallback: identical to `lessThanConstAux_sound`
+        have hm_le : m ≤ k := Nat.le_of_succ_le hm
+        have hbool_prev : ∀ i, i < m → IsBool ((bits.getD i 0).eval env) :=
+          fun i hi => hbool i (Nat.lt_succ_of_lt hi)
+        have hbm : IsBool ((bits.getD m 0).eval env) := hbool m (Nat.lt_succ_self m)
+        rw [lessThanConstFastAux] at hc ⊢
+        simp only [bit, r, hrun, ↓reduceDIte, Circuit.ops_bind, Circuit.output_bind,
+          constraintsHold_append] at hc ⊢
+        rcases hc with ⟨hc_prev, hc_step⟩
+        have ih := ih_strong m (Nat.lt_succ_self m) hm_le n hbool_prev hc_prev
+        set x_m := bitsPrefixNat (bits.map (Lin.eval env)) m
+        have hx_lt : x_m < 2 ^ m := bitsPrefixNat_lt _ m
+        set b_nat := if (bits.map (Lin.eval env)).getD m 0 = 1 then 1 else 0
+        have hb_nat : b_nat = 0 ∨ b_nat = 1 := by
+          by_cases h : (bits.map (Lin.eval env)).getD m 0 = 1 <;> simp [b_nat, h]
+        have hrec := lt_mod_pow2_succ x_m bound m hx_lt b_nat hb_nat
+        have hbit_eq : (bits.map (Lin.eval env)).getD m 0 = (bits.getD m 0).eval env :=
+          vector_map_getD (Lin.eval env) bits m hm 0 0
+        have h1sub_bool : IsBool ((1 - bits.getD m 0).eval env) := by
+          rcases hbm with h | h <;> simp [IsBool, h]
+        cases htb : bound.testBit m
+        · rw [htb] at hrec
+          simp only [htb, Bool.false_eq_true, ↓reduceIte] at hc_step hrec ⊢
+          cases hout : (lessThanConstFastAux (H := H) bound bits m).output n with
+          | none =>
+            rw [hout] at ih
+            circuit_simp [hout]
+            intro hlt
+            exact ih (hrec.mp (by simpa [bitsPrefixNat, x_m, b_nat] using hlt)).2
+          | some w =>
+            rw [hout] at ih
+            circuit_simp [hout] at hc_step
+            have hw_bool : IsBool (w.eval env) := ih ▸ IsBool.ite _
+            have hand := boolAnd_sound (H := H) _ env (1 - bits.getD m 0, w) ⟨h1sub_bool, hw_bool⟩
+              hc_step
+            simp only [boolAndSpec, evalShape_both, evalShape_single] at hand
+            circuit_simp [hout]
+            rw [hand]
+            dsimp only at ih
+            have hlt_eq : (bitsPrefixNat (bits.map (Lin.eval env)) (m + 1) < bound % 2 ^ (m + 1)) ↔
+                (b_nat = 0 ∧ x_m < bound % 2 ^ m) := by
+              simpa [bitsPrefixNat, x_m, b_nat] using hrec
+            rcases hbm with h | h <;> by_cases hlt : x_m < bound % 2 ^ m <;>
+              simp [b_nat, hbit_eq, ih, hlt_eq, h, hlt]
+        · rw [htb] at hrec
+          simp only [htb, ↓reduceIte] at hc_step hrec ⊢
+          cases hout : (lessThanConstFastAux (H := H) bound bits m).output n with
+          | none =>
+            rw [hout] at ih
+            circuit_simp [hout]
+            have hlt_iff : bitsPrefixNat (bits.map (Lin.eval env)) (m + 1) < bound % 2 ^ (m + 1) ↔
+                b_nat = 0 := by
+              change x_m + b_nat * 2 ^ m < bound % 2 ^ (m + 1) ↔ b_nat = 0
+              rw [hrec]
+              exact ⟨fun h => h.resolve_right ih, Or.inl⟩
+            rcases hbm with h | h <;> simp [hlt_iff, b_nat, hbit_eq, h]
+          | some w =>
+            rw [hout] at ih
+            circuit_simp [hout] at hc_step
+            have hw_bool : IsBool (w.eval env) := ih ▸ IsBool.ite _
+            have hor := boolOr_sound (H := H) _ env (1 - bits.getD m 0, w) ⟨h1sub_bool, hw_bool⟩
+              hc_step
+            simp only [boolOrSpec, evalShape_both, evalShape_single] at hor
+            circuit_simp [hout]
+            rw [hor]
+            dsimp only at ih
+            have hlt_eq : (bitsPrefixNat (bits.map (Lin.eval env)) (m + 1) < bound % 2 ^ (m + 1)) ↔
+                (b_nat = 0 ∨ x_m < bound % 2 ^ m) := by
+              simpa [bitsPrefixNat, x_m, b_nat] using hrec
+            rcases hbm with h | h <;> by_cases hlt : x_m < bound % 2 ^ m <;>
+              simp [b_nat, hbit_eq, ih, hlt_eq, h, hlt]
+
+private theorem lessThanConstFastAux_complete {k : Nat} (bound : Nat) (bits : Vector (Lin F) k)
+    (h : H) (env : Env F) :
+    ∀ m, m ≤ k → ∀ n,
+      (∀ i, i < m → IsBool ((bits.getD i 0).eval env)) →
+      Honest h env n ((lessThanConstFastAux (H := H) bound bits m).ops n) →
+      ConstraintsHold env ((lessThanConstFastAux (H := H) bound bits m).ops n) := by
+  intro m
+  induction m using Nat.strong_induction_on with
+  | ind m ih_strong =>
+    cases m with
+    | zero =>
+      intro _ _ _ _
+      simp [lessThanConstFastAux]
+    | succ m =>
+      intro hm n hbool hh
+      set bit := bound.testBit m
+      set r := constBitRunLen bound bit (m + 1)
+      by_cases hrun : 3 ≤ r ∧ r + 1 < PrimeField.modulus F
+      · have hlt_m : m + 1 - r < m + 1 := by omega
+        have hstart_le : m + 1 - r ≤ k := by omega
+        have hbool_prev : ∀ i, i < m + 1 - r → IsBool ((bits.getD i 0).eval env) :=
+          fun i hi => hbool i (by omega)
+        rw [lessThanConstFastAux] at hh ⊢
+        rw [dite_eq_left (show 3 ≤ constBitRunLen bound (bound.testBit m) (m + 1) ∧
+            constBitRunLen bound (bound.testBit m) (m + 1) + 1 < PrimeField.modulus F from hrun)]
+          at hh ⊢
+        simp only [Circuit.ops_bind, honest_append, constraintsHold_append] at hh ⊢
+        rcases hh with ⟨hh_prev, hh_step⟩
+        have hc_prev := ih_strong (m + 1 - r) hlt_m hstart_le n hbool_prev hh_prev
+        refine ⟨hc_prev, ?_⟩
+        set start := m + 1 - r
+        by_cases hbit : bound.testBit m = true
+        · cases hout : (lessThanConstFastAux (H := H) bound bits start).output n with
+          | none =>
+            simp only [hbit, hout, ↓reduceIte, Circuit.ops_bind,
+              Circuit.ops_pure_eq, List.append_nil] at hh_step ⊢
+            exact isZero_complete (H := H) _ h env _ trivial trivial hh_step
+          | some w =>
+            simp only [hbit, hout, ↓reduceIte, Circuit.ops_bind,
+              Circuit.ops_pure_eq, List.append_nil] at hh_step ⊢
+            exact isZero_complete (H := H) _ h env _ trivial trivial hh_step
+        · cases hout : (lessThanConstFastAux (H := H) bound bits start).output n with
+          | none =>
+            simp only [hbit, Bool.false_eq_true, ↓reduceIte, Circuit.ops_pure_eq,
+              constraintsHold_nil]
+          | some w =>
+            simp only [hbit, hout, Bool.false_eq_true, ↓reduceIte, Circuit.ops_bind,
+              Circuit.ops_pure_eq, List.append_nil] at hh_step ⊢
+            exact isZero_complete (H := H) _ h env _ trivial trivial hh_step
+      · have hm_le : m ≤ k := Nat.le_of_succ_le hm
+        have hbool_prev : ∀ i, i < m → IsBool ((bits.getD i 0).eval env) :=
+          fun i hi => hbool i (Nat.lt_succ_of_lt hi)
+        have hbm : IsBool ((bits.getD m 0).eval env) := hbool m (Nat.lt_succ_self m)
+        have h1sub_bool : IsBool ((1 - bits.getD m 0).eval env) := by
+          rcases hbm with h | h <;> simp [IsBool, h]
+        rw [lessThanConstFastAux] at hh ⊢
+        rw [dite_eq_right (show ¬ (3 ≤ constBitRunLen bound (bound.testBit m) (m + 1) ∧
+            constBitRunLen bound (bound.testBit m) (m + 1) + 1 < PrimeField.modulus F) from hrun)]
+          at hh ⊢
+        simp only [Circuit.ops_bind, honest_append, constraintsHold_append] at hh ⊢
+        rcases hh with ⟨hh_prev, hh_step⟩
+        have hc_prev := ih_strong m (Nat.lt_succ_self m) hm_le n hbool_prev hh_prev
+        have hsound_prev := lessThanConstFastAux_sound bound bits env m hm_le n hbool_prev hc_prev
+        refine ⟨hc_prev, ?_⟩
+        cases htb : bound.testBit m <;>
+          cases hout : (lessThanConstFastAux (H := H) bound bits m).output n with
+          | none =>
+            simp only [Bool.false_eq_true, ↓reduceIte, Circuit.ops_pure_eq, constraintsHold_nil]
+          | some w =>
+            rw [hout] at hsound_prev
+            have hw_bool : IsBool (w.eval env) := hsound_prev ▸ IsBool.ite _
+            circuit_simp [bit, htb, hout, Bool.false_eq_true, ↓reduceIte] at hh_step ⊢
+            first
+              | exact boolAnd_complete (H := H) _ h env (1 - bits.getD m 0, w)
+                  ⟨h1sub_bool, hw_bool⟩ trivial hh_step
+              | exact boolOr_complete (H := H) _ h env (1 - bits.getD m 0, w)
+                  ⟨h1sub_bool, hw_bool⟩ trivial hh_step
+
+theorem lessThanConstFast_sound (k bound : Nat) :
+    Sound (lessThanConstFast (F := F) (H := H) k bound) (lessThanConstSpec k bound) := by
+  intro n env bits hpre hc
+  simp only [lessThanConstSpec, evalShape_vec] at hpre
+  circuit_simp [lessThanConstSpec, lessThanConstFast] at hc ⊢
+  by_cases hge : 2 ^ k ≤ bound
+  · simp only [hge, ↓reduceIte, Circuit.output_pure_eq, Lin.eval_one]
+    have hlt : bitsToNat (bits.map (Lin.eval env)) < bound :=
+      Nat.lt_of_lt_of_le (bitsToNat_lt _) hge
+    simp [hlt]
+  · circuit_simp [hge, ↓reduceIte] at hc ⊢
+    have hbool : ∀ i, i < k → IsBool ((bits.getD i 0).eval env) := by
+      intro i hi
+      rw [vector_getD_eq_getElem bits i hi 0]
+      simpa using hpre ⟨i, hi⟩
+    have haux := lessThanConstFastAux_sound (H := H) bound bits env k (Nat.le_refl k) n hbool hc.1
+    have hmod : bound % 2 ^ k = bound := Nat.mod_eq_of_lt (Nat.lt_of_not_ge hge)
+    rw [hmod] at haux
+    cases hout : (lessThanConstFastAux (H := H) bound bits k).output n with
+    | none =>
+      rw [hout] at haux
+      dsimp only at haux
+      simp [bitsToNat, haux]
+    | some w =>
+      rw [hout] at haux
+      dsimp only at haux
+      simp only [bitsToNat, Circuit.output_pure]
+      exact haux
+
+theorem lessThanConstFast_complete (k bound : Nat) :
+    Complete (lessThanConstFast (F := F) (H := H) k bound) (lessThanConstSpec k bound) := by
+  intro n h env bits hpre _ hh
+  simp only [lessThanConstSpec, evalShape_vec] at hpre
+  circuit_simp [lessThanConstFast] at hh ⊢
+  by_cases hge : 2 ^ k ≤ bound
+  · simp [hge]
+  · circuit_simp [hge, ↓reduceIte] at hh ⊢
+    have hbool : ∀ i, i < k → IsBool ((bits.getD i 0).eval env) := by
+      intro i hi
+      rw [vector_getD_eq_getElem bits i hi 0]
+      simpa using hpre ⟨i, hi⟩
+    refine ⟨lessThanConstFastAux_complete bound bits h env k (Nat.le_refl k) n hbool hh.1, ?_⟩
+    cases (lessThanConstFastAux (H := H) bound bits k).output n <;> simp
+
+theorem lessThanConstFast_implements (k bound : Nat) :
+    Implements (lessThanConstFast (F := F) (H := H) k bound) (lessThanConstSpec k bound) :=
+  ⟨lessThanConstFast_sound k bound, lessThanConstFast_complete k bound⟩
+
+theorem assertLessThanConstFast_sound (k bound : Nat) :
+    (assertLessThanConstSpec (F := F) (H := H) k bound).Sound
+      (assertLessThanConstFast (F := F) (H := H) k bound) := by
+  intro n env bits hpre hc
+  simp only [assertLessThanConstSpec, evalShape_vec] at hpre ⊢
+  circuit_simp [assertLessThanConstFast, assertEq, eq_constraint_iff] at hc
+  have hlt := lessThanConstFast_sound (H := H) k bound n env bits hpre hc.1
+  simp only [lessThanConstSpec, evalShape_vec, evalShape_single] at hlt
+  rw [hlt] at hc
+  by_contra hnot
+  simp only [hnot, ↓reduceIte] at hc
+  exact zero_ne_one hc.2
+
+theorem assertLessThanConstFast_complete (k bound : Nat) :
+    (assertLessThanConstSpec (F := F) (H := H) k bound).Complete
+      (assertLessThanConstFast (F := F) (H := H) k bound) := by
+  intro n h env bits hpre hprop _ hh
+  simp only [assertLessThanConstSpec, evalShape_vec] at hpre hprop
+  circuit_simp [assertLessThanConstFast, assertEq, eq_constraint_iff] at hh ⊢
+  have hc_lt := lessThanConstFast_complete (H := H) k bound n h env bits hpre trivial hh
+  have hlt := lessThanConstFast_sound (H := H) k bound n env bits hpre hc_lt
+  simp only [lessThanConstSpec, evalShape_vec, evalShape_single] at hlt
+  exact ⟨hc_lt, by simp [hlt, hprop]⟩
+
+theorem assertLessThanConstFast_implements (k bound : Nat) :
+    (assertLessThanConstSpec (F := F) (H := H) k bound).Implements
+      (assertLessThanConstFast (F := F) (H := H) k bound) :=
+  ⟨assertLessThanConstFast_sound k bound, assertLessThanConstFast_complete k bound⟩
+
+theorem toBitsStrictFast_sound (k bound : Nat) (hbound : bound ≤ FieldModel.modulus F) :
+    Sound (Out := Vec k) (toBitsStrictFast (F := F) (H := H) k bound)
+      (toBitsStrictSpec k bound) := by
+  intro n env x _ hc
+  circuit_simp [toBitsStrictFast, decide_eq_true hbound] at hc ⊢
+  rcases hc with ⟨hc_bits, hc_lt⟩
+  have hbits := toBitsUnchecked_sound (H := H) k n env x trivial hc_bits
+  simp only [toBitsSpec, evalShape_single, evalShape_vec] at hbits
+  rcases hbits with ⟨hbool, hcast⟩
+  set outBits := (toBitsUnchecked (H := H) k x).output n
+  have hlt := assertLessThanConstFast_sound (H := H) k bound
+    (n + (toBitsUnchecked (H := H) k x).size n) env outBits hbool hc_lt
+  simp only [assertLessThanConstSpec, evalShape_vec] at hlt
+  have hlt_p : bitsToNat (outBits.map (Lin.eval env)) < FieldModel.modulus F :=
+    Nat.lt_of_lt_of_le hlt hbound
+  have hnat : bitsToNat (outBits.map (Lin.eval env)) = FieldModel.toNat (x.eval env) := by
+    rw [← hcast, FieldModel.toNat_natCast_of_lt hlt_p]
+  circuit_simp [toBitsStrictSpec]
+  refine ⟨hbool, hlt, hnat, fun i => ?_⟩
+  rw [← hnat]
+  exact bits_eq_testBit_of_bitsToNat (outBits.map (Lin.eval env)) hbool i
+
+theorem toBitsStrictFast_complete (k bound : Nat) (hbound : bound ≤ FieldModel.modulus F) :
+    Complete (Out := Vec k) (toBitsStrictFast (F := F) (H := H) k bound)
+      (toBitsStrictSpec k bound) := by
+  intro n h env x _ hadv hh
+  simp only [toBitsStrictSpec, evalShape_single] at hadv
+  circuit_simp [toBitsStrictFast, decide_eq_true hbound] at hh ⊢
+  rcases hh with ⟨hh_bits, hh_lt⟩
+  have hc_bits := toBitsUnchecked_complete (H := H) k n h env x trivial hadv.2 hh_bits
+  have hbits_sound := toBitsUnchecked_sound (H := H) k n env x trivial hc_bits
+  simp only [toBitsSpec, evalShape_single, evalShape_vec] at hbits_sound
+  set outBits := (toBitsUnchecked (H := H) k x).output n
+  have hnat : bitsToNat (outBits.map (Lin.eval env)) = FieldModel.toNat (x.eval env) := by
+    circuit_simp [toBitsUnchecked] at hh_bits
+    have hbitVal : ∀ i (hi : i < k),
+        (outBits.map (Lin.eval env))[i] = if (FieldModel.toNat (x.eval env)).testBit i then 1 else 0 := by
+      intro i hi
+      simpa [outBits, toBitsUnchecked] using hh_bits.1 i hi
+    exact bitsToNat_of_testBit (FieldModel.toNat (x.eval env)) hadv.2 _ hbitVal
+  have hadv_lt : bitsToNat (outBits.map (Lin.eval env)) < bound := hnat ▸ hadv.1
+  have hc_lt := assertLessThanConstFast_complete (H := H) k bound _ h env outBits
+    hbits_sound.1 hadv_lt trivial hh_lt
+  exact ⟨hc_bits, hc_lt⟩
+
+theorem toBitsStrictFast_implements (k bound : Nat) (hbound : bound ≤ FieldModel.modulus F) :
+    Implements (Out := Vec k) (toBitsStrictFast (F := F) (H := H) k bound)
+      (toBitsStrictSpec k bound) :=
+  ⟨toBitsStrictFast_sound k bound hbound, toBitsStrictFast_complete k bound hbound⟩
+
+theorem toBitsStrictFast_implements_modulus (k : Nat) (hk : FieldModel.modulus F ≤ 2 ^ k) :
+    Implements (Out := Vec k) (toBitsStrictFast (F := F) (H := H) k (FieldModel.modulus F))
+      (toBitsStrictModulusSpec k) where
+  sound := by
+    intro n env x _ hc
+    exact toBitsStrictFast_sound (H := H) k (FieldModel.modulus F) (Nat.le_refl _) n env x trivial hc
+  complete := by
+    intro n h env x _ _ hh
+    have hlt_p : FieldModel.toNat (x.eval env) < FieldModel.modulus F :=
+      FieldModel.toNat_lt (x.eval env)
+    exact toBitsStrictFast_complete (H := H) k (FieldModel.modulus F) (Nat.le_refl _) n h env x
+      trivial ⟨hlt_p, Nat.lt_of_lt_of_le hlt_p hk⟩ hh
+
+theorem toBitsCanonicalFast_implements (k : Nat) (hk : FieldModel.modulus F ≤ 2 ^ k) :
+    Implements (Out := Vec k) (toBitsCanonicalFast (F := F) (H := H) k)
+      (toBitsStrictModulusSpec k) where
+  sound := by
+    intro n env x hpre hc
+    circuit_simp [toBitsCanonicalFast, decide_eq_true hk] at hc ⊢
+    exact (toBitsStrictFast_implements_modulus k hk).sound n env x hpre hc
+  complete := by
+    intro n h env x hpre hadv hh
+    circuit_simp [toBitsCanonicalFast, decide_eq_true hk] at hh ⊢
+    exact (toBitsStrictFast_implements_modulus k hk).complete n h env x hpre hadv hh
+
+end LessThanConstFast
+
 end Lurk

@@ -366,7 +366,7 @@ def ivcStateHashCompact {stateArity ioArity rate : Nat} (hr : 0 < rate)
     Circuit F H (IVCHashOut 4 (Lin F)) :=
   ivcStateHashGadgetWith hr 64 255 novaHashBits (by decide)
     (poseidonPermCompactGadget params)
-    (toBitsCanonical 255)
+    (toBitsCanonicalFast 255)
     (limbsOfBits 4 64)
     inp
 

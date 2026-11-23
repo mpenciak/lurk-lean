@@ -21,11 +21,11 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
 
 ## C. Audit follow-ups
 
-- **C4. Circuit audit optimization targets (`AUD-17`).** `docs/audit-2026-11-22.md` findings
-  `AUD-1` through `AUD-16` are complete (`RG-38`–`RG-63`). `AUD-17` (constraint-count optimization
-  targets for `limbsMulMod`, `scalarMulBits`, and `toBitsStrict`) remains deferred to the R4
-  optimization workflow; delete this item once those optimization targets are resolved or folded
-  into R4 benchmarks.
+- **C4. ~~Circuit audit optimization targets (`AUD-17`)~~ (DONE, `RG-112`, `I32`, paired with `F1`):**
+  implemented and formally verified `lessThanConstFast`/`toBitsCanonicalFast`,
+  `assertLimbsCanonicalFast`, super-column `limbsMulAddModFast`, and 3-bit signed odd-digit
+  windowed `scalarMulBitsFast`, cutting `cycleNovaNIFSVerifyCheckedCompact` `22,652c → 11,104c`
+  (`-51.0%`) and total Nova folding overhead `59,009c → 35,217c` (`-23,792c`, `-40.3%`).
 - **C6. Nova protocol and security audit follow-ups (`AUD-18`–`AUD-25`).** From
   [audit-2026-11-23.md](audit-2026-11-23.md):
   - **`AUD-18` (decided: `D62`, blocks `E8` ZK)**: add random per-step state-hash blinding salt
@@ -98,14 +98,11 @@ parallel; `F4` and `F5` should be coordinated with `F2`. Measure every change ag
 `lake exe bench lurk` (and `lake exe bench lurk-eval` for step counts) and preserve all `proofs/`
 theorems (`R4`).
 
-- **F1. Shrink Nova folding circuit overhead (`2.7×` gap: `59,009`c vs. `21,707`c; extends `C4` / `AUD-17`).**
-  - *Scope*: `Lurk/Gadgets/{Bits,Curve,NonNative,NovaFold}.lean`, `Lurk/Nova/Augmented*.lean`, and
-    `proofs/LurkProofs/{Gadgets,Causality}/*`.
-  - *Baseline*: Primary Nova overhead `30,801`c (vs. `11,358`c), Secondary Nova `28,208`c (vs. `10,349`c).
-  - *Levers*: optimize `toBitsStrict` / `lessThanConst`, `scalarMulBits` (e.g., windowed /
-    incomplete-addition optimizations), `limbsMulMod` / `limbsReduce` (tighter carry & range checks),
-    and `ivcStateHashCompact` (avoid redundant bit decompositions / consider rate-4 `t = 5` sponge).
-    Maintain all `Spec` and `Verified` proofs.
+- **F1. ~~Shrink Nova folding circuit overhead (`C4` / `AUD-17`)~~ (DONE, `RG-112`, `I32`):**
+  shrunk `cycleNovaNIFSVerifyCheckedCompact` `22,652c → 11,104c` (`-51.0%`), Primary Nova overhead
+  `30,801c → 18,905c`, and Secondary Nova `28,208c → 16,312c` (total Nova folding overhead
+  **`59,009c → 35,217c`**, `-23,792c`, `-40.3%`, `0 blowupWarnings`), preserving every `Spec`,
+  `AssertSpec`, `GadgetCausal`, and `Verified` theorem in `proofs/`.
 - **F2. ~~Shrink Lurk step circuit~~ (DONE, `RG-110`, `I30`):** pooled 52 dedicated Poseidon
   permutations → 14 and 7 `U64` `toBits` → 3 across mutually exclusive CEK rules, shrinking
   `lurkStepCircuit` from **`16,452c → 5,234c`** (**3.14× smaller, -11,218c**, >2× below

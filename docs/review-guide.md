@@ -29,6 +29,27 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-112] Optimize Nova folding gadgets: run-collapsed Bits, super-column NonNative, and windowed Curve scalarMul (F1 / C4 / AUD-17: -23,792c) (2026-11-23)
+
+- **Run-collapsed constant comparison (`Lurk/Gadgets/Bits.lean`, `proofs/LurkProofs/{Gadgets,Causality}/Bits.lean`)**:
+  Verify `lessThanConstFast`, `assertLessThanConstFast`, and `toBitsCanonicalFast` (collapsing runs
+  of `r ≥ 3` equal constant bits with guard `r + 1 < modulus F` into one `isZero`, cutting Pasta
+  255-bit canonical decomposition from `511c → ~336c`) preserve exact `lessThanConstSpec` and
+  `toBitsStrictModulusSpec` specs.
+- **Single-pass `assertLimbsCanonicalFast` & super-column `limbsMulAddModFast` (`Lurk/Gadgets/NonNative.lean`, `proofs/LurkProofs/{Gadgets,Causality}/NonNative.lean`)**:
+  Verify `assertLimbsCanonicalFast` (`~786c → ~341c`) and `limbsMulAddModFast` (`~4,600c → ~845c`,
+  verifying `x₁ + r*x₂ = (qLo + qHi*B^k)*m + rem` across `k` base-`2^(2w)` super-columns with
+  `qHi ∈ {0, 1}` and no-wrap guard `2^(2w + cw + 3) ≤ modulus F`) preserve exact
+  `assertLimbsCanonicalSpec` and `limbsMulAddModSpec` specs.
+- **Canonical doubling & 3-bit signed odd-digit windowed `scalarMulBitsFast` (`Lurk/Gadgets/Curve.lean`, `proofs/LurkProofs/Gadgets/{Curve,CurveGroup}.lean`, `proofs/LurkProofs/Causality/Curve.lean`)**:
+  Verify `pointDoubleCanonGadget` (`8c`) and `scalarMulBitsFast` (`{±P, ±3P, ±5P, ±7P}`, `3,968c →
+  2,400c` for `k = 128`) against `scalarMulBitsOnCurveSpec b` under `3 < modulus F ∧ b ≠ 0` via
+  `CurveGroup.lean`'s `toWeierstrassPoint` homomorphism.
+- **Nova wiring & D12-additive `*Fast` choice (`Lurk/Gadgets/NovaFold.lean`, `Lurk/Nova/AugmentedGadgets.lean`, `proofs/LurkProofs/{Gadgets,Causality}/Nova{Fold,Augmented}.lean`, `docs/open-questions.md` `I32`)**:
+  Verify `cycleNovaNIFSVerifyCheckedCompact` shrinks **`22,652c → 11,104c` (-51.0%)**, total Nova
+  folding overhead shrinks **`59,009c → 35,217c` (-23,792c, -40.3%)** (`0 blowupWarnings`), and
+  every top-level `Verified` / `Implements` signature is unchanged (zero `sorry`, standard axioms).
+
 ## [RG-111] Add verified multi-frame batching (F4: rc > 1, rc = 10) and zNext? checkpoint wiring (2026-11-23)
 
 - **Multi-frame step circuit & checkpoint runner** (`Lurk/VM/StepCircuit.lean`, `I31`): Verify

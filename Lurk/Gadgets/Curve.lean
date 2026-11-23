@@ -256,6 +256,115 @@ def scalarMulBitsGadget {k : Nat} (inp : ScalarMulInput k (Lin F)) :
     Circuit F H (CurvePoint (Lin F)) :=
   scalarMulBitsWith pointDoubleGadget pointAddGadget selectPointIn inp
 
+/-- Complete point doubling for canonical points (`p.isInf = 1 → p.y = 0`).
+Because canonical infinity already has `2y = 0`, `outInf = twoYZero` directly, saving 1 constraint
+per doubling (`8c` vs `9c`). -/
+def pointDoubleCanonWith (isZero' : Lin F → Circuit F H (Lin F))
+    (p : CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) := scope "pointDoubleCanon" do
+  let twoYZero ← isZero' (p.y + p.y)
+  let xSq ← square p.x
+  let num : Lin F := .scale ((3 : Nat) : F) xSq
+  let den : Lin F := p.y + p.y + twoYZero
+  let lam ← alloc fun _ env => num.eval env * (den.eval env)⁻¹
+  enforce den lam num "den * lam = num"
+  let lamSq ← square lam
+  let x3 : Lin F := lamSq - p.x - p.x
+  let lamDx ← mul lam (p.x - x3)
+  let y3 : Lin F := lamDx - p.y
+  let rx ← mul (1 - twoYZero) x3
+  let ry ← mul (1 - twoYZero) y3
+  pure ⟨rx, ry, twoYZero⟩
+
+/-- Canonical-point doubling using standard `isZero`. 8 constraints, 8 allocations. -/
+def pointDoubleCanonGadget (p : CurvePoint (Lin F)) : Circuit F H (CurvePoint (Lin F)) :=
+  pointDoubleCanonWith isZero p
+
+/-- 4-way point multiplexer selecting `tbl[b0 + 2*b1]` where `tbl = (p0, p1, p2, p3)`.
+9 constraints, 9 allocations. -/
+def selectPoint4
+    (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (b0 b1 : Lin F)
+    (tbl : CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F)) :
+    Circuit F H (CurvePoint (Lin F)) := do
+  let lo ← selectPt' (b0, (tbl.2.1, tbl.1))
+  let hi ← selectPt' (b0, (tbl.2.2.2, tbl.2.2.1))
+  selectPt' (b1, (hi, lo))
+
+/-- Signed 3-bit odd-digit point multiplexer selecting
+`((2*b0 - 1) + 2*(2*b1 - 1) + 4*(2*b2 - 1)) • P` from `tbl = (P, 3P, 5P, 7P)`:
+- when `b2 = 1`: `+tbl[b0 + 2*b1]` (`+1, +3, +5, +7`),
+- when `b2 = 0`: `-tbl[(1-b0) + 2*(1-b1)]` (`-7, -5, -3, -1`).
+12 constraints (`2 select + 9 selectPoint4 + 1 y-sign select`). -/
+def selectSignedOdd3
+    (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (b0 b1 b2 : Lin F)
+    (tbl : CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F)) :
+    Circuit F H (CurvePoint (Lin F)) := do
+  let s0 ← select b2 b0 (1 - b0)
+  let s1 ← select b2 b1 (1 - b1)
+  let q ← selectPoint4 selectPt' s0 s1 tbl
+  let y ← select b2 q.y (-q.y)
+  pure ⟨q.x, y, q.isInf⟩
+
+/-- MSB-to-LSB 3-bit signed odd-digit window loop for `scalarMulBitsFastWith`.
+Processes `numWins` full 3-bit windows covering `bits[1 .. 3*numWins]`. -/
+def scalarMulBitsOddWindowAux {k : Nat}
+    (double' : CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (bits : Vector (Lin F) k)
+    (tbl : CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F) × CurvePoint (Lin F)) :
+    (numWins : Nat) → 3 * numWins + 1 ≤ k → CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F))
+  | 0, _, acc => pure acc
+  | w + 1, hw, acc => do
+    let d1 ← double' acc
+    let d2 ← double' d1
+    let d3 ← double' d2
+    let term ← selectSignedOdd3 selectPt'
+      (bits[3 * w + 1]'(by omega)) (bits[3 * w + 2]'(by omega)) (bits[3 * w + 3]'(by omega)) tbl
+    let next ← add' (d3, term)
+    scalarMulBitsOddWindowAux double' add' selectPt' bits tbl w (by omega) next
+
+/-- 3-bit signed odd-digit windowed scalar multiplication `[s] · p` for on-curve points `p` on
+`y² = x³ + b` (`b ≠ 0`, `3 < modulus F`).
+Uses `s = b_0 + 2 * s_hi = (2^{k-1} + Σ_{i=0}^{k-2} (2*b_{i+1} - 1) 2^i) - (1 - b_0)`,
+grouping `b_1..b_{k-1}` into 3-bit signed odd-digit windows over `{±P, ±3P, ±5P, ±7P}`.
+For `k < 4`, falls back to `scalarMulBitsWith`.
+For `k = 128` with `pointDoubleCanonGadget`/`pointAddGadget`/`selectPointIn`: 2,400 constraints
+(vs 3,968 for double-and-add). -/
+def scalarMulBitsFastWith {k : Nat}
+    (double' : CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (add' : Both CurvePoint CurvePoint (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (selectPt' : Both Single (Both CurvePoint CurvePoint) (Lin F) → Circuit F H (CurvePoint (Lin F)))
+    (inp : ScalarMulInput k (Lin F)) : Circuit F H (CurvePoint (Lin F)) :=
+  scope "scalarMulBitsFast" <|
+    if hk : 4 ≤ k then do
+      let p := inp.point
+      let p2 ← double' p
+      let p3 ← add' (p2, p)
+      let p5 ← add' (p3, p2)
+      let p7 ← add' (p5, p2)
+      let tbl := (p, p3, p5, p7)
+      let m := k - 1
+      let numWins := m / 3
+      let rem := m % 3
+      let acc0 ←
+        if rem = 0 then pure p
+        else if rem = 1 then selectPt' (inp.bits[k - 1]'(by omega), (p3, p))
+        else selectPoint4 selectPt' (inp.bits[k - 2]'(by omega)) (inp.bits[k - 1]'(by omega)) tbl
+      let accOdd ← scalarMulBitsOddWindowAux double' add' selectPt' inp.bits tbl numWins
+        (by omega) acc0
+      let accSub ← add' (accOdd, pointNegGadget p)
+      selectPt' (inp.bits[0]'(by omega), (accOdd, accSub))
+    else
+      scalarMulBitsWith double' add' selectPt' inp
+
+/-- 3-bit signed odd-digit windowed scalar multiplication `[s] · p` for on-curve points.
+For `k = 128`: 2,400 constraints (vs 3,968 for `scalarMulBitsGadget`). -/
+def scalarMulBitsFast {k : Nat} (inp : ScalarMulInput k (Lin F)) :
+    Circuit F H (CurvePoint (Lin F)) :=
+  scalarMulBitsFastWith pointDoubleCanonGadget pointAddGadget selectPointIn inp
+
 end Gadgets
 
 end Lurk

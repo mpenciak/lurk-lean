@@ -1021,7 +1021,7 @@ theorem ivcStateHashCompact_sound {stateArity ioArity rate : Nat} (hr : 0 < rate
       (ivcStateHashSpec hr (poseidonPerm params) 64 novaHashBits) :=
   ivcStateHashGadgetWith_sound hr 64 255 novaHashBits (by decide)
     (poseidonPermCompactGadget_sound params)
-    (toBitsCanonical_sound 255 hFull)
+    (toBitsCanonicalFast_implements 255 hFull).sound
     (limbsOfBits_sound 4 64)
 
 /-- Concrete verification theorem for `ivcStateHashCompact` (`k = 4, w = 64, fullBits = 255,
@@ -1037,7 +1037,7 @@ theorem ivcStateHashCompact_implements {stateArity ioArity rate : Nat} (hr : 0 <
     Nat.le_trans (Nat.pow_le_pow_right (by omega) (by decide : 64 ≤ novaHashBits)) h250
   exact ivcStateHashGadgetWith_implements hr 64 255 novaHashBits (by decide) (by decide) h250 h64
     (poseidonPermCompactGadget_implements params)
-    (toBitsCanonical_implements 255 hFull)
+    (toBitsCanonicalFast_implements 255 hFull)
     (limbsOfBits_implements 4 64 h64)
 
 /-! ### `assertNativeMatchesLimbsWith` and `assertNativeMatchesLimbs` -/

@@ -34,6 +34,11 @@ None currently awaiting confirmation. Earlier proposals P1 to P8 were confirmed 
   wires per-cycle checkpoints `zNext?` from `ptrRunCheckpoints` into `RecursiveSNARK.{init,step}`,
   and adds `rc`/`numCycles` fields (defaulting to `1`/`numSteps`) to `LurkProof` so
   `LurkProof.verify` checks `numCycles`.
+- **I32. D12-additive `*Fast` Nova folding gadget variants (`toBitsCanonicalFast`, `assertLimbsCanonicalFast`, `limbsMulAddModFast`, `pointDoubleCanonGadget`, `scalarMulBitsFast`) (Implemented, not reviewed, 2026-11-23; implements F1 / C4 / AUD-17).**
+  Optimized gadget implementations satisfying the exact existing `D12` specs are added alongside the
+  baseline gadgets and wired into `cycleNovaNIFSVerify{,Checked}Compact` and `ivcStateHashCompact`,
+  shrinking total Nova folding overhead from `59,009c → 35,217c` (`-23,792c`, `-40.3%`) while
+  keeping baseline gadgets and existing count tests intact.
 
 Earlier choices I1 to I18 were confirmed as D22 to D39, I19 to I21
 were confirmed as D46 to D48, and I22 to I27 were confirmed/resolved as D61 to D66 (see

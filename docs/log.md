@@ -146,3 +146,9 @@ Chronological log of sessions that changed the design.
   `lurkMultiStep_compile_sound` / `complete` / `BigStep` proofs in `StepSoundness.lean`). At
   `rc = 10`, `lurkStepCircuit` is `52,340c` (`2.08×` smaller than `lurk-beta`'s `109,127c`) and
   total 668-step proving drops from `242.1 s` to `18.83 s` (`28.18 ms/step`, `12.8×` faster).
+- 2026-11-23. Landed `F1` / `C4` (`AUD-17`, `RG-112`, `I32`): verified run-collapsed `Bits`
+  (`lessThanConstFast`/`toBitsCanonicalFast`), single-pass `assertLimbsCanonicalFast` & super-column
+  `limbsMulAddModFast` (`NonNative`), and canonical doubling + 3-bit signed odd-digit windowed
+  `scalarMulBitsFast` (`Curve`), shrinking `cycleNovaNIFSVerifyCheckedCompact` `22,652c → 11,104c`
+  (`-51.0%`) and total Nova folding overhead `59,009c → 35,217c` (`-23,792c`, `-40.3%`) with all
+  `Spec`/`AssertSpec`/`GadgetCausal`/`Verified` proofs preserved (zero `sorry`, standard axioms).

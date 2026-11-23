@@ -250,4 +250,306 @@ theorem lessThanChecked_verified (k : Nat) (hk : 2 ^ (k + 1) ≤ FieldModel.modu
 
 end Verified
 
+section LessThanConstFastCausal
+
+variable {F H : Type} [PrimeField F]
+
+omit [PrimeField F] in
+private def bitsTermAuxBelow (k : Nat) : Option Var × F → Prop
+  | (none, _) => True
+  | (some (.pub _), _) => True
+  | (some (.aux i), _) => i < k
+
+private theorem bitsFlattenTerms_auxBelow (k : Nat) (l : Lin F) (coef : F)
+    (acc : List (Option Var × F))
+    (hl : l.auxBelow k) (hacc : ∀ t ∈ acc, bitsTermAuxBelow k t) :
+    ∀ t ∈ l.flattenTerms coef acc, bitsTermAuxBelow k t := by
+  induction l generalizing coef acc with
+  | var v =>
+    intro t ht
+    simp only [Lin.flattenTerms, List.mem_cons] at ht
+    rcases ht with rfl | ht
+    · cases v with
+      | pub _ => trivial
+      | aux _ => exact hl
+    · exact hacc t ht
+  | const _ =>
+    intro t ht
+    simp only [Lin.flattenTerms, List.mem_cons] at ht
+    rcases ht with rfl | ht
+    · trivial
+    · exact hacc t ht
+  | add a b iha ihb => exact iha coef _ hl.1 (ihb coef acc hl.2 hacc)
+  | sub a b iha ihb => exact iha coef _ hl.1 (ihb (-coef) acc hl.2 hacc)
+  | neg a iha => exact iha (-coef) acc hl hacc
+  | scale c a iha => exact iha (coef * c) acc hl hacc
+
+private theorem bitsMergeSortedAux_auxBelow (k : Nat) (rest acc : List (Option Var × F))
+    (hacc : ∀ t ∈ acc, bitsTermAuxBelow k t) (hrest : ∀ t ∈ rest, bitsTermAuxBelow k t) :
+    ∀ t ∈ Lin.mergeSortedAux acc rest, bitsTermAuxBelow k t := by
+  induction rest generalizing acc with
+  | nil => exact hacc
+  | cons hd tl ih =>
+    rcases hd with ⟨key, c⟩
+    have hhd : bitsTermAuxBelow k (key, c) := hrest (key, c) (List.mem_cons_self ..)
+    have htl : ∀ t ∈ tl, bitsTermAuxBelow k t := fun t ht => hrest t (List.mem_cons_of_mem _ ht)
+    cases acc with
+    | nil =>
+      simp only [Lin.mergeSortedAux]
+      split_ifs
+      · exact ih [] hacc htl
+      · exact ih [(key, c)] (by simpa using hhd) htl
+    | cons hd' tail =>
+      rcases hd' with ⟨key', c'⟩
+      have hhd' : bitsTermAuxBelow k (key', c') := hacc (key', c') (List.mem_cons_self ..)
+      have htail : ∀ t ∈ tail, bitsTermAuxBelow k t :=
+        fun t ht => hacc t (List.mem_cons_of_mem _ ht)
+      simp only [Lin.mergeSortedAux]
+      split_ifs
+      · exact ih tail htail htl
+      · refine ih ((key', c' + c) :: tail) ?_ htl
+        intro t ht
+        simp only [List.mem_cons] at ht
+        rcases ht with rfl | ht
+        · cases key' with
+          | none => trivial
+          | some v => cases v <;> exact hhd'
+        · exact htail t ht
+      · exact ih ((key', c') :: tail) hacc htl
+      · refine ih ((key, c) :: (key', c') :: tail) ?_ htl
+        intro t ht
+        simp only [List.mem_cons] at ht
+        rcases ht with rfl | ht
+        · exact hhd
+        · exact hacc t (List.mem_cons.mpr ht)
+
+private theorem bitsTermToLin_auxBelow (k : Nat) (t : Option Var × F) (ht : bitsTermAuxBelow k t) :
+    (Lin.termToLin t).auxBelow k := by
+  rcases t with ⟨key, c⟩
+  cases key with
+  | none => trivial
+  | some v =>
+    simp only [Lin.termToLin]
+    split_ifs <;> cases v <;> exact ht
+
+private theorem bitsOfTerms_auxBelow (k : Nat) (ts : List (Option Var × F))
+    (hts : ∀ t ∈ ts, bitsTermAuxBelow k t) :
+    (Lin.ofTerms ts).auxBelow k := by
+  induction ts with
+  | nil => trivial
+  | cons t ts ih =>
+    have ht := bitsTermToLin_auxBelow k t (hts t (List.mem_cons_self ..))
+    cases ts with
+    | nil => exact ht
+    | cons t' ts' => exact ⟨ht, ih fun x hx => hts x (List.mem_cons_of_mem _ hx)⟩
+
+private theorem bits_auxBelow_compact (k : Nat) {l : Lin F} (hl : l.auxBelow k) :
+    l.compact.auxBelow k := by
+  unfold Lin.compact
+  apply bitsOfTerms_auxBelow
+  apply bitsMergeSortedAux_auxBelow
+  · intro t ht; cases ht
+  · intro t ht
+    have hmem := (List.mergeSort_perm _ _).subset ht
+    exact bitsFlattenTerms_auxBelow k l 1 [] hl (fun _ h => by cases h) t hmem
+
+private theorem sumBitsRange_auxBelow {k : Nat} (bits : Vector (Lin F) k) (start : Nat) (n : Nat)
+    (hb : ∀ i (hi : i < k), bits[i].auxBelow n) :
+    ∀ len, (sumBitsRange bits start len).auxBelow n
+  | 0 => trivial
+  | j + 1 => by
+    refine ⟨sumBitsRange_auxBelow bits start n hb j, ?_⟩
+    by_cases hlt : start + j < k
+    · simpa [Vector.getD, Array.getD, hlt] using hb (start + j) hlt
+    · simp [Vector.getD, Array.getD, hlt]
+
+private theorem lessThanConstFastAux_causal {k : Nat} (bound : Nat) (bits : Vector (Lin F) k) :
+    ∀ m n, (∀ i (hi : i < k), bits[i].auxBelow n) →
+      let c := lessThanConstFastAux (H := H) bound bits m
+      OpsCausal n (c.ops n) ∧
+        ∀ (w : Lin F), c.output n = some w → w.auxBelow (n + c.size n) := by
+  intro m
+  induction m using Nat.strong_induction_on with
+  | ind m ih_strong =>
+    cases m with
+    | zero =>
+      intro n _
+      simp [lessThanConstFastAux]
+    | succ m =>
+      intro n hb
+      let Popt : Nat → Option (Lin F) → Prop :=
+        fun s res => ∀ (w : Lin F), res = some w → w.auxBelow s
+      set bit := bound.testBit m
+      set r := constBitRunLen bound bit (m + 1)
+      by_cases hrun : 3 ≤ r ∧ r + 1 < PrimeField.modulus F
+      · have hlt_m : m + 1 - r < m + 1 := by omega
+        dsimp only
+        rw [lessThanConstFastAux]
+        rw [dite_eq_left (show 3 ≤ constBitRunLen bound (bound.testBit m) (m + 1) ∧
+            constBitRunLen bound (bound.testBit m) (m + 1) + 1 < PrimeField.modulus F from hrun)]
+        have hprev := ih_strong (m + 1 - r) hlt_m n hb
+        refine causal_bind (P := Popt) (Q := Popt) hprev fun s res hns hres => ?_
+        have hbs : ∀ i (hi : i < k), bits[i].auxBelow s := fun i hi => (hb i hi).mono hns
+        by_cases hbit : bound.testBit m = true
+        · simp only [hbit, ↓reduceIte]
+          set rt := constBitRunLen bound true (m + 1)
+          have hsum' : (Lin.compact (sumBitsRange bits (m + 1 - rt) rt)).auxBelow s :=
+            bits_auxBelow_compact s (sumBitsRange_auxBelow bits (m + 1 - rt) s hbs rt)
+          cases res with
+          | none =>
+            have harg : (Lin.compact (Lin.const ((rt : Nat) : F) -
+                Lin.compact (sumBitsRange bits (m + 1 - rt) rt))).auxBelow s :=
+              bits_auxBelow_compact s (l := Lin.const ((rt : Nat) : F) -
+                Lin.compact (sumBitsRange bits (m + 1 - rt) rt)) ⟨trivial, hsum'⟩
+            have hiz := isZero_causal (F := F) (H := H) s _ harg
+            refine causal_bind_lin (Q := Popt) hiz fun s' z _ hz => ?_
+            refine ⟨by simp, fun w hw => ?_⟩
+            simp only [Circuit.output_pure, Option.some.injEq] at hw
+            subst hw
+            simpa using (⟨trivial, hz⟩ : (1 - z).auxBelow s')
+          | some w0 =>
+            have hw0 : w0.auxBelow s := hres w0 rfl
+            have harg : (Lin.compact (Lin.compact (Lin.const ((rt : Nat) : F) -
+                Lin.compact (sumBitsRange bits (m + 1 - rt) rt)) + w0)).auxBelow s :=
+              bits_auxBelow_compact s (l := Lin.compact (Lin.const ((rt : Nat) : F) -
+                Lin.compact (sumBitsRange bits (m + 1 - rt) rt)) + w0)
+                ⟨bits_auxBelow_compact s (l := Lin.const ((rt : Nat) : F) -
+                  Lin.compact (sumBitsRange bits (m + 1 - rt) rt)) ⟨trivial, hsum'⟩, hw0⟩
+            have hiz := isZero_causal (F := F) (H := H) s _ harg
+            refine causal_bind_lin (Q := Popt) hiz fun s' z _ hz => ?_
+            refine ⟨by simp, fun w hw => ?_⟩
+            simp only [Circuit.output_pure, Option.some.injEq] at hw
+            subst hw
+            simpa using (⟨trivial, hz⟩ : (1 - z).auxBelow s')
+        · have hbit_f : bound.testBit m = false := Bool.eq_false_iff.mpr hbit
+          simp only [hbit_f, Bool.false_eq_true, ↓reduceIte]
+          set rf := constBitRunLen bound false (m + 1)
+          have hsum' : (Lin.compact (sumBitsRange bits (m + 1 - rf) rf)).auxBelow s :=
+            bits_auxBelow_compact s (sumBitsRange_auxBelow bits (m + 1 - rf) s hbs rf)
+          cases res with
+          | none =>
+            refine ⟨by simp, fun w hw => ?_⟩
+            simp at hw
+          | some w0 =>
+            have hw0 : w0.auxBelow s := hres w0 rfl
+            have harg : (Lin.compact (Lin.compact (sumBitsRange bits (m + 1 - rf) rf) + (1 - w0))).auxBelow s :=
+              bits_auxBelow_compact s (l := Lin.compact (sumBitsRange bits (m + 1 - rf) rf) + (1 - w0))
+                ⟨hsum', ⟨trivial, hw0⟩⟩
+            have hiz := isZero_causal (F := F) (H := H) s _ harg
+            refine causal_bind_lin (Q := Popt) hiz fun s' z _ hz => ?_
+            refine ⟨by simp, fun w hw => ?_⟩
+            simp only [Circuit.output_pure, Option.some.injEq] at hw
+            subst hw
+            simpa using hz
+      · dsimp only
+        rw [lessThanConstFastAux]
+        rw [dite_eq_right (show ¬ (3 ≤ constBitRunLen bound (bound.testBit m) (m + 1) ∧
+            constBitRunLen bound (bound.testBit m) (m + 1) + 1 < PrimeField.modulus F) from hrun)]
+        have hprev := ih_strong m (Nat.lt_succ_self m) n hb
+        refine causal_bind (P := Popt) (Q := Popt) hprev fun s res hns hres => ?_
+        have hbm : (bits.getD m 0).auxBelow s := by
+          by_cases hm : m < k
+          · simpa [Vector.getD, Array.getD, hm] using (hb m hm).mono hns
+          · simp [Vector.getD, Array.getD, hm]
+        cases bound.testBit m with
+        | true =>
+          simp only [↓reduceIte]
+          cases res with
+          | none =>
+            refine ⟨by simp, fun w hw => ?_⟩
+            simp only [Circuit.output_pure, Option.some.injEq] at hw
+            subst hw
+            simpa using (⟨trivial, hbm⟩ : (1 - bits.getD m 0).auxBelow s)
+          | some w0 =>
+            have hw0 : w0.auxBelow s := hres w0 rfl
+            have hor := boolOr_causal (F := F) (H := H) s (1 - bits.getD m 0, w0) ⟨⟨trivial, hbm⟩, hw0⟩
+            refine causal_bind_lin (Q := Popt) hor fun s' res' _ hres' => ?_
+            refine ⟨by simp, fun w hw => ?_⟩
+            simp only [Circuit.output_pure, Option.some.injEq] at hw
+            subst hw
+            simpa using hres'
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          cases res with
+          | none =>
+            refine ⟨by simp, fun w hw => ?_⟩
+            simp at hw
+          | some w0 =>
+            have hw0 : w0.auxBelow s := hres w0 rfl
+            have hand := boolAnd_causal (F := F) (H := H) s (1 - bits.getD m 0, w0) ⟨⟨trivial, hbm⟩, hw0⟩
+            refine causal_bind_lin (Q := Popt) hand fun s' res' _ hres' => ?_
+            refine ⟨by simp, fun w hw => ?_⟩
+            simp only [Circuit.output_pure, Option.some.injEq] at hw
+            subst hw
+            simpa using hres'
+
+theorem lessThanConstFast_causal (k bound : Nat) :
+    GadgetCausal (F := F) (H := H) (In := Vec k) (Out := Single) (lessThanConstFast k bound) := by
+  intro n bits hb
+  simp only [lessThanConstFast, allWires_vecOf, allWires_single] at hb ⊢
+  by_cases hle : 2 ^ k ≤ bound
+  · simp [hle]
+  · simp only [hle, ↓reduceIte, opsCausal_scope, output_scope, size_scope]
+    have haux := lessThanConstFastAux_causal (F := F) (H := H) bound bits k n hb
+    refine causal_bind
+      (P := fun s (res : Option (Lin F)) => ∀ (w : Lin F), res = some w → w.auxBelow s)
+      (Q := fun s (w : Lin F) => w.auxBelow s) haux fun s res _ hres => ?_
+    cases res with
+    | none => simp
+    | some w => simpa using hres w rfl
+
+theorem assertLessThanConstFast_causal (k bound : Nat) :
+    GadgetCausal (F := F) (H := H) (In := Vec k) (Out := UnitShape)
+      (assertLessThanConstFast k bound) := by
+  intro n bits hb
+  simp only [assertLessThanConstFast, allWires_vecOf, allWires_const] at hb ⊢
+  have hlt := lessThanConstFast_causal (F := F) (H := H) k bound n bits hb
+  refine ⟨?_, trivial⟩
+  simp [assertEq, hlt.1]
+
+theorem toBitsStrictFast_causal (k bound : Nat) :
+    GadgetCausal (F := F) (H := H) (In := Single) (Out := Vec k) (toBitsStrictFast k bound) := by
+  intro n x hx
+  simp only [toBitsStrictFast, allWires_single, allWires_vecOf, opsCausal_scope, output_scope,
+    size_scope, opsCausal_bind_guard, output_bind_guard, size_bind_guard] at hx ⊢
+  have htb := toBitsUnchecked_causal (F := F) (H := H) k n x hx
+  refine causal_bind_vec (Q := fun m (v : Vector (Lin F) k) => ∀ (i : Nat) (hi : i < k), v[i].auxBelow m)
+    htb fun m bits _ hbits => ?_
+  have hlt := assertLessThanConstFast_causal (F := F) (H := H) k bound m bits hbits
+  refine causal_seq (Q := fun m' (v : Vector (Lin F) k) => ∀ (i : Nat) (hi : i < k), v[i].auxBelow m')
+    hlt.1 fun m' hmm' => ?_
+  simpa using fun i hi => (hbits i hi).mono hmm'
+
+theorem toBitsCanonicalFast_causal (k : Nat) :
+    GadgetCausal (F := F) (H := H) (In := Single) (Out := Vec k) (toBitsCanonicalFast k) := by
+  intro n x hx
+  simp only [toBitsCanonicalFast, opsCausal_bind_guard, output_bind_guard, size_bind_guard]
+  exact toBitsStrictFast_causal k (PrimeField.modulus F) n x hx
+
+end LessThanConstFastCausal
+
+section VerifiedFast
+
+variable {F H : Type} [FieldModel F]
+
+theorem lessThanConstFast_verified (k bound : Nat) :
+    (lessThanConstSpec (F := F) (H := H) k bound).Verified (lessThanConstFast k bound) :=
+  ⟨lessThanConstFast_implements k bound, lessThanConstFast_causal k bound⟩
+
+theorem assertLessThanConstFast_verified (k bound : Nat) :
+    (assertLessThanConstSpec (F := F) (H := H) k bound).Verified (assertLessThanConstFast k bound) :=
+  ⟨assertLessThanConstFast_implements k bound, assertLessThanConstFast_causal k bound⟩
+
+theorem toBitsStrictFast_verified (k bound : Nat) (hbound : bound ≤ FieldModel.modulus F) :
+    (toBitsStrictSpec (F := F) (H := H) k bound).Verified (Out := Vec k)
+      (toBitsStrictFast (F := F) (H := H) k bound) :=
+  ⟨toBitsStrictFast_implements k bound hbound, toBitsStrictFast_causal k bound⟩
+
+theorem toBitsCanonicalFast_verified (k : Nat) (hk : FieldModel.modulus F ≤ 2 ^ k) :
+    (toBitsStrictModulusSpec (F := F) (H := H) k).Verified (Out := Vec k)
+      (toBitsCanonicalFast (F := F) (H := H) k) :=
+  ⟨toBitsCanonicalFast_implements k hk, toBitsCanonicalFast_causal k⟩
+
+end VerifiedFast
+
 end Lurk

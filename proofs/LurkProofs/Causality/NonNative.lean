@@ -848,6 +848,302 @@ theorem limbsMulAddMod_causal (w cw : Nat) {k : Nat} (mLimbs : Limbs k F) :
       (fun inp => limbsMulAddMod w cw mLimbs inp.1 inp.2.1 inp.2.2) :=
   limbsMulAddModWith_causal (limbsMulMod_causal w cw mLimbs) (limbsAddMod_causal w mLimbs)
 
+private theorem genCausal_of_limbs₃ {k n : Nat} {α : Type}
+    (f : H → Limbs k F → Limbs k F → Limbs k F → α) {a b c : Limbs k (Lin F)}
+    (ha : ∀ (i : Nat) (hi : i < k), a.limbs[i].auxBelow n)
+    (hb : ∀ (i : Nat) (hi : i < k), b.limbs[i].auxBelow n)
+    (hc : ∀ (i : Nat) (hi : i < k), c.limbs[i].auxBelow n) :
+    GenCausal n (fun h env =>
+      f h (evalShape (In := Limbs k) env a) (evalShape (In := Limbs k) env b)
+        (evalShape (In := Limbs k) env c)) :=
+  fun _ _ _ hagree => by
+    dsimp only
+    rw [evalShape_limbs_eq_of_agreeBelow hagree ha,
+      evalShape_limbs_eq_of_agreeBelow hagree hb,
+      evalShape_limbs_eq_of_agreeBelow hagree hc]
+
+private theorem mapList_toBits_causal (w : Nat) :
+    ∀ (xs : List (Lin F)) (n : Nat),
+      (∀ (i : Nat) (hi : i < xs.length), xs[i].auxBelow n) →
+      OpsCausal n ((Circuit.mapList xs (toBits (H := H) w)).ops n) ∧
+        ∀ (i : Nat) (hi : i < ((Circuit.mapList xs (toBits (H := H) w)).output n).length)
+          (j : Nat) (hj : j < w),
+          ((Circuit.mapList xs (toBits (H := H) w)).output n)[i][j].auxBelow
+            (n + (Circuit.mapList xs (toBits (H := H) w)).size n)
+  | [], n, _ => by simp [Circuit.mapList]
+  | x :: xs, n, hx => by
+    simp only [Circuit.mapList]
+    have hx0 : x.auxBelow n := hx 0 (by simp)
+    have htb := toBits_causal (F := F) (H := H) w n x hx0
+    refine causal_bind_vec
+      (Q := fun s (ys : List (Vector (Lin F) w)) =>
+        ∀ (i : Nat) (hi : i < ys.length) (j : Nat) (hj : j < w), ys[i][j].auxBelow s)
+      htb fun m bits hnm hbits => ?_
+    have hrest := mapList_toBits_causal w xs m fun i hi =>
+      (hx (i + 1) (by simpa using Nat.succ_lt_succ hi)).mono hnm
+    refine causal_bind
+      (P := fun s (ys : List (Vector (Lin F) w)) =>
+        ∀ (i : Nat) (hi : i < ys.length) (j : Nat) (hj : j < w), ys[i][j].auxBelow s)
+      (Q := fun s (ys : List (Vector (Lin F) w)) =>
+        ∀ (i : Nat) (hi : i < ys.length) (j : Nat) (hj : j < w), ys[i][j].auxBelow s)
+      hrest fun s ys hms hys => ?_
+    refine ⟨by simp, fun i hi j hj => ?_⟩
+    simp only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero] at hi ⊢
+    cases i with
+    | zero => exact (hbits j hj).mono hms
+    | succ i' => exact hys i' (by simpa using hi) j hj
+
+theorem assertLimbsCanonicalFast_causal (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
+    GadgetCausal (F := F) (H := H) (In := Limbs k) (Out := UnitShape)
+      (assertLimbsCanonicalFast w mLimbs) := by
+  intro n x hx
+  simp only [assertLimbsCanonicalFast, allWires_limbs, allWires_const, opsCausal_scope,
+    output_scope, size_scope, opsCausal_bind_guard, output_bind_guard, size_bind_guard,
+    and_true] at hx ⊢
+  have hmapList := mapList_toBits_causal (H := H) w x.limbs.toList n fun i hi => by
+    have hik : i < k := by simpa using hi
+    simpa using hx i hik
+  have hmap : OpsCausal n ((Circuit.mapVec x.limbs (toBits (H := H) w)).ops n) ∧
+      ∀ (i : Nat) (hi : i < k) (j : Nat) (hj : j < w),
+        ((Circuit.mapVec x.limbs (toBits (H := H) w)).output n)[i][j].auxBelow
+          (n + (Circuit.mapVec x.limbs (toBits (H := H) w)).size n) := by
+    refine ⟨by rw [Circuit.ops_mapVec]; exact hmapList.1, fun i hi => ?_⟩
+    have hget : ((Circuit.mapVec x.limbs (toBits (H := H) w)).output n)[i] =
+        ((Circuit.mapList x.limbs.toList (toBits (H := H) w)).output n)[i]'(by
+          rw [Circuit.length_output_mapList]; simpa using hi) := by
+      simp [← Circuit.toList_output_mapVec]
+    have hsz : (Circuit.mapVec x.limbs (toBits (H := H) w)).size n =
+        (Circuit.mapList x.limbs.toList (toBits (H := H) w)).size n := by
+      simp [Circuit.size, Circuit.ops_mapVec]
+    rw [hget, hsz]
+    exact hmapList.2 i (by rw [Circuit.length_output_mapList]; simpa using hi)
+  refine (causal_bind
+    (P := fun s (limbBits : Vector (Vector (Lin F) w) k) =>
+      ∀ (i : Nat) (hi : i < k) (j : Nat) (hj : j < w), limbBits[i][j].auxBelow s)
+    (Q := fun _ (_ : Unit) => True) hmap fun s limbBits _ hbits => ?_).1
+  have hflat : ∀ (idx : Nat) (hidx : idx < k * w), (flattenLimbBits limbBits)[idx].auxBelow s := by
+    intro idx hidx
+    simp only [flattenLimbBits, Vector.getElem_ofFn]
+    have hwPos : 0 < w := by
+      rcases Nat.eq_zero_or_pos w with rfl | hpos
+      · exact absurd hidx (by simp)
+      · exact hpos
+    exact hbits (idx / w) (Nat.div_lt_of_lt_mul (Nat.mul_comm k w ▸ hidx))
+      (idx % w) (Nat.mod_lt idx hwPos)
+  exact assertLessThanConstFast_causal (k * w) (limbsToNat w mLimbs) s (flattenLimbBits limbBits)
+    hflat
+
+private theorem schoolbookColConstLinAux_auxBelow {k n : Nat} (q : Limbs k (Lin F))
+    (mLimbs : Limbs k F) (t : Nat) (hq : ∀ (i : Nat) (hi : i < k), q.limbs[i].auxBelow n) :
+    ∀ (m : Nat) (hm : m ≤ k), (schoolbookColConstLinAux q mLimbs t m hm).auxBelow n
+  | 0, _ => trivial
+  | m + 1, hm => by
+    simp only [schoolbookColConstLinAux]
+    have hprev := schoolbookColConstLinAux_auxBelow q mLimbs t hq m (Nat.le_of_succ_le hm)
+    by_cases hcond : m ≤ t ∧ t - m < k
+    · simp only [dite_eq_left hcond]
+      exact ⟨hprev, hq m hm⟩
+    · simp only [dite_eq_right hcond]
+      exact hprev
+
+private theorem mulAddNegColLin_auxBelow {k n : Nat} (mLimbs : Limbs k F)
+    (qLo : Limbs k (Lin F)) (qHi : Lin F) (rem : Limbs k (Lin F)) (t : Nat)
+    (hqLo : ∀ (i : Nat) (hi : i < k), qLo.limbs[i].auxBelow n)
+    (hqHi : qHi.auxBelow n)
+    (hrem : ∀ (i : Nat) (hi : i < k), rem.limbs[i].auxBelow n) :
+    (mulAddNegColLin mLimbs qLo qHi rem t).auxBelow n := by
+  simp only [mulAddNegColLin, schoolbookColConstLin]
+  have h1 := schoolbookColConstLinAux_auxBelow qLo mLimbs t hqLo k (Nat.le_refl k)
+  have h2 : (if h : k ≤ t ∧ t - k < k then Lin.scale mLimbs.limbs[t - k] qHi else 0).auxBelow n := by
+    by_cases h : k ≤ t ∧ t - k < k
+    · simp only [dite_eq_left h]; exact hqHi
+    · simp only [dite_eq_right h]; trivial
+  have h3 : (if h : t < k then rem.limbs[t] else 0).auxBelow n := by
+    by_cases h : t < k
+    · simp only [dite_eq_left h]; exact hrem t h
+    · simp only [dite_eq_right h]; trivial
+  exact lin_auxBelow_compact n ⟨⟨h1, h2⟩, h3⟩
+
+private theorem mulAddPosColGadget_causal {k : Nat} (x₁ r x₂ : Limbs k (Lin F)) (t n : Nat)
+    (hx1 : ∀ (i : Nat) (hi : i < k), x₁.limbs[i].auxBelow n)
+    (hr : ∀ (i : Nat) (hi : i < k), r.limbs[i].auxBelow n)
+    (hx2 : ∀ (i : Nat) (hi : i < k), x₂.limbs[i].auxBelow n) :
+    OpsCausal n ((mulAddPosColGadget (H := H) x₁ r x₂ t).ops n) ∧
+      ((mulAddPosColGadget (H := H) x₁ r x₂ t).output n).auxBelow
+        (n + (mulAddPosColGadget (H := H) x₁ r x₂ t).size n) := by
+  simp only [mulAddPosColGadget]
+  have hsc := schoolbookColGadget_causal (F := F) (H := H) t n (r, x₂) ⟨hr, hx2⟩
+  refine causal_bind_lin (Q := fun s (w : Lin F) => w.auxBelow s) hsc fun s rx hns hrx => ?_
+  by_cases h : t < k
+  · simp only [dite_eq_left h]
+    refine ⟨by simp, ?_⟩
+    simpa only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero] using
+      lin_auxBelow_compact s (l := rx + x₁.limbs[t]) ⟨hrx, (hx1 t h).mono hns⟩
+  · simp only [dite_eq_right h]
+    refine ⟨by simp, ?_⟩
+    simpa only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero] using
+      lin_auxBelow_compact s hrx
+
+private theorem mulAddSuperColCarryAux_causal (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x₁ r x₂ qLo : Limbs k (Lin F)) (qHi : Lin F) (rem : Limbs k (Lin F))
+    (m n : Nat)
+    (hx1 : ∀ (i : Nat) (hi : i < k), x₁.limbs[i].auxBelow n)
+    (hr : ∀ (i : Nat) (hi : i < k), r.limbs[i].auxBelow n)
+    (hx2 : ∀ (i : Nat) (hi : i < k), x₂.limbs[i].auxBelow n)
+    (hqLo : ∀ (i : Nat) (hi : i < k), qLo.limbs[i].auxBelow n)
+    (hqHi : qHi.auxBelow n)
+    (hrem : ∀ (i : Nat) (hi : i < k), rem.limbs[i].auxBelow n) :
+    OpsCausal n ((mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).ops n) ∧
+      ((mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).output n).auxBelow
+        (n + (mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).size n) := by
+  induction m generalizing n with
+  | zero =>
+      simp [mulAddSuperColCarryAux]
+  | succ m ih =>
+      have hprev := ih n hx1 hr hx2 hqLo hqHi hrem
+      simp only [mulAddSuperColCarryAux]
+      refine causal_bind_lin (Q := fun s (c : Lin F) => c.auxBelow s) hprev
+        fun n1 cIn hn1 hcIn => ?_
+      have hp0 := mulAddPosColGadget_causal (H := H) x₁ r x₂ (2 * m) n1
+        (fun i hi => (hx1 i hi).mono hn1) (fun i hi => (hr i hi).mono hn1)
+        (fun i hi => (hx2 i hi).mono hn1)
+      refine causal_bind_lin (Q := fun s (c : Lin F) => c.auxBelow s) hp0
+        fun n2 pos0 hn2 hpos0 => ?_
+      have hn12 : n ≤ n2 := Nat.le_trans hn1 hn2
+      have hp1 := mulAddPosColGadget_causal (H := H) x₁ r x₂ (2 * m + 1) n2
+        (fun i hi => (hx1 i hi).mono hn12) (fun i hi => (hr i hi).mono hn12)
+        (fun i hi => (hx2 i hi).mono hn12)
+      refine causal_bind_lin (Q := fun s (c : Lin F) => c.auxBelow s) hp1
+        fun n3 pos1 hn3 hpos1 => ?_
+      have hn13 : n ≤ n3 := Nat.le_trans hn12 hn3
+      have hposSup : (Lin.compact (pos0 + Lin.scale ((2 ^ w : Nat) : F) pos1)).auxBelow n3 :=
+        lin_auxBelow_compact n3 ⟨hpos0.mono hn3, hpos1⟩
+      have hnegSup : (Lin.compact (mulAddNegColLin mLimbs qLo qHi rem (2 * m) +
+          Lin.scale ((2 ^ w : Nat) : F) (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)))).auxBelow n3 :=
+        lin_auxBelow_compact n3 ⟨
+          mulAddNegColLin_auxBelow mLimbs qLo qHi rem (2 * m)
+            (fun i hi => (hqLo i hi).mono hn13) (hqHi.mono hn13) (fun i hi => (hrem i hi).mono hn13),
+          mulAddNegColLin_auxBelow mLimbs qLo qHi rem (2 * m + 1)
+            (fun i hi => (hqLo i hi).mono hn13) (hqHi.mono hn13) (fun i hi => (hrem i hi).mono hn13)⟩
+      have hgenC : GenCausal (H := H) n3 (fun _ env =>
+          let lhs := PrimeField.toNat ((Lin.compact (pos0 + Lin.scale ((2 ^ w : Nat) : F) pos1)).eval env) +
+            PrimeField.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w)
+          let rhs := PrimeField.toNat ((Lin.compact (mulAddNegColLin mLimbs qLo qHi rem (2 * m) +
+            Lin.scale ((2 ^ w : Nat) : F) (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)))).eval env) +
+            2 ^ (cw + 1)
+          (((lhs - rhs) / 2 ^ (2 * w) : Nat) : F)) :=
+        GenCausal.of_lin₃_map (fun _ pv cv nv =>
+          let lhs := PrimeField.toNat pv + PrimeField.toNat cv + 2 ^ (cw + 1) * 2 ^ (2 * w)
+          let rhs := PrimeField.toNat nv + 2 ^ (cw + 1)
+          (((lhs - rhs) / 2 ^ (2 * w) : Nat) : F))
+          hposSup ((hcIn.mono hn2).mono hn3) hnegSup
+      have hrng := assertRangeBits_causal (F := F) (H := H) (cw + 2) (n3 + 1)
+        (.var (.aux n3)) (by simp)
+      refine ⟨?_, ?_⟩
+      · simp only [opsCausal_bind, opsCausal_alloc_circuit, output_alloc, size_alloc,
+          assertEq, opsCausal_enforce_circuit, size_enforce, opsCausal_pure,
+          Nat.add_zero, and_true]
+        exact ⟨hgenC, hrng.1⟩
+      · simp only [Circuit.output_bind, Circuit.size_bind, output_alloc, size_alloc,
+          assertEq, size_enforce, Circuit.output_pure, Circuit.size_pure,
+          Nat.add_zero, Lin.auxBelow_var_aux]
+        omega
+
+theorem limbsMulAddModGrouped_causal (w cw : Nat) {k : Nat} (mLimbs : Limbs k F) :
+    GadgetCausal (F := F) (H := H) (In := Triple (Limbs k) (Limbs k) (Limbs k)) (Out := Limbs k)
+      (fun inp => limbsMulAddModGrouped w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
+  intro n inp hinp
+  simp only [limbsMulAddModGrouped, allWires_both, allWires_limbs, opsCausal_scope,
+    output_scope, size_scope, opsCausal_bind_guard, output_bind_guard, size_bind_guard] at hinp ⊢
+  let Qout : Nat → Limbs k (Lin F) → Prop :=
+    fun s out => ∀ (i : Nat) (hi : i < k), out.limbs[i].auxBelow s
+  have hwQLo := allocN_limbs_causal (F := F) (H := H) n _
+    (genCausal_of_limbs₃ (fun _ x1v rv x2v =>
+      let mNat := limbsToNat w mLimbs
+      let bkNat := (2 ^ w) ^ k
+      let qVal := if mNat = 0 then 0 else (limbsToNat w x1v + limbsToNat w rv * limbsToNat w x2v) / mNat
+      (natToLimbs (F := F) k w (qVal % bkNat)).limbs) hinp.1 hinp.2.1 hinp.2.2)
+  refine causal_bind_vec (Q := Qout) hwQLo fun m1 qLoVec hm1 hqLoVec => ?_
+  let genQHi : H → Env F → F := fun _ env =>
+    let mNat := limbsToNat w mLimbs
+    let bkNat := (2 ^ w) ^ k
+    let qVal := if mNat = 0 then 0 else
+      (limbsToNat w (evalShape (In := Limbs k) env inp.1) +
+       limbsToNat w (evalShape (In := Limbs k) env inp.2.1) *
+       limbsToNat w (evalShape (In := Limbs k) env inp.2.2)) / mNat
+    ((qVal / bkNat : Nat) : F)
+  have hwQHi : OpsCausal m1 ((alloc (H := H) genQHi).ops m1) ∧
+      ((alloc (H := H) genQHi).output m1).auxBelow (m1 + (alloc (H := H) genQHi).size m1) := by
+    refine ⟨?_, by simp [output_alloc, size_alloc]⟩
+    simpa only [opsCausal_alloc_circuit, genQHi] using
+      genCausal_of_limbs₃ (fun _ x1v rv x2v =>
+        let mNat := limbsToNat w mLimbs
+        let bkNat := (2 ^ w) ^ k
+        let qVal := if mNat = 0 then 0 else (limbsToNat w x1v + limbsToNat w rv * limbsToNat w x2v) / mNat
+        ((qVal / bkNat : Nat) : F))
+        (fun i hi => (hinp.1 i hi).mono hm1)
+        (fun i hi => (hinp.2.1 i hi).mono hm1)
+        (fun i hi => (hinp.2.2 i hi).mono hm1)
+  refine causal_bind_lin (Q := Qout) hwQHi fun m2 qHi hm2 hqHi => ?_
+  have hm12 : n ≤ m2 := Nat.le_trans hm1 hm2
+  have hwRem := allocN_limbs_causal (F := F) (H := H) m2 _
+    (genCausal_of_limbs₃ (fun _ x1v rv x2v =>
+      let mNat := limbsToNat w mLimbs
+      let rVal := if mNat = 0 then 0 else (limbsToNat w x1v + limbsToNat w rv * limbsToNat w x2v) % mNat
+      (natToLimbs (F := F) k w rVal).limbs)
+      (fun i hi => (hinp.1 i hi).mono hm12)
+      (fun i hi => (hinp.2.1 i hi).mono hm12)
+      (fun i hi => (hinp.2.2 i hi).mono hm12))
+  refine causal_bind_vec (Q := Qout) hwRem fun m3 remVec hm3 hremVec => ?_
+  let qLo : Limbs k (Lin F) := ⟨qLoVec⟩
+  let rem : Limbs k (Lin F) := ⟨remVec⟩
+  have hqLo3 : ∀ (i : Nat) (hi : i < k), qLo.limbs[i].auxBelow m3 :=
+    fun i hi => ((hqLoVec i hi).mono hm2).mono hm3
+  have hrq := assertLimbsRange_causal (F := F) (H := H) w m3 qLo hqLo3
+  refine causal_seq (Q := Qout) hrq.1 fun m4 hm4 => ?_
+  refine causal_seq (Q := Qout) (by simp [assertBool]) fun m5 hm5 => ?_
+  have hrem5 : ∀ (i : Nat) (hi : i < k), rem.limbs[i].auxBelow m5 :=
+    fun i hi => ((hremVec i hi).mono hm4).mono hm5
+  have hcan := assertLimbsCanonicalFast_causal (F := F) (H := H) w mLimbs m5 rem hrem5
+  refine causal_seq (Q := Qout) hcan.1 fun m6 hm6 => ?_
+  have hm16 : n ≤ m6 := Nat.le_trans hm12 (Nat.le_trans hm3 (Nat.le_trans hm4 (Nat.le_trans hm5 hm6)))
+  have hcar := mulAddSuperColCarryAux_causal (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2 qLo qHi rem
+    (k - 1) m6
+    (fun i hi => (hinp.1 i hi).mono hm16)
+    (fun i hi => (hinp.2.1 i hi).mono hm16)
+    (fun i hi => (hinp.2.2 i hi).mono hm16)
+    (fun i hi => ((hqLo3 i hi).mono hm4).mono (Nat.le_trans hm5 hm6))
+    (((hqHi.mono hm3).mono hm4).mono (Nat.le_trans hm5 hm6))
+    (fun i hi => (hrem5 i hi).mono hm6)
+  refine causal_bind_lin (Q := Qout) hcar fun m7 _ hm7 _ => ?_
+  have hm17 : n ≤ m7 := Nat.le_trans hm16 hm7
+  have hp0 := mulAddPosColGadget_causal (H := H) inp.1 inp.2.1 inp.2.2 (2 * (k - 1)) m7
+    (fun i hi => (hinp.1 i hi).mono hm17)
+    (fun i hi => (hinp.2.1 i hi).mono hm17)
+    (fun i hi => (hinp.2.2 i hi).mono hm17)
+  refine causal_bind_lin (Q := Qout) hp0 fun m8 _ hm8 _ => ?_
+  have hm18 : n ≤ m8 := Nat.le_trans hm17 hm8
+  have hp1 := mulAddPosColGadget_causal (H := H) inp.1 inp.2.1 inp.2.2 (2 * (k - 1) + 1) m8
+    (fun i hi => (hinp.1 i hi).mono hm18)
+    (fun i hi => (hinp.2.1 i hi).mono hm18)
+    (fun i hi => (hinp.2.2 i hi).mono hm18)
+  refine causal_bind_lin (Q := Qout) hp1 fun m9 _ hm9 _ => ?_
+  refine causal_seq (Q := Qout) (by simp [assertEq]) fun m10 hm10 => ?_
+  refine ⟨by simp, fun i hi => ?_⟩
+  simp only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero]
+  exact (((((hrem5 i hi).mono hm6).mono hm7).mono hm8).mono hm9).mono hm10
+
+theorem limbsMulAddModFast_causal (w cw : Nat) {k : Nat} (mLimbs : Limbs k F) :
+    GadgetCausal (F := F) (H := H) (In := Triple (Limbs k) (Limbs k) (Limbs k)) (Out := Limbs k)
+      (fun inp => limbsMulAddModFast w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
+  intro n inp hinp
+  by_cases hfast : 1 ≤ k ∧ 1 ≤ w ∧ k * 2 ^ w ≤ 2 ^ cw ∧
+      2 ^ (2 * w + cw + 3) ≤ PrimeField.modulus F
+  · simp only [limbsMulAddModFast, hfast]
+    exact limbsMulAddModGrouped_causal w cw mLimbs n inp hinp
+  · simp only [limbsMulAddModFast, hfast, ↓reduceIte]
+    exact limbsMulAddMod_causal w cw mLimbs n inp hinp
+
 end Causality
 
 /-! ## Bundled verification (`Verified` / `AssertSpec.Verified`) -/
@@ -1003,6 +1299,21 @@ theorem limbsMulAddMod_verified {w cw k : Nat} {mLimbs : Limbs k F}
       (fun inp => limbsMulAddMod w cw mLimbs inp.1 inp.2.1 inp.2.2) :=
   ⟨limbsMulAddMod_implements hw1 hcw hmod hmBd hmPos hAddMod,
    limbsMulAddMod_causal w cw mLimbs⟩
+
+theorem assertLimbsCanonicalFast_verified {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
+    (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).Verified
+      (assertLimbsCanonicalFast w mLimbs) :=
+  ⟨assertLimbsCanonicalFast_implements hw hmBd, assertLimbsCanonicalFast_causal w mLimbs⟩
+
+theorem limbsMulAddModFast_verified {w cw k : Nat} {mLimbs : Limbs k F}
+    (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw) (hmod : 2 ^ (w + cw) ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    (hAddMod : 2 ^ (w + 1) ≤ FieldModel.modulus F) :
+    (limbsMulAddModSpec (F := F) (H := H) w mLimbs).Verified
+      (fun inp => limbsMulAddModFast w cw mLimbs inp.1 inp.2.1 inp.2.2) :=
+  ⟨limbsMulAddModFast_implements hw1 hcw hmod hmBd hmPos hAddMod,
+   limbsMulAddModFast_causal w cw mLimbs⟩
 
 end Verified
 

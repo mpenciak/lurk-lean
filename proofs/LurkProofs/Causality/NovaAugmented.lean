@@ -516,7 +516,7 @@ theorem ivcStateHashCompact_causal {stateArity ioArity rate : Nat} (hr : 0 < rat
       (ivcStateHashCompact hr params) :=
   ivcStateHashGadgetWith_causal hr 64 255 novaHashBits (by decide)
     (poseidonPermCompactGadget_causal params)
-    (toBitsCanonical_causal 255)
+    (toBitsCanonicalFast_causal 255)
     (limbsOfBits_causal 4 64)
 
 theorem assertNativeMatchesLimbsWith_causal (w hashBits : Nat) {k : Nat}

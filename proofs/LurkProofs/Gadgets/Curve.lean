@@ -840,6 +840,118 @@ theorem scalarMulBitsGadget_implements {k : Nat} :
   scalarMulBitsWith_implements pointDoubleGadget_implements pointAddGadget_implements
     selectPointIn_implements
 
+/-! ## `pointDoubleCanon` and `scalarMulBitsOnCurveSpec` -/
+
+/-- Specification of `pointDoubleCanonWith`: for canonical points (`isInf` boolean and
+`isInf = 1 → y = 0`), outputs `pointDouble p`. -/
+def pointDoubleCanonSpec : Spec F H CurvePoint CurvePoint where
+  pre p := IsBool p.isInf ∧ (p.isInf = 1 → p.y = 0)
+  post p out := out = pointDouble p
+
+theorem pointDoubleCanonWith_sound {isZero' : Lin F → Circuit F H (Lin F)}
+    (hz : Sound isZero' isZeroSpec) :
+    Sound (pointDoubleCanonWith isZero') pointDoubleCanonSpec := by
+  intro n env p hpre hc
+  simp [pointDoubleCanonWith, square, mul] at hc
+  obtain ⟨hcZ, hxSq, hLam, hLamSq, hLamDx, hRx, hRy⟩ := hc
+  have hZ := hz n env (p.y + p.y) trivial hcZ
+  simp only [isZeroSpec, evalShape_single, Lin.eval_add] at hZ
+  set z := (isZero' (p.y + p.y)).output n
+  change z.eval env = if p.y.eval env + p.y.eval env = 0 then 1 else 0 at hZ
+  simp only [pointDoubleCanonSpec, evalShape_curvePoint] at hpre ⊢
+  simp [pointDoubleCanonWith, square, mul]
+  unfold pointDouble
+  by_cases hinf : p.isInf.eval env ≠ 0
+  · have hinf1 : p.isInf.eval env = 1 := hpre.1.resolve_left hinf
+    have hy0 : p.y.eval env = 0 := hpre.2 hinf1
+    have h2y : p.y.eval env + p.y.eval env = 0 := by simp [hy0]
+    have hz1 : z.eval env = 1 := by rw [hZ]; simp [h2y]
+    rw [ite_eq_left hinf]
+    simp only [CurvePoint.inf]
+    rw [hz1] at hRx hRy
+    simp only [sub_self, zero_mul] at hRx hRy
+    ext
+    · exact hRx.symm
+    · exact hRy.symm
+    · exact hz1
+  · have hinf0 : p.isInf.eval env = 0 := Classical.not_not.mp hinf
+    rw [ite_eq_right hinf]
+    by_cases h2y : p.y.eval env + p.y.eval env = 0
+    · rw [ite_eq_left h2y]
+      simp only [CurvePoint.inf]
+      have hz1 : z.eval env = 1 := by rw [hZ]; simp [h2y]
+      rw [hz1] at hRx hRy
+      simp only [sub_self, zero_mul] at hRx hRy
+      ext
+      · exact hRx.symm
+      · exact hRy.symm
+      · exact hz1
+    · rw [ite_eq_right h2y]
+      have hz0 : z.eval env = 0 := by rw [hZ]; simp [h2y]
+      rw [hz0, add_zero] at hLam
+      have hlam_eq : env.aux (n + (isZero' (p.y + p.y)).size n + 1) =
+          ((3 : Nat) : F) * p.x.eval env * p.x.eval env * (p.y.eval env + p.y.eval env)⁻¹ := by
+        have hmul : (p.y.eval env + p.y.eval env) *
+              env.aux (n + (isZero' (p.y + p.y)).size n + 1) =
+            ((3 : Nat) : F) * (p.x.eval env * p.x.eval env) := by
+          simp only [Nat.cast_ofNat]
+          rw [hLam, ← hxSq]
+        calc env.aux (n + (isZero' (p.y + p.y)).size n + 1)
+            = (p.y.eval env + p.y.eval env)⁻¹ *
+                ((p.y.eval env + p.y.eval env) *
+                  env.aux (n + (isZero' (p.y + p.y)).size n + 1)) := by
+              rw [inv_mul_cancel_left₀ h2y]
+          _ = (p.y.eval env + p.y.eval env)⁻¹ *
+                (((3 : Nat) : F) * (p.x.eval env * p.x.eval env)) := by rw [hmul]
+          _ = ((3 : Nat) : F) * p.x.eval env * p.x.eval env * (p.y.eval env + p.y.eval env)⁻¹ := by
+              ring
+      rw [hz0, sub_zero, one_mul] at hRx hRy
+      ext
+      · rw [← hRx, ← hLamSq, hlam_eq]
+      · rw [← hRy, ← hLamDx, ← hLamSq, hlam_eq]
+      · exact hz0
+
+theorem pointDoubleCanonWith_complete {isZero' : Lin F → Circuit F H (Lin F)}
+    (hz : Implements isZero' isZeroSpec) :
+    Complete (pointDoubleCanonWith isZero') pointDoubleCanonSpec := by
+  intro n h env p hpre _ hh
+  simp [pointDoubleCanonWith, square, mul] at hh ⊢
+  obtain ⟨hhZ, hxSq, hLam, hLamSq, hLamDx, hRx, hRy⟩ := hh
+  have hcZ : ConstraintsHold env ((isZero' (p.y + p.y)).ops n) :=
+    hz.complete n h env (p.y + p.y) trivial trivial hhZ
+  have hZ := hz.sound n env (p.y + p.y) trivial hcZ
+  simp only [isZeroSpec, evalShape_single, Lin.eval_add] at hZ
+  have hden : p.y.eval env + p.y.eval env + ((isZero' (p.y + p.y)).output n).eval env ≠ 0 := by
+    rw [hZ]
+    by_cases h2y : p.y.eval env + p.y.eval env = 0
+    · simp [h2y]
+    · simp [h2y]
+  refine ⟨hcZ, hxSq.symm, ?_, hLamSq.symm, hLamDx.symm, hRx.symm, hRy.symm⟩
+  erw [hLam]
+  calc (p.y.eval env + p.y.eval env + ((isZero' (p.y + p.y)).output n).eval env) *
+        (3 * env.aux (n + (isZero' (p.y + p.y)).size n) *
+          (p.y.eval env + p.y.eval env + ((isZero' (p.y + p.y)).output n).eval env)⁻¹)
+      = (p.y.eval env + p.y.eval env + ((isZero' (p.y + p.y)).output n).eval env) *
+          (p.y.eval env + p.y.eval env + ((isZero' (p.y + p.y)).output n).eval env)⁻¹ *
+          (3 * env.aux (n + (isZero' (p.y + p.y)).size n)) := by ring
+    _ = 3 * env.aux (n + (isZero' (p.y + p.y)).size n) := by
+        rw [mul_inv_cancel₀ hden, one_mul]
+
+theorem pointDoubleCanonWith_implements {isZero' : Lin F → Circuit F H (Lin F)}
+    (hz : Implements isZero' isZeroSpec) :
+    Implements (pointDoubleCanonWith isZero') pointDoubleCanonSpec :=
+  ⟨pointDoubleCanonWith_sound hz.sound, pointDoubleCanonWith_complete hz⟩
+
+theorem pointDoubleCanonGadget_implements :
+    Implements (pointDoubleCanonGadget (F := F) (H := H)) pointDoubleCanonSpec :=
+  pointDoubleCanonWith_implements isZero_implements
+
+/-- Specification of on-curve scalar multiplication: when `inp.point` lies on `y² = x³ + b`
+and every bit is boolean, outputs `scalarMulBits inp.point inp.bits`. -/
+def scalarMulBitsOnCurveSpec (b : F) {k : Nat} : Spec F H (ScalarMulInput k) CurvePoint where
+  pre inp := onCurve b inp.point ∧ ∀ j : Fin k, IsBool inp.bits[j]
+  post inp out := out = scalarMulBits inp.point inp.bits
+
 end GadgetProofs
 
 end Lurk

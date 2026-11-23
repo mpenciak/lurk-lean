@@ -216,6 +216,30 @@ def assertLimbsCanonical (w : Nat) {k : Nat} (mLimbs : Limbs k F)
   assertLimbsRange w x
   assertLimbsLessThanConst w mLimbs x
 
+/-- Flatten `k` per-limb `w`-bit vectors into a single LSB-first `(k * w)`-bit vector. -/
+def flattenLimbBits {α : Type} {k w : Nat} (limbBits : Vector (Vector α w) k) :
+    Vector α (k * w) :=
+  Vector.ofFn fun i : Fin (k * w) =>
+    have hwPos : 0 < w := by
+      rcases Nat.eq_zero_or_pos w with rfl | hpos
+      · exact absurd i.isLt (by simp)
+      · exact hpos
+    have hLimb : i.val / w < k := Nat.div_lt_of_lt_mul (Nat.mul_comm k w ▸ i.isLt)
+    have hBit : i.val % w < w := Nat.mod_lt i.val hwPos
+    (limbBits[i.val / w]'hLimb)[i.val % w]'hBit
+
+/-- Fast canonical limbs assertion implementing `assertLimbsCanonicalSpec w mLimbs`:
+decomposes each of the `k` limbs into `w` bits ONCE (`k * (w + 1)` constraints) and compares
+the concatenated `(k * w)`-bit vector against `limbsToNat w mLimbs` using `assertLessThanConstFast`
+(run-length compressed). Eliminates the redundant `k * (w + 1)` bit decompositions and reduces
+Pasta modulus comparisons from ~255c to ~80c. -/
+def assertLimbsCanonicalFast (w : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x : Limbs k (Lin F)) : Circuit F H Unit := scope "assertLimbsCanonicalFast" do
+  guard (limbsBoundedBool w mLimbs && 2 ^ w ≤ PrimeField.modulus F)
+    s!"assertLimbsCanonicalFast: invalid modulus limbs or 2^{w} > modulus {PrimeField.modulus F}"
+  let limbBits ← Circuit.mapVec x.limbs (toBits w)
+  assertLessThanConstFast (k * w) (limbsToNat w mLimbs) (flattenLimbBits limbBits)
+
 /-- Carry-propagating addition over the first `m` limbs, returning the `m` sum limbs in a
 `Vector (Lin F) m` and the carry-out bit. -/
 def limbsAddAux (w : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
@@ -544,6 +568,131 @@ def limbsMulAddModWith {k : Nat}
 def limbsMulAddMod (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
   limbsMulAddModWith (limbsMulMod w cw mLimbs) (limbsAddMod w mLimbs) x₁ r x₂
+
+/-- Constant-scaled schoolbook column `∑_{i+j=t, i < m} mLimbs[j] * q[i]` (0 constraints). -/
+def schoolbookColConstLinAux {k : Nat} (q : Limbs k (Lin F)) (mLimbs : Limbs k F) (t : Nat) :
+    (m : Nat) → m ≤ k → Lin F
+  | 0, _ => 0
+  | m + 1, hm =>
+    let prev := schoolbookColConstLinAux q mLimbs t m (Nat.le_of_succ_le hm)
+    if h : m ≤ t ∧ t - m < k then
+      prev + .scale mLimbs.limbs[t - m] q.limbs[m]
+    else prev
+
+/-- Constant-scaled schoolbook column `∑_{i+j=t} mLimbs[j] * q[i]` (0 constraints). -/
+def schoolbookColConstLin {k : Nat} (q : Limbs k (Lin F)) (mLimbs : Limbs k F) (t : Nat) : Lin F :=
+  schoolbookColConstLinAux q mLimbs t k (Nat.le_refl k)
+
+/-- Positive column `t` of `x₁ + r * x₂` in-circuit. -/
+def mulAddPosColGadget {k : Nat} (x₁ r x₂ : Limbs k (Lin F)) (t : Nat) : Circuit F H (Lin F) := do
+  let prod ← schoolbookColGadget r x₂ t
+  if h : t < k then
+    pure (Lin.compact (prod + x₁.limbs[t]))
+  else
+    pure (Lin.compact prod)
+
+/-- Negative column `t` of `(qLo + qHi * B^k) * m + rem` (0 constraints, pure linear). -/
+def mulAddNegColLin {k : Nat} (mLimbs : Limbs k F) (qLo : Limbs k (Lin F)) (qHi : Lin F)
+    (rem : Limbs k (Lin F)) (t : Nat) : Lin F :=
+  let qm := schoolbookColConstLin qLo mLimbs t
+  let qHiTerm : Lin F :=
+    if h : k ≤ t ∧ t - k < k then .scale mLimbs.limbs[t - k] qHi else 0
+  let remTerm : Lin F :=
+    if h : t < k then rem.limbs[t] else 0
+  Lin.compact (qm + qHiTerm + remTerm)
+
+/-- Propagate shifted non-negative carries across the first `m` base-`2^(2w)` super-columns
+`(2j, 2j+1)` of `x₁ + r * x₂ - (qLo + qHi * B^k) * m - rem = 0`.
+Each carry `c'_j = c_j + O` is offset by `O = 2^(cw + 1)` and range-checked to `cw + 2` bits. -/
+def mulAddSuperColCarryAux (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x₁ r x₂ qLo : Limbs k (Lin F)) (qHi : Lin F) (rem : Limbs k (Lin F)) :
+    (m : Nat) → Circuit F H (Lin F)
+  | 0 => pure (.const (((2 ^ (cw + 1) : Nat) : F)))
+  | m + 1 => do
+    let cIn ← mulAddSuperColCarryAux w cw mLimbs x₁ r x₂ qLo qHi rem m
+    let pos0 ← mulAddPosColGadget x₁ r x₂ (2 * m)
+    let pos1 ← mulAddPosColGadget x₁ r x₂ (2 * m + 1)
+    let baseNat : Nat := 2 ^ w
+    let baseF : F := (baseNat : F)
+    let b2Nat : Nat := 2 ^ (2 * w)
+    let b2F : F := (b2Nat : F)
+    let oNat : Nat := 2 ^ (cw + 1)
+    let oF : F := (oNat : F)
+    let ob2F : F := ((oNat * b2Nat : Nat) : F)
+    let pSup := Lin.compact (pos0 + .scale baseF pos1)
+    let nSup := Lin.compact (mulAddNegColLin mLimbs qLo qHi rem (2 * m) +
+      .scale baseF (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)))
+    let cOut ← alloc fun _ env =>
+      let lhs := PrimeField.toNat (pSup.eval env) + PrimeField.toNat (cIn.eval env) + oNat * b2Nat
+      let rhs := PrimeField.toNat (nSup.eval env) + oNat
+      (((lhs - rhs) / b2Nat : Nat) : F)
+    assertRangeBits (cw + 2) cOut
+    assertEq (pSup + cIn + .const ob2F) (nSup + .const oF + .scale b2F cOut)
+      "mulAddMod super-column carry"
+    pure cOut
+
+/-- Fused single-pass grouped-carry non-native modular multiply-add gadget computing
+`(x₁ + r * x₂) % m` when `1 ≤ k`, `1 ≤ w`, `k * 2^w ≤ 2^cw`, and `2^(2*w + cw + 3) ≤ modulus F`.
+Verifies `x₁ + r * x₂ = (qLo + qHi * B^k) * m + rem` and `rem < m` directly in `k` base-`2^(2w)`
+super-columns with `k - 1` shifted carries and zero `q * m` multiplication constraints.
+For Pasta (`k = 4, w = 64, cw = 66`): ~845 constraints (vs ~4,300–5,000 for `limbsMulAddMod`). -/
+def limbsMulAddModGrouped (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
+  scope "limbsMulAddModGrouped" do
+    guard (limbsBoundedBool w mLimbs && limbsToNat w mLimbs != 0 &&
+        2 ^ w ≤ PrimeField.modulus F)
+      s!"limbsMulAddModGrouped: invalid modulus limbs or 2^{w} > modulus {PrimeField.modulus F}"
+    let mNat := limbsToNat w mLimbs
+    let bkNat := (2 ^ w) ^ k
+    let qLoVec ← allocN k fun _ env =>
+      let x1Val := limbsToNat w (evalShape (In := Limbs k) env x₁)
+      let rVal := limbsToNat w (evalShape (In := Limbs k) env r)
+      let x2Val := limbsToNat w (evalShape (In := Limbs k) env x₂)
+      let qVal := if mNat = 0 then 0 else (x1Val + rVal * x2Val) / mNat
+      (natToLimbs (F := F) k w (qVal % bkNat)).limbs
+    let qHi ← alloc fun _ env =>
+      let x1Val := limbsToNat w (evalShape (In := Limbs k) env x₁)
+      let rVal := limbsToNat w (evalShape (In := Limbs k) env r)
+      let x2Val := limbsToNat w (evalShape (In := Limbs k) env x₂)
+      let qVal := if mNat = 0 then 0 else (x1Val + rVal * x2Val) / mNat
+      ((qVal / bkNat : Nat) : F)
+    let remVec ← allocN k fun _ env =>
+      let x1Val := limbsToNat w (evalShape (In := Limbs k) env x₁)
+      let rVal := limbsToNat w (evalShape (In := Limbs k) env r)
+      let x2Val := limbsToNat w (evalShape (In := Limbs k) env x₂)
+      let remVal := if mNat = 0 then 0 else (x1Val + rVal * x2Val) % mNat
+      (natToLimbs (F := F) k w remVal).limbs
+    let qLo : Limbs k (Lin F) := ⟨qLoVec⟩
+    let rem : Limbs k (Lin F) := ⟨remVec⟩
+    assertLimbsRange w qLo
+    assertBool qHi "mulAddMod qHi is boolean"
+    assertLimbsCanonicalFast w mLimbs rem
+    let cPrev ← mulAddSuperColCarryAux w cw mLimbs x₁ r x₂ qLo qHi rem (k - 1)
+    let pos0 ← mulAddPosColGadget x₁ r x₂ (2 * (k - 1))
+    let pos1 ← mulAddPosColGadget x₁ r x₂ (2 * (k - 1) + 1)
+    let baseNat : Nat := 2 ^ w
+    let baseF : F := (baseNat : F)
+    let b2Nat : Nat := 2 ^ (2 * w)
+    let oNat : Nat := 2 ^ (cw + 1)
+    let ob2F : F := ((oNat * b2Nat : Nat) : F)
+    let oPlusOb2F : F := ((oNat + oNat * b2Nat : Nat) : F)
+    let pSup := Lin.compact (pos0 + .scale baseF pos1)
+    let nSup := Lin.compact (mulAddNegColLin mLimbs qLo qHi rem (2 * (k - 1)) +
+      .scale baseF (mulAddNegColLin mLimbs qLo qHi rem (2 * (k - 1) + 1)))
+    assertEq (pSup + cPrev + .const ob2F) (nSup + .const oPlusOb2F)
+      "mulAddMod final super-column"
+    pure rem
+
+/-- Optimized non-native modular multiply-add gadget implementing the exact same
+`limbsMulAddModSpec w mLimbs` as `limbsMulAddMod`: uses the fused grouped-carry polynomial
+identity (`limbsMulAddModGrouped`) whenever `1 ≤ k` and `2^(2*w + cw + 3) ≤ modulus F` (true on
+both Pasta fields), and falls back to `limbsMulAddMod` on small test fields. -/
+def limbsMulAddModFast (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
+    (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
+  if 1 ≤ k ∧ 1 ≤ w ∧ k * 2 ^ w ≤ 2 ^ cw ∧ 2 ^ (2 * w + cw + 3) ≤ PrimeField.modulus F then
+    limbsMulAddModGrouped w cw mLimbs x₁ r x₂
+  else
+    limbsMulAddMod w cw mLimbs x₁ r x₂
 
 end Gadgets
 

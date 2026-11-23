@@ -589,11 +589,11 @@ theorem cycleNovaNIFSVerifyCompact_causal {arity k rate : Nat} (hr : 0 < rate)
       (cycleNovaNIFSVerifyCompact hr params w cw mLimbs fullBits challBits hle) :=
   cycleNovaNIFSVerifyGadgetWith_causal hr w mLimbs fullBits challBits hle
     (poseidonPermCompactGadget_causal params)
-    (toBitsCanonical_causal fullBits)
+    (toBitsCanonicalFast_causal fullBits)
     (limbsOfBits_causal k w)
     scalarMulBitsGadget_causal
     pointAddGadget_causal
-    (limbsMulAddMod_causal w cw mLimbs)
+    (limbsMulAddModFast_causal w cw mLimbs)
 
 theorem cycleNovaNIFSVerifyCheckedWith_causal {arity k rate : Nat} (hr : 0 < rate)
     (w : Nat) (mLimbs : Limbs k F) (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
@@ -641,13 +641,13 @@ theorem cycleNovaNIFSVerifyCheckedCompact_causal {arity k rate : Nat} (hr : 0 < 
       (cycleNovaNIFSVerifyCheckedCompact hr params b w cw mLimbs fullBits challBits hle) :=
   cycleNovaNIFSVerifyCheckedWith_causal hr w mLimbs fullBits challBits hle
     (assertOnCurve_causal b)
-    (assertLimbsCanonical_causal w mLimbs)
+    (assertLimbsCanonicalFast_causal w mLimbs)
     (poseidonPermCompactGadget_causal params)
-    (toBitsCanonical_causal fullBits)
+    (toBitsCanonicalFast_causal fullBits)
     (limbsOfBits_causal k w)
-    scalarMulBitsGadget_causal
+    (by split_ifs; exact scalarMulBitsFast_causal; exact scalarMulBitsGadget_causal)
     pointAddGadget_causal
-    (limbsMulAddMod_causal w cw mLimbs)
+    (limbsMulAddModFast_causal w cw mLimbs)
 
 end Causality
 

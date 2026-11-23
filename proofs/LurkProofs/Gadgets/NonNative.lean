@@ -6,6 +6,7 @@ public import LurkProofs.Tactics
 public import LurkProofs.Gadgets.Bits
 public import LurkProofs.Gadgets.IsEqual
 public import Lurk.Gadgets.NonNative
+import Mathlib.Tactic.Linarith
 
 /-!
 # Verification of non-native multi-limb integer and modular arithmetic
@@ -2511,6 +2512,1301 @@ theorem limbsMulAddMod_implements {w cw k : Nat} {mLimbs : Limbs k F}
   limbsMulAddModWith_implements
     (limbsMulMod_implements hw1 hcw hmod hmBd hmPos hAddMod)
     (limbsAddMod_implements hAddMod hmBd hmPos)
+
+/-! ## `assertLimbsCanonicalFast` (shared-bit canonical check) -/
+
+section FastCanonicalProofs
+
+variable {F H : Type} [FieldModel F]
+
+private theorem bitsPrefixNat_flattenLimbBits_step {k w : Nat}
+    (limbBits : Vector (Vector F w) k) (m : Nat) (hm : m < k) :
+    ∀ j, j ≤ w →
+      bitsPrefixNat (flattenLimbBits limbBits) (m * w + j) =
+        bitsPrefixNat (flattenLimbBits limbBits) (m * w) +
+          bitsPrefixNat limbBits[m] j * (2 ^ w) ^ m
+  | 0, _ => by simp [bitsPrefixNat]
+  | j + 1, hj => by
+    have ih := bitsPrefixNat_flattenLimbBits_step limbBits m hm j (Nat.le_of_succ_le hj)
+    have hlt_kw : m * w + j < k * w := by
+      calc m * w + j < m * w + w := Nat.add_lt_add_left hj _
+        _ = (m + 1) * w := by rw [Nat.succ_mul]
+        _ ≤ k * w := Nat.mul_le_mul_right w hm
+    have hwPos : 0 < w := by omega
+    have hdiv : (m * w + j) / w = m := by
+      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hwPos, Nat.div_eq_of_lt hj, Nat.zero_add]
+    have hmod : (m * w + j) % w = j := by
+      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hj]
+    have hjlt : j < w := hj
+    have hget : (flattenLimbBits limbBits).getD (m * w + j) 0 = limbBits[m].getD j 0 := by
+      have h1 : (flattenLimbBits limbBits).getD (m * w + j) 0 = (flattenLimbBits limbBits)[m * w + j] := by
+        simp [Vector.getD, Array.getD, hlt_kw]
+      have h2 : limbBits[m].getD j 0 = limbBits[m][j] := by
+        simp [Vector.getD, Array.getD, hjlt]
+      rw [h1, h2]
+      simp [flattenLimbBits, hdiv, hmod]
+    have hstep : m * w + (j + 1) = (m * w + j) + 1 := by omega
+    rw [hstep, bitsPrefixNat, bitsPrefixNat, ih, hget, Nat.pow_add, Nat.pow_mul]
+    ring
+
+private theorem bitsPrefixNat_flattenLimbBits_limbs {k w : Nat}
+    (limbBits : Vector (Vector F w) k) (x : Limbs k F)
+    (hx : ∀ i (hi : i < k), bitsToNat limbBits[i] = FieldModel.toNat x.limbs[i]) :
+    ∀ m (hm : m ≤ k),
+      bitsPrefixNat (flattenLimbBits limbBits) (m * w) = limbsToNatAux w x.limbs m hm
+  | 0, _ => by simp [bitsPrefixNat, limbsToNatAux]
+  | m + 1, hm => by
+    have hmul : (m + 1) * w = m * w + w := Nat.succ_mul m w
+    rw [hmul, bitsPrefixNat_flattenLimbBits_step limbBits m hm w (Nat.le_refl w),
+        bitsPrefixNat_flattenLimbBits_limbs limbBits x hx m (Nat.le_of_succ_le hm)]
+    simp only [limbsToNatAux, FieldModel.primeField_toNat]
+    have hbm : bitsPrefixNat limbBits[m] w = FieldModel.toNat x.limbs[m] := hx m hm
+    rw [hbm]
+
+private theorem bitsToNat_flattenLimbBits {k w : Nat}
+    (limbBits : Vector (Vector F w) k) (x : Limbs k F)
+    (hx : ∀ i (hi : i < k), bitsToNat limbBits[i] = FieldModel.toNat x.limbs[i]) :
+    bitsToNat (flattenLimbBits limbBits) = limbsToNat w x :=
+  bitsPrefixNat_flattenLimbBits_limbs limbBits x hx k (Nat.le_refl k)
+
+private theorem flattenLimbBits_map {α β : Type} {k w : Nat} (f : α → β)
+    (limbBits : Vector (Vector α w) k) :
+    (flattenLimbBits limbBits).map f = flattenLimbBits (limbBits.map (Vector.map f)) := by
+  ext i hi
+  simp [flattenLimbBits]
+
+theorem assertLimbsCanonicalFast_sound {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) :
+    (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).Sound
+      (assertLimbsCanonicalFast w mLimbs) := by
+  intro n env x _ hc
+  by_cases hguard : (limbsBoundedBool w mLimbs && decide (2 ^ w ≤ FieldModel.modulus F)) = true
+  · circuit_simp [assertLimbsCanonicalFast, hguard] at hc
+    rcases hc with ⟨hcMap, hcLt⟩
+    have hcMap' : ConstraintsHold env ((Circuit.mapVec x.limbs (toBits (H := H) w)).ops n) := by
+      simpa [Circuit.ops_mapVec] using hcMap
+    set limbBits := (Circuit.mapVec x.limbs (toBits (H := H) w)).output n
+    have hEach : ∀ i (hi : i < k),
+        (∀ j : Fin w, IsBool ((limbBits[i].map (Lin.eval env))[j])) ∧
+        bitsToNat (limbBits[i].map (Lin.eval env)) = FieldModel.toNat (x.limbs[i].eval env) ∧
+        FieldModel.toNat (x.limbs[i].eval env) < 2 ^ w := by
+      intro i hi
+      exact Circuit.output_mapVec_get env n x.limbs (toBits (H := H) w)
+        (fun wire bits =>
+          (∀ j : Fin w, IsBool ((bits.map (Lin.eval env))[j])) ∧
+          bitsToNat (bits.map (Lin.eval env)) = FieldModel.toNat (wire.eval env) ∧
+          FieldModel.toNat (wire.eval env) < 2 ^ w)
+        hcMap'
+        (fun j _ m hm => by
+          have hs := (toBits_implements_canonical (H := H) w hw).sound m env x.limbs[j] trivial hm
+          simp only [toBitsCanonicalSpec, evalShape_single, evalShape_vec] at hs
+          exact ⟨hs.1, hs.2.2.1, hs.2.1⟩)
+        i hi
+    have hBd : limbsBounded w (evalShape (In := Limbs k) env x) := by
+      intro i hi
+      simpa only [evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using
+        (hEach i hi).2.2
+    have hAllBool : ∀ j : Fin (k * w),
+        IsBool (((flattenLimbBits limbBits).map (Lin.eval env))[j]) := by
+      intro j
+      simp only [flattenLimbBits]
+      have hwPos : 0 < w := by
+        rcases Nat.eq_zero_or_pos w with rfl | hpos
+        · exact absurd j.isLt (by simp)
+        · exact hpos
+      have hLimb : j.val / w < k := Nat.div_lt_of_lt_mul (Nat.mul_comm k w ▸ j.isLt)
+      have hBit : j.val % w < w := Nat.mod_lt j.val hwPos
+      simpa using (hEach (j.val / w) hLimb).1 ⟨j.val % w, hBit⟩
+    have hLt := assertLessThanConstFast_sound (H := H) (k * w) (limbsToNat w mLimbs)
+      _ env (flattenLimbBits limbBits) hAllBool hcLt
+    simp only [assertLessThanConstSpec, evalShape_vec] at hLt
+    rw [flattenLimbBits_map, bitsToNat_flattenLimbBits (limbBits.map (Vector.map (Lin.eval env)))
+      (evalShape (In := Limbs k) env x) (fun i hi => by
+        simpa [evalShape_limbs] using (hEach i hi).2.1)] at hLt
+    exact ⟨hBd, hLt⟩
+  · have hgf : (limbsBoundedBool w mLimbs && decide (2 ^ w ≤ FieldModel.modulus F)) = false :=
+      Bool.eq_false_iff.mpr hguard
+    circuit_simp [assertLimbsCanonicalFast, hgf] at hc
+
+theorem assertLimbsCanonicalFast_complete {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
+    (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).Complete
+      (assertLimbsCanonicalFast w mLimbs) := by
+  intro n h env x _ hprop _ hh
+  simp only [assertLimbsCanonicalSpec] at hprop
+  have hmBool : limbsBoundedBool w mLimbs = true := limbsBoundedBool_eq_true.mpr hmBd
+  have hguard : (limbsBoundedBool w mLimbs && decide (2 ^ w ≤ FieldModel.modulus F)) = true := by
+    simp [hmBool, hw]
+  circuit_simp [assertLimbsCanonicalFast, hguard] at hh ⊢
+  rcases hh with ⟨hhMap, hhLt⟩
+  have hhMap' : Honest h env n ((Circuit.mapVec x.limbs (toBits (H := H) w)).ops n) := by
+    simpa [Circuit.ops_mapVec] using hhMap
+  have hcMap : ConstraintsHold env ((Circuit.mapVec x.limbs (toBits (H := H) w)).ops n) :=
+    Circuit.constraintsHold_mapVec_of_honest h env n x.limbs (toBits (H := H) w) hhMap'
+      (fun i hi m hm => by
+        have hlt : FieldModel.toNat (x.limbs[i].eval env) < 2 ^ w := by
+          simpa only [evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using
+            hprop.1 i hi
+        exact toBits_complete (H := H) w hw m h env x.limbs[i] trivial hlt hm)
+  set limbBits := (Circuit.mapVec x.limbs (toBits (H := H) w)).output n
+  have hEach : ∀ i (hi : i < k),
+      (∀ j : Fin w, IsBool ((limbBits[i].map (Lin.eval env))[j])) ∧
+      bitsToNat (limbBits[i].map (Lin.eval env)) = FieldModel.toNat (x.limbs[i].eval env) := by
+    intro i hi
+    exact Circuit.output_mapVec_get env n x.limbs (toBits (H := H) w)
+      (fun wire bits =>
+        (∀ j : Fin w, IsBool ((bits.map (Lin.eval env))[j])) ∧
+        bitsToNat (bits.map (Lin.eval env)) = FieldModel.toNat (wire.eval env))
+      hcMap
+      (fun j _ m hm => by
+        have hs := (toBits_implements_canonical (H := H) w hw).sound m env x.limbs[j] trivial hm
+        simp only [toBitsCanonicalSpec, evalShape_single, evalShape_vec] at hs
+        exact ⟨hs.1, hs.2.2.1⟩)
+      i hi
+  have hAllBool : ∀ j : Fin (k * w),
+      IsBool (((flattenLimbBits limbBits).map (Lin.eval env))[j]) := by
+    intro j
+    simp only [flattenLimbBits]
+    have hwPos : 0 < w := by
+      rcases Nat.eq_zero_or_pos w with rfl | hpos
+      · exact absurd j.isLt (by simp)
+      · exact hpos
+    have hLimb : j.val / w < k := Nat.div_lt_of_lt_mul (Nat.mul_comm k w ▸ j.isLt)
+    have hBit : j.val % w < w := Nat.mod_lt j.val hwPos
+    simpa using (hEach (j.val / w) hLimb).1 ⟨j.val % w, hBit⟩
+  have hBitsLt : bitsToNat ((flattenLimbBits limbBits).map (Lin.eval env)) < limbsToNat w mLimbs := by
+    rw [flattenLimbBits_map, bitsToNat_flattenLimbBits (limbBits.map (Vector.map (Lin.eval env)))
+      (evalShape (In := Limbs k) env x) (fun i hi => by
+        simpa [evalShape_limbs] using (hEach i hi).2)]
+    exact hprop.2
+  have hhLt' : Honest h env (n + (Circuit.mapVec x.limbs (toBits (H := H) w)).size n)
+      ((assertLessThanConstFast (H := H) (k * w) (limbsToNat w mLimbs) (flattenLimbBits limbBits)).ops
+        (n + (Circuit.mapVec x.limbs (toBits (H := H) w)).size n)) := by
+    simpa [Circuit.ops_mapVec, Circuit.size] using hhLt
+  have hcLt := assertLessThanConstFast_complete (H := H) (k * w) (limbsToNat w mLimbs)
+    _ h env (flattenLimbBits limbBits) hAllBool hBitsLt trivial hhLt'
+  exact ⟨by simpa [Circuit.ops_mapVec] using hcMap, hcLt⟩
+
+theorem assertLimbsCanonicalFast_implements {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
+    (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).Implements
+      (assertLimbsCanonicalFast w mLimbs) :=
+  ⟨assertLimbsCanonicalFast_sound hw, assertLimbsCanonicalFast_complete hw hmBd⟩
+
+end FastCanonicalProofs
+
+/-! ## `limbsMulAddModGrouped` and `limbsMulAddModFast` (fused super-column multiply-add) -/
+
+section FastMulAddModProofs
+
+variable {F H : Type} [FieldModel F]
+
+/-- Native positive column `t` of `x₁ + r * x₂`. -/
+private def mulAddPosColNat {k : Nat} (x₁ r x₂ : Limbs k F) (t : Nat) : Nat :=
+  schoolbookColNat r x₂ t + if h : t < k then FieldModel.toNat x₁.limbs[t] else 0
+
+/-- Native negative column `t` of `(qLo + qHi * B^k) * m + rem`. -/
+private def mulAddNegColNat {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F) (rem : Limbs k F)
+    (t : Nat) : Nat :=
+  schoolbookColNat qLo mLimbs t +
+    (if h : k ≤ t ∧ t - k < k then FieldModel.toNat qHi * FieldModel.toNat mLimbs.limbs[t - k] else 0) +
+    (if h : t < k then FieldModel.toNat rem.limbs[t] else 0)
+
+/-- Native base-`2^(2w)` positive super-column `j`. -/
+private def mulAddPosSupNat (w : Nat) {k : Nat} (x₁ r x₂ : Limbs k F) (j : Nat) : Nat :=
+  mulAddPosColNat x₁ r x₂ (2 * j) + 2 ^ w * mulAddPosColNat x₁ r x₂ (2 * j + 1)
+
+/-- Native base-`2^(2w)` negative super-column `j`. -/
+private def mulAddNegSupNat (w : Nat) {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F) (rem : Limbs k F)
+    (j : Nat) : Nat :=
+  mulAddNegColNat mLimbs qLo qHi rem (2 * j) + 2 ^ w * mulAddNegColNat mLimbs qLo qHi rem (2 * j + 1)
+
+/-- Weighted sum of the first `m` base-`2^(2w)` positive super-columns. -/
+private def posSupWeightedSum (w : Nat) {k : Nat} (x₁ r x₂ : Limbs k F) : Nat → Nat
+  | 0 => 0
+  | m + 1 => posSupWeightedSum w x₁ r x₂ m + mulAddPosSupNat w x₁ r x₂ m * (2 ^ (2 * w)) ^ m
+
+/-- Weighted sum of the first `m` base-`2^(2w)` negative super-columns. -/
+private def negSupWeightedSum (w : Nat) {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F)
+    (rem : Limbs k F) : Nat → Nat
+  | 0 => 0
+  | m + 1 =>
+    negSupWeightedSum w mLimbs qLo qHi rem m +
+      mulAddNegSupNat w mLimbs qLo qHi rem m * (2 ^ (2 * w)) ^ m
+
+private theorem eval_schoolbookColConstLinAux {k : Nat} (env : Env F)
+    (q : Limbs k (Lin F)) (mLimbs : Limbs k F) (t : Nat) :
+    ∀ (m : Nat) (hm : m ≤ k),
+      (schoolbookColConstLinAux q mLimbs t m hm).eval env =
+        ((schoolbookColNatAux (q.limbs.map (Lin.eval env)) mLimbs.limbs t m hm : Nat) : F)
+  | 0, _ => by simp [schoolbookColConstLinAux, schoolbookColNatAux]
+  | m + 1, hm => by
+    simp only [schoolbookColConstLinAux, schoolbookColNatAux]
+    by_cases hcond : m ≤ t ∧ t - m < k
+    · simp only [dite_eq_left hcond, Lin.eval_add, Lin.eval_scale, Nat.cast_add, Nat.cast_mul,
+        Vector.getElem_map, FieldModel.primeField_toNat, FieldModel.cast_toNat]
+      rw [eval_schoolbookColConstLinAux env q mLimbs t m (Nat.le_of_succ_le hm), mul_comm]
+    · simp only [dite_eq_right hcond]
+      exact eval_schoolbookColConstLinAux env q mLimbs t m (Nat.le_of_succ_le hm)
+
+private theorem eval_schoolbookColConstLin {k : Nat} (env : Env F)
+    (q : Limbs k (Lin F)) (mLimbs : Limbs k F) (t : Nat) :
+    (schoolbookColConstLin q mLimbs t).eval env =
+      ((schoolbookColNat (evalShape (In := Limbs k) env q) mLimbs t : Nat) : F) :=
+  eval_schoolbookColConstLinAux env q mLimbs t k (Nat.le_refl k)
+
+private theorem mulAddPosColGadget_sound {k : Nat} (env : Env F)
+    (x₁ r x₂ : Limbs k (Lin F)) (t n : Nat)
+    (hc : ConstraintsHold env ((mulAddPosColGadget (H := H) x₁ r x₂ t).ops n)) :
+    ((mulAddPosColGadget (H := H) x₁ r x₂ t).output n).eval env =
+      ((mulAddPosColNat (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
+          (evalShape (In := Limbs k) env x₂) t : Nat) : F) := by
+  simp only [mulAddPosColGadget, Circuit.ops_bind, Circuit.output_bind, constraintsHold_append] at hc ⊢
+  have hsb := schoolbookColGadgetAux_sound env r x₂ t k (Nat.le_refl k) n hc.1
+  by_cases hlt : t < k
+  · simp only [dite_eq_left hlt, Circuit.output_pure, Lin.eval_compact, Lin.eval_add,
+      mulAddPosColNat, evalShape_limbs, Vector.getElem_map, Nat.cast_add, FieldModel.cast_toNat]
+    simpa [schoolbookColGadget, schoolbookColNat] using hsb
+  · simp only [dite_eq_right hlt, Circuit.output_pure, Lin.eval_compact, mulAddPosColNat,
+      Nat.add_zero]
+    simpa [schoolbookColGadget, schoolbookColNat] using hsb
+
+private theorem mulAddPosColGadget_complete {k : Nat} (h : H) (env : Env F)
+    (x₁ r x₂ : Limbs k (Lin F)) (t n : Nat)
+    (hh : Honest h env n ((mulAddPosColGadget (H := H) x₁ r x₂ t).ops n)) :
+    ConstraintsHold env ((mulAddPosColGadget (H := H) x₁ r x₂ t).ops n) := by
+  simp only [mulAddPosColGadget, Circuit.ops_bind, honest_append, constraintsHold_append] at hh ⊢
+  refine ⟨schoolbookColGadgetAux_complete h env r x₂ t k (Nat.le_refl k) n hh.1, ?_⟩
+  by_cases hlt : t < k <;> simp [hlt]
+
+private theorem eval_mulAddNegColLin {k : Nat} (env : Env F)
+    (mLimbs : Limbs k F) (qLo : Limbs k (Lin F)) (qHi : Lin F) (rem : Limbs k (Lin F)) (t : Nat) :
+    (mulAddNegColLin mLimbs qLo qHi rem t).eval env =
+      ((mulAddNegColNat mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+          (evalShape (In := Limbs k) env rem) t : Nat) : F) := by
+  simp only [mulAddNegColLin, mulAddNegColNat, Lin.eval_compact, Lin.eval_add,
+    eval_schoolbookColConstLin, Nat.cast_add]
+  congr 1
+  · congr 1
+    by_cases hq : k ≤ t ∧ t - k < k
+    · simp only [dite_eq_left hq, Lin.eval_scale, Nat.cast_mul, FieldModel.cast_toNat, mul_comm]
+    · simp only [dite_eq_right hq, Lin.eval_zero, Nat.cast_zero]
+  · by_cases hr : t < k
+    · simp only [dite_eq_left hr, evalShape_limbs, Vector.getElem_map, FieldModel.cast_toNat]
+    · simp only [dite_eq_right hr, Lin.eval_zero, Nat.cast_zero]
+
+/-- Bound on `mulAddPosColNat`: strictly less than `k * (2^w)^2 - 2^w + 1` (in fact `≤ k*(B-1)^2 + (B-1)`). -/
+private theorem mulAddPosColNat_le {w k : Nat} {x₁ r x₂ : Limbs k F}
+    (hx1 : limbsBounded w x₁) (hr : limbsBounded w r) (hx2 : limbsBounded w x₂) (t : Nat) :
+    mulAddPosColNat x₁ r x₂ t ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1) := by
+  simp only [mulAddPosColNat]
+  have h1 := schoolbookColNat_le hr hx2 t
+  by_cases hlt : t < k
+  · simp only [dite_eq_left hlt]
+    have h2 : FieldModel.toNat x₁.limbs[t] ≤ 2 ^ w - 1 := by
+      have := hx1 t hlt; simp only [FieldModel.primeField_toNat] at this; omega
+    omega
+  · simp only [dite_eq_right hlt]; omega
+
+/-- Bound on `mulAddNegColNat`: since `t < k` and `k ≤ t` are mutually exclusive, at most one
+extra `(2^w - 1)` term is added to `schoolbookColNat`. -/
+private theorem mulAddNegColNat_le {w k : Nat} {mLimbs qLo rem : Limbs k F} {qHi : F}
+    (hm : limbsBounded w mLimbs) (hq : limbsBounded w qLo) (hqHi : IsBool qHi)
+    (hrem : limbsBounded w rem) (t : Nat) :
+    mulAddNegColNat mLimbs qLo qHi rem t ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1) := by
+  simp only [mulAddNegColNat]
+  have h1 := schoolbookColNat_le hq hm t
+  by_cases hlt : t < k
+  · have hnot : ¬ (k ≤ t ∧ t - k < k) := by omega
+    simp only [dite_eq_left hlt, dite_eq_right hnot, Nat.add_zero]
+    have h2 : FieldModel.toNat rem.limbs[t] ≤ 2 ^ w - 1 := by
+      have := hrem t hlt; simp only [FieldModel.primeField_toNat] at this; omega
+    omega
+  · simp only [dite_eq_right hlt, Nat.add_zero]
+    by_cases hqcond : k ≤ t ∧ t - k < k
+    · simp only [dite_eq_left hqcond]
+      have hm_le : FieldModel.toNat mLimbs.limbs[t - k] ≤ 2 ^ w - 1 := by
+        have := hm (t - k) hqcond.2; simp only [FieldModel.primeField_toNat] at this; omega
+      have hqHi_le : FieldModel.toNat qHi ≤ 1 := by
+        rcases hqHi with hq0 | hq1
+        · simp [hq0]
+        · simp [hq1]
+      have hprod : FieldModel.toNat qHi * FieldModel.toNat mLimbs.limbs[t - k] ≤ 2 ^ w - 1 := by
+        calc FieldModel.toNat qHi * FieldModel.toNat mLimbs.limbs[t - k]
+            ≤ 1 * (2 ^ w - 1) := Nat.mul_le_mul hqHi_le hm_le
+          _ = 2 ^ w - 1 := Nat.one_mul _
+      omega
+    · simp only [dite_eq_right hqcond, Nat.add_zero]; omega
+
+/-- Super-column bound: under `1 ≤ k`, `1 ≤ w`, `k * 2^w ≤ 2^cw`, any super-column
+`col0 + 2^w * col1` with `col0, col1 ≤ k*(B-1)^2 + (B-1)` satisfies
+`col0 + B * col1 + O < O * B^2` where `O = 2^(cw + 1)` and `B = 2^w`. -/
+private theorem superCol_add_offset_lt {w cw k c0 c1 : Nat}
+    (hk1 : 1 ≤ k) (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw)
+    (hc0 : c0 ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1))
+    (hc1 : c1 ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1)) :
+    c0 + 2 ^ w * c1 + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) := by
+  set B := 2 ^ w
+  have hB2 : 2 ≤ B := by
+    have : 2 ^ 1 ≤ 2 ^ w := Nat.pow_le_pow_right (by omega) hw1
+    simpa [B] using this
+  have hB2eq : 2 ^ (2 * w) = B * B := by rw [Nat.two_mul, Nat.pow_add]
+  have hOeq : 2 ^ (cw + 1) = 2 * 2 ^ cw := by rw [Nat.pow_succ, Nat.mul_comm]
+  set Bm1 := B - 1
+  have hB_eq : B = Bm1 + 1 := by omega
+  have hcol_le : k * Bm1 ^ 2 + Bm1 + B ≤ k * B * B := by
+    have h1 : k * (Bm1 + 1) * (Bm1 + 1) = k * Bm1 ^ 2 + 2 * (k * Bm1) + k := by ring
+    rw [hB_eq, h1]
+    have h2 : Bm1 ≤ k * Bm1 := Nat.le_mul_of_pos_left Bm1 hk1
+    omega
+  have hc0' : c0 + B ≤ k * B * B := Nat.le_trans (Nat.add_le_add_right hc0 B) hcol_le
+  have hc1' : c1 + B ≤ k * B * B := Nat.le_trans (Nat.add_le_add_right hc1 B) hcol_le
+  have hsum_le : c0 + B * c1 + (B + B * B) ≤ k * B * B + B * (k * B * B) := by
+    have h1 : B * c1 + B * B ≤ B * (k * B * B) := by
+      rw [← Nat.mul_add]; exact Nat.mul_le_mul_left B hc1'
+    omega
+  have hOge : 2 * (k * B) ≤ 2 ^ (cw + 1) := by rw [hOeq]; omega
+  have hOge' : 2 * k * B ≤ 2 ^ (cw + 1) := by
+    have : 2 * k * B = 2 * (k * B) := by ring
+    omega
+  have hBB_ge2 : 2 ≤ B * B := by
+    calc 2 ≤ 2 * 2 := by omega
+      _ ≤ B * B := Nat.mul_le_mul hB2 hB2
+  have hO_mul : 2 * k * B * (B * B - 1) ≤ 2 ^ (cw + 1) * (B * B - 1) :=
+    Nat.mul_le_mul_right (B * B - 1) hOge'
+  have hBB_sub : B * B = (B * B - 1) + 1 := by omega
+  have h1 : 2 ^ (cw + 1) * (B * B - 1) + 2 ^ (cw + 1) = 2 ^ (cw + 1) * (B * B) := by
+    calc 2 ^ (cw + 1) * (B * B - 1) + 2 ^ (cw + 1)
+        = 2 ^ (cw + 1) * ((B * B - 1) + 1) := by ring
+      _ = 2 ^ (cw + 1) * (B * B) := by rw [← hBB_sub]
+  have h2 : 2 * k * B * (B * B - 1) + 2 * k * B = 2 * k * B * (B * B) := by
+    calc 2 * k * B * (B * B - 1) + 2 * k * B
+        = 2 * k * B * ((B * B - 1) + 1) := by ring
+      _ = 2 * k * B * (B * B) := by rw [← hBB_sub]
+  have h3 : k * B * B + B * (k * B * B) + 2 * k * B ≤ 2 * k * B * (B * B) + B * B := by
+    -- `k*B^2 + k*B^3 + 2*k*B ≤ 2*k*B^3 + B^2` ⟺ `k*B*(B + 2) ≤ k*B*(B^2) + B^2`
+    -- Since `B ≥ 2`, `B + 2 ≤ B * B`!
+    have hB_quad : B + 2 ≤ B * B := by
+      have : 2 * B ≤ B * B := Nat.mul_le_mul_right B hB2
+      omega
+    have hmul : k * B * (B + 2) ≤ k * B * (B * B) := Nat.mul_le_mul_left (k * B) hB_quad
+    have hL : k * B * B + B * (k * B * B) + 2 * k * B = k * B * (B + 2) + k * B * (B * B) := by ring
+    have hR : 2 * k * B * (B * B) = k * B * (B * B) + k * B * (B * B) := by ring
+    omega
+  rw [hB2eq]
+  omega
+
+private theorem posSupWeightedSum_eq (w : Nat) {k : Nat} (x₁ r x₂ : Limbs k F) :
+    posSupWeightedSum w x₁ r x₂ k = limbsToNat w x₁ + limbsToNat w r * limbsToNat w x₂ := by
+  -- Express as sum of `2 * k` columns: `schoolbookWeightedSum + limbsToNat`.
+  suffices h : ∀ m (hm : m ≤ k),
+      posSupWeightedSum w x₁ r x₂ m =
+        schoolbookWeightedSum w r x₂ (2 * m) +
+          (if h2 : 2 * m ≤ k then limbsToNatAux w x₁.limbs (2 * m) h2
+           else limbsToNatAux w x₁.limbs k (Nat.le_refl k)) by
+    have hfull := h k (Nat.le_refl k)
+    rw [schoolbookWeightedSum_eq_mul] at hfull
+    by_cases hk0 : k = 0
+    · subst hk0; simp [posSupWeightedSum, limbsToNat, limbsToNatAux]
+    · have hnot : ¬ (2 * k ≤ k) := by omega
+      simp only [hnot, ↓reduceDIte] at hfull
+      simpa [limbsToNat, Nat.add_comm] using hfull
+  intro m hm
+  induction m with
+  | zero => simp [posSupWeightedSum, schoolbookWeightedSum, limbsToNatAux]
+  | succ m ih =>
+    have hm_le : m ≤ k := Nat.le_of_succ_le hm
+    have ih' := ih hm_le
+    simp only [posSupWeightedSum, mulAddPosSupNat, mulAddPosColNat, ih']
+    have h2s : 2 * (m + 1) = (2 * m + 1) + 1 := by omega
+    rw [h2s]
+    simp only [schoolbookWeightedSum]
+    have hpow1 : (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m) := by
+      rw [← Nat.pow_mul, ← Nat.pow_mul]; congr 1; ring
+    have hpow2 : 2 ^ w * (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m + 1) := by
+      rw [hpow1, Nat.pow_succ, Nat.mul_comm]
+    -- Split on how `2*m` and `2*m + 1` compare with `k`.
+    by_cases h2m2 : 2 * m + 1 + 1 ≤ k
+    · have h2m1 : 2 * m + 1 < k := by omega
+      have h2m0 : 2 * m < k := by omega
+      have h2mle : 2 * m ≤ k := by omega
+      simp only [h2m2, h2m1, h2m0, h2mle, ↓reduceDIte, limbsToNatAux, FieldModel.primeField_toNat]
+      have he1 : (schoolbookColNat r x₂ (2 * m) + FieldModel.toNat x₁.limbs[2 * m] +
+          2 ^ w * (schoolbookColNat r x₂ (2 * m + 1) + FieldModel.toNat x₁.limbs[2 * m + 1])) *
+          (2 ^ (2 * w)) ^ m =
+          (schoolbookColNat r x₂ (2 * m) + FieldModel.toNat x₁.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
+          (schoolbookColNat r x₂ (2 * m + 1) + FieldModel.toNat x₁.limbs[2 * m + 1]) *
+          (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
+      rw [he1, hpow2, hpow1]; ring
+    · by_cases h2m1 : 2 * m + 1 ≤ k
+      · have h2m0 : 2 * m < k := by omega
+        have h2mle : 2 * m ≤ k := by omega
+        have hnot1 : ¬ (2 * m + 1 < k) := by omega
+        have hkeq : k = 2 * m + 1 := by omega
+        simp only [h2m2, hnot1, h2m0, h2mle, ↓reduceDIte]
+        have haux_eq : limbsToNatAux w x₁.limbs k (Nat.le_refl k) =
+            limbsToNatAux w x₁.limbs (2 * m) h2mle +
+              FieldModel.toNat x₁.limbs[2 * m] * (2 ^ w) ^ (2 * m) := by
+          have : limbsToNatAux w x₁.limbs (2 * m + 1) h2m1 =
+              limbsToNatAux w x₁.limbs (2 * m) h2mle +
+                FieldModel.toNat x₁.limbs[2 * m] * (2 ^ w) ^ (2 * m) := by
+            simp [limbsToNatAux, FieldModel.primeField_toNat]
+          simpa [hkeq] using this
+        rw [haux_eq]
+        have he1 : (schoolbookColNat r x₂ (2 * m) + FieldModel.toNat x₁.limbs[2 * m] +
+            2 ^ w * (schoolbookColNat r x₂ (2 * m + 1) + 0)) * (2 ^ (2 * w)) ^ m =
+            (schoolbookColNat r x₂ (2 * m) + FieldModel.toNat x₁.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
+            schoolbookColNat r x₂ (2 * m + 1) * (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
+        rw [he1, hpow2, hpow1]; ring
+      · have hnot0 : ¬ (2 * m < k) := by omega
+        have hnot1 : ¬ (2 * m + 1 < k) := by omega
+        by_cases h2mle : 2 * m ≤ k
+        · have hkeq : k = 2 * m := by omega
+          simp only [h2m2, hnot1, hnot0, h2mle, ↓reduceDIte]
+          have haux_eq : limbsToNatAux w x₁.limbs k (Nat.le_refl k) =
+              limbsToNatAux w x₁.limbs (2 * m) h2mle := by
+            simp [hkeq]
+          rw [haux_eq]
+          have he1 : (schoolbookColNat r x₂ (2 * m) + 0 +
+              2 ^ w * (schoolbookColNat r x₂ (2 * m + 1) + 0)) * (2 ^ (2 * w)) ^ m =
+              schoolbookColNat r x₂ (2 * m) * (2 ^ (2 * w)) ^ m +
+              schoolbookColNat r x₂ (2 * m + 1) * (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
+          rw [he1, hpow2, hpow1]; ring
+        · simp only [h2m2, hnot1, hnot0, h2mle, ↓reduceDIte]
+          have he1 : (schoolbookColNat r x₂ (2 * m) + 0 +
+              2 ^ w * (schoolbookColNat r x₂ (2 * m + 1) + 0)) * (2 ^ (2 * w)) ^ m =
+              schoolbookColNat r x₂ (2 * m) * (2 ^ (2 * w)) ^ m +
+              schoolbookColNat r x₂ (2 * m + 1) * (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
+          rw [he1, hpow2, hpow1]; ring
+
+private theorem negSupWeightedSum_eq (w : Nat) {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F)
+    (rem : Limbs k F) :
+    negSupWeightedSum w mLimbs qLo qHi rem k =
+      (limbsToNat w qLo + FieldModel.toNat qHi * (2 ^ w) ^ k) * limbsToNat w mLimbs +
+        limbsToNat w rem := by
+  suffices h : ∀ m (hm : m ≤ k),
+      negSupWeightedSum w mLimbs qLo qHi rem m =
+        schoolbookWeightedSum w qLo mLimbs (2 * m) +
+          (if hq : k ≤ 2 * m then
+            FieldModel.toNat qHi * (2 ^ w) ^ k * limbsToNatAux w mLimbs.limbs (2 * m - k) (by omega)
+           else 0) +
+          (if hr : 2 * m ≤ k then limbsToNatAux w rem.limbs (2 * m) hr
+           else limbsToNatAux w rem.limbs k (Nat.le_refl k)) by
+    have hfull := h k (Nat.le_refl k)
+    rw [schoolbookWeightedSum_eq_mul] at hfull
+    by_cases hk0 : k = 0
+    · subst hk0; simp [negSupWeightedSum, limbsToNat, limbsToNatAux]
+    · have hk_le : k ≤ 2 * k := by omega
+      have hnot : ¬ (2 * k ≤ k) := by omega
+      have hsub : 2 * k - k = k := by omega
+      simp only [hk_le, hnot, ↓reduceDIte] at hfull
+      have hml : limbsToNatAux w mLimbs.limbs (2 * k - k) (by omega) = limbsToNat w mLimbs := by
+        simp [limbsToNat, hsub]
+      rw [hml] at hfull
+      rw [hfull]
+      simp only [limbsToNat]
+      ring
+  intro m hm
+  induction m with
+  | zero =>
+    simp only [negSupWeightedSum, schoolbookWeightedSum, limbsToNatAux, Nat.mul_zero,
+      Nat.zero_le, ↓reduceDIte, Nat.add_zero]
+    by_cases hk0 : k ≤ 0
+    · simp [hk0, limbsToNatAux]
+    · simp [hk0]
+  | succ m ih =>
+    have hm_le : m ≤ k := Nat.le_of_succ_le hm
+    have ih' := ih hm_le
+    simp only [negSupWeightedSum, mulAddNegSupNat, mulAddNegColNat, ih']
+    have hsw : schoolbookWeightedSum w qLo mLimbs (2 * (m + 1)) =
+        schoolbookWeightedSum w qLo mLimbs (2 * m) +
+          schoolbookColNat qLo mLimbs (2 * m) * (2 ^ w) ^ (2 * m) +
+          schoolbookColNat qLo mLimbs (2 * m + 1) * (2 ^ w) ^ (2 * m + 1) := by
+      rw [show 2 * (m + 1) = (2 * m + 1) + 1 by omega]
+      simp [schoolbookWeightedSum]
+    rw [hsw]
+    have hpow1 : (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m) := by
+      rw [← Nat.pow_mul, ← Nat.pow_mul]; congr 1; ring
+    have hpow2 : 2 ^ w * (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m + 1) := by
+      rw [hpow1, Nat.pow_succ, Nat.mul_comm]
+    have hstep_pow : ∀ t, k ≤ t → (2 ^ w) ^ t = (2 ^ w) ^ k * (2 ^ w) ^ (t - k) := by
+      intro t hkt
+      rw [← Nat.pow_add, Nat.add_sub_of_le hkt]
+    by_cases h2m2 : 2 * (m + 1) ≤ k
+    · have h2m1 : 2 * m + 1 < k := by omega
+      have h2m0 : 2 * m < k := by omega
+      have h2mle : 2 * m ≤ k := by omega
+      have hnq0 : ¬ (k ≤ 2 * m ∧ 2 * m - k < k) := by omega
+      have hnq1 : ¬ (k ≤ 2 * m + 1 ∧ 2 * m + 1 - k < k) := by omega
+      have hnqm : ¬ (k ≤ 2 * m) := by omega
+      have hrem_step : limbsToNatAux w rem.limbs (2 * (m + 1)) h2m2 =
+          limbsToNatAux w rem.limbs (2 * m) h2mle +
+            FieldModel.toNat rem.limbs[2 * m] * (2 ^ w) ^ (2 * m) +
+            FieldModel.toNat rem.limbs[2 * m + 1] * (2 ^ w) ^ (2 * m + 1) := by
+        have h1 : limbsToNatAux w rem.limbs (2 * m + 1 + 1) (by omega) =
+            limbsToNatAux w rem.limbs (2 * m) h2mle +
+              FieldModel.toNat rem.limbs[2 * m] * (2 ^ w) ^ (2 * m) +
+              FieldModel.toNat rem.limbs[2 * m + 1] * (2 ^ w) ^ (2 * m + 1) := by
+          simp [limbsToNatAux, FieldModel.primeField_toNat]
+        simpa only [show 2 * (m + 1) = 2 * m + 1 + 1 by omega] using h1
+      by_cases hq2 : k ≤ 2 * (m + 1)
+      · have hkeq : 2 * (m + 1) - k = 0 := by omega
+        simp only [h2m2, h2m1, h2m0, h2mle, hnq1, hnqm, hq2, false_and, ↓reduceDIte, hrem_step]
+        have hzero : limbsToNatAux w mLimbs.limbs (2 * (m + 1) - k) (by omega) = 0 := by
+          simp [hkeq, limbsToNatAux]
+        rw [hzero]
+        have he1 :
+            (schoolbookColNat qLo mLimbs (2 * m) + 0 + FieldModel.toNat rem.limbs[2 * m] +
+              2 ^ w * (schoolbookColNat qLo mLimbs (2 * m + 1) + 0 + FieldModel.toNat rem.limbs[2 * m + 1])) *
+              (2 ^ (2 * w)) ^ m =
+            (schoolbookColNat qLo mLimbs (2 * m) + FieldModel.toNat rem.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
+            (schoolbookColNat qLo mLimbs (2 * m + 1) + FieldModel.toNat rem.limbs[2 * m + 1]) *
+              (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
+        rw [he1, hpow2, hpow1]; ring
+      · simp only [h2m2, h2m1, h2m0, h2mle, hnq1, hnqm, hq2, false_and, ↓reduceDIte, hrem_step]
+        have he1 :
+            (schoolbookColNat qLo mLimbs (2 * m) + 0 + FieldModel.toNat rem.limbs[2 * m] +
+              2 ^ w * (schoolbookColNat qLo mLimbs (2 * m + 1) + 0 + FieldModel.toNat rem.limbs[2 * m + 1])) *
+              (2 ^ (2 * w)) ^ m =
+            (schoolbookColNat qLo mLimbs (2 * m) + FieldModel.toNat rem.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
+            (schoolbookColNat qLo mLimbs (2 * m + 1) + FieldModel.toNat rem.limbs[2 * m + 1]) *
+              (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
+        rw [he1, hpow2, hpow1]; ring
+    · by_cases h2m1 : 2 * m + 1 ≤ k
+      · have hkeq : k = 2 * m + 1 := by omega
+        have h2m0 : 2 * m < k := by omega
+        have h2mle : 2 * m ≤ k := by omega
+        have hnot1 : ¬ (2 * m + 1 < k) := by omega
+        have hnq0 : ¬ (k ≤ 2 * m ∧ 2 * m - k < k) := by omega
+        have hnqm : ¬ (k ≤ 2 * m) := by omega
+        have hq1 : k ≤ 2 * m + 1 ∧ 2 * m + 1 - k < k := by omega
+        have hq2 : k ≤ 2 * (m + 1) := by omega
+        simp only [h2m2, hnot1, h2m0, h2mle, hnqm, hq1, hq2, ↓reduceDIte]
+        have hrem_eq : limbsToNatAux w rem.limbs k (Nat.le_refl k) =
+            limbsToNatAux w rem.limbs (2 * m) h2mle +
+              FieldModel.toNat rem.limbs[2 * m] * (2 ^ w) ^ (2 * m) := by
+          have : limbsToNatAux w rem.limbs (2 * m + 1) h2m1 =
+              limbsToNatAux w rem.limbs (2 * m) h2mle +
+                FieldModel.toNat rem.limbs[2 * m] * (2 ^ w) ^ (2 * m) := by
+            simp [limbsToNatAux, FieldModel.primeField_toNat]
+          simpa [hkeq] using this
+        have hsub2 : 2 * (m + 1) - k = 1 := by omega
+        have hkpos : 0 < k := by omega
+        have hm_eq : limbsToNatAux w mLimbs.limbs (2 * (m + 1) - k) (by omega) =
+            FieldModel.toNat (mLimbs.limbs[0]'hkpos) := by
+          have : limbsToNatAux w mLimbs.limbs 1 (by omega) =
+              FieldModel.toNat (mLimbs.limbs[0]'hkpos) := by
+            simp [limbsToNatAux, FieldModel.primeField_toNat]
+          simpa [hsub2] using this
+        have hm_idx : ∀ hp, FieldModel.toNat (mLimbs.limbs[2 * m + 1 - k]'hp) =
+            FieldModel.toNat (mLimbs.limbs[0]'hkpos) := fun _ => by
+          congr 2; omega
+        have hp_k : (2 ^ w) ^ (2 * m + 1) = (2 ^ w) ^ k := by rw [hkeq]
+        simp only [hrem_eq, hm_eq, hm_idx, false_and, and_self, ↓reduceDIte]
+        have he1 :
+            (schoolbookColNat qLo mLimbs (2 * m) + 0 + FieldModel.toNat rem.limbs[2 * m] +
+              2 ^ w * (schoolbookColNat qLo mLimbs (2 * m + 1) +
+                FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos) + 0)) *
+              (2 ^ (2 * w)) ^ m =
+            (schoolbookColNat qLo mLimbs (2 * m) + FieldModel.toNat rem.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
+            (schoolbookColNat qLo mLimbs (2 * m + 1) +
+              FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos)) *
+              (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
+        rw [he1, hpow2, hpow1]
+        have he2 : FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos) * (2 ^ w) ^ (2 * m + 1) =
+            FieldModel.toNat qHi * (2 ^ w) ^ k * FieldModel.toNat (mLimbs.limbs[0]'hkpos) := by
+          rw [hp_k]; ring
+        have hstep :
+            (schoolbookColNat qLo mLimbs (2 * m + 1) +
+              FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos)) * (2 ^ w) ^ (2 * m + 1) =
+            schoolbookColNat qLo mLimbs (2 * m + 1) * (2 ^ w) ^ (2 * m + 1) +
+            FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos) * (2 ^ w) ^ (2 * m + 1) := by ring
+        rw [hstep, he2]; ring
+      · have hnot0 : ¬ (2 * m < k) := by omega
+        have hnot1 : ¬ (2 * m + 1 < k) := by omega
+        have hqm : k ≤ 2 * m := by omega
+        have hq0 : k ≤ 2 * m ∧ 2 * m - k < k := by omega
+        have hq1 : k ≤ 2 * m + 1 ∧ 2 * m + 1 - k < k := by omega
+        have hq2 : k ≤ 2 * (m + 1) := by omega
+        have hrem_same : (if hr : 2 * m ≤ k then limbsToNatAux w rem.limbs (2 * m) hr
+            else limbsToNatAux w rem.limbs k (Nat.le_refl k)) =
+            limbsToNatAux w rem.limbs k (Nat.le_refl k) := by
+          by_cases h2mle : 2 * m ≤ k
+          · have hkeq : k = 2 * m := by omega
+            simp [hkeq]
+          · simp [h2mle]
+        rw [hrem_same]
+        simp only [h2m2, hnot1, hnot0, hqm, hq0, hq1, hq2, and_self, ↓reduceDIte]
+        have hsub_s1 : 2 * m + 1 - k = (2 * m - k) + 1 := by omega
+        have hsub_s2 : 2 * (m + 1) - k = (2 * m - k) + 2 := by omega
+        have hm_step : limbsToNatAux w mLimbs.limbs (2 * (m + 1) - k) (by omega) =
+            limbsToNatAux w mLimbs.limbs (2 * m - k) (by omega) +
+              FieldModel.toNat (mLimbs.limbs[2 * m - k]'(hq0.2)) * (2 ^ w) ^ (2 * m - k) +
+              FieldModel.toNat (mLimbs.limbs[2 * m + 1 - k]'(hq1.2)) * (2 ^ w) ^ (2 * m + 1 - k) := by
+          have h1 : limbsToNatAux w mLimbs.limbs ((2 * m - k) + 2) (by omega) =
+              limbsToNatAux w mLimbs.limbs (2 * m - k) (by omega) +
+                FieldModel.toNat (mLimbs.limbs[2 * m - k]'(by omega)) * (2 ^ w) ^ (2 * m - k) +
+                FieldModel.toNat (mLimbs.limbs[(2 * m - k) + 1]'(by omega)) * (2 ^ w) ^ ((2 * m - k) + 1) := by
+            simp [limbsToNatAux, FieldModel.primeField_toNat]
+          simpa only [hsub_s2, hsub_s1] using h1
+        have hp0 := hstep_pow (2 * m) hqm
+        have hp1 := hstep_pow (2 * m + 1) (by omega)
+        have hp1' : (2 ^ w) ^ (2 * m + 1 - k) = 2 ^ w * (2 ^ w) ^ (2 * m - k) := by
+          rw [hsub_s1, Nat.pow_succ]; ring
+        rw [hm_step]
+        simp only [Nat.add_zero, Nat.add_mul, Nat.mul_add, hpow1]
+        rw [hp0, hp1, hp1']; ring
+
+private theorem weightedSum_mono (B : Nat) (f g : Nat → Nat)
+    (hgS : ∀ i, g (i + 1) = g i + f i * B ^ i) :
+    ∀ a b, a ≤ b → g a ≤ g b := by
+  intro a b hab
+  induction b with
+  | zero =>
+    have ha : a = 0 := by omega
+    subst ha
+    exact Nat.le_refl _
+  | succ b ih =>
+    by_cases h1 : a ≤ b
+    · rw [hgS]; exact Nat.le_trans (ih h1) (Nat.le_add_right _ _)
+    · have ha : a = b + 1 := by omega
+      subst ha
+      exact Nat.le_refl _
+
+private theorem weightedSum_sub_dvd (B : Nat) (f g : Nat → Nat)
+    (hgS : ∀ i, g (i + 1) = g i + f i * B ^ i) :
+    ∀ a b, a ≤ b → B ^ a ∣ (g b - g a) := by
+  intro a b hab
+  induction b with
+  | zero =>
+    have ha : a = 0 := by omega
+    subst ha
+    simp
+  | succ b ih =>
+    by_cases h1 : a ≤ b
+    · have hge : g a ≤ g b := weightedSum_mono B f g hgS a b h1
+      rw [hgS b, Nat.add_comm (g b), Nat.add_sub_assoc hge]
+      exact Nat.dvd_add (dvd_mul_of_dvd_right (Nat.pow_dvd_pow B h1) _) (ih h1)
+    · have ha : a = b + 1 := by omega
+      subst ha
+      simp
+
+/-- Soundness invariant of `mulAddSuperColCarryAux`: after `m` super-columns (`m ≤ k`),
+the shifted carry `cOut < 2^(cw + 2)` satisfies the exact `Nat` telescoping identity
+`posSupWeightedSum m + O * (B2^m) = negSupWeightedSum m + O + cOut * B2^m`?
+Wait: check `m = 0`: `pos = 0, neg = 0, cOut = O` → `0 + O * 1 = 0 + cOut * 1`, i.e.:
+`posSupWeightedSum m + O + O * (B2^m - 1)?` Even simpler, with NO subtraction:
+`posSupWeightedSum m + O * (B2^m) = negSupWeightedSum m + ...`
+Check `m = 0`: `O = cOut`.
+Check step `m -> m+1`:
+Equation `m`: `P_m + cIn + O * B2 = N_m + O + cOut * B2`.
+Multiply by `B2^m`:
+`P_m * B2^m + cIn * B2^m + O * B2^(m+1) = N_m * B2^m + O * B2^m + cOut * B2^(m+1)`.
+If IH is `posSum m + O * B2^m = negSum m + cIn * B2^m + O`?
+Wait: at `m = 0`: `0 + O * 1 = 0 + O * 1 + O` — off by `O`!
+Check `posSum m + O = negSum m + cIn * B2^m`!
+- `m = 0`: `0 + O = 0 + O * 1` — EXACT!
+- Add `P_m * B2^m + O * B2^(m+1) = N_m * B2^m + O * B2^m + cOut * B2^(m+1) - cIn * B2^m`:
+  Wait: `posSum (m+1) + O * B2^(m+1) + O` vs `negSum (m+1) + O * B2^m + cOut * B2^(m+1)` — `O * B2^m` doesn't cancel `O * B2^(m+1)` unless we sum `O * B2^j`!
+Let `geomO m := ∑_{j < m} O * B2^j` (i.e. `geomO 0 = 0`, `geomO (m+1) = geomO m + O * B2^m`)!
+Then check:
+`posSum m + O + B2 * geomO m = negSum m + geomO m + cOut * B2^m`!
+- `m = 0`: `0 + O + 0 = 0 + 0 + O * 1` — EXACT!
+- Step `m → m + 1`:
+  LHS: `posSum m + P_m * B2^m + O + B2 * geomO m + O * B2^(m+1)`
+     = `(negSum m + geomO m + cIn * B2^m) + P_m * B2^m + O * B2^(m+1)`
+     = `negSum m + geomO m + (P_m + cIn + O * B2) * B2^m`
+     = `negSum m + geomO m + (N_m + O + cOut * B2) * B2^m`
+     = `negSum (m+1) + (geomO m + O * B2^m) + cOut * B2^(m+1)`
+     = `negSum (m+1) + geomO (m+1) + cOut * B2^(m+1)`!
+- AND notice `O + B2 * geomO m = geomO m + O * B2^m`!! (Trivial induction on `m`!)
+  SO `geomO m` CANCELS FROM BOTH SIDES IMMEDIATELY!!
+  THE INVARIANT IS SIMPLY:
+  `posSupWeightedSum m + O * B2^m = negSupWeightedSum m + cOut * B2^m`!!
+  CHECK `m = 0`: `0 + O * 1 = 0 + O * 1` — EXACT!
+  CHECK `m → m + 1`:
+  `posSum m + P_m * B2^m + O * B2^(m+1)`
+  `= posSum m + O * B2^m + (P_m + O * B2 - O) * B2^m` ... wait:
+  `(posSum m + O * B2^m) + (P_m + cIn + O * B2) * B2^m`
+  `= (negSum m + cIn * B2^m) + (N_m + O + cOut * B2) * B2^m`
+  Cancel `cIn * B2^m` and `O * B2^m` from both sides:
+  `posSum (m+1) + O * B2^(m+1) = negSum (m+1) + cOut * B2^(m+1)`!!
+  ZERO `geomO` NEEDED AT ALL!! -/
+private theorem mulAddSuperColCarryAux_sound {w cw k : Nat}
+    (hk1 : 1 ≤ k) (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw)
+    (hmod : 2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F)
+    (env : Env F) (mLimbs : Limbs k F) (x₁ r x₂ qLo : Limbs k (Lin F)) (qHi : Lin F)
+    (rem : Limbs k (Lin F))
+    (hmBd : limbsBounded w mLimbs)
+    (hx1 : limbsBounded w (evalShape (In := Limbs k) env x₁))
+    (hr : limbsBounded w (evalShape (In := Limbs k) env r))
+    (hx2 : limbsBounded w (evalShape (In := Limbs k) env x₂))
+    (hqLo : limbsBounded w (evalShape (In := Limbs k) env qLo))
+    (hqHi : IsBool (qHi.eval env))
+    (hrem : limbsBounded w (evalShape (In := Limbs k) env rem)) :
+    ∀ (m n : Nat),
+      ConstraintsHold env ((mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).ops n) →
+      let cOut := ((mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).output n).eval env
+      FieldModel.toNat cOut < 2 ^ (cw + 2) ∧
+      posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
+        (evalShape (In := Limbs k) env x₂) m + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ m =
+      negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+        (evalShape (In := Limbs k) env rem) m + FieldModel.toNat cOut * (2 ^ (2 * w)) ^ m
+  | 0, n, _ => by
+    simp only [mulAddSuperColCarryAux, Circuit.output_pure, Lin.eval_const,
+      posSupWeightedSum, negSupWeightedSum, pow_zero, mul_one, Nat.zero_add]
+    have hO_lt : 2 ^ (cw + 1) < 2 ^ (cw + 2) := Nat.pow_lt_pow_right (by omega) (by omega)
+    have hO_mod : 2 ^ (cw + 1) < FieldModel.modulus F :=
+      Nat.lt_of_lt_of_le (Nat.pow_lt_pow_right (by omega) (by omega)) hmod
+    rw [FieldModel.toNat_natCast_of_lt hO_mod]
+    exact ⟨hO_lt, rfl⟩
+  | m + 1, n, hc => by
+    circuit_simp [mulAddSuperColCarryAux] at hc ⊢
+    rcases hc with ⟨hcPrev, hcP0, hcP1, hcRng, hcEq⟩
+    have ih := mulAddSuperColCarryAux_sound hk1 hw1 hcw hmod env mLimbs x₁ r x₂ qLo qHi rem
+      hmBd hx1 hr hx2 hqLo hqHi hrem m n hcPrev
+    set cIn := (mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).output n
+    set n1 := n + (mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).size n
+    set pos0 := (mulAddPosColGadget (H := H) x₁ r x₂ (2 * m)).output n1
+    set n2 := n1 + (mulAddPosColGadget (H := H) x₁ r x₂ (2 * m)).size n1
+    set pos1 := (mulAddPosColGadget (H := H) x₁ r x₂ (2 * m + 1)).output n2
+    set n3 := n2 + (mulAddPosColGadget (H := H) x₁ r x₂ (2 * m + 1)).size n2
+    have hP0 := mulAddPosColGadget_sound env x₁ r x₂ (2 * m) n1 hcP0
+    have hP1 := mulAddPosColGadget_sound env x₁ r x₂ (2 * m + 1) n2 hcP1
+    have hcw2_mod : 2 ^ (cw + 2) ≤ FieldModel.modulus F :=
+      Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
+    set cOutW : Lin F := Lin.var (.aux n3)
+    have hcOut_lt : FieldModel.toNat (cOutW.eval env) < 2 ^ (cw + 2) := by
+      have hrng := assertRangeBits_sound (H := H) hcw2_mod _ env cOutW trivial hcRng
+      simpa only [assertRangeBitsSpec, evalShape_single, FieldModel.primeField_toNat] using hrng
+    circuit_simp [assertEq, eq_constraint_iff] at hcEq
+    have hEqF :
+        (Lin.compact (pos0 + Lin.scale ((2 ^ w : Nat) : F) pos1) + cIn +
+          Lin.const (((2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F))).eval env =
+        (Lin.compact (mulAddNegColLin mLimbs qLo qHi rem (2 * m) +
+          Lin.scale ((2 ^ w : Nat) : F) (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1))) +
+          Lin.const (((2 ^ (cw + 1) : Nat) : F)) + Lin.scale ((2 ^ (2 * w) : Nat) : F) cOutW).eval env :=
+      hcEq
+    simp only [Lin.eval_add, Lin.eval_compact, Lin.eval_scale, Lin.eval_const,
+      pos0, pos1, hP0, hP1, eval_mulAddNegColLin, Nat.cast_mul] at hEqF
+    set P_m := mulAddPosSupNat w (evalShape (In := Limbs k) env x₁)
+      (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m
+    set N_m := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+      (evalShape (In := Limbs k) env rem) m
+    have hLhsCast :
+        ((P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F) =
+        ((N_m + 2 ^ (cw + 1) + FieldModel.toNat (cOutW.eval env) * 2 ^ (2 * w) : Nat) : F) := by
+      simp only [P_m, N_m, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul,
+        FieldModel.cast_toNat]
+      linear_combination hEqF
+    have hP_lt : P_m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
+      superCol_add_offset_lt hk1 hw1 hcw (mulAddPosColNat_le hx1 hr hx2 (2 * m))
+        (mulAddPosColNat_le hx1 hr hx2 (2 * m + 1))
+    have hN_lt : N_m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
+      superCol_add_offset_lt hk1 hw1 hcw (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m))
+        (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m + 1))
+    have hpow_eq : 2 ^ (cw + 2) * 2 ^ (2 * w) = 2 * (2 ^ (cw + 1) * 2 ^ (2 * w)) := by
+      rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]; ring
+    have hbound4 : 4 * (2 ^ (cw + 1) * 2 ^ (2 * w)) = 2 ^ (2 * w + cw + 3) := by
+      rw [← Nat.pow_add]
+      have : 4 = 2 ^ 2 := by decide
+      rw [this, ← Nat.pow_add]; congr 1; omega
+    have hLhsLt : P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) <
+        FieldModel.modulus F := by
+      have h1 : FieldModel.toNat (cIn.eval env) < 2 ^ (cw + 2) := ih.1
+      have h2 : 2 ^ (cw + 2) ≤ 2 ^ (cw + 1) * 2 ^ (2 * w) := by
+        have hB2 : 2 ≤ 2 ^ (2 * w) := by
+          have : 2 ^ 1 ≤ 2 ^ (2 * w) := Nat.pow_le_pow_right (by omega) (by omega)
+          simpa using this
+        rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]
+        exact Nat.mul_le_mul_left _ hB2
+      omega
+    have hRhsLt : N_m + 2 ^ (cw + 1) + FieldModel.toNat (cOutW.eval env) * 2 ^ (2 * w) <
+        FieldModel.modulus F := by
+      have h1 : FieldModel.toNat (cOutW.eval env) * 2 ^ (2 * w) < 2 ^ (cw + 2) * 2 ^ (2 * w) :=
+        Nat.mul_lt_mul_of_pos_right hcOut_lt (Nat.pow_pos (by omega))
+      omega
+    have hEqNat : P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
+        N_m + 2 ^ (cw + 1) + FieldModel.toNat (cOutW.eval env) * 2 ^ (2 * w) := by
+      have := congrArg FieldModel.toNat hLhsCast
+      rwa [FieldModel.toNat_natCast_of_lt hLhsLt, FieldModel.toNat_natCast_of_lt hRhsLt] at this
+    refine ⟨by simpa only [cOutW, Lin.eval, Env.get] using hcOut_lt, ?_⟩
+    simp only [posSupWeightedSum, negSupWeightedSum]
+    have hpow_succ : (2 ^ (2 * w)) ^ (m + 1) = (2 ^ (2 * w)) ^ m * 2 ^ (2 * w) := Nat.pow_succ _ _
+    have hih := ih.2
+    have hmul_eq :
+        (P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w)) * (2 ^ (2 * w)) ^ m =
+        (N_m + 2 ^ (cw + 1) + FieldModel.toNat (cOutW.eval env) * 2 ^ (2 * w)) * (2 ^ (2 * w)) ^ m :=
+      congrArg (· * (2 ^ (2 * w)) ^ m) hEqNat
+    rw [hpow_succ]
+    have hE1 :
+        (P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w)) * (2 ^ (2 * w)) ^ m =
+        P_m * (2 ^ (2 * w)) ^ m + FieldModel.toNat (cIn.eval env) * (2 ^ (2 * w)) ^ m +
+        2 ^ (cw + 1) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)) := by ring
+    have hE2 :
+        (N_m + 2 ^ (cw + 1) + FieldModel.toNat (cOutW.eval env) * 2 ^ (2 * w)) * (2 ^ (2 * w)) ^ m =
+        N_m * (2 ^ (2 * w)) ^ m + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ m +
+        FieldModel.toNat (cOutW.eval env) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)) := by ring
+    simpa only [cOutW, Lin.eval, Env.get] using (by omega :
+      posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
+        (evalShape (In := Limbs k) env x₂) m + P_m * (2 ^ (2 * w)) ^ m +
+        2 ^ (cw + 1) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)) =
+      negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+        (evalShape (In := Limbs k) env rem) m + N_m * (2 ^ (2 * w)) ^ m +
+        FieldModel.toNat (cOutW.eval env) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)))
+
+private theorem mulAddSuperColCarryAux_complete {w cw k : Nat}
+    (hk1 : 1 ≤ k) (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw)
+    (hmod : 2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F)
+    (h : H) (env : Env F) (mLimbs : Limbs k F) (x₁ r x₂ qLo : Limbs k (Lin F)) (qHi : Lin F)
+    (rem : Limbs k (Lin F))
+    (hmBd : limbsBounded w mLimbs)
+    (hx1 : limbsBounded w (evalShape (In := Limbs k) env x₁))
+    (hr : limbsBounded w (evalShape (In := Limbs k) env r))
+    (hx2 : limbsBounded w (evalShape (In := Limbs k) env x₂))
+    (hqLo : limbsBounded w (evalShape (In := Limbs k) env qLo))
+    (hqHi : IsBool (qHi.eval env))
+    (hrem : limbsBounded w (evalShape (In := Limbs k) env rem))
+    (htot : posSupWeightedSum w (evalShape (In := Limbs k) env x₁)
+        (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) k =
+      negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+        (evalShape (In := Limbs k) env rem) k) :
+    ∀ (m : Nat), m ≤ k → ∀ (n : Nat),
+      Honest h env n ((mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).ops n) →
+      ConstraintsHold env ((mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).ops n)
+  | 0, _, _, _ => by simp [mulAddSuperColCarryAux]
+  | m + 1, hm, n, hh => by
+    circuit_simp [mulAddSuperColCarryAux] at hh ⊢
+    rcases hh with ⟨hhPrev, hhP0, hhP1, hhAlloc, hhRng, _⟩
+    have hcPrev := mulAddSuperColCarryAux_complete hk1 hw1 hcw hmod h env mLimbs x₁ r x₂ qLo qHi
+      rem hmBd hx1 hr hx2 hqLo hqHi hrem htot m (Nat.le_of_succ_le hm) n hhPrev
+    have hPrevS := mulAddSuperColCarryAux_sound hk1 hw1 hcw hmod env mLimbs x₁ r x₂ qLo qHi rem
+      hmBd hx1 hr hx2 hqLo hqHi hrem m n hcPrev
+    set cIn := (mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).output n
+    set n1 := n + (mulAddSuperColCarryAux (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m).size n
+    have hcP0 := mulAddPosColGadget_complete h env x₁ r x₂ (2 * m) n1 hhP0
+    have hP0 := mulAddPosColGadget_sound env x₁ r x₂ (2 * m) n1 hcP0
+    set pos0 := (mulAddPosColGadget (H := H) x₁ r x₂ (2 * m)).output n1
+    set n2 := n1 + (mulAddPosColGadget (H := H) x₁ r x₂ (2 * m)).size n1
+    have hcP1 := mulAddPosColGadget_complete h env x₁ r x₂ (2 * m + 1) n2 hhP1
+    have hP1 := mulAddPosColGadget_sound env x₁ r x₂ (2 * m + 1) n2 hcP1
+    set pos1 := (mulAddPosColGadget (H := H) x₁ r x₂ (2 * m + 1)).output n2
+    -- Prove divisibility by `2^(2*w)` from `htot` and `hPrevS.2`!
+    set P_m := mulAddPosSupNat w (evalShape (In := Limbs k) env x₁)
+      (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m
+    set N_m := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+      (evalShape (In := Limbs k) env rem) m
+    have hP_lt : P_m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
+      superCol_add_offset_lt hk1 hw1 hcw (mulAddPosColNat_le hx1 hr hx2 (2 * m))
+        (mulAddPosColNat_le hx1 hr hx2 (2 * m + 1))
+    have hN_lt : N_m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
+      superCol_add_offset_lt hk1 hw1 hcw (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m))
+        (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m + 1))
+    have hP_mod : P_m < FieldModel.modulus F := by
+      have : 2 ^ (cw + 1) * 2 ^ (2 * w) ≤ 2 ^ (2 * w + cw + 3) := by
+        rw [← Nat.pow_add]; exact Nat.pow_le_pow_right (by omega) (by omega)
+      omega
+    have hN_mod : N_m < FieldModel.modulus F := by
+      have : 2 ^ (cw + 1) * 2 ^ (2 * w) ≤ 2 ^ (2 * w + cw + 3) := by
+        rw [← Nat.pow_add]; exact Nat.pow_le_pow_right (by omega) (by omega)
+      omega
+    have hpSup_eval : (Lin.compact (pos0 + .scale ((2 ^ w : Nat) : F) pos1)).eval env = (P_m : F) := by
+      simp only [Lin.eval_compact, Lin.eval_add, Lin.eval_scale, hP0, hP1, P_m, mulAddPosSupNat,
+        Nat.cast_add, Nat.cast_mul]
+    have hnSup_eval : (Lin.compact (mulAddNegColLin mLimbs qLo qHi rem (2 * m) +
+        .scale ((2 ^ w : Nat) : F) (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)))).eval env =
+        (N_m : F) := by
+      simp only [Lin.eval_compact, Lin.eval_add, Lin.eval_scale, eval_mulAddNegColLin, N_m,
+        mulAddNegSupNat, Nat.cast_add, Nat.cast_mul]
+    have hP_tail_dvd : (2 ^ (2 * w)) ^ (m + 1) ∣
+        (posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
+          (evalShape (In := Limbs k) env x₂) k -
+         posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
+          (evalShape (In := Limbs k) env x₂) (m + 1)) :=
+      weightedSum_sub_dvd (2 ^ (2 * w)) _ _ (fun _ => rfl) (m + 1) k hm
+    have hN_tail_dvd : (2 ^ (2 * w)) ^ (m + 1) ∣
+        (negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+          (evalShape (In := Limbs k) env rem) k -
+         negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+          (evalShape (In := Limbs k) env rem) (m + 1)) :=
+      weightedSum_sub_dvd (2 ^ (2 * w)) _ _ (fun _ => rfl) (m + 1) k hm
+    have hP_mono : posSupWeightedSum w (evalShape (In := Limbs k) env x₁)
+        (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) (m + 1) ≤
+        posSupWeightedSum w (evalShape (In := Limbs k) env x₁)
+        (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) k :=
+      weightedSum_mono (2 ^ (2 * w)) _ _ (fun _ => rfl) (m + 1) k hm
+    have hN_mono : negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+        (evalShape (In := Limbs k) env rem) (m + 1) ≤
+        negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+        (evalShape (In := Limbs k) env rem) k :=
+      weightedSum_mono (2 ^ (2 * w)) _ _ (fun _ => rfl) (m + 1) k hm
+    obtain ⟨kp, hkp⟩ := hP_tail_dvd
+    obtain ⟨kn, hkn⟩ := hN_tail_dvd
+    set lhs := P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w)
+    set rhs := N_m + 2 ^ (cw + 1)
+    have hrhs_le : rhs ≤ lhs := by omega
+    have hdiff_lt : lhs - rhs < 2 ^ (cw + 2) * 2 ^ (2 * w) := by
+      have h1 : FieldModel.toNat (cIn.eval env) < 2 ^ (cw + 2) := hPrevS.1
+      have h2 : 2 ^ (cw + 2) = 2 * 2 ^ (cw + 1) := by
+        rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]; ring
+      have h3 : 2 ^ (cw + 2) * 2 ^ (2 * w) = 2 * (2 ^ (cw + 1) * 2 ^ (2 * w)) := by
+        rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]; ring
+      omega
+    -- Show `2^(2*w) ∣ (lhs - rhs)` using `hPrevS.2`, `htot`, `hkp`, `hkn`!
+    have hdvd : 2 ^ (2 * w) ∣ (lhs - rhs) := by
+      have hB2pos : 0 < (2 ^ (2 * w)) ^ m := Nat.pow_pos (Nat.pow_pos (by omega))
+      have hmul_dvd : (2 ^ (2 * w)) ^ (m + 1) ∣ (lhs - rhs) * (2 ^ (2 * w)) ^ m := by
+        have hstep_eq :
+            posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
+              (evalShape (In := Limbs k) env x₂) (m + 1) + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ (m + 1) +
+            rhs * (2 ^ (2 * w)) ^ m =
+            negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+              (evalShape (In := Limbs k) env rem) (m + 1) + lhs * (2 ^ (2 * w)) ^ m := by
+          simp only [posSupWeightedSum, negSupWeightedSum, lhs, rhs]
+          have hps : (2 ^ (2 * w)) ^ (m + 1) = (2 ^ (2 * w)) ^ m * 2 ^ (2 * w) := Nat.pow_succ _ _
+          have hih := hPrevS.2
+          have hE1 : (P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w)) * (2 ^ (2 * w)) ^ m =
+              P_m * (2 ^ (2 * w)) ^ m + FieldModel.toNat (cIn.eval env) * (2 ^ (2 * w)) ^ m +
+              2 ^ (cw + 1) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)) := by ring
+          have hE2 : (N_m + 2 ^ (cw + 1)) * (2 ^ (2 * w)) ^ m =
+              N_m * (2 ^ (2 * w)) ^ m + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ m := by ring
+          rw [hps, hE1, hE2]
+          dsimp only [P_m, N_m]
+          omega
+        have hsum_eq :
+            posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
+              (evalShape (In := Limbs k) env x₂) (m + 1) + (2 ^ (2 * w)) ^ (m + 1) * kp =
+            negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+              (evalShape (In := Limbs k) env rem) (m + 1) + (2 ^ (2 * w)) ^ (m + 1) * kn := by
+          omega
+        have hdiff_eq : (lhs - rhs) * (2 ^ (2 * w)) ^ m + (2 ^ (2 * w)) ^ (m + 1) * kp =
+            (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn) := by
+          have hsub : (lhs - rhs) * (2 ^ (2 * w)) ^ m + rhs * (2 ^ (2 * w)) ^ m = lhs * (2 ^ (2 * w)) ^ m := by
+            rw [← Nat.add_mul, Nat.sub_add_cancel hrhs_le]
+          have hmulR : (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn) =
+              2 ^ (cw + 1) * (2 ^ (2 * w)) ^ (m + 1) + (2 ^ (2 * w)) ^ (m + 1) * kn := by ring
+          omega
+        have hle_k : kp ≤ 2 ^ (cw + 1) + kn := by
+          have hpos : 0 < (2 ^ (2 * w)) ^ (m + 1) := Nat.pow_pos (Nat.pow_pos (by omega))
+          exact Nat.le_of_mul_le_mul_left (by omega :
+            (2 ^ (2 * w)) ^ (m + 1) * kp ≤ (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn)) hpos
+        refine ⟨2 ^ (cw + 1) + kn - kp, ?_⟩
+        have : (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn - kp) + (2 ^ (2 * w)) ^ (m + 1) * kp =
+            (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn) := by
+          rw [← Nat.mul_add, Nat.sub_add_cancel hle_k]
+        omega
+      rw [Nat.pow_succ, Nat.mul_comm] at hmul_dvd
+      exact (Nat.mul_dvd_mul_iff_right hB2pos).mp hmul_dvd
+    have hq_lt : (lhs - rhs) / 2 ^ (2 * w) < 2 ^ (cw + 2) :=
+      Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact hdiff_lt)
+    have hq_mod : (lhs - rhs) / 2 ^ (2 * w) < FieldModel.modulus F :=
+      Nat.lt_of_lt_of_le hq_lt (Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod)
+    set n3 := n2 + (mulAddPosColGadget (H := H) x₁ r x₂ (2 * m + 1)).size n2
+    have hAllocEq : env.aux n3 = (((lhs - rhs) / 2 ^ (2 * w) : Nat) : F) := by
+      have hhAlloc' : env.aux n3 = _ := hhAlloc
+      rw [hhAlloc', hpSup_eval, hnSup_eval, FieldModel.toNat_natCast_of_lt hP_mod,
+          FieldModel.toNat_natCast_of_lt hN_mod]
+    have hcw2_mod : 2 ^ (cw + 2) ≤ FieldModel.modulus F :=
+      Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
+    have hcRng := assertRangeBits_complete (H := H) hcw2_mod (n3 + 1) h env (Lin.var (.aux n3))
+      trivial
+      (by
+        simp only [assertRangeBitsSpec, evalShape_single, Lin.eval, Env.get, hAllocEq,
+          FieldModel.toNat_natCast_of_lt hq_mod]
+        exact hq_lt) trivial hhRng
+    refine ⟨hcPrev, hcP0, hcP1, hcRng, ?_⟩
+    circuit_simp [assertEq, eq_constraint_iff]
+    simp only [Lin.eval_compact, Lin.eval,
+      hP0, hP1, eval_mulAddNegColLin, hAllocEq, Nat.cast_mul]
+    have hnat_eq : P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
+        N_m + 2 ^ (cw + 1) + ((lhs - rhs) / 2 ^ (2 * w)) * 2 ^ (2 * w) := by
+      have h1 : lhs = rhs + ((lhs - rhs) / 2 ^ (2 * w)) * 2 ^ (2 * w) := by
+        rw [Nat.div_mul_cancel hdvd, Nat.add_sub_of_le hrhs_le]
+      exact h1
+    have hcast_eq := congrArg (fun x : Nat => (x : F)) hnat_eq
+    simp only [P_m, N_m, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul,
+      FieldModel.cast_toNat] at hcast_eq
+    linear_combination hcast_eq
+
+theorem limbsMulAddModGrouped_sound {w cw k : Nat} {mLimbs : Limbs k F}
+    (hk1 : 1 ≤ k) (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw)
+    (hmod : 2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) :
+    (limbsMulAddModSpec (F := F) (H := H) w mLimbs).Sound
+      (fun inp => limbsMulAddModGrouped w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
+  intro n env inp hpre hc
+  simp only [limbsMulAddModSpec, evalShape_both] at hpre ⊢
+  have hw : 2 ^ w ≤ FieldModel.modulus F :=
+    Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
+  by_cases hguard : (limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0) &&
+      decide (2 ^ w ≤ FieldModel.modulus F)) = true
+  · circuit_simp [limbsMulAddModGrouped, hguard] at hc ⊢
+    rcases hc with ⟨hcQLo, hcQHi, hcRem, hcCarry, hcP0, hcP1, hcFinal⟩
+    set qLo : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => Lin.var (.aux (n + i.val))⟩
+    set qHi : Lin F := Lin.var (.aux (n + k))
+    set rem : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => Lin.var (.aux (n + k + 1 + i.val))⟩
+    have hqLoBd : limbsBounded w (evalShape (In := Limbs k) env qLo) :=
+      assertLimbsRange_sound (H := H) hw _ env qLo trivial hcQLo
+    have hqHiBool : IsBool (qHi.eval env) := by
+      circuit_simp [assertBool] at hcQHi
+      exact bool_constraint_iff.mp hcQHi
+    have hRemCanon := assertLimbsCanonicalFast_sound (H := H) hw _ env rem trivial hcRem
+    simp only [assertLimbsCanonicalSpec] at hRemCanon
+    have hCarry := mulAddSuperColCarryAux_sound hk1 hw1 hcw hmod env mLimbs inp.1 inp.2.1 inp.2.2
+      qLo qHi rem hmBd hpre.1 hpre.2.1 hpre.2.2 hqLoBd hqHiBool hRemCanon.1 (k - 1) _ hcCarry
+    have hP0 := mulAddPosColGadget_sound env inp.1 inp.2.1 inp.2.2 (2 * (k - 1)) _ hcP0
+    have hP1 := mulAddPosColGadget_sound env inp.1 inp.2.1 inp.2.2 (2 * (k - 1) + 1) _ hcP1
+    -- Final super-column equation in `F`, lift to `Nat`, combine with `hCarry.2`:
+    set cPrev := (mulAddSuperColCarryAux (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2
+      qLo qHi rem (k - 1)).output _
+    set P_last := mulAddPosSupNat w (evalShape (In := Limbs k) env inp.1)
+      (evalShape (In := Limbs k) env inp.2.1) (evalShape (In := Limbs k) env inp.2.2) (k - 1)
+    set N_last := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+      (evalShape (In := Limbs k) env rem) (k - 1)
+    have hFinalF :
+        ((P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F) =
+        ((N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) : Nat) : F) := by
+      circuit_simp [assertEq, eq_constraint_iff] at hcFinal
+      simp only [Lin.eval_add, Lin.eval_compact, Lin.eval_scale,
+        hP0, hP1, eval_mulAddNegColLin, Nat.cast_add, Nat.cast_mul] at hcFinal
+      simp only [P_last, N_last, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul,
+        FieldModel.cast_toNat]
+      linear_combination hcFinal
+    have hP_lt : P_last + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
+      superCol_add_offset_lt hk1 hw1 hcw
+        (mulAddPosColNat_le hpre.1 hpre.2.1 hpre.2.2 (2 * (k - 1)))
+        (mulAddPosColNat_le hpre.1 hpre.2.1 hpre.2.2 (2 * (k - 1) + 1))
+    have hN_lt : N_last + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
+      superCol_add_offset_lt hk1 hw1 hcw
+        (mulAddNegColNat_le hmBd hqLoBd hqHiBool hRemCanon.1 (2 * (k - 1)))
+        (mulAddNegColNat_le hmBd hqLoBd hqHiBool hRemCanon.1 (2 * (k - 1) + 1))
+    have hbound4 : 4 * (2 ^ (cw + 1) * 2 ^ (2 * w)) = 2 ^ (2 * w + cw + 3) := by
+      rw [← Nat.pow_add]
+      have : 4 = 2 ^ 2 := by decide
+      rw [this, ← Nat.pow_add]; congr 1; omega
+    have hLhsLt : P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) <
+        FieldModel.modulus F := by
+      have h1 : FieldModel.toNat (cPrev.eval env) < 2 ^ (cw + 2) := hCarry.1
+      have h2 : 2 ^ (cw + 2) ≤ 2 ^ (cw + 1) * 2 ^ (2 * w) := by
+        have hB2 : 2 ≤ 2 ^ (2 * w) := by
+          have : 2 ^ 1 ≤ 2 ^ (2 * w) := Nat.pow_le_pow_right (by omega) (by omega)
+          simpa using this
+        rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]
+        exact Nat.mul_le_mul_left _ hB2
+      omega
+    have hRhsLt : N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) < FieldModel.modulus F := by
+      omega
+    have hFinalNat : P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
+        N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) := by
+      have := congrArg FieldModel.toNat hFinalF
+      rwa [FieldModel.toNat_natCast_of_lt hLhsLt, FieldModel.toNat_natCast_of_lt hRhsLt] at this
+    have hk_eq : k - 1 + 1 = k := by omega
+    have hFullEq' :
+        posSupWeightedSum w (evalShape (In := Limbs k) env inp.1)
+          (evalShape (In := Limbs k) env inp.2.1) (evalShape (In := Limbs k) env inp.2.2) (k - 1 + 1) =
+        negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+          (evalShape (In := Limbs k) env rem) (k - 1 + 1) := by
+      simp only [posSupWeightedSum, negSupWeightedSum]
+      have hih := hCarry.2
+      have hmul := congrArg (· * (2 ^ (2 * w)) ^ (k - 1)) hFinalNat
+      nlinarith
+    have hFullEq :
+        posSupWeightedSum w (evalShape (In := Limbs k) env inp.1)
+          (evalShape (In := Limbs k) env inp.2.1) (evalShape (In := Limbs k) env inp.2.2) k =
+        negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+          (evalShape (In := Limbs k) env rem) k := by
+      simpa only [hk_eq] using hFullEq'
+    rw [posSupWeightedSum_eq, negSupWeightedSum_eq] at hFullEq
+    refine ⟨hRemCanon.1, ?_⟩
+    rw [hFullEq, Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hRemCanon.2]
+  · have hgf : (limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0) &&
+        decide (2 ^ w ≤ FieldModel.modulus F)) = false := Bool.eq_false_iff.mpr hguard
+    circuit_simp [limbsMulAddModGrouped, hgf] at hc
+
+theorem limbsMulAddModGrouped_complete {w cw k : Nat} {mLimbs : Limbs k F}
+    (hk1 : 1 ≤ k) (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw)
+    (hmod : 2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs) :
+    (limbsMulAddModSpec (F := F) (H := H) w mLimbs).Complete
+      (fun inp => limbsMulAddModGrouped w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
+  intro n h env inp hpre hadv hh
+  simp only [limbsMulAddModSpec, evalShape_both] at hpre hadv
+  have hw : 2 ^ w ≤ FieldModel.modulus F :=
+    Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
+  have hmBool : limbsBoundedBool w mLimbs = true := limbsBoundedBool_eq_true.mpr hmBd
+  have hmNe0 : (limbsToNat w mLimbs != 0) = true := by simp [Nat.ne_of_gt hmPos]
+  have hguard : (limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0) &&
+      decide (2 ^ w ≤ FieldModel.modulus F)) = true := by simp [hmBool, hmNe0, hw]
+  circuit_simp [limbsMulAddModGrouped, hguard] at hh ⊢
+  rcases hh with ⟨hhQLoAlloc, hhQHiAlloc, hhRemAlloc, hhQLo, hhQHi, hhRem, hhCarry, hhP0, hhP1, _⟩
+  set x1Val := limbsToNat w (evalShape (In := Limbs k) env inp.1)
+  set rVal := limbsToNat w (evalShape (In := Limbs k) env inp.2.1)
+  set x2Val := limbsToNat w (evalShape (In := Limbs k) env inp.2.2)
+  set mNat := limbsToNat w mLimbs
+  set bkNat := (2 ^ w) ^ k
+  set qVal := (x1Val + rVal * x2Val) / mNat
+  set remVal := (x1Val + rVal * x2Val) % mNat
+  have hqVal_le : qVal ≤ bkNat := by
+    have hdiv_add : x1Val + rVal * x2Val =
+        ((rVal * x2Val) / mNat) * mNat + (x1Val + (rVal * x2Val) % mNat) := by
+      have hdm := Nat.div_add_mod (rVal * x2Val) mNat
+      rw [Nat.mul_comm] at hdm
+      omega
+    have h1 : x1Val + (rVal * x2Val) % mNat < 2 * mNat := hadv.2
+    have hlt_mul : x1Val + rVal * x2Val < mNat * ((rVal * x2Val) / mNat + 2) := by
+      have h2 : ((rVal * x2Val) / mNat) * mNat + 2 * mNat = mNat * ((rVal * x2Val) / mNat + 2) := by
+        ring
+      omega
+    have hq_lt : qVal < (rVal * x2Val) / mNat + 2 := Nat.div_lt_of_lt_mul hlt_mul
+    have hqmul : (rVal * x2Val) / mNat < bkNat := hadv.1
+    omega
+  have hqHi_le : qVal / bkNat ≤ 1 := by
+    have hbk_pos : 0 < bkNat := Nat.pow_pos (Nat.pow_pos (by omega))
+    have : qVal < bkNat * 2 := by omega
+    exact Nat.le_of_lt_succ (Nat.div_lt_of_lt_mul this)
+  set qLo : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => Lin.var (.aux (n + i.val))⟩
+  set qHi : Lin F := Lin.var (.aux (n + k))
+  set rem : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => Lin.var (.aux (n + k + 1 + i.val))⟩
+  have hqLoEq : evalShape (In := Limbs k) env qLo = natToLimbs k w (qVal % bkNat) := by
+    simp only [evalShape_limbs, natToLimbs]
+    congr 1; ext i hi
+    simp only [Vector.getElem_map, Vector.getElem_ofFn, qLo, Lin.eval, Env.get]
+    have := hhQLoAlloc i hi
+    simpa only [mNat, bkNat, qVal, x1Val, rVal, x2Val, evalShape_limbs, natToLimbs,
+      Vector.getElem_ofFn, Nat.ne_of_gt hmPos, ↓reduceIte] using this
+  have hqHiEq : qHi.eval env = ((qVal / bkNat : Nat) : F) := by
+    simp only [qHi, Lin.eval, Env.get]
+    simpa only [mNat, bkNat, qVal, x1Val, rVal, x2Val, evalShape_limbs,
+      Nat.ne_of_gt hmPos, ↓reduceIte] using hhQHiAlloc
+  have hRemEq : evalShape (In := Limbs k) env rem = natToLimbs k w remVal := by
+    simp only [evalShape_limbs, natToLimbs]
+    congr 1; ext i hi
+    simp only [Vector.getElem_map, Vector.getElem_ofFn, rem, Lin.eval, Env.get]
+    have := hhRemAlloc i hi
+    simpa only [mNat, remVal, x1Val, rVal, x2Val, evalShape_limbs, natToLimbs,
+      Vector.getElem_ofFn, Nat.ne_of_gt hmPos, ↓reduceIte] using this
+  have hqLoBd : limbsBounded w (evalShape (In := Limbs k) env qLo) := by
+    rw [hqLoEq]; exact limbsBounded_natToLimbs hw _
+  have hqHiBool : IsBool (qHi.eval env) := by
+    rw [hqHiEq]
+    cases hq : qVal / bkNat with
+    | zero => simp [IsBool]
+    | succ d =>
+      have hd0 : d = 0 := by omega
+      subst hd0; simp [IsBool]
+  have hRemBd : limbsBounded w (evalShape (In := Limbs k) env rem) := by
+    rw [hRemEq]; exact limbsBounded_natToLimbs hw _
+  have hRemValLt : remVal < bkNat :=
+    Nat.lt_of_lt_of_le (Nat.mod_lt _ hmPos) (Nat.le_of_lt (limbsToNat_lt hmBd))
+  have hRemNat : limbsToNat w (evalShape (In := Limbs k) env rem) = remVal := by
+    rw [hRemEq, limbsToNat_natToLimbs hw hRemValLt]
+  have hRemCanon : limbsBounded w (evalShape (In := Limbs k) env rem) ∧
+      limbsToNat w (evalShape (In := Limbs k) env rem) < mNat :=
+    ⟨hRemBd, hRemNat ▸ Nat.mod_lt _ hmPos⟩
+  have hqLoNat : limbsToNat w (evalShape (In := Limbs k) env qLo) = qVal % bkNat := by
+    rw [hqLoEq, limbsToNat_natToLimbs hw (Nat.mod_lt _ (Nat.pow_pos (Nat.pow_pos (by omega))))]
+  have hqHiNat : FieldModel.toNat (qHi.eval env) = qVal / bkNat := by
+    rw [hqHiEq, FieldModel.toNat_natCast_of_lt]
+    have h2mod : 2 ≤ FieldModel.modulus F := by
+      have : 2 ^ 1 ≤ 2 ^ (2 * w + cw + 3) := Nat.pow_le_pow_right (by omega) (by omega)
+      omega
+    omega
+  have htot :
+      posSupWeightedSum w (evalShape (In := Limbs k) env inp.1)
+        (evalShape (In := Limbs k) env inp.2.1) (evalShape (In := Limbs k) env inp.2.2) k =
+      negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+        (evalShape (In := Limbs k) env rem) k := by
+    rw [posSupWeightedSum_eq, negSupWeightedSum_eq, hqLoNat, hqHiNat, hRemNat]
+    have hq_recomp : qVal % bkNat + qVal / bkNat * bkNat = qVal := by
+      rw [Nat.mul_comm, Nat.add_comm]; exact Nat.div_add_mod qVal bkNat
+    have hbk_eq : (2 ^ w) ^ k = bkNat := rfl
+    rw [hbk_eq, hq_recomp]
+    have hdivmod := Nat.div_add_mod (x1Val + rVal * x2Val) mNat
+    rw [Nat.mul_comm] at hdivmod
+    exact hdivmod.symm
+  have hcQLo := assertLimbsRange_complete (H := H) hw _ h env qLo trivial hqLoBd trivial hhQLo
+  have hcRem := assertLimbsCanonicalFast_complete (H := H) hw hmBd _ h env rem trivial hRemCanon
+    trivial hhRem
+  have hcCarry := mulAddSuperColCarryAux_complete hk1 hw1 hcw hmod h env mLimbs
+    inp.1 inp.2.1 inp.2.2 qLo qHi rem hmBd hpre.1 hpre.2.1 hpre.2.2 hqLoBd hqHiBool hRemBd
+    htot (k - 1) (by omega) _ hhCarry
+  have hCarryS := mulAddSuperColCarryAux_sound hk1 hw1 hcw hmod env mLimbs
+    inp.1 inp.2.1 inp.2.2 qLo qHi rem hmBd hpre.1 hpre.2.1 hpre.2.2 hqLoBd hqHiBool hRemBd
+    (k - 1) _ hcCarry
+  have hcP0 := mulAddPosColGadget_complete h env inp.1 inp.2.1 inp.2.2 (2 * (k - 1)) _ hhP0
+  have hP0 := mulAddPosColGadget_sound env inp.1 inp.2.1 inp.2.2 (2 * (k - 1)) _ hcP0
+  have hcP1 := mulAddPosColGadget_complete h env inp.1 inp.2.1 inp.2.2 (2 * (k - 1) + 1) _ hhP1
+  have hP1 := mulAddPosColGadget_sound env inp.1 inp.2.1 inp.2.2 (2 * (k - 1) + 1) _ hcP1
+  refine ⟨hcQLo, ?_, hcRem, hcCarry, hcP0, hcP1, ?_⟩
+  · circuit_simp [assertBool]
+    exact bool_constraint_iff.mpr hqHiBool
+  · circuit_simp [assertEq, eq_constraint_iff]
+    simp only [Lin.eval_add, Lin.eval_compact, Lin.eval_scale,
+      eval_mulAddNegColLin, Nat.cast_add, Nat.cast_mul]
+    erw [hP0, hP1]
+    have hk_eq : k - 1 + 1 = k := by omega
+    have htot' :
+        posSupWeightedSum w (evalShape (In := Limbs k) env inp.1)
+          (evalShape (In := Limbs k) env inp.2.1) (evalShape (In := Limbs k) env inp.2.2) (k - 1 + 1) =
+        negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+          (evalShape (In := Limbs k) env rem) (k - 1 + 1) := by
+      simpa only [hk_eq] using htot
+    simp only [posSupWeightedSum, negSupWeightedSum] at htot'
+    have hB2pos : 0 < (2 ^ (2 * w)) ^ (k - 1) := Nat.pow_pos (Nat.pow_pos (by omega))
+    set cPrev := (mulAddSuperColCarryAux (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2
+      qLo qHi rem (k - 1)).output _
+    set P_last := mulAddPosSupNat w (evalShape (In := Limbs k) env inp.1)
+      (evalShape (In := Limbs k) env inp.2.1) (evalShape (In := Limbs k) env inp.2.2) (k - 1)
+    set N_last := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+      (evalShape (In := Limbs k) env rem) (k - 1)
+    have hFinalNat : P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
+        N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) := by
+      have hih : posSupWeightedSum w (evalShape (In := Limbs k) env inp.1)
+            (evalShape (In := Limbs k) env inp.2.1) (evalShape (In := Limbs k) env inp.2.2) (k - 1) +
+          2 ^ (cw + 1) * (2 ^ (2 * w)) ^ (k - 1) =
+          negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
+            (evalShape (In := Limbs k) env rem) (k - 1) +
+          FieldModel.toNat (cPrev.eval env) * (2 ^ (2 * w)) ^ (k - 1) := hCarryS.2
+      have hmul : (P_last + FieldModel.toNat (cPrev.eval env)) * (2 ^ (2 * w)) ^ (k - 1) =
+          (N_last + 2 ^ (cw + 1)) * (2 ^ (2 * w)) ^ (k - 1) := by
+        have hE1 : (P_last + FieldModel.toNat (cPrev.eval env)) * (2 ^ (2 * w)) ^ (k - 1) =
+            P_last * (2 ^ (2 * w)) ^ (k - 1) + FieldModel.toNat (cPrev.eval env) * (2 ^ (2 * w)) ^ (k - 1) := by ring
+        have hE2 : (N_last + 2 ^ (cw + 1)) * (2 ^ (2 * w)) ^ (k - 1) =
+            N_last * (2 ^ (2 * w)) ^ (k - 1) + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ (k - 1) := by ring
+        omega
+      have hcancel := Nat.eq_of_mul_eq_mul_right hB2pos hmul
+      omega
+    have hcast := congrArg (fun x : Nat => (x : F)) hFinalNat
+    simp only [P_last, N_last, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul,
+      FieldModel.cast_toNat] at hcast
+    linear_combination hcast
+
+theorem limbsMulAddModFast_implements {w cw k : Nat} {mLimbs : Limbs k F}
+    (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw) (hmod : 2 ^ (w + cw) ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    (hAddMod : 2 ^ (w + 1) ≤ FieldModel.modulus F) :
+    (limbsMulAddModSpec (F := F) (H := H) w mLimbs).Implements
+      (fun inp => limbsMulAddModFast w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
+  by_cases hfast : 1 ≤ k ∧ 1 ≤ w ∧ k * 2 ^ w ≤ 2 ^ cw ∧
+      2 ^ (2 * w + cw + 3) ≤ PrimeField.modulus F
+  · constructor
+    · intro n env inp hpre hc
+      simp only [limbsMulAddModFast, hfast] at hc ⊢
+      exact limbsMulAddModGrouped_sound hfast.1 hw1 hcw hfast.2.2.2 hmBd n env inp hpre hc
+    · intro n h env inp hpre hadv hh
+      simp only [limbsMulAddModFast, hfast] at hh ⊢
+      exact limbsMulAddModGrouped_complete hfast.1 hw1 hcw hfast.2.2.2 hmBd hmPos n h env inp
+        hpre hadv hh
+  · constructor
+    · intro n env inp hpre hc
+      simp only [limbsMulAddModFast, hfast, ↓reduceIte] at hc ⊢
+      exact (limbsMulAddMod_implements hw1 hcw hmod hmBd hmPos hAddMod).sound n env inp hpre hc
+    · intro n h env inp hpre hadv hh
+      simp only [limbsMulAddModFast, hfast, ↓reduceIte] at hh ⊢
+      exact (limbsMulAddMod_implements hw1 hcw hmod hmBd hmPos hAddMod).complete n h env inp
+        hpre hadv hh
+
+end FastMulAddModProofs
 
 end NonNativeOpsProofs
 
