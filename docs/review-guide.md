@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-82] Add native Relaxed R1CS for Nova on the Pallas/Vesta cycle (2026-11-22)
+
+- **Field-generic Relaxed R1CS & blinding** (`Lurk/Nova/RelaxedR1CS.lean` — `R1CSShape`,
+  `computeCrossTerm`, `computeCrossTermGeneral`, `R1CSWitness`, `RelaxedR1CSWitness.fold`): Verify
+  variable layout `z = (W, u, X)` matches `R1CS.assemble`, cross-term formula
+  `(A z₁) ∘ (B z₂) + (A z₂) ∘ (B z₁) - u₁ · (C z₂) - (C z₁)`, and blinding scalar fold laws
+  `rW' = rW₁ + r · rW₂`, `rE' = rE₁ + r · rT` (D49, D50).
+- **Pasta cycle pairing & commitment bounds** (`Lurk/Nova/RelaxedR1CS.lean` — `Lurk.Nova.Pallas`,
+  `Lurk.Nova.Vesta`): Verify curve-cycle pairing (Pallas: `VestaFp` scalars, `PallasFp` base /
+  in-circuit verifier; Vesta: `PallasFp` scalars, `VestaFp` base / in-circuit verifier),
+  generator-count bounds (`numAux ≤ ck.gens.size`, `minGenerators ≤ ck.gens.size`) preventing
+  silent MSM truncation in `isSat`/`isSatRelaxed`, lossless `toCycleInstance` (`natToLimbs 4 64`,
+  no-wrap `u` lift), zero Mathlib (D4), and `module` structure (D31).
+- **Tests** (`Tests/NovaRelaxedR1CS.lean`): Verify positive coverage (default instances, compiled
+  circuits with `rW = 0` and `rW ≠ 0`, single/multi-fold chains, bit-for-bit `cycleNovaFold`
+  agreement) and negative rejection checks across both curves.
+
 ## [RG-81] Add tracked public-input allocation (PubShape and PubCircuit) (2026-11-22)
 
 - **Tracked public-input API** (`Lurk/Circuit/PubInput.lean`): Verify the `PubShape` interface

@@ -27,3 +27,4 @@ public import Lurk.Gadgets.NonNative
 public import Lurk.Gadgets.NovaFold
 public import Lurk.Gadgets.Transcript
 public import Lurk.Gadgets.PubInput
+public import Lurk.Nova.RelaxedR1CS
