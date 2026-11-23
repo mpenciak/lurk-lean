@@ -280,6 +280,8 @@ def runTests : IO Nat := do
     , DomainTag.pedersenGenPallasBlindingTag
     , DomainTag.pedersenGenVestaTag
     , DomainTag.pedersenGenVestaBlindingTag
+    , DomainTag.lurkCommTag
+    , DomainTag.lurkSymTag
     , DomainTag.encryptionTag
     , DomainTag.novaNIFSDomainSep.toNat
     , DomainTag.novaCycleNIFSDomainSep.toNat

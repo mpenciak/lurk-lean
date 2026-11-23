@@ -38,3 +38,5 @@ public import Lurk.Lang.AST
 public import Lurk.Lang.Elaborate
 public import Lurk.Lang.Parser
 public import Lurk.Lang.DSL
+public import Lurk.Lang.CEK
+public import Lurk.VM.Tag

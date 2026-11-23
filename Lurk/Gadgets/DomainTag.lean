@@ -162,6 +162,12 @@ def pedersenGenVestaTag : Nat := customTag 4
 /-- Custom domain tag for Vesta Pedersen blinding generator derivation `H` (`id = 5`, D44). -/
 def pedersenGenVestaBlindingTag : Nat := customTag 5
 
+/-- Custom domain tag for Lurk commitment hashing `commitHash(secret, payload)` (`id = 6`, D58). -/
+def lurkCommTag : Nat := customTag 6
+
+/-- Custom domain tag for Lurk chained symbol hashing `hashSym(name)` (`id = 7`, D58). -/
+def lurkSymTag : Nat := customTag 7
+
 /-- Standard SAFE I/O pattern for single-field Nova NIFS: `ppDigest` (1 field element), `running`
 (`commW` and `commE` as 3 elements each, plus `u` and `x`: 8), `fresh` (`commW` as 3 elements plus
 `x`: 4) and `commT` (3 elements) are absorbed (16 elements in total), followed by 1 squeezed

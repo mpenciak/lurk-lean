@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-94] Add Lurk domain tags, pointer VM tags, CEK machine, and eval tests (E5b) (2026-11-23)
+
+- **Poseidon domain tags & pointer tags** (`Lurk/Gadgets/DomainTag.lean`,
+  `Tests/GadgetsPoseidon.lean`, `Lurk/VM/Tag.lean`): Verify `lurkCommTag` (`customTag 6`) and
+  `lurkSymTag` (`customTag 7`) are registered and distinct from all other domain tags, and verify
+  `Lurk.VM.Tag` disjoint numeric ranges (`0..7`, `16..19`, `24`, `32..39`, `48..58`, `Tag.cons =
+  consTag`) and `HasCommPreimage`.
+- **Tree-level CEK semantics & Poseidon encoders** (`Lurk/Lang/CEK.lean`, `Tests/LurkEval.lean`):
+  Verify `poseidonT5Params` (`PoseidonParams.mkNeptuneParams (F := VestaFp) 5 4 56`), `hashPair`,
+  `poseidonCommHash`, chained `hashSym`, `encodeVal`/`encodeExpr`/`encodeEnv`/`encodeCont`/
+  `encodeState`, `CommOracle.Valid`, non-recursive `CEK.step?` (stuttering on `terminal`/`error`,
+  clearing `env` on `outermost → terminal` and `errorState`, missing `open`/`secret` preimages stuck
+  as `none`), and `CommMap`-threaded `evalFuel` (D56, D57, D58).
+
 ## [RG-93] Add Lurk surface syntax, core AST, elaborator, ParseIt parser, and DSL (E5a) (2026-11-23)
 
 - **Dependency & field instances** (`lakefile.toml`, `lake-manifest.json`, `proofs/lake-manifest.json`,

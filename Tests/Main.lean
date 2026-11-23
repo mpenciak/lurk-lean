@@ -18,6 +18,7 @@ public import Tests.NovaAugmentedGadgets
 public import Tests.NovaAugmented
 public import Tests.NovaIVC
 public import Tests.LurkParserDSL
+public import Tests.LurkEval
 
 /-!
 # Tests for the circuit DSL
@@ -242,6 +243,9 @@ def main : IO UInt32 := do
 
   let lurkParserFailed ← Tests.LurkParserDSL.run
   failed.modify (· + lurkParserFailed)
+
+  let lurkEvalFailed ← Tests.LurkEval.run
+  failed.modify (· + lurkEvalFailed)
 
   let n ← failed.get
   IO.println (if n == 0 then "\nall tests passed" else s!"\n{n} test(s) failed")
