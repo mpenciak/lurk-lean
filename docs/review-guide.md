@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-90] Update design docs and benchmarks for Nova `RecursiveSNARK` (E4) (2026-11-22)
+
+- **Unreviewed implementation choices** (`docs/open-questions.md` `I22`–`I25`): Review the four
+  new E4 choices awaiting human confirmation (`I22` `PubShape`/`PubCircuit` tracked public inputs,
+  `I23` 250-bit `"IVCS"` state hash & `assertNativeMatchesLimbs`, `I24` dual-field parallel `t = 5`
+  `"PPDG"` `ppDigest`, and `I25` Pallas/Vesta cycle role assignment / standalone `evalStep` /
+  `BlindingSchedule`).
+- **Benchmarks & results** (`docs/benchmarks.md`, `docs/poc-results.md`): Verify the recorded Nova
+  `RecursiveSNARK` (`cubicStep`, arity 1) constraint counts (`28,428c` / `28,208c`), setup
+  breakdown (`10,295.93 ms`), blinded recursive prove (`222.90 ms/step`), and verify (`173.05 ms` /
+  `169.20 ms`) numbers.
+- **Project status & log** (`docs/README.md`, `docs/TODO.md`, `docs/log.md`): Verify `E4` removal
+  from `docs/TODO.md`, updated module/proof/test layout, `1,142/1,142` passing test count, and E4
+  session log entry (`RG-81`–`RG-90`).
+
 ## [RG-89] Add Nova `RecursiveSNARK` (IVC) end-to-end benchmark (2026-11-22)
 
 - **Nova IVC benchmark** (`Tests/NovaBench.lean`, `Tests/BenchMain.lean`): Verify the end-to-end

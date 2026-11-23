@@ -12,10 +12,11 @@ When an item is finished, delete it here and record any decision it produced in 
 
 ## Suggested order
 
-This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and E1–E3 are complete.)
+This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and E1–E4 are complete.)
 
-1. Continue the proving stack with the full Nova prover (E4) and the Lurk VM (E5), followed by
-   deferred native curve/MSM optimization (E6) and verification (E7).
+1. Continue the proving stack with the Lurk language and VM step circuit (E5), followed by deferred
+   native curve/MSM optimization (E6), native curve/MSM verification (E7), and Nova `CompressedSNARK`
+   (E8).
 
 ## C. Audit follow-ups
 
@@ -27,17 +28,8 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
 
 ## E. The rest of the proving stack
 
-In rough dependency order. Item E4 is designed (D49–D52); E5 and E8 still need design discussion
-before implementation.
+In rough dependency order. Items E5 and E8 still need design discussion before implementation.
 
-- **E4. Nova `RecursiveSNARK` (designed: D49–D52)**:
-  - Resolve D36 (tracked public-input allocation/layout in `Lurk/Circuit/` per D51).
-  - Native Relaxed R1CS (`Shape`, `Instance`, `Witness`, `RelaxedInstance`, `RelaxedWitness` with
-    blinding scalars per D50), sparse matrix-vector products, cross-term `T`, and native NIFS
-    prove/verify matching `cycleNovaNIFSVerifyCheckedCompact` (`ppDigest`, SAFE transcript, limbs).
-  - Pallas/Vesta cycle IVC (`PublicParams`, primary & secondary augmented step circuits, verified
-    augmented-circuit helper gadgets per D52, `RecursiveSNARK.proveStep` / `verify`, and positive +
-    negative end-to-end multi-step IVC tests and benchmarks).
 - **E5. The Lurk language and its reduction step**: decide the language subset, write the evaluator,
   and write the step circuit (reusing the tracked public-input allocation landed in E4 / D51). This
   is where the top-level correctness statement lives, including how hash collision resistance is

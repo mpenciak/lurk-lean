@@ -73,3 +73,32 @@ the Rust crates used by `lurk-beta` / `arecibo` on the same hardware. See also
    cross-thread allocator contention limits `Task.spawn` scaling (8.1× vs. `rayon`'s 11.5×).
 
 Closing these gaps is tracked in [TODO.md](TODO.md) (`E6`).
+
+## Nova `RecursiveSNARK` (IVC) benchmarks (`lake exe bench`, 2026-11-22, E4 / `RG-81`–`RG-90`)
+
+End-to-end cycle-of-curves Nova `RecursiveSNARK` benchmarks (`Tests/NovaBench.lean`, `cubicStep`
+with `arity = 1`, `y = x³ + x + 5`, full blinded Pedersen commitments per D50) on the same AMD
+Ryzen 9 7950X Linux x86-64 host:
+
+- **Primary R1CS** (`VestaFp` circuit, Pallas commitments): `28,428` constraints, `28,312` aux,
+  `2` public inputs, `309,694` nnz, `28,428` Pallas generators, `0` blowup warnings.
+- **Secondary R1CS** (`PallasFp` circuit, Vesta commitments): `28,208` constraints, `28,068` aux,
+  `2` public inputs, `298,155` nnz, `28,208` Vesta generators, `0` blowup warnings.
+
+| Stage | Time (ms) |
+| :--- | ---: |
+| Setup: compile Primary + Secondary + `evalStep` | 161.57 |
+| Setup: parallel Pedersen keygen (Pallas + Vesta) | 378.50 |
+| Setup: parallel dual-shape `ppDigest` | 9,755.86 |
+| **Setup total** | **10,295.93** |
+| `proveStep` base (`i = 0 → 1`, blinded) | 142.60 |
+| `proveStep` recursive (`i = 1 → 6`, blinded, avg of 5) | 222.90 |
+| `proveStep` recursive (min / max / total for 5 steps) | 215.83 / 227.82 / 1,114.48 |
+| `proveStep` base / recursive (zero-blinded) | 145.59 / 207.12 |
+| `verify` (5-step blinded proof) | 173.05 |
+| `verify` (6-step blinded proof) | 169.20 |
+
+Setup time is dominated by `ppDigest` (`9.76 s`, hashing ~608k matrix entries across both shapes
+with `t = 5` Poseidon in parallel); compilation and parallel Pedersen generator derivation together
+take `540 ms`, recursive proving runs at `~223 ms/step`, and constant-time IVC verification runs in
+`~170 ms` independent of step count.

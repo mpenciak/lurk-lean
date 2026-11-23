@@ -15,9 +15,10 @@ Every entry carries a status:
 
 ## Where things stand
 
-The circuit DSL, fast 4-limb Pasta fields, native Pasta curves, parallel Pippenger MSM, Pedersen
-commitments, proof automation, end-to-end compiler/witness verification, and a full verified gadget
-library are implemented and passing `lake build --wfail`, `lake test` (781/781 checks),
+The circuit DSL (with tracked public-input allocation), fast 4-limb Pasta fields, native Pasta
+curves, parallel Pippenger MSM, Pedersen commitments, full cycle-of-curves Nova `RecursiveSNARK`
+(IVC), proof automation, end-to-end compiler/witness verification, and a full verified gadget
+library are implemented and passing `lake build --wfail`, `lake test` (1,142/1,142 checks),
 `lake exe bench`, and `cd proofs && lake build --wfail` (zero `sorry`, standard Lean axioms only,
 Lean `module` system enabled across both packages):
 
@@ -39,12 +40,26 @@ Lean `module` system enabled across both packages):
   and benchmarked in `Tests/CurveBench.lean`.
 
 - **Circuit DSL (`Lurk/Circuit/`)**: O(N) well-formed `Array`-accumulator builder monad (`Op.fail`
-  / `guard` for build-time parameter checks; D22, D16), `Lin` combinators and zero-constraint
+  / `guard` for build-time parameter checks; D22, D16), tracked public-input allocation (`PubShape`
+  and `PubCircuit` in `PubInput.lean`, with gadget-type `PubShape` instances in
+  `Lurk/Gadgets/PubInput.lean`; D36, D51, I22), `Lin` combinators and zero-constraint
   `Lin.compact`, `materialize`, collection combinators (`forList`/`forVec`/`forFin`,
   `mapList`/`mapVec`, `foldList`/`foldVec`/`foldFin`), `Shape` library, `Spec` / `AssertSpec`,
   O(n log n) `List.mergeSort` R1CS compiler (with `R1CS.isSat` size checks and scope-name
   validation), checker, and per-scope `BlowupWarning` reports (B2, B3, B8, C3;
   [gadget-guide.md](gadget-guide.md)).
+- **Nova `RecursiveSNARK` IVC (`Lurk/Nova/`)**: complete cycle-of-curves Nova prover and verifier
+  over Pallas/Vesta (D49–D52): native Relaxed R1CS (`RelaxedR1CS.lean`, blinded Pedersen witnesses
+  and cross-term computation per D50), cycle-aware native NIFS (`NIFS.lean`, bit-for-bit aligned
+  with `cycleNovaNIFSVerifyCheckedCompact`), dual-field parallel `t = 5` SAFE Poseidon `ppDigest`
+  (`Digest.lean`, I24), reusable verified augmented-circuit helpers (`AugmentedGadgets.lean`:
+  conditional/unconditional structural assertions, base-case muxes, 250-bit cross-field
+  `ivcStateHashCompact`, and `assertNativeMatchesLimbs`; I23), Primary (`VestaFp`/Pallas, 28,428c
+  for `cubicStep`) and Secondary (`PallasFp`/Vesta, 28,208c) augmented step circuits
+  (`Augmented.lean`, using `compileWithPubShape`), and end-to-end `PublicParams` /
+  `RecursiveSNARK.{proveStep,verify}` (`IVC.lean`, standalone `evalStep` witness execution and
+  `BlindingSchedule`; I25), tested across `Tests/Nova*.lean` and benchmarked in
+  `Tests/NovaBench.lean` ([benchmarks.md](benchmarks.md), [poc-results.md](poc-results.md)).
 - **Gadget library (`Lurk/Gadgets/`)**: `Basic`, `Bool` (boolean ops, `assertNotZero`, `condSwap`,
   `divUnchecked`, `divChecked`), `Bits` (`fromBits`, `toBits`, `lessThanConst`, `toBitsStrict`,
   `toBitsCanonical`, `lessThanUnchecked`, `lessThanChecked`), `Mux` (`mux2`, `mux2Const`,
@@ -69,12 +84,14 @@ Lean `module` system enabled across both packages):
   compiler (`Compiler.lean`, B5), Mathlib `WeierstrassCurve.Affine.Point` elliptic-curve group
   homomorphism (`Gadgets/CurveGroup.lean`, D20), `PoseidonParams.Valid` & bijectivity
   (`Gadgets/Poseidon.lean`, D21) discharged for all four concrete Neptune Pasta sets on both `Fp`
-  and `PallasFp`/`VestaFp` (`Gadgets/PoseidonPasta.lean`, `PastaField.lean`), and `Verified` /
+  and `PallasFp`/`VestaFp` (`Gadgets/PoseidonPasta.lean`, `PastaField.lean`), tracked public-input
+  soundness/completeness (`PublicInput.lean`, D51), verified Nova augmented-circuit helper gadgets
+  (`Gadgets/NovaAugmented.lean`, `Causality/NovaAugmented.lean`, D52), and `Verified` /
   `AssertSpec.Verified` bundles + complete causality coverage (`Causality/*.lean`) with end-to-end
   runtime `Fp p` `R1CS.isSat` soundness and completeness theorems for core gadgets and both
   single-field and cycle-aware `NovaFold` (`Causality/NovaFold.lean`, AUD-8).
-- **Not yet built**: full Nova prover (E4), the Lurk language/VM step circuit (E5, resolving D36 /
-  former `I15`), and deferred native curve/MSM optimization & verification (E6–E7 per D42/D45).
+- **Not yet built**: the Lurk language/VM step circuit (E5), deferred native curve/MSM optimization
+  and verification (E6–E7 per D42/D45), and Nova `CompressedSNARK` via Spartan + IPA (E8 per D49).
 
 Code layout:
 
@@ -82,18 +99,24 @@ Code layout:
   `Lurk/Field` is the field interface, slow reference field, and fast 4-limb Montgomery Pasta fields
   (`Basic`, `Reference`, `Limbs4`, `Pasta`). `Lurk/Curve` is native Pasta curves, parallel
   signed-bucket Pippenger MSM, and Pedersen commitments (`Pasta`, `MSM`, `Pedersen`).
-  `Lurk/Circuit` is the DSL.
+  `Lurk/Circuit` is the DSL (`Basic`, `Lin`, `Semantics`, `Spec`, `Compile`, `Check`, `PubInput`).
   `Lurk/Gadgets` is the gadget library (`Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `DomainTag`,
-  `Poseidon`, `Merkle`, `Transcript`, `Curve`, `NonNative`, `NovaFold`). `Tests/` is the modular
-  test library (`CircuitPolish`, `GadgetsBits`, `GadgetsNonNative`, `GadgetsNova`, `GadgetsPoseidon`,
-  `FieldPasta`, `FieldBench`, `CurvePasta`, `CurveMSM`, `CurveBench`) with `Tests/Main.lean` as the
-  test executable and `Tests/BenchMain.lean` as the `bench` executable.
+  `Poseidon`, `Merkle`, `Transcript`, `Curve`, `NonNative`, `NovaFold`, `PubInput`). `Lurk/Nova` is
+  the cycle-of-curves Nova `RecursiveSNARK` prover and verifier (`RelaxedR1CS`, `NIFS`, `Digest`,
+  `AugmentedGadgets`, `Augmented`, `IVC`). `Tests/` is the modular test and benchmark library
+  (`CircuitPolish`, `PubInput`, `GadgetsBits`, `GadgetsNonNative`, `GadgetsNova`,
+  `GadgetsPoseidon`, `FieldPasta`, `FieldBench`, `CurvePasta`, `CurveMSM`, `CurveBench`,
+  `NovaRelaxedR1CS`, `NovaNIFS`, `NovaAugmentedGadgets`, `NovaAugmented`, `NovaIVC`, `NovaBench`)
+  with `Tests/Main.lean` as the test executable and `Tests/BenchMain.lean` as the `bench`
+  executable.
 - `proofs/` is a second Lake package, `lurkProofs`, that depends on the runtime and on Mathlib:
   `PastaPrime.lean` and `PastaField.lean` prove Pasta primality and fast-field `FieldModel`s;
-  `Gadgets/` holds `Spec`/`AssertSpec` correctness proofs plus `CurveGroup.lean` and
-  `PoseidonPasta.lean`; `Causality/` holds per-gadget `GadgetCausal` and `Verified` proofs
-  (`Helpers`, `Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `Curve`, `Transcript`, `Poseidon`, `Merkle`,
-  `NonNative`, `NovaFold`) re-exported by `Causality.lean`.
+  `PublicInput.lean` proves `LawfulPubShape` and end-to-end `compileWithPubShape`/`PubCircuit`
+  soundness and completeness; `Gadgets/` holds `Spec`/`AssertSpec` correctness proofs plus
+  `CurveGroup.lean`, `PoseidonPasta.lean`, and `NovaAugmented.lean`; `Causality/` holds per-gadget
+  `GadgetCausal` and `Verified` proofs (`Helpers`, `Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `Curve`,
+  `Transcript`, `Poseidon`, `Merkle`, `NonNative`, `NovaFold`, `NovaAugmented`) re-exported by
+  `Causality.lean`.
 
 ## Files in this directory
 
@@ -103,7 +126,7 @@ Code layout:
 | [decisions.md](decisions.md) | Confirmed design decisions (`D` entries). |
 | [open-questions.md](open-questions.md) | Proposals (`P`), unreviewed implementation choices (`I`), open questions (`Q`), and answered questions. |
 | [poc-results.md](poc-results.md) | Circuit DSL proof-of-concept results, lessons learned, and remaining gaps. |
-| [benchmarks.md](benchmarks.md) | Native Lean vs. Rust (`pasta_curves`) field, curve, and MSM benchmark baselines. |
+| [benchmarks.md](benchmarks.md) | Native Lean vs. Rust (`pasta_curves`) field, curve, and MSM benchmark baselines, plus Nova `RecursiveSNARK` benchmarks. |
 | [prior-art.md](prior-art.md) | Surveyed external projects. |
 | [review-guide.md](review-guide.md) | Per-commit human review guides (`RG` entries). |
 | [gadget-guide.md](gadget-guide.md) | Practical developer guide to writing and verifying gadgets. |

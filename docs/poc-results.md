@@ -99,3 +99,22 @@ Linux host):
 | `2^10` (1,024) | 10 | 15.85 ms | 2.51 ms | 2,454.1 ns/pt | 6.31× |
 | `2^14` (16,384) | 13 | 164.01 ms | 18.57 ms | 1,133.5 ns/pt | 8.83× |
 | `2^16` (65,536) | 14 | 575.96 ms | 70.35 ms | 1,073.4 ns/pt | 8.19× |
+
+## Nova `RecursiveSNARK` (IVC) benchmarks (`lake exe bench`, 2026-11-22, `RG-81`–`RG-90`)
+
+End-to-end cycle-of-curves Nova `RecursiveSNARK` (`Lurk/Nova/IVC.lean`, `Tests/NovaBench.lean`) for
+`cubicStep` (`arity = 1`, blinded Pedersen commitments per D50) on the 32-core Linux host:
+
+- **Compiled shapes** (0 `blowupWarnings`): Primary (`VestaFp`/Pallas) = `28,428` constraints /
+  `28,312` aux / `309,694` nnz; Secondary (`PallasFp`/Vesta) = `28,208` constraints / `28,068` aux /
+  `298,155` nnz.
+
+| Operation | Time |
+| :--- | ---: |
+| `PublicParams.setup` (compile `161.57 ms` + keygen `378.50 ms` + `ppDigest` `9,755.86 ms`) | 10,295.93 ms |
+| `RecursiveSNARK.proveStep` base (`i = 0 → 1`, blinded) | 142.60 ms |
+| `RecursiveSNARK.proveStep` recursive (`i = 1 → 6`, blinded, avg of 5; min `215.83` / max `227.82`) | 222.90 ms/step |
+| `RecursiveSNARK.proveStep` base / recursive (zero-blinded) | 145.59 ms / 207.12 ms |
+| `RecursiveSNARK.verify` (5-step / 6-step blinded proof) | 173.05 ms / 169.20 ms |
+
+See [benchmarks.md](benchmarks.md) for the full breakdown and baseline comparisons.

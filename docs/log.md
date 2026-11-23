@@ -83,3 +83,16 @@ Chronological log of sessions that changed the design.
   points, 8.19× parallel speedup), and Neptune Poseidon try-and-increment Pedersen generators/commits
   (`Lurk/Curve/Pedersen.lean`, domain tags in `DomainTag.lean`, I20), with differential tests
   (`781/781` checks) and baseline benchmarks recorded in `docs/poc-results.md`.
+- 2026-11-22. Completed Nova `RecursiveSNARK` (IVC) on the Pallas/Vesta cycle (`RG-81`–`RG-90`,
+  closing TODO E4 and resolving D36 per D49–D52): added tracked public-input allocation (`PubShape`/
+  `PubCircuit` in `Lurk/Circuit/PubInput.lean`, `Lurk/Gadgets/PubInput.lean`, and verified in
+  `proofs/LurkProofs/PublicInput.lean`, I22), native Relaxed R1CS with blinded Pedersen witnesses
+  (`Lurk/Nova/RelaxedR1CS.lean`, D50), cycle-aware native NIFS matching
+  `cycleNovaNIFSVerifyCheckedCompact` bit-for-bit (`Lurk/Nova/NIFS.lean`), dual-field parallel
+  `t = 5` SAFE Poseidon `ppDigest` (`Lurk/Nova/Digest.lean`, I24), domain tags (`"IVCS"`, `"PPDG"`)
+  and verified augmented-circuit helper gadgets (`Lurk/Nova/AugmentedGadgets.lean`,
+  `proofs/LurkProofs/{Gadgets,Causality}/NovaAugmented.lean`, I23), Primary (`VestaFp`/Pallas,
+  28,428c) and Secondary (`PallasFp`/Vesta, 28,208c) augmented step circuits
+  (`Lurk/Nova/Augmented.lean`), end-to-end `PublicParams` and `RecursiveSNARK.{proveStep,verify}`
+  (`Lurk/Nova/IVC.lean`, I25), and `Tests/NovaBench.lean` (~223 ms/step blinded recursive prove,
+  ~170 ms verify, `1,142/1,142` passing `lake test` checks, zero `sorry` / zero warnings).
