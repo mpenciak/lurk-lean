@@ -43,3 +43,4 @@ public import Lurk.VM.Tag
 public import Lurk.VM.Store
 public import Lurk.VM.PointerStep
 public import Lurk.VM.CircuitGadgets
+public import Lurk.VM.StepCircuit

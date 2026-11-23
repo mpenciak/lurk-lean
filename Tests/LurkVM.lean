@@ -1,14 +1,16 @@
 module
 
 public import Lurk.VM.PointerStep
+public import Lurk.VM.StepCircuit
+public import Lurk.Circuit.Check
 public import Lurk.Lang.Parser
 
 /-!
-# Pointer VM Differential Tests (`Tests.LurkVM`)
+# Pointer VM and R1CS Step Circuit Differential Tests (`Tests.LurkVM`)
 
-Comprehensive step-by-step differential tests verifying that `Lurk.VM.PointerStep.ptrStep` and
-`Lurk.VM.Store` match `Lurk.Lang.CEK.step?` and `Lurk.Lang.encodeState` bit-for-bit at every
-single step across:
+Comprehensive step-by-step differential tests verifying that `Lurk.VM.PointerStep.ptrStep`,
+`Lurk.VM.Store`, and the compiled R1CS step circuit `Lurk.VM.lurkStepCircuit` match
+`Lurk.Lang.CEK.step?` and `Lurk.Lang.encodeState` bit-for-bit at every single step across:
 - every `Expr` and `Cont` constructor,
 - every `Op1` (`0..8`) and `Op2` (`0..12`),
 - variable lookup at depths `0`, `1`, and `4`,
@@ -16,7 +18,10 @@ single step across:
 - closures, currying, and `Store.reifyVal` round-trips,
 - commitments (`commit`, `hide`, `open`, `secret`, pre-seeded `CommMap`, functional commitments,
   and missing commitment preimage),
-- every dynamic runtime error transition to `PtrState.errorState`.
+- every dynamic runtime error transition to `PtrState.errorState`,
+- standalone `lurkStepCircuit` compilation (`blowupWarnings.isEmpty`), witness satisfaction,
+  output-wire equality, and negative forged-witness tests (tampered assignment, missing pair/comm
+  preimages, and corrupted hashes).
 -/
 
 @[expose] public section
@@ -33,6 +38,32 @@ inductive ExpectedOutcome where
   | missingComm
   deriving DecidableEq, Repr
 
+/-- Bundle of the standalone compiled `lurkStepCircuit` and its 6 output wires. -/
+structure CompiledStep where
+  compiled : Compiled VestaFp Store
+  outWires : Vector (Lin VestaFp) 6
+
+/-- Compile `lurkStepCircuit` standalone (`numPub = 6`). -/
+def compileLurkStep : Except String CompiledStep := do
+  let stepCircuit := lurkStepCircuit.synthesize id (PubShape.pubWires (T := Vec 6) 0)
+  let (outWires, ops) := stepCircuit.build 0
+  let compiled ← compileOps 6 ops
+  pure { compiled, outWires }
+
+/-- Run the compiled step circuit on `(store, zIn)`, checking all R1CS constraints and returning
+the evaluated 6-wire output vector. -/
+def checkCircuitStep (cs : CompiledStep) (store : Store) (zIn : Vector VestaFp 6) :
+    Except String (Vector VestaFp 6) :=
+  let pub := zIn.toArray
+  let aux := cs.compiled.witgen store pub
+  let z := R1CS.assemble aux pub
+  let fails := cs.compiled.failures z
+  if h : 0 < fails.size then
+    .error s!"R1CS failed ({fails.size} unsatisfied constraints; first: {fails[0]})"
+  else
+    let env := Env.ofArrays pub aux
+    .ok (cs.outWires.map (Lin.eval env))
+
 /-- Record a pass/fail assertion against the failure counter. -/
 def expect (failed : IO.Ref Nat) (name : String) (ok : Bool) (detail : String := "") : IO Unit := do
   if ok then
@@ -44,14 +75,15 @@ def expect (failed : IO.Ref Nat) (name : String) (ok : Bool) (detail : String :=
     else
       IO.println s!"FAIL  {name}: {detail}"
 
-/-- Step-by-step differential runner comparing `CEK.step?` against `PointerStep.ptrStep` from an
-arbitrary starting `State`. Verifies:
+/-- Step-by-step differential runner comparing `CEK.step?` against `PointerStep.ptrStep` and the
+compiled R1CS `lurkStepCircuit` from an arbitrary starting `State`. Verifies:
 1. `Store.internState` produces the exact same 6-wire vector as `encodeState`.
-2. At every single step `k`, `ptrStep` agrees bit-for-bit with `encodeState` of `CEK.step?`.
-3. Terminal and error states stutter identically on both machines.
+2. At every single step `k`, `ptrStep` and `lurkStepCircuit` satisfy all R1CS constraints and
+   agree bit-for-bit with `encodeState` of `CEK.step?`.
+3. Terminal and error states stutter identically on all three machines.
 4. `Store.reifyVal` recovers the exact `Val` at termination.
 5. `ptrRun` agrees on the final state and step count. -/
-def checkDifferentialState (failed : IO.Ref Nat) (name : String) (s0 : State)
+def checkDifferentialState (failed : IO.Ref Nat) (cs : CompiledStep) (name : String) (s0 : State)
     (expected : ExpectedOutcome) (fuel : Nat := 2000) (initComms : CommMap := {}) : IO Unit := do
   let baseStore := Store.empty.internCommMap initComms
   let (z0, store0) := baseStore.internState s0
@@ -69,12 +101,14 @@ def checkDifferentialState (failed : IO.Ref Nat) (name : String) (s0 : State)
       return some s!"state vector mismatch at step {k}"
     match s.cont with
     | .terminal =>
-      -- Check stutter step
-      match CEK.step? cm.toOracle s, ptrStep st p with
-      | some sStut, .ok (pStut, _) =>
-        if sStut != s || pStut != p then
+      -- Check stutter step (CEK, ptrStep, and R1CS circuit)
+      match CEK.step? cm.toOracle s, ptrStep st p, checkCircuitStep cs st p.toVec with
+      | some sStut, .ok (pStut, _), .ok zStut =>
+        if sStut != s || pStut != p || zStut != p.toVec then
           return some s!"terminal stutter mismatch at step {k}"
-      | _, _ =>
+      | _, _, .error msg =>
+        return some s!"terminal stutter R1CS failed at step {k}: {msg}"
+      | _, _, _ =>
         return some s!"terminal stutter failed at step {k}"
       -- Check reifyVal and expected value
       match s.control, expected with
@@ -98,12 +132,14 @@ def checkDifferentialState (failed : IO.Ref Nat) (name : String) (s0 : State)
       | _, _ =>
         return some s!"unexpected terminal state for expected={repr expected}"
     | .error =>
-      -- Check stutter step
-      match CEK.step? cm.toOracle s, ptrStep st p with
-      | some sStut, .ok (pStut, _) =>
-        if sStut != s || pStut != p then
+      -- Check stutter step (CEK, ptrStep, and R1CS circuit)
+      match CEK.step? cm.toOracle s, ptrStep st p, checkCircuitStep cs st p.toVec with
+      | some sStut, .ok (pStut, _), .ok zStut =>
+        if sStut != s || pStut != p || zStut != p.toVec then
           return some s!"error stutter mismatch at step {k}"
-      | _, _ =>
+      | _, _, .error msg =>
+        return some s!"error stutter R1CS failed at step {k}: {msg}"
+      | _, _, _ =>
         return some s!"error stutter failed at step {k}"
       if p != PtrState.errorState then
         return some s!"error state pointer mismatch at step {k}"
@@ -125,15 +161,27 @@ def checkDifferentialState (failed : IO.Ref Nat) (name : String) (s0 : State)
         let cm' := recordStepComm s cm
         match CEK.step? cm.toOracle s, ptrStep st p with
         | some s', .ok (p', st') =>
-          if p'.toVec != encodeState s' then
-            return some s!"bit-for-bit mismatch after step {k + 1}"
-          loop rem' (k + 1) s' p' st' cm'
+          let enc' := encodeState s'
+          if p'.toVec != enc' then
+            return some s!"ptrStep bit-for-bit mismatch after step {k + 1}"
+          match checkCircuitStep cs st p.toVec with
+          | .error msg =>
+            return some s!"lurkStepCircuit R1CS failed at step {k}: {msg}"
+          | .ok zOut =>
+            if zOut != p'.toVec then
+              return some s!"lurkStepCircuit output mismatch at step {k}"
+            loop rem' (k + 1) s' p' st' cm'
         | none, .error _ =>
           match expected with
           | .missingComm =>
-            match ptrRun fuel store0 p0 with
-            | .error _ => return none
-            | .ok _ => return some "ptrRun succeeded when missingComm was expected"
+            -- R1CS must also reject the missing commitment preimage
+            match checkCircuitStep cs st p.toVec with
+            | .ok _ =>
+              return some s!"lurkStepCircuit unexpectedly satisfied on missing commitment at step {k}"
+            | .error _ =>
+              match ptrRun fuel store0 p0 with
+              | .error _ => return none
+              | .ok _ => return some "ptrRun succeeded when missingComm was expected"
           | _ =>
             return some s!"both machines stuck on missing commitment at step {k} (expected {repr expected})"
         | some _, .error msg =>
@@ -145,181 +193,239 @@ def checkDifferentialState (failed : IO.Ref Nat) (name : String) (s0 : State)
   | some errMsg => expect failed name false errMsg
 
 /-- Differential test helper parsing and elaborating `.lurk` surface syntax. -/
-def checkProgram (failed : IO.Ref Nat) (name : String) (src : String)
+def checkProgram (failed : IO.Ref Nat) (cs : CompiledStep) (name : String) (src : String)
     (expected : ExpectedOutcome) (fuel : Nat := 2000) (initComms : CommMap := {}) : IO Unit := do
   match parseAndElaborate src with
   | .error e =>
     expect failed name false s!"parse/elaborate failed: {e}"
   | .ok expr =>
-    checkDifferentialState failed name (State.init expr) expected fuel initComms
+    checkDifferentialState failed cs name (State.init expr) expected fuel initComms
 
 /-- Differential test helper for a core `Expr`. -/
-def checkExpr (failed : IO.Ref Nat) (name : String) (expr : Expr)
+def checkExpr (failed : IO.Ref Nat) (cs : CompiledStep) (name : String) (expr : Expr)
     (expected : ExpectedOutcome) (fuel : Nat := 2000) (initComms : CommMap := {}) : IO Unit :=
-  checkDifferentialState failed name (State.init expr) expected fuel initComms
+  checkDifferentialState failed cs name (State.init expr) expected fuel initComms
 
-/-- Execute the full `Tests.LurkVM` differential suite. Returns the number of failed tests. -/
+/-- Execute the full `Tests.LurkVM` differential and R1CS suite. Returns the number of failed tests. -/
 def run : IO Nat := do
   let failed ← IO.mkRef 0
   let numV (n : Nat) : Val := .num (VestaFp.ofNat n)
   let u64V (n : UInt64) : Val := .u64 n
   let tV : Val := .sym "t"
 
+  -- 0. Compile standalone lurkStepCircuit and check for 0 blowupWarnings
+  let cs ← match compileLurkStep with
+    | .ok cs => pure cs
+    | .error e =>
+      expect failed "stepCircuit/compile" false e
+      return 1
+  let warnings := cs.compiled.blowupWarnings
+  IO.println s!"  [lurkStepCircuit] {cs.compiled.shape.numConstraints} constraints, \
+    {cs.compiled.shape.numAux} aux, {cs.compiled.shape.numPub} pub, \
+    {warnings.size} blowupWarnings"
+  expect failed "stepCircuit/0-blowupWarnings" warnings.isEmpty
+    (match warnings[0]? with
+     | none => ""
+     | some w => s!"first warning: {w}")
+
   -- 1. Literals, quote, and basic expressions
-  checkProgram failed "lit/nil" "nil" (.val .nil)
-  checkProgram failed "lit/t" "t" (.val tV)
-  checkProgram failed "lit/sym" "'hello" (.val (.sym "hello"))
-  checkProgram failed "lit/num" "42" (.val (numV 42))
-  checkProgram failed "lit/neg-num" "-7" (.val (.num (- VestaFp.ofNat 7)))
-  checkProgram failed "lit/u64" "18446744073709551615u64" (.val (u64V 18446744073709551615))
-  checkProgram failed "lit/quoted-dotted" "'(1 2 . 3)"
+  checkProgram failed cs "lit/nil" "nil" (.val .nil)
+  checkProgram failed cs "lit/t" "t" (.val tV)
+  checkProgram failed cs "lit/sym" "'hello" (.val (.sym "hello"))
+  checkProgram failed cs "lit/num" "42" (.val (numV 42))
+  checkProgram failed cs "lit/neg-num" "-7" (.val (.num (- VestaFp.ofNat 7)))
+  checkProgram failed cs "lit/u64" "18446744073709551615u64" (.val (u64V 18446744073709551615))
+  checkProgram failed cs "lit/quoted-dotted" "'(1 2 . 3)"
     (.val (.cons (numV 1) (.cons (numV 2) (numV 3))))
 
   -- 2. Variable lookup at depth 0, 1, and 4 (exercises var, lookupCtrl, lookupCont)
-  checkProgram failed "lookup/depth-0" "(let ((a 10)) a)" (.val (numV 10))
-  checkProgram failed "lookup/depth-1" "(let ((a 10) (b 20)) a)" (.val (numV 10))
-  checkProgram failed "lookup/depth-4"
+  checkProgram failed cs "lookup/depth-0" "(let ((a 10)) a)" (.val (numV 10))
+  checkProgram failed cs "lookup/depth-1" "(let ((a 10) (b 20)) a)" (.val (numV 10))
+  checkProgram failed cs "lookup/depth-4"
     "(let ((a 1) (b 2) (c 3) (d 4) (e 5)) (+ a (+ b (+ c (+ d e)))))"
     (.val (numV 15))
 
   -- 3. Branching & truthiness (exercises ifExpr, ifCont)
-  checkProgram failed "if/true-num-zero" "(if 0 11 22)" (.val (numV 11))
-  checkProgram failed "if/true-u64-zero" "(if 0u64 11 22)" (.val (numV 11))
-  checkProgram failed "if/false-nil" "(if nil 11 22)" (.val (numV 22))
+  checkProgram failed cs "if/true-num-zero" "(if 0 11 22)" (.val (numV 11))
+  checkProgram failed cs "if/true-u64-zero" "(if 0u64 11 22)" (.val (numV 11))
+  checkProgram failed cs "if/false-nil" "(if nil 11 22)" (.val (numV 22))
 
   -- 4. Closures, currying, and reifying closure values
-  checkProgram failed "closure/curried"
+  checkProgram failed cs "closure/curried"
     "((lambda (x y z) (+ x (* y z))) 2 3 4)" (.val (numV 14))
-  checkProgram failed "closure/return-val"
+  checkProgram failed cs "closure/return-val"
     "(let ((k 7)) (lambda (x) (+ x k)))"
     (.val (.closure (.binop .add (.var 0) (.var 1)) [numV 7]))
-  checkProgram failed "closure/zero-arg"
+  checkProgram failed cs "closure/zero-arg"
     "((lambda () 99))" (.val (numV 99))
 
   -- 5. letrec recursion (factorial and Fibonacci, exercises recClosure)
-  checkProgram failed "letrec/fact-5"
+  checkProgram failed cs "letrec/fact-5"
     "(letrec ((fact (lambda (n) (if (= n 0) 1 (* n (fact (- n 1))))))) (fact 5))"
     (.val (numV 120))
-  checkProgram failed "letrec/fib-7"
+  checkProgram failed cs "letrec/fib-7"
     "(letrec ((fib (lambda (n) (if (< n 2u64) n (+ (fib (- n 1u64)) (fib (- n 2u64))))))) (fib 7u64))"
     (.val (u64V 13)) 5000
-  checkProgram failed "letrec/return-recClosure"
+  checkProgram failed cs "letrec/return-recClosure"
     "(letrec ((f (lambda (x) (f x)))) f)"
     (.val (.recClosure (.app (.var 1) (.var 0)) []))
 
   -- 6. Every Op1 (codes 0..8)
-  checkProgram failed "op1/car-cons" "(car (cons 1 2))" (.val (numV 1))
-  checkProgram failed "op1/car-nil" "(car nil)" (.val .nil)
-  checkProgram failed "op1/cdr-cons" "(cdr (cons 1 2))" (.val (numV 2))
-  checkProgram failed "op1/cdr-nil" "(cdr nil)" (.val .nil)
-  checkProgram failed "op1/atom-cons" "(atom (cons 1 2))" (.val .nil)
-  checkProgram failed "op1/atom-nil" "(atom nil)" (.val tV)
-  checkProgram failed "op1/atom-num" "(atom 5)" (.val tV)
-  checkProgram failed "op1/atom-closure" "(atom (lambda (x) x))" (.val tV)
-  checkProgram failed "op1/commit-open" "(open (commit '(1 . 2)))"
+  checkProgram failed cs "op1/car-cons" "(car (cons 1 2))" (.val (numV 1))
+  checkProgram failed cs "op1/car-nil" "(car nil)" (.val .nil)
+  checkProgram failed cs "op1/cdr-cons" "(cdr (cons 1 2))" (.val (numV 2))
+  checkProgram failed cs "op1/cdr-nil" "(cdr nil)" (.val .nil)
+  checkProgram failed cs "op1/atom-cons" "(atom (cons 1 2))" (.val .nil)
+  checkProgram failed cs "op1/atom-nil" "(atom nil)" (.val tV)
+  checkProgram failed cs "op1/atom-num" "(atom 5)" (.val tV)
+  checkProgram failed cs "op1/atom-closure" "(atom (lambda (x) x))" (.val tV)
+  checkProgram failed cs "op1/commit-open" "(open (commit '(1 . 2)))"
     (.val (.cons (numV 1) (numV 2)))
-  checkProgram failed "op1/commit-secret" "(secret (commit 42))" (.val (numV 0))
-  checkProgram failed "op1/open-via-num" "(open (num (commit 77)))" (.val (numV 77))
-  checkProgram failed "op1/secret-via-num" "(secret (num (hide 123 77)))" (.val (numV 123))
-  checkProgram failed "op1/num-from-num" "(num 9)" (.val (numV 9))
-  checkProgram failed "op1/num-from-u64" "(num 9u64)" (.val (numV 9))
-  checkProgram failed "op1/num-from-comm"
+  checkProgram failed cs "op1/commit-secret" "(secret (commit 42))" (.val (numV 0))
+  checkProgram failed cs "op1/open-via-num" "(open (num (commit 77)))" (.val (numV 77))
+  checkProgram failed cs "op1/secret-via-num" "(secret (num (hide 123 77)))" (.val (numV 123))
+  checkProgram failed cs "op1/num-from-num" "(num 9)" (.val (numV 9))
+  checkProgram failed cs "op1/num-from-u64" "(num 9u64)" (.val (numV 9))
+  checkProgram failed cs "op1/num-from-comm"
     "(num (commit 5))" (.val (.num (commitHash 0 (numV 5))))
-  checkProgram failed "op1/u64-from-u64" "(u64 12u64)" (.val (u64V 12))
-  checkProgram failed "op1/u64-from-num-trunc"
+  checkProgram failed cs "op1/u64-from-u64" "(u64 12u64)" (.val (u64V 12))
+  checkProgram failed cs "op1/u64-from-num-trunc"
     "(u64 (+ 18446744073709551616 5))" (.val (u64V 5))
-  checkProgram failed "op1/comm-from-comm"
+  checkProgram failed cs "op1/comm-from-comm"
     "(comm (commit 5))" (.val (.comm (commitHash 0 (numV 5))))
-  checkProgram failed "op1/comm-from-num"
+  checkProgram failed cs "op1/comm-from-num"
     "(open (comm (num (commit 55))))" (.val (numV 55))
 
   -- 7. Every Op2 (codes 0..12)
-  checkProgram failed "op2/cons" "(cons 'a 'b)" (.val (.cons (.sym "a") (.sym "b")))
-  checkProgram failed "op2/hide-open" "(open (hide 99 1234))" (.val (numV 1234))
-  checkProgram failed "op2/hide-secret" "(secret (hide 99 1234))" (.val (numV 99))
-  checkProgram failed "op2/eq-true" "(eq '(1 . 2) (cons 1 2))" (.val tV)
-  checkProgram failed "op2/eq-false" "(eq 1 1u64)" (.val .nil)
-  checkProgram failed "op2/numEq-num-true" "(= 7 7)" (.val tV)
-  checkProgram failed "op2/numEq-num-false" "(= 7 8)" (.val .nil)
-  checkProgram failed "op2/numEq-u64-true" "(= 7u64 7u64)" (.val tV)
-  checkProgram failed "op2/numEq-u64-false" "(= 7u64 8u64)" (.val .nil)
-  checkProgram failed "op2/add-num-wrap" "(+ -1 2)" (.val (numV 1))
-  checkProgram failed "op2/add-u64-wrap" "(+ 18446744073709551615u64 2u64)" (.val (u64V 1))
-  checkProgram failed "op2/sub-num" "(- 5 9)" (.val (.num (- VestaFp.ofNat 4)))
-  checkProgram failed "op2/sub-u64-wrap" "(- 0u64 1u64)" (.val (u64V 18446744073709551615))
-  checkProgram failed "op2/mul-num" "(* 6 7)" (.val (numV 42))
-  checkProgram failed "op2/mul-u64-wrap"
+  checkProgram failed cs "op2/cons" "(cons 'a 'b)" (.val (.cons (.sym "a") (.sym "b")))
+  checkProgram failed cs "op2/hide-open" "(open (hide 99 1234))" (.val (numV 1234))
+  checkProgram failed cs "op2/hide-secret" "(secret (hide 99 1234))" (.val (numV 99))
+  checkProgram failed cs "op2/eq-true" "(eq '(1 . 2) (cons 1 2))" (.val tV)
+  checkProgram failed cs "op2/eq-false" "(eq 1 1u64)" (.val .nil)
+  checkProgram failed cs "op2/numEq-num-true" "(= 7 7)" (.val tV)
+  checkProgram failed cs "op2/numEq-num-false" "(= 7 8)" (.val .nil)
+  checkProgram failed cs "op2/numEq-u64-true" "(= 7u64 7u64)" (.val tV)
+  checkProgram failed cs "op2/numEq-u64-false" "(= 7u64 8u64)" (.val .nil)
+  checkProgram failed cs "op2/add-num-wrap" "(+ -1 2)" (.val (numV 1))
+  checkProgram failed cs "op2/add-u64-wrap" "(+ 18446744073709551615u64 2u64)" (.val (u64V 1))
+  checkProgram failed cs "op2/sub-num" "(- 5 9)" (.val (.num (- VestaFp.ofNat 4)))
+  checkProgram failed cs "op2/sub-u64-wrap" "(- 0u64 1u64)" (.val (u64V 18446744073709551615))
+  checkProgram failed cs "op2/mul-num" "(* 6 7)" (.val (numV 42))
+  checkProgram failed cs "op2/mul-u64-wrap"
     "(* 4294967296u64 4294967296u64)" (.val (u64V 0))
-  checkProgram failed "op2/div-num" "(* (/ 7 3) 3)" (.val (numV 7))
-  checkProgram failed "op2/div-u64" "(/ 17u64 5u64)" (.val (u64V 3))
-  checkProgram failed "op2/mod-u64" "(% 17u64 5u64)" (.val (u64V 2))
-  checkProgram failed "op2/lt-true" "(< 3u64 5u64)" (.val tV)
-  checkProgram failed "op2/lt-eq-false" "(< 5u64 5u64)" (.val .nil)
-  checkProgram failed "op2/le-eq-true" "(<= 5u64 5u64)" (.val tV)
-  checkProgram failed "op2/le-false" "(<= 6u64 5u64)" (.val .nil)
-  checkProgram failed "op2/gt-true" "(> 6u64 5u64)" (.val tV)
-  checkProgram failed "op2/gt-eq-false" "(> 5u64 5u64)" (.val .nil)
-  checkProgram failed "op2/ge-eq-true" "(>= 5u64 5u64)" (.val tV)
-  checkProgram failed "op2/ge-false" "(>= 4u64 5u64)" (.val .nil)
+  checkProgram failed cs "op2/div-num" "(* (/ 7 3) 3)" (.val (numV 7))
+  checkProgram failed cs "op2/div-u64" "(/ 17u64 5u64)" (.val (u64V 3))
+  checkProgram failed cs "op2/mod-u64" "(% 17u64 5u64)" (.val (u64V 2))
+  checkProgram failed cs "op2/lt-true" "(< 3u64 5u64)" (.val tV)
+  checkProgram failed cs "op2/lt-eq-false" "(< 5u64 5u64)" (.val .nil)
+  checkProgram failed cs "op2/le-eq-true" "(<= 5u64 5u64)" (.val tV)
+  checkProgram failed cs "op2/le-false" "(<= 6u64 5u64)" (.val .nil)
+  checkProgram failed cs "op2/gt-true" "(> 6u64 5u64)" (.val tV)
+  checkProgram failed cs "op2/gt-eq-false" "(> 5u64 5u64)" (.val .nil)
+  checkProgram failed cs "op2/ge-eq-true" "(>= 5u64 5u64)" (.val tV)
+  checkProgram failed cs "op2/ge-false" "(>= 4u64 5u64)" (.val .nil)
 
   -- 8. Functional commitments & pre-seeded CommMap
-  checkProgram failed "comm/functional"
+  checkProgram failed cs "comm/functional"
     "((open (commit (lambda (x) (+ x 10)))) 32)" (.val (numV 42))
-  checkProgram failed "comm/functional-hide"
+  checkProgram failed cs "comm/functional-hide"
     "((open (hide 77 (lambda (x) (* x x)))) 9)" (.val (numV 81))
   let preSec : VestaFp := VestaFp.ofNat 555
   let prePayload : Val := .cons (.sym "ok") (numV 88)
   let preHash := commitHash preSec prePayload
   let preComms : CommMap := ({} : CommMap).insert preHash (preSec, prePayload)
-  checkExpr failed "comm/preseeded-open"
+  checkExpr failed cs "comm/preseeded-open"
     (.unop .open_ (.val (.comm preHash))) (.val prePayload) 100 preComms
-  checkExpr failed "comm/preseeded-secret"
+  checkExpr failed cs "comm/preseeded-secret"
     (.unop .secret (.val (.comm preHash))) (.val (.num preSec)) 100 preComms
 
-  -- 9. Missing commitment preimage (both machines stuck)
-  checkProgram failed "comm/missing-open-comm" "(open (comm 12345))" .missingComm
-  checkProgram failed "comm/missing-secret-comm" "(secret (comm 12345))" .missingComm
-  checkProgram failed "comm/missing-open-num" "(open 12345)" .missingComm
+  -- 9. Missing commitment preimage (both machines stuck, R1CS rejects)
+  checkProgram failed cs "comm/missing-open-comm" "(open (comm 12345))" .missingComm
+  checkProgram failed cs "comm/missing-secret-comm" "(secret (comm 12345))" .missingComm
+  checkProgram failed cs "comm/missing-open-num" "(open 12345)" .missingComm
 
   -- 10. Every dynamic error case (deterministic transition to errorState)
-  checkProgram failed "err/call-num" "(42 1)" .err
-  checkProgram failed "err/call-nil" "(nil 1)" .err
-  checkProgram failed "err/car-num" "(car 1)" .err
-  checkProgram failed "err/cdr-sym" "(cdr 'a)" .err
-  checkProgram failed "err/open-sym" "(open 'a)" .err
-  checkProgram failed "err/secret-nil" "(secret nil)" .err
-  checkProgram failed "err/num-sym" "(num 'a)" .err
-  checkProgram failed "err/num-nil" "(num nil)" .err
-  checkProgram failed "err/u64-sym" "(u64 'a)" .err
-  checkProgram failed "err/u64-comm" "(u64 (commit 1))" .err
-  checkProgram failed "err/comm-sym" "(comm 'a)" .err
-  checkProgram failed "err/comm-u64" "(comm 1u64)" .err
-  checkProgram failed "err/hide-sym-secret" "(hide 'a 1)" .err
-  checkProgram failed "err/hide-u64-secret" "(hide 1u64 1)" .err
-  checkProgram failed "err/numEq-mixed" "(= 1 1u64)" .err
-  checkProgram failed "err/numEq-sym" "(= 'a 'a)" .err
-  checkProgram failed "err/add-mixed" "(+ 1 1u64)" .err
-  checkProgram failed "err/sub-sym" "(- 1 'a)" .err
-  checkProgram failed "err/mul-nil" "(* nil 2)" .err
-  checkProgram failed "err/div-num-zero" "(/ 1 0)" .err
-  checkProgram failed "err/div-u64-zero" "(/ 1u64 0u64)" .err
-  checkProgram failed "err/div-mixed" "(/ 1 1u64)" .err
-  checkProgram failed "err/mod-u64-zero" "(% 1u64 0u64)" .err
-  checkProgram failed "err/mod-num" "(% 5 2)" .err
-  checkProgram failed "err/lt-num" "(< 1 2)" .err
-  checkProgram failed "err/le-num" "(<= 1 2)" .err
-  checkProgram failed "err/gt-num" "(> 1 2)" .err
-  checkProgram failed "err/ge-num" "(>= 1 2)" .err
-  checkProgram failed "err/lt-mixed" "(< 1u64 2)" .err
+  checkProgram failed cs "err/call-num" "(42 1)" .err
+  checkProgram failed cs "err/call-nil" "(nil 1)" .err
+  checkProgram failed cs "err/car-num" "(car 1)" .err
+  checkProgram failed cs "err/cdr-sym" "(cdr 'a)" .err
+  checkProgram failed cs "err/open-sym" "(open 'a)" .err
+  checkProgram failed cs "err/secret-nil" "(secret nil)" .err
+  checkProgram failed cs "err/num-sym" "(num 'a)" .err
+  checkProgram failed cs "err/num-nil" "(num nil)" .err
+  checkProgram failed cs "err/u64-sym" "(u64 'a)" .err
+  checkProgram failed cs "err/u64-comm" "(u64 (commit 1))" .err
+  checkProgram failed cs "err/comm-sym" "(comm 'a)" .err
+  checkProgram failed cs "err/comm-u64" "(comm 1u64)" .err
+  checkProgram failed cs "err/hide-sym-secret" "(hide 'a 1)" .err
+  checkProgram failed cs "err/hide-u64-secret" "(hide 1u64 1)" .err
+  checkProgram failed cs "err/numEq-mixed" "(= 1 1u64)" .err
+  checkProgram failed cs "err/numEq-sym" "(= 'a 'a)" .err
+  checkProgram failed cs "err/add-mixed" "(+ 1 1u64)" .err
+  checkProgram failed cs "err/sub-sym" "(- 1 'a)" .err
+  checkProgram failed cs "err/mul-nil" "(* nil 2)" .err
+  checkProgram failed cs "err/div-num-zero" "(/ 1 0)" .err
+  checkProgram failed cs "err/div-u64-zero" "(/ 1u64 0u64)" .err
+  checkProgram failed cs "err/div-mixed" "(/ 1 1u64)" .err
+  checkProgram failed cs "err/mod-u64-zero" "(% 1u64 0u64)" .err
+  checkProgram failed cs "err/mod-num" "(% 5 2)" .err
+  checkProgram failed cs "err/lt-num" "(< 1 2)" .err
+  checkProgram failed cs "err/le-num" "(<= 1 2)" .err
+  checkProgram failed cs "err/gt-num" "(> 1 2)" .err
+  checkProgram failed cs "err/ge-num" "(>= 1 2)" .err
+  checkProgram failed cs "err/lt-mixed" "(< 1u64 2)" .err
 
   -- 11. Unbound variable & malformed intermediate CEK states
-  checkExpr failed "err/var-empty-env" (.var 0) .err
-  checkDifferentialState failed "err/var-out-of-bounds"
+  checkExpr failed cs "err/var-empty-env" (.var 0) .err
+  checkDifferentialState failed cs "err/var-out-of-bounds"
     ⟨.expr (.var 2), [numV 1], .outermost⟩ .err
-  checkDifferentialState failed "err/val-with-lookupCont"
+  checkDifferentialState failed cs "err/val-with-lookupCont"
     ⟨.expr (.val .nil), [], .lookup [] .outermost⟩ .err
-  checkDifferentialState failed "err/lookupCtrl-with-outermost"
+  checkDifferentialState failed cs "err/lookupCtrl-with-outermost"
     ⟨.lookup 0, [numV 1], .outermost⟩ .err
+
+  -- 12. Unknown control tag transitions cleanly to errorState in both ptrStep and R1CS
+  let unknownCtrlState : PtrState := ⟨⟨Tag.op, 0⟩, envEmptyPtr, outermostPtr⟩
+  expect failed "stepCircuit/unknown-ctrl-tag"
+    (match ptrStep Store.empty unknownCtrlState, checkCircuitStep cs Store.empty unknownCtrlState.toVec with
+     | .ok (p', _), .ok zOut => p' == PtrState.errorState && zOut == PtrState.errorState.toVec
+     | _, _ => false)
+
+  -- 13. Negative forged-witness R1CS tests
+  -- 13a. Tampered output wire in a satisfied assignment
+  let addState : State := State.init (.binop .add (.val (numV 2)) (.val (numV 3)))
+  let (zAdd, stAdd) := Store.empty.internState addState
+  let assignAdd := cs.compiled.assignment stAdd zAdd.toArray
+  expect failed "neg/honest-assignment-satisfies" (cs.compiled.failures assignAdd).isEmpty
+  let tamperedAssign :=
+    if h : assignAdd.size > 7 then
+      assignAdd.set (assignAdd.size - 1) (assignAdd[assignAdd.size - 1]! + 1)
+    else assignAdd
+  expect failed "neg/tampered-output-wire-rejected"
+    (!(cs.compiled.failures tamperedAssign).isEmpty)
+
+  -- 13b. Tampered public input tag/hash on an existing assignment
+  let tamperedPubAssign :=
+    if h : 2 < assignAdd.size then
+      assignAdd.set 2 (assignAdd[2] + 1)
+    else assignAdd
+  expect failed "neg/tampered-pub-hash-rejected"
+    (!(cs.compiled.failures tamperedPubAssign).isEmpty)
+
+  -- 13c. Missing pair preimage in Store
+  expect failed "neg/missing-pair-preimage-rejected"
+    (!(cs.compiled.check Store.empty zAdd.toArray).isEmpty)
+
+  -- 13d. Missing commitment preimage in Store
+  let openState : State := ⟨.expr (.val (.comm preHash)), [], .unop .open_ .outermost⟩
+  let (zOpen, stOpenNoComm) := Store.empty.internState openState
+  expect failed "neg/missing-comm-preimage-rejected"
+    (!(cs.compiled.check stOpenNoComm zOpen.toArray).isEmpty)
+
+  -- 13e. Corrupted tag / hash mismatch on pair pointer (valid store, forged pointer hash)
+  let forgedHashVec : Vector VestaFp 6 := #v[zAdd[0], zAdd[1] + 1, zAdd[2], zAdd[3], zAdd[4], zAdd[5]]
+  expect failed "neg/forged-pair-hash-rejected"
+    (!(cs.compiled.check stAdd forgedHashVec.toArray).isEmpty)
 
   let numFailed ← failed.get
   IO.println s!"Tests.LurkVM: {if numFailed == 0 then "ALL PASSED" else s!"{numFailed} FAILED"}"

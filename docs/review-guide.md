@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-98] Add Lurk R1CS step circuit and Pallas/Vesta Nova IVC integration (E5e) (2026-11-23)
+
+- **Lurk R1CS step circuit & Nova IVC wrapper** (`Lurk/VM/StepCircuit.lean`): Verify the modular
+  muxed CEK step circuit (`stepOp1`, `stepOp2`, `stepValCont`, `stepVarLookup`, `stepCompoundExpr`,
+  `lurkStepBody`, `lurkStepCircuit : Nova.StepCircuitWithAdvice 6 Store`) satisfies Nova
+  relocatability (`AUD-22`), uses `assertOneHotStrict` 12-way dispatch, zero-gates inactive `U64`
+  and field-division branches, compiles with `16,452` constraints and `0 blowupWarnings`, and wraps
+  `Nova.PublicParams.setupWithAdvice` / `RecursiveSNARK.{proveStep,verify}` (`Lurk.VM.setup`,
+  `prove`, `verify`).
+- **R1CS & end-to-end Nova IVC tests** (`Tests/LurkVM.lean`, `Tests/LurkNovaIVC.lean`): Verify
+  step-by-step R1CS satisfaction against `ptrStep`/`CEK.step?` across all transitions, negative
+  forged-witness rejection tests, and multi-step Pallas/Vesta `RecursiveSNARK` proofs (closure
+  arithmetic, 31-step `letrec` recursion, functional commitments, division-by-zero error, and
+  tampered-instance rejection).
+
 ## [RG-97] Add conditional VM circuit gadgets and formal Verified proofs (E5e/E5f part 1) (2026-11-23)
 
 - **Relocatable conditional & zero-gated VM gadgets** (`Lurk/VM/CircuitGadgets.lean`): Verify
