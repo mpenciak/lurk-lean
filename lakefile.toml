@@ -10,11 +10,20 @@ name = "ParseIt"
 git = "https://github.com/fgdorais/lean4-parseit"
 rev = "v1.0.0"
 
+[[require]]
+name = "Cli"
+git = "https://github.com/leanprover/lean4-cli"
+rev = "v4.36.0"
+
 [[lean_lib]]
 name = "Lurk"
 
 [[lean_lib]]
 name = "Tests"
+
+[[lean_exe]]
+name = "lurk"
+root = "Main"
 
 [[lean_exe]]
 name = "tests"

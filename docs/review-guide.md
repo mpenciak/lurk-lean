@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-101] Add Lurk CLI and interactive REPL via lean4-cli (2026-11-23)
+
+- **Dependency & executable entry point** (`lakefile.toml`, `lake-manifest.json`,
+  `proofs/lake-manifest.json`, `Main.lean`): Verify `leanprover/lean4-cli` (`v4.36.0`) dependency
+  and `[[lean_exe]] name = "lurk" root = "Main"` (kept separate from `Lurk/CLI.lean` so
+  `Tests/LurkCLI.lean` can import `Lurk.CLI` without clashing on top-level `main`).
+- **CLI & REPL surface** (`Lurk/CLI.lean`, `Tests/LurkCLI.lean`): Verify the `lurk-beta`-inspired
+  core CLI (`lurk [FILE]` / `eval` / `repl` / `prove` / `parse`, `-l/--limit`, `--prove`,
+  `--trace`/`--steps`) and REPL meta-commands (`!(def ...)`, `!(defrec ...)`, `!(load ...)`,
+  `!(assert ...)`, `!(assert-eq ...)`, `!(assert-error ...)`, `!(commit ...)`, `!(hide ...)`,
+  `!(open ...)`, `!(prove ...)` with cached `PublicParams`, `!(limit ...)`, `!(clear)`, `!(help)`,
+  `!(quit)` / `:q`), plus `formatVal` and multi-line paren balancing (recorded as `I27` in
+  `docs/open-questions.md`).
+
 ## [RG-100] Prove end-to-end lurkStepCircuit R1CS soundness, completeness, and BigStep bridge (E5f part 3) (2026-11-23)
 
 - **Sub-gadget formal verification** (`proofs/LurkProofs/VM/StepOps.lean`,
