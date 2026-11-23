@@ -1,6 +1,7 @@
 module
 
 public import Lurk.Nova.RelaxedR1CS
+public import Lurk.Nova.Digest
 public import Lurk.Gadgets.Basic
 public import Lurk.Gadgets.Bits
 
@@ -421,12 +422,141 @@ private def runVestaTests (expect : String → Bool → IO Unit) : IO Unit := do
   expect "Vesta neg: isSatRelaxed rejects malformed shape"
     (!Nova.Vesta.isSatRelaxed badShape ck curU curW)
 
-/-- Run all Native Relaxed R1CS tests; returns the number of failed checks. -/
+/-- Reference list-based serialization of an `R1CSShape F` for cross-checking `hashR1CSShapeFull`
+against `Transcript.initPattern` + `Transcript.absorbFields` + `Transcript.squeezeField`. -/
+private def serializeShapeRef {F : Type} [PrimeField F] (shape : R1CSShape F) : List F := Id.run do
+  let mut out : Array F := #[
+    ((shape.numPub : Nat) : F),
+    ((shape.numAux : Nat) : F),
+    ((shape.r1cs.a.size : Nat) : F),
+    ((shape.r1cs.b.size : Nat) : F),
+    ((shape.r1cs.c.size : Nat) : F),
+    ((shape.r1cs.nnzA : Nat) : F),
+    ((shape.r1cs.nnzB : Nat) : F),
+    ((shape.r1cs.nnzC : Nat) : F)
+  ]
+  for mat in #[shape.r1cs.a, shape.r1cs.b, shape.r1cs.c] do
+    for row in mat do
+      out := out.push ((row.size : Nat) : F)
+      for (col, coeff) in row do
+        out := out.push ((col : Nat) : F)
+        out := out.push coeff
+  return out.toList
+
+private def perturbMatrixCoeff {F : Type} [PrimeField F] (m : Array (Row F)) : Array (Row F) := Id.run do
+  for i in [:m.size] do
+    let row := m[i]!
+    if row.size > 0 then
+      let (col, coeff) := row[0]!
+      return m.set! i (row.set! 0 (col, coeff + 1))
+  return m
+
+private def perturbMatrixCol {F : Type} [PrimeField F] (m : Array (Row F)) : Array (Row F) := Id.run do
+  for i in [:m.size] do
+    let row := m[i]!
+    if row.size > 0 then
+      let (col, coeff) := row[0]!
+      return m.set! i (row.set! 0 (col + 1, coeff))
+  return m
+
+/-- Larger circuit (~250 constraints) for verifying `computePPDigest` performance. -/
+private def mediumCircuit {F : Type} [PrimeField F] : Circuit F Unit (Lin F) :=
+  scope "mediumDigestTest" do
+    let mut cur : Lin F := pubInput 0
+    for _ in [:250] do
+      let sq ← mul cur cur
+      cur := sq + pubInput 1 + Lin.const (1 : F)
+    pure cur
+
+private def runDigestTests (expect : String → Bool → IO Unit) : IO Unit := do
+  let cP ← match (testCircuit (F := VestaFp)).compile 2 with
+    | .ok c => pure c
+    | .error e => throw (IO.userError s!"Digest Pallas compile failed: {e}")
+  let cS ← match (testCircuit (F := PallasFp)).compile 2 with
+    | .ok c => pure c
+    | .error e => throw (IO.userError s!"Digest Vesta compile failed: {e}")
+  let shapeP := R1CSShape.ofCompiled cP
+  let shapeS := R1CSShape.ofCompiled cS
+
+  -- 1. Streaming sponge matches reference SAFE Transcript bit-for-bit on both fields.
+  let refFieldsP := serializeShapeRef shapeP
+  let refStP := Transcript.initPattern (F := VestaFp) (rate := 4)
+    (DomainTag.novaPPDigestIOPattern (shapeAbsorbCount shapeP)) DomainTag.novaPPDigestDomainSep
+  let refOutP := (Transcript.squeezeFieldWith (by omega) (poseidonPerm poseidonT5Vesta)
+    (Transcript.absorbFields (by omega) poseidonT5Vesta refStP refFieldsP)).1
+  let refFieldsS := serializeShapeRef shapeS
+  let refStS := Transcript.initPattern (F := PallasFp) (rate := 4)
+    (DomainTag.novaPPDigestIOPattern (shapeAbsorbCount shapeS)) DomainTag.novaPPDigestDomainSep
+  let refOutS := (Transcript.squeezeFieldWith (by omega) (poseidonPerm poseidonT5Pallas)
+    (Transcript.absorbFields (by omega) poseidonT5Pallas refStS refFieldsS)).1
+  expect "PPDigest: streaming rate-4 sponge matches SAFE Transcript bit-for-bit (both fields)"
+    (refFieldsP.length == shapeAbsorbCount shapeP &&
+     refFieldsS.length == shapeAbsorbCount shapeS &&
+     hashR1CSShapeFull poseidonT5Vesta shapeP == refOutP &&
+     hashR1CSShapeFull poseidonT5Pallas shapeS == refOutS)
+
+  -- 2. Truncated shape hashes fit in 250 bits (< min(Pasta.p, Pasta.q)) and are deterministic.
+  let h1 := hashShapePrimary shapeP
+  let h2 := hashShapeSecondary shapeS
+  let d1 := computePPDigest shapeP shapeS
+  let d2 := computePPDigest shapeP shapeS
+  expect "PPDigest: deterministic, non-zero, and per-shape hashes < 2^250 < min(p, q)"
+    (d1 == d2 && d1.primary != VestaFp.zero && d1.secondary != PallasFp.zero &&
+     h1 < 2 ^ ppDigestTruncBits && h2 < 2 ^ ppDigestTruncBits &&
+     h1 < Pasta.p && h2 < Pasta.p && h1 < Pasta.q && h2 < Pasta.q)
+
+  -- 3. Sensitivity: every dimension or matrix-entry change in Primary changes BOTH digests.
+  let primVariants : Array (R1CSShape VestaFp) := #[
+    ⟨{ shapeP.r1cs with numPub := shapeP.numPub + 1 }⟩,
+    ⟨{ shapeP.r1cs with numAux := shapeP.numAux + 1 }⟩,
+    ⟨{ shapeP.r1cs with a := perturbMatrixCoeff shapeP.r1cs.a }⟩,
+    ⟨{ shapeP.r1cs with b := perturbMatrixCol shapeP.r1cs.b }⟩,
+    ⟨{ shapeP.r1cs with c := perturbMatrixCoeff shapeP.r1cs.c }⟩,
+    ⟨{ shapeP.r1cs with a := shapeP.r1cs.a.push #[], b := shapeP.r1cs.b.push #[],
+                        c := shapeP.r1cs.c.push #[] }⟩
+  ]
+  let primSensitive := primVariants.all fun sp =>
+    let dp := computePPDigest sp shapeS
+    dp.primary != d1.primary && dp.secondary != d1.secondary
+  expect "PPDigest: sensitive to numPub/numAux/A/B/C/row changes in Primary shape" primSensitive
+
+  -- 4. Sensitivity: every dimension or matrix-entry change in Secondary changes BOTH digests.
+  let secVariants : Array (R1CSShape PallasFp) := #[
+    ⟨{ shapeS.r1cs with numPub := shapeS.numPub + 1 }⟩,
+    ⟨{ shapeS.r1cs with numAux := shapeS.numAux + 1 }⟩,
+    ⟨{ shapeS.r1cs with a := perturbMatrixCoeff shapeS.r1cs.a }⟩,
+    ⟨{ shapeS.r1cs with b := perturbMatrixCol shapeS.r1cs.b }⟩,
+    ⟨{ shapeS.r1cs with c := perturbMatrixCoeff shapeS.r1cs.c }⟩,
+    ⟨{ shapeS.r1cs with a := shapeS.r1cs.a.push #[], b := shapeS.r1cs.b.push #[],
+                        c := shapeS.r1cs.c.push #[] }⟩
+  ]
+  let secSensitive := secVariants.all fun ss =>
+    let ds := computePPDigest shapeP ss
+    ds.primary != d1.primary && ds.secondary != d1.secondary
+  expect "PPDigest: sensitive to numPub/numAux/A/B/C/row changes in Secondary shape" secSensitive
+
+  -- 5. Fast runtime on a 250-constraint circuit pair (parallel Task.spawn).
+  let medP ← match (mediumCircuit (F := VestaFp)).compile 2 with
+    | .ok c => pure (R1CSShape.ofCompiled c)
+    | .error e => throw (IO.userError s!"Digest medium Pallas compile failed: {e}")
+  let medS ← match (mediumCircuit (F := PallasFp)).compile 2 with
+    | .ok c => pure (R1CSShape.ofCompiled c)
+    | .error e => throw (IO.userError s!"Digest medium Vesta compile failed: {e}")
+  let t0 ← IO.monoMsNow
+  let dMed := computePPDigest medP medS
+  let elapsedMs := (← IO.monoMsNow) - t0
+  IO.println s!"      PPDigest (250c × 2 shapes): {elapsedMs} ms"
+  expect "PPDigest: 250-constraint dual-shape hash completes fast (< 5000 ms) & non-zero"
+    (elapsedMs < 5000 && dMed.primary != VestaFp.zero && dMed.secondary != PallasFp.zero &&
+     dMed != d1)
+
+/-- Run all Native Relaxed R1CS and PPDigest tests; returns the number of failed checks. -/
 def run : IO Nat := do
   let failed ← IO.mkRef 0
   let expect := expect failed
   runPallasTests expect
   runVestaTests expect
+  runDigestTests expect
   failed.get
 
 end Tests.NovaRelaxedR1CS

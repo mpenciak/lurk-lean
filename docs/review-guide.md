@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-85] Add Nova public-parameter digest (`ppDigest`) over Pallas/Vesta shapes (2026-11-22)
+
+- **Dual-shape SAFE Poseidon digest** (`Lurk/Nova/Digest.lean` — `PPDigest`, `poseidonT5Vesta`/
+  `poseidonT5Pallas`, `shapeAbsorbCount`, `hashR1CSShapeFull`, `hashR1CSShape`, `computePPDigest`):
+  Verify injective R1CS serialization (`numPub`, `numAux`, `a.size`, `b.size`, `c.size`, `nnzA`,
+  `nnzB`, `nnzC`, then per-row `row.size` + `(col, coeff)` pairs), SAFE pattern binding
+  (`novaPPDigestIOPattern`, `novaPPDigestDomainSep`, D18), Neptune `t = 5` (`R_F = 8, R_P = 56`,
+  D21), 250-bit cross-field truncation (`< min(Pasta.p, Pasta.q)`), parallel `Task.spawn`
+  execution, dual-field `t = 3` combination (`primary : VestaFp`, `secondary : PallasFp`), zero
+  Mathlib (D4), and `module` structure (D31, D49).
+- **Tests** (`Tests/NovaRelaxedR1CS.lean` — `runDigestTests`): Verify bit-for-bit agreement
+  between the streaming rate-4 sponge and `Transcript.initPattern`/`absorbFields`/`squeezeField`,
+  determinism, sensitivity to any dimension or matrix-entry change in either shape, and parallel
+  250-constraint runtime.
+
 ## [RG-84] Add Nova IVC domain tags and augmented-circuit helper gadgets (2026-11-22)
 
 - **Nova SAFE domain tags** (`Lurk/Gadgets/DomainTag.lean`, `Tests/GadgetsPoseidon.lean`): Verify
