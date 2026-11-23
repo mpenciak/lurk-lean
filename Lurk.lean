@@ -12,6 +12,7 @@ public import Lurk.Circuit.Basic
 public import Lurk.Circuit.Semantics
 public import Lurk.Circuit.Spec
 public import Lurk.Circuit.Compile
+public import Lurk.Circuit.PubInput
 public import Lurk.Circuit.Check
 public import Lurk.Gadgets.Basic
 public import Lurk.Gadgets.Bool
@@ -25,3 +26,4 @@ public import Lurk.Gadgets.Curve
 public import Lurk.Gadgets.NonNative
 public import Lurk.Gadgets.NovaFold
 public import Lurk.Gadgets.Transcript
+public import Lurk.Gadgets.PubInput

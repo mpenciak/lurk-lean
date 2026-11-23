@@ -108,6 +108,11 @@ def output (c : Circuit F H α) (n : Nat) : α := (c.run n #[]).1
 /-- The operations of a circuit that starts allocating at index `n`. -/
 def ops (c : Circuit F H α) (n : Nat) : List (Op F H) := (c.run n #[]).2.1.toList
 
+/-- Single-pass extraction of both the output and the operation list of a circuit starting at `n`. -/
+def build (c : Circuit F H α) (n : Nat) : α × List (Op F H) :=
+  let r := c.run n #[]
+  (r.1, r.2.1.toList)
+
 protected def pure (a : α) : Circuit F H α where
   run n acc := (a, acc, n)
   wf n acc := by simp
@@ -151,6 +156,9 @@ namespace Circuit
 
 /-- The number of auxiliary variables a circuit allocates when it starts at index `n`. -/
 def size (c : Circuit F H α) (n : Nat) : Nat := allocCount (c.ops n)
+
+@[simp] theorem fst_build (c : Circuit F H α) (n : Nat) : (c.build n).1 = c.output n := by rfl
+@[simp] theorem snd_build (c : Circuit F H α) (n : Nat) : (c.build n).2 = c.ops n := by rfl
 
 section MonadLemmas
 variable (n : Nat)

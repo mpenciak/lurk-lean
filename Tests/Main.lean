@@ -3,6 +3,7 @@ module
 public import Lurk
 public import Std.Data.HashMap
 public import Tests.CircuitPolish
+public import Tests.PubInput
 public import Tests.GadgetsBits
 public import Tests.GadgetsPoseidon
 public import Tests.GadgetsNova
@@ -41,15 +42,18 @@ def Store.cons (store : Store) (car cdr : Ptr F) : Ptr F × Store :=
 
 /-! ## Circuits under test -/
 
-/-- Takes a cons cell (public inputs 0 and 1) apart, selects one of the two component hashes,
-range-checks it to eight bits and exposes it as public input 2. -/
-def demo : Circuit F Store (Lin F) := scope "demo" do
-  let p : Ptr (Lin F) := ⟨pubInput 0, pubInput 1⟩
-  let (a, d) ← unconsCheckedToy p
-  let same ← isEqual a.tag d.tag
-  let r ← select same a.hash d.hash
-  let _ ← toBits 8 r
-  assertEq r (pubInput 2) "result is the public output"
+/-- Takes a cons cell (allocated as a `Ptr` public input), selects one of the two component hashes,
+range-checks it to eight bits and exposes it as the next public output — using `PubCircuit` with
+zero raw `pubInput` indices or manual `numPub` count (D36, D51). -/
+def demo : PubCircuit F Store (Lin F) := PubCircuit.scope "demo" do
+  let p ← allocPubShape Ptr
+  let r ← PubCircuit.lift do
+    let (a, d) ← unconsCheckedToy p
+    let same ← isEqual a.tag d.tag
+    let r ← select same a.hash d.hash
+    let _ ← toBits 8 r
+    pure r
+  let _ ← exposePub r "result is the public output"
   pure r
 
 /-- A gadget whose witness generator disagrees with its constraint. -/
@@ -148,8 +152,10 @@ def main : IO UInt32 := do
      | .error _ => true
      | .ok _ => false)
 
-  -- The demo circuit, with advice.
-  let demoC ← compile! 3 demo
+  -- The demo circuit, with advice (compiled via `PubCircuit.compile` with tracked `numPub`).
+  let demoC ← match demo.compile with
+    | .ok compiled => pure compiled
+    | .error e => throw (IO.userError s!"compilation failed: {e}")
   IO.println ""
   IO.println demoC.report
   IO.println ""
@@ -185,6 +191,9 @@ def main : IO UInt32 := do
 
   let polishFailed ← Tests.CircuitPolish.run
   failed.modify (· + polishFailed)
+
+  let pubInputFailed ← Tests.PubInput.run
+  failed.modify (· + pubInputFailed)
 
   let bitsFailed ← Tests.GadgetsBits.run
   failed.modify (· + bitsFailed)

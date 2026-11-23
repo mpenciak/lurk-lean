@@ -295,7 +295,11 @@ def compileOps [PrimeField F] (numPub : Nat) (ops : List (Op F H)) :
     info := st.info
     scopes := st.top.close }
 
-/-- Compile a circuit with `numPub` public inputs. -/
+/-- Compile a circuit with an explicit `numPub` public-input count.
+
+This is a low-level internal helper kept for backwards compatibility with existing gadget proofs and
+tests; top-level circuits should prefer `PubCircuit.compile` or `compileWithPubShape` from
+`Lurk.Circuit.PubInput` (docs/decisions.md, D36, D51). -/
 def Circuit.compile [PrimeField F] (numPub : Nat) (circuit : Circuit F H α) :
     Except String (Compiled F H) :=
   compileOps numPub (circuit.ops 0)

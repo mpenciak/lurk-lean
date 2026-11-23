@@ -7,6 +7,7 @@ public import LurkProofs.PastaField
 public import LurkProofs.Tactics
 public import LurkProofs.Witness
 public import LurkProofs.Compiler
+public import LurkProofs.PublicInput
 public import LurkProofs.Causality.Helpers
 public import LurkProofs.Causality.Basic
 public import LurkProofs.Causality.Bool

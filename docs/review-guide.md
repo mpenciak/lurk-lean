@@ -29,6 +29,25 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-81] Add tracked public-input allocation (PubShape and PubCircuit) (2026-11-22)
+
+- **Tracked public-input API** (`Lurk/Circuit/PubInput.lean`): Verify the `PubShape` interface
+  (`pubWidth`, `pubWires`, `encodePub`, `decodePub`), `PubCircuit` sequential allocation
+  (`allocPub`, `allocPubVec`, `allocPubShape`, `exposePub`), single-pass `PubCircuit.compile`, and
+  `compileWithPubShape` (`numPub := PubShape.pubWidth (T := In)`) per D36 and D51.
+- **Gadget shape instances** (`Lurk/Gadgets/PubInput.lean`): Verify field serialization order for
+  `Ptr`, `CurvePoint`, `Limbs`, `R1CSInstance`, `RelaxedR1CSInstance`, `CycleR1CSInstance`, and
+  `CycleRelaxedR1CSInstance`, and verify `Lurk/Circuit/PubInput.lean` stays free of `Lurk/Gadgets/`
+  and Mathlib imports (D4, D31).
+- **Formal soundness & completeness** (`proofs/LurkProofs/PublicInput.lean`): Verify the
+  `LawfulPubShape` contract and top-level end-to-end theorem signatures
+  `Verified.compilePub_{sound,complete}_isSat`,
+  `AssertSpec.Verified.compilePub_{sound,complete}_isSat`, and
+  `PubCircuit.compile_{sound,complete}_isSat` (zero `sorry`, standard Lean axioms only).
+- **Encapsulation boundary** (`Lurk/Circuit/Basic.lean`): Verify `Circuit.build` preserves D22
+  non-exposed encapsulation and existing low-level `pubInput`/`Circuit.compile` helpers remain
+  intact.
+
 ## [RG-80] Record design decisions D49–D52 for Nova RecursiveSNARK (E4) (2026-11-22)
 
 - **Nova design decisions** (`docs/decisions.md` D49–D52): Verify D49 (`E4` scoped to Pallas/Vesta

@@ -17,7 +17,11 @@ namespace Lurk
 
 variable {F H : Type} [PrimeField F]
 
-/-- The wire of public input `i`. -/
+/-- The wire of public input `i`.
+
+This is a low-level internal helper kept for backwards compatibility; top-level circuits should
+allocate public inputs through `PubCircuit` (`allocPub`, `allocPubVec`, `allocPubShape`) or compile
+typed gadgets with `compileWithPubShape` from `Lurk.Circuit.PubInput` (docs/decisions.md, D36, D51). -/
 def pubInput (i : Nat) : Lin F := .var (.pub i)
 
 /-- Constrain two wires to be equal. -/
