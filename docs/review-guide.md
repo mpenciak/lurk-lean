@@ -29,6 +29,18 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-99] Prove PoseidonCollision tree-encoding injectivity (E5f part 2) (2026-11-23)
+
+- **Unified collision extraction & tree-encoding injectivity** (`proofs/LurkProofs/VM/Collision.lean`):
+  Verify `PoseidonCollision` (lane-1 collision on `Lang.poseidonT5Params`), primitive collision
+  extraction (`hashPair`, `poseidonCommHash`, `hashSymStep`), tag disjointness/inversion lemmas,
+  and mutual tree-encoding injectivity (`encodeVal`, `encodeExpr`, `encodeEnv`, `encodeControl`,
+  `encodeCont`, `encodeState`, `commitHash`) with zero `sorry`s and standard Lean axioms only (D60).
+- **Symbol-length boundary (`ShortSyms`)**: Note that `Lang.hashSym` folds blocks without a final
+  length-binding permutation, so `hashSym_eq_imp_eq_or_collision` assumes `utf8ByteSize ≤ 93`
+  (single-block symbols, `*.ShortSyms`) or equal block count (`hashSym_eq_imp_eq_or_collision_of_same_blocks`),
+  recorded as an `I` entry in `docs/open-questions.md`.
+
 ## [RG-98] Add Lurk R1CS step circuit and Pallas/Vesta Nova IVC integration (E5e) (2026-11-23)
 
 - **Lurk R1CS step circuit & Nova IVC wrapper** (`Lurk/VM/StepCircuit.lean`): Verify the modular
