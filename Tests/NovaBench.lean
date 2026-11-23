@@ -95,21 +95,12 @@ def main : IO Unit := do
     let ckSecondary := Lurk.Vesta.GeneratorParams.generate shapeSecondary.minGenerators
     (ckPrimaryTask.get, ckSecondary)
 
-  let (tDigest, digest) ← timeRun fun _ =>
-    computePPDigest shapePrimary shapeSecondary
+  let (tDigest, ppRes) ← timeRun fun _ =>
+    PublicParams.fromComponents compiledPrimary compiledSecondary compiledStep
+      stepOutWires ckPrimary ckSecondary
+  let pp ← unwrap! "assemble PublicParams (ppDigest)" ppRes
 
   let tSetupTotal := tCompile + tKeygen + tDigest
-  let pp : PublicParams 1 Unit := {
-    compiledPrimary
-    compiledSecondary
-    compiledStep
-    stepOutWires
-    shapePrimary
-    shapeSecondary
-    ckPrimary
-    ckSecondary
-    digest
-  }
   checksum := checksum ^^^ pp.digest.primary.val.l0 ^^^ pp.digest.secondary.val.l0
 
   IO.println s!"Primary R1CS:   {shapePrimary.numCons} constraints, {shapePrimary.numAux} aux, \

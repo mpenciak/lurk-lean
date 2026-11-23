@@ -422,27 +422,6 @@ private def runVestaTests (expect : String → Bool → IO Unit) : IO Unit := do
   expect "Vesta neg: isSatRelaxed rejects malformed shape"
     (!Nova.Vesta.isSatRelaxed badShape ck curU curW)
 
-/-- Reference list-based serialization of an `R1CSShape F` for cross-checking `hashR1CSShapeFull`
-against `Transcript.initPattern` + `Transcript.absorbFields` + `Transcript.squeezeField`. -/
-private def serializeShapeRef {F : Type} [PrimeField F] (shape : R1CSShape F) : List F := Id.run do
-  let mut out : Array F := #[
-    ((shape.numPub : Nat) : F),
-    ((shape.numAux : Nat) : F),
-    ((shape.r1cs.a.size : Nat) : F),
-    ((shape.r1cs.b.size : Nat) : F),
-    ((shape.r1cs.c.size : Nat) : F),
-    ((shape.r1cs.nnzA : Nat) : F),
-    ((shape.r1cs.nnzB : Nat) : F),
-    ((shape.r1cs.nnzC : Nat) : F)
-  ]
-  for mat in #[shape.r1cs.a, shape.r1cs.b, shape.r1cs.c] do
-    for row in mat do
-      out := out.push ((row.size : Nat) : F)
-      for (col, coeff) in row do
-        out := out.push ((col : Nat) : F)
-        out := out.push coeff
-  return out.toList
-
 private def perturbMatrixCoeff {F : Type} [PrimeField F] (m : Array (Row F)) : Array (Row F) := Id.run do
   for i in [:m.size] do
     let row := m[i]!
@@ -469,6 +448,36 @@ private def mediumCircuit {F : Type} [PrimeField F] : Circuit F Unit (Lin F) :=
     pure cur
 
 private def runDigestTests (expect : String → Bool → IO Unit) : IO Unit := do
+  -- 1. FIPS 180-4 SHA-256 Known-Answer Tests (NIST standard vectors + streaming chunked parity).
+  let katEmpty :=
+    Sha256.toHex (Sha256.hashString "") ==
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  let katAbc :=
+    Sha256.toHex (Sha256.hashString "abc") ==
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  let kat448 :=
+    Sha256.toHex (Sha256.hashString "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
+      "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+  let kat896 :=
+    Sha256.toHex (Sha256.hashString
+      "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu") ==
+      "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+  let millionA := ByteArray.mk (Array.replicate 1000000 ('a'.toNat.toUInt8))
+  let kat1M :=
+    Sha256.toHex (Sha256.hash millionA) ==
+      "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+  -- Streaming updateUInt64LE fast-path (aligned) vs unaligned byte-by-byte equivalence
+  let stAligned := Sha256.updateUInt64LE Sha256.init 0x0123456789abcdef
+  let stUnaligned := Sha256.updateUInt64LE (Sha256.updateByte Sha256.init 0x42) 0x0123456789abcdef
+  let refBytesAligned := ByteArray.mk #[0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0x01]
+  let refBytesUnaligned := ByteArray.mk #[0x42, 0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0x01]
+  let streamOk :=
+    Sha256.finalize stAligned == Sha256.hash refBytesAligned &&
+    Sha256.finalize stUnaligned == Sha256.hash refBytesUnaligned
+  expect "PPDigest: SHA-256 passes NIST FIPS 180-4 KATs (0, 3, 56, 112, 1M bytes) & streaming LE"
+    (katEmpty && katAbc && kat448 && kat896 && kat1M && streamOk)
+
+  -- 2. Compile test shapes and derive commitment keys.
   let cP ← match (testCircuit (F := VestaFp)).compile 2 with
     | .ok c => pure c
     | .error e => throw (IO.userError s!"Digest Pallas compile failed: {e}")
@@ -477,35 +486,24 @@ private def runDigestTests (expect : String → Bool → IO Unit) : IO Unit := d
     | .error e => throw (IO.userError s!"Digest Vesta compile failed: {e}")
   let shapeP := R1CSShape.ofCompiled cP
   let shapeS := R1CSShape.ofCompiled cS
+  let ckP := Lurk.Pallas.GeneratorParams.generate shapeP.minGenerators
+  let ckS := Lurk.Vesta.GeneratorParams.generate shapeS.minGenerators
 
-  -- 1. Streaming sponge matches reference SAFE Transcript bit-for-bit on both fields.
-  let refFieldsP := serializeShapeRef shapeP
-  let refStP := Transcript.initPattern (F := VestaFp) (rate := 4)
-    (DomainTag.novaPPDigestIOPattern (shapeAbsorbCount shapeP)) DomainTag.novaPPDigestDomainSep
-  let refOutP := (Transcript.squeezeFieldWith (by omega) (poseidonPerm poseidonT5Vesta)
-    (Transcript.absorbFields (by omega) poseidonT5Vesta refStP refFieldsP)).1
-  let refFieldsS := serializeShapeRef shapeS
-  let refStS := Transcript.initPattern (F := PallasFp) (rate := 4)
-    (DomainTag.novaPPDigestIOPattern (shapeAbsorbCount shapeS)) DomainTag.novaPPDigestDomainSep
-  let refOutS := (Transcript.squeezeFieldWith (by omega) (poseidonPerm poseidonT5Pallas)
-    (Transcript.absorbFields (by omega) poseidonT5Pallas refStS refFieldsS)).1
-  expect "PPDigest: streaming rate-4 sponge matches SAFE Transcript bit-for-bit (both fields)"
-    (refFieldsP.length == shapeAbsorbCount shapeP &&
-     refFieldsS.length == shapeAbsorbCount shapeS &&
-     hashR1CSShapeFull poseidonT5Vesta shapeP == refOutP &&
-     hashR1CSShapeFull poseidonT5Pallas shapeS == refOutS)
-
-  -- 2. Truncated shape hashes fit in 250 bits (< min(Pasta.p, Pasta.q)) and are deterministic.
-  let h1 := hashShapePrimary shapeP
-  let h2 := hashShapeSecondary shapeS
-  let d1 := computePPDigest shapeP shapeS
-  let d2 := computePPDigest shapeP shapeS
-  expect "PPDigest: deterministic, non-zero, and per-shape hashes < 2^250 < min(p, q)"
+  -- 3. Determinism, non-zero, 250-bit truncation bound, and matching cross-field values.
+  let d1 := computePPDigest 2 shapeP shapeS ckP ckS
+  let d2 := computePPDigest 2 shapeP shapeS ckP ckS
+  expect "PPDigest: deterministic, non-zero, matching VestaFp/PallasFp, and < 2^250 < min(p, q)"
     (d1 == d2 && d1.primary != VestaFp.zero && d1.secondary != PallasFp.zero &&
-     h1 < 2 ^ ppDigestTruncBits && h2 < 2 ^ ppDigestTruncBits &&
-     h1 < Pasta.p && h2 < Pasta.p && h1 < Pasta.q && h2 < Pasta.q)
+     d1.primary.toNat == d1.secondary.toNat &&
+     d1.primary.toNat < 2 ^ ppDigestTruncBits &&
+     d1.primary.toNat < Pasta.p && d1.primary.toNat < Pasta.q)
 
-  -- 3. Sensitivity: every dimension or matrix-entry change in Primary changes BOTH digests.
+  -- 4. Sensitivity to arity (AUD-19 / D63).
+  let dArity := computePPDigest 3 shapeP shapeS ckP ckS
+  expect "PPDigest: sensitive to arity"
+    (dArity.primary != d1.primary && dArity.secondary != d1.secondary)
+
+  -- 5. Sensitivity: every dimension or matrix-entry change in Primary changes BOTH digests.
   let primVariants : Array (R1CSShape VestaFp) := #[
     ⟨{ shapeP.r1cs with numPub := shapeP.numPub + 1 }⟩,
     ⟨{ shapeP.r1cs with numAux := shapeP.numAux + 1 }⟩,
@@ -516,11 +514,11 @@ private def runDigestTests (expect : String → Bool → IO Unit) : IO Unit := d
                         c := shapeP.r1cs.c.push #[] }⟩
   ]
   let primSensitive := primVariants.all fun sp =>
-    let dp := computePPDigest sp shapeS
+    let dp := computePPDigest 2 sp shapeS ckP ckS
     dp.primary != d1.primary && dp.secondary != d1.secondary
   expect "PPDigest: sensitive to numPub/numAux/A/B/C/row changes in Primary shape" primSensitive
 
-  -- 4. Sensitivity: every dimension or matrix-entry change in Secondary changes BOTH digests.
+  -- 6. Sensitivity: every dimension or matrix-entry change in Secondary changes BOTH digests.
   let secVariants : Array (R1CSShape PallasFp) := #[
     ⟨{ shapeS.r1cs with numPub := shapeS.numPub + 1 }⟩,
     ⟨{ shapeS.r1cs with numAux := shapeS.numAux + 1 }⟩,
@@ -531,23 +529,51 @@ private def runDigestTests (expect : String → Bool → IO Unit) : IO Unit := d
                         c := shapeS.r1cs.c.push #[] }⟩
   ]
   let secSensitive := secVariants.all fun ss =>
-    let ds := computePPDigest shapeP ss
+    let ds := computePPDigest 2 shapeP ss ckP ckS
     ds.primary != d1.primary && ds.secondary != d1.secondary
   expect "PPDigest: sensitive to numPub/numAux/A/B/C/row changes in Secondary shape" secSensitive
 
-  -- 5. Fast runtime on a 250-constraint circuit pair (parallel Task.spawn).
+  -- 7. Sensitivity to ckPrimary and ckSecondary generators (G_i, H, length, isInf) (AUD-19 / D63).
+  let ckPGenBump : Lurk.Pallas.GeneratorParams :=
+    { ckP with gens := ckP.gens.set! 0 (ckP.gens[0]!.neg) }
+  let ckPHBump : Lurk.Pallas.GeneratorParams :=
+    { ckP with h := ckP.h.neg }
+  let ckPLenBump : Lurk.Pallas.GeneratorParams :=
+    { ckP with gens := ckP.gens.push Lurk.Pallas.Affine.generator }
+  let ckPInfBump : Lurk.Pallas.GeneratorParams :=
+    { ckP with h := Lurk.Pallas.Affine.inf }
+  let ckSGenBump : Lurk.Vesta.GeneratorParams :=
+    { ckS with gens := ckS.gens.set! 0 (ckS.gens[0]!.neg) }
+  let ckSHBump : Lurk.Vesta.GeneratorParams :=
+    { ckS with h := ckS.h.neg }
+  let ckSLenBump : Lurk.Vesta.GeneratorParams :=
+    { ckS with gens := ckS.gens.push Lurk.Vesta.Affine.generator }
+  let ckSInfBump : Lurk.Vesta.GeneratorParams :=
+    { ckS with h := Lurk.Vesta.Affine.inf }
+  let ckSensitive :=
+    (#[ckPGenBump, ckPHBump, ckPLenBump, ckPInfBump].all fun ckp =>
+      let dp := computePPDigest 2 shapeP shapeS ckp ckS
+      dp.primary != d1.primary && dp.secondary != d1.secondary) &&
+    (#[ckSGenBump, ckSHBump, ckSLenBump, ckSInfBump].all fun cks =>
+      let ds := computePPDigest 2 shapeP shapeS ckP cks
+      ds.primary != d1.primary && ds.secondary != d1.secondary)
+  expect "PPDigest: sensitive to ckPrimary & ckSecondary (G_i, H, length, isInf)" ckSensitive
+
+  -- 8. Fast runtime on a 250-constraint circuit pair.
   let medP ← match (mediumCircuit (F := VestaFp)).compile 2 with
     | .ok c => pure (R1CSShape.ofCompiled c)
     | .error e => throw (IO.userError s!"Digest medium Pallas compile failed: {e}")
   let medS ← match (mediumCircuit (F := PallasFp)).compile 2 with
     | .ok c => pure (R1CSShape.ofCompiled c)
     | .error e => throw (IO.userError s!"Digest medium Vesta compile failed: {e}")
+  let medCkP := Lurk.Pallas.GeneratorParams.generate medP.minGenerators
+  let medCkS := Lurk.Vesta.GeneratorParams.generate medS.minGenerators
   let t0 ← IO.monoMsNow
-  let dMed := computePPDigest medP medS
+  let dMed := computePPDigest 2 medP medS medCkP medCkS
   let elapsedMs := (← IO.monoMsNow) - t0
-  IO.println s!"      PPDigest (250c × 2 shapes): {elapsedMs} ms"
-  expect "PPDigest: 250-constraint dual-shape hash completes fast (< 5000 ms) & non-zero"
-    (elapsedMs < 5000 && dMed.primary != VestaFp.zero && dMed.secondary != PallasFp.zero &&
+  IO.println s!"      PPDigest (250c × 2 shapes + CKs, SHA-256): {elapsedMs} ms"
+  expect "PPDigest: 250-constraint dual-shape+CK SHA-256 hash completes fast (< 500 ms) & non-zero"
+    (elapsedMs < 500 && dMed.primary != VestaFp.zero && dMed.secondary != PallasFp.zero &&
      dMed != d1)
 
 /-- Run all Native Relaxed R1CS and PPDigest tests; returns the number of failed checks. -/

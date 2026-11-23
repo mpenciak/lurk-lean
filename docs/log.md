@@ -123,3 +123,8 @@ Chronological log of sessions that changed the design.
   binding `arity` and full commitment keys (`D63`, superseding `I24` and resolving `AUD-19`/`AUD-24`/`F6`),
   cycle role/`evalStep`/`BlindingSchedule` (`D64`), `ShortSyms` `≤ 93`-byte boundary (`D65`), and
   `lean4-cli` CLI/REPL (`D66`).
+- 2026-11-23. Landed `F6` / `D63` (`AUD-19`/`AUD-24`, `RG-106`): replaced streaming `t = 5`
+  Poseidon `computePPDigest` with pure-Lean parallel SHA-256 tree hashing (`Lurk/Nova/Digest.lean`,
+  `I28`) binding `arity`, shapes, and full `ckPrimary`/`ckSecondary` generators (`23,525 ms → 87.4 ms`,
+  269× faster; Lurk setup `24.64 s → 1.19 s`), and encapsulated `PublicParams` (`private mk`,
+  `fromComponents`, `fromPrecomputed`, `isValid` in `Lurk/Nova/IVC.lean`, `I29`).

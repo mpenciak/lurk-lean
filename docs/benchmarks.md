@@ -161,7 +161,8 @@ Lean `lurkStepCircuit` per-scope breakdown (`16,452` constraints, `0 blowupWarni
 
 | Implementation | Compile + Keygen | `ppDigest` | **Setup Total** |
 | :--- | ---: | ---: | ---: |
-| Lean `lurk2` (`Lurk.VM.setup`) | `781.21` + `333.73` = `1,114.94 ms` | `23,524.59 ms` | **`24,639.53 ms`** |
+| Lean `lurk2` (`Lurk.VM.setup`, `RG-103` baseline) | `781.21` + `333.73` = `1,114.94 ms` | `23,524.59 ms` | **`24,639.53 ms`** |
+| Lean `lurk2` (`Lurk.VM.setup`, `RG-106` SHA-256 `D63`) | `1,102.43 ms` | **`87.43 ms`** (**269×**) | **`1,189.86 ms`** (**20.7×**) |
 | Rust `lurk-beta` (`rc = 1`) | — | — | **`710.94 ms`** |
 | Rust `lurk-beta` (`rc = 10`) | — | — | **`1,024.51 ms`** |
 | Rust `lurk-beta` `sha256_ivc` (`rc = 1` / `rc = 10`) | — | — | **`790.47 ms`** / **`2,031.90 ms`** |

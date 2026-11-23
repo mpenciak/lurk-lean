@@ -32,7 +32,7 @@ verifier (Kothapalli–Setty–Tzialla; docs/decisions.md D49, D50, D51, D52):
   `(l_u2, l_w2)`.
 -/
 
-@[expose] public section
+public section
 
 namespace Lurk.Nova
 
@@ -41,8 +41,14 @@ open Lurk
 /-! ## Public Parameters (`PublicParams`) -/
 
 /-- Compiled public parameters for a Nova IVC instance over a user step circuit of arity `arity`
-with prover-side user advice `UserH`. -/
+with prover-side user advice `UserH`.
+
+The constructor `PublicParams.mk` is `private` (D63 / AUD-19) so callers cannot forge mismatched
+`(shape, ck, digest)` records: all `PublicParams` values are constructed via `setup`,
+`setupWithAdvice`, `fromComponents`, or `fromPrecomputed`, guaranteeing well-formed shapes,
+sufficiently sized commitment keys, and a `digest` matching `computePPDigest`. -/
 structure PublicParams (arity : Nat) (UserH : Type) where
+  private mk ::
   /-- Compiled Primary augmented circuit over `VestaFp` (`numPub = 2`). -/
   compiledPrimary : Compiled VestaFp (PrimaryAdvice arity UserH)
   /-- Compiled Secondary augmented circuit over `PallasFp` (`numPub = 2`). -/
@@ -60,14 +66,76 @@ structure PublicParams (arity : Nat) (UserH : Type) where
   ckPrimary : Lurk.Pallas.GeneratorParams
   /-- Vesta Pedersen commitment key for Secondary witnesses/errors (`≥ shapeSecondary.minGenerators`). -/
   ckSecondary : Lurk.Vesta.GeneratorParams
-  /-- Dual-field cryptographic digest binding both `shapePrimary` and `shapeSecondary`. -/
+  /-- Dual-field cryptographic digest binding `arity`, both shapes, and both commitment keys. -/
   digest : PPDigest
 
 namespace PublicParams
 
+/-- Check internal consistency of a `PublicParams` record: both shapes are well-formed, both
+commitment keys cover `minGenerators`, and `digest` matches `computePPDigest`. -/
+def isValid {arity : Nat} {UserH : Type} (pp : PublicParams arity UserH) : Bool :=
+  pp.shapePrimary.isWellFormed &&
+  pp.shapeSecondary.isWellFormed &&
+  pp.ckPrimary.gens.size >= pp.shapePrimary.minGenerators &&
+  pp.ckSecondary.gens.size >= pp.shapeSecondary.minGenerators &&
+  pp.digest == computePPDigest arity pp.shapePrimary pp.shapeSecondary pp.ckPrimary pp.ckSecondary
+
+/-- Validated constructor assembling `PublicParams` from precompiled circuits and commitment keys,
+deriving `shapePrimary`, `shapeSecondary`, and `digest := computePPDigest ...` internally. -/
+def fromComponents {arity : Nat} {UserH : Type}
+    (compiledPrimary : Compiled VestaFp (PrimaryAdvice arity UserH))
+    (compiledSecondary : Compiled PallasFp SecondaryAdvice)
+    (compiledStep : Compiled VestaFp UserH)
+    (stepOutWires : Vector (Lin VestaFp) arity)
+    (ckPrimary : Lurk.Pallas.GeneratorParams)
+    (ckSecondary : Lurk.Vesta.GeneratorParams) :
+    Except String (PublicParams arity UserH) := do
+  let shapePrimary := R1CSShape.ofCompiled compiledPrimary
+  let shapeSecondary := R1CSShape.ofCompiled compiledSecondary
+  if !shapePrimary.isWellFormed then
+    throw "PublicParams.fromComponents: Primary R1CS shape is not well-formed"
+  if !shapeSecondary.isWellFormed then
+    throw "PublicParams.fromComponents: Secondary R1CS shape is not well-formed"
+  if ckPrimary.gens.size < shapePrimary.minGenerators then
+    throw s!"PublicParams.fromComponents: ckPrimary has {ckPrimary.gens.size} generators, \
+      need >= {shapePrimary.minGenerators}"
+  if ckSecondary.gens.size < shapeSecondary.minGenerators then
+    throw s!"PublicParams.fromComponents: ckSecondary has {ckSecondary.gens.size} generators, \
+      need >= {shapeSecondary.minGenerators}"
+  let digest := computePPDigest arity shapePrimary shapeSecondary ckPrimary ckSecondary
+  pure {
+    compiledPrimary
+    compiledSecondary
+    compiledStep
+    stepOutWires
+    shapePrimary
+    shapeSecondary
+    ckPrimary
+    ckSecondary
+    digest
+  }
+
+/-- Validated constructor checking that a precomputed `digest` matches
+`computePPDigest arity shapePrimary shapeSecondary ckPrimary ckSecondary` (D63 / AUD-19). -/
+def fromPrecomputed {arity : Nat} {UserH : Type}
+    (compiledPrimary : Compiled VestaFp (PrimaryAdvice arity UserH))
+    (compiledSecondary : Compiled PallasFp SecondaryAdvice)
+    (compiledStep : Compiled VestaFp UserH)
+    (stepOutWires : Vector (Lin VestaFp) arity)
+    (ckPrimary : Lurk.Pallas.GeneratorParams)
+    (ckSecondary : Lurk.Vesta.GeneratorParams)
+    (digest : PPDigest) :
+    Except String (PublicParams arity UserH) := do
+  let pp ← fromComponents compiledPrimary compiledSecondary compiledStep
+    stepOutWires ckPrimary ckSecondary
+  if pp.digest != digest then
+    throw "PublicParams.fromPrecomputed: supplied PPDigest does not match shapes and commitment keys"
+  pure pp
+
 /-- Compile the Primary and Secondary augmented circuits using tracked public-input allocation
 (`compileWithPubShape (In := Vec 2)`, D51), derive both Pedersen commitment keys in parallel via
-`Task.spawn`, and compute the dual-field `PPDigest`. -/
+`Task.spawn`, and compute the dual-field `PPDigest` binding `arity`, shapes, and commitment keys
+(D63). -/
 def setupWithAdvice {arity : Nat} {UserH : Type}
     (step : StepCircuitWithAdvice arity UserH) :
     Except String (PublicParams arity UserH) := do
@@ -83,18 +151,7 @@ def setupWithAdvice {arity : Nat} {UserH : Type}
   let ckSecondary : Lurk.Vesta.GeneratorParams :=
     Lurk.Vesta.GeneratorParams.generate shapeSecondary.minGenerators
   let ckPrimary : Lurk.Pallas.GeneratorParams := ckPrimaryTask.get
-  let digest := computePPDigest shapePrimary shapeSecondary
-  pure {
-    compiledPrimary
-    compiledSecondary
-    compiledStep
-    stepOutWires
-    shapePrimary
-    shapeSecondary
-    ckPrimary
-    ckSecondary
-    digest
-  }
+  fromComponents compiledPrimary compiledSecondary compiledStep stepOutWires ckPrimary ckSecondary
 
 /-- Setup `PublicParams` for a pure `StepCircuit` requiring no external prover advice (`UserH = Unit`). -/
 def setup {arity : Nat} (step : StepCircuit arity) :

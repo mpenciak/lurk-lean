@@ -259,15 +259,36 @@ def run : IO Nat := do
     (isError (RecursiveSNARK.verify ppCubic
       { snarkB2 with l_u2 := { snarkB2.l_u2 with x := bumpArray snarkB2.l_u2.x 1 } } 2 z0))
 
-  -- 4e. Wrong ppDigest (modified digest fields AND distinct step circuit PublicParams)
-  let ppBadPrimDigest :=
-    { ppCubic with digest := { ppCubic.digest with primary := ppCubic.digest.primary + 1 } }
-  let ppBadSecDigest :=
-    { ppCubic with digest := { ppCubic.digest with secondary := ppCubic.digest.secondary + 1 } }
-  expect "IVC (neg): rejects modified pp.digest.primary"
-    (isError (RecursiveSNARK.verify ppBadPrimDigest snarkB2 2 z0))
-  expect "IVC (neg): rejects modified pp.digest.secondary"
-    (isError (RecursiveSNARK.verify ppBadSecDigest snarkB2 2 z0))
+  -- 4e. PublicParams encapsulation, digest-tampering rejection, CK binding & cross-circuit ppDigest (D63 / AUD-19)
+  expect "IVC: honest PublicParams passes isValid and has matching cross-field digest"
+    (ppCubic.isValid && ppCubic.digest.primary.toNat == ppCubic.digest.secondary.toNat &&
+     ppCubic.digest.primary.toNat < 2 ^ ppDigestTruncBits)
+  let badPrimDigest : PPDigest :=
+    { ppCubic.digest with primary := ppCubic.digest.primary + 1 }
+  let badSecDigest : PPDigest :=
+    { ppCubic.digest with secondary := ppCubic.digest.secondary + 1 }
+  expect "IVC (neg): PublicParams.fromPrecomputed rejects tampered digest.primary"
+    (isError (PublicParams.fromPrecomputed ppCubic.compiledPrimary ppCubic.compiledSecondary
+      ppCubic.compiledStep ppCubic.stepOutWires ppCubic.ckPrimary ppCubic.ckSecondary badPrimDigest))
+  expect "IVC (neg): PublicParams.fromPrecomputed rejects tampered digest.secondary"
+    (isError (PublicParams.fromPrecomputed ppCubic.compiledPrimary ppCubic.compiledSecondary
+      ppCubic.compiledStep ppCubic.stepOutWires ppCubic.ckPrimary ppCubic.ckSecondary badSecDigest))
+  expect "IVC (neg): PublicParams.fromPrecomputed accepts honest digest"
+    (!isError (PublicParams.fromPrecomputed ppCubic.compiledPrimary ppCubic.compiledSecondary
+      ppCubic.compiledStep ppCubic.stepOutWires ppCubic.ckPrimary ppCubic.ckSecondary ppCubic.digest))
+  let shortCkP : Lurk.Pallas.GeneratorParams :=
+    { ppCubic.ckPrimary with gens := ppCubic.ckPrimary.gens.pop }
+  expect "IVC (neg): PublicParams.fromComponents rejects undersized ckPrimary"
+    (isError (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
+      ppCubic.compiledStep ppCubic.stepOutWires shortCkP ppCubic.ckSecondary))
+  let perturbedCkP : Lurk.Pallas.GeneratorParams :=
+    { ppCubic.ckPrimary with h := ppCubic.ckPrimary.h.neg }
+  let ppPerturbedCK ← unwrap! "PublicParams.fromComponents perturbed ckPrimary"
+    (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
+      ppCubic.compiledStep ppCubic.stepOutWires perturbedCkP ppCubic.ckSecondary)
+  expect "IVC (neg): distinct ckPrimary produces distinct ppDigest and rejects original SNARK"
+    (ppPerturbedCK.digest != ppCubic.digest &&
+     isError (RecursiveSNARK.verify ppPerturbedCK snarkB2 2 z0))
   let ppAlt ← unwrap! "PublicParams.setup altCubicStep" (PublicParams.setup altCubicStep)
   expect "IVC (neg): distinct step circuits produce distinct ppDigest"
     (ppAlt.digest != ppCubic.digest)

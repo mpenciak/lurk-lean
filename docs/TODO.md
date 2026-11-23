@@ -33,11 +33,10 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
     `BlindingSchedule`, and `RecursiveSNARK` (and update `NovaAugmented.lean` proofs) so a 2-step
     `CompressedSNARK` cannot leak `h1Out_1 = H_P(ppDigest, 1, z_0, z_1, default)` via
     `rU2.x[0] * (rU2.u)⁻¹ mod p`.
-  - **`AUD-19` (decided: `D63`, pairs with `F6`)**: switch off-circuit `computePPDigest`
-    (`Lurk/Nova/Digest.lean`) to a fast pure-Lean byte hash (SHA-256 / SHA3-256, truncated to 250
-    bits), bind `arity` and full `ckPrimary`/`ckSecondary` generator coordinates, and encapsulate
-    `PublicParams` (or validate `pp` in `verify`) so `pp.digest` cannot diverge from
-    `(shapePrimary, shapeSecondary, ckPrimary, ckSecondary)`.
+  - **`AUD-19` & `F6` (DONE, `RG-106`, `D63`)**: switched off-circuit `computePPDigest` to pure-Lean
+    parallel SHA-256 tree hash binding `arity`, shapes, and full `ckPrimary`/`ckSecondary`
+    generators (`23.52 s → 87.4 ms`), encapsulated `PublicParams`, and resolved `AUD-24`'s raw
+    `t = 3` combiner tag.
   - **`AUD-20`**: tighten the step-count guard in `RecursiveSNARK.verify` (and `proveStep`) from
     `numSteps < min(Pasta.p, Pasta.q)` to `numSteps * 2^128 < min(Pasta.p, Pasta.q)` (`D39`
     `cycleNovaFoldNoWrap`).
@@ -141,10 +140,6 @@ theorems (`R4`).
   - *Levers*: eliminate currying overhead for multi-arg calls / `let` bindings, accelerate de Bruijn
     variable lookups (multi-hop or grouped frames), and fuse continuation push/pop transitions where
     net total prover work (`steps × constraints/step`) decreases.
-- **F6. Accelerate setup `ppDigest` (`34.7×` setup gap: `24.64 s` vs. `0.71 s`; decided: `D63`).**
-  - *Scope*: `Lurk/Nova/Digest.lean` *(pairs directly with `C6` `AUD-19` / `AUD-24`)*.
-  - *Baseline*: `computePPDigest` takes `23.52 s` (`95.5%` of `24.64 s` setup) hashing `1.08M`
-    sparse R1CS entries with `t = 5` Poseidon across only 2 parallel tasks.
-  - *Levers*: per `D63`, switch off-circuit `computePPDigest` to a fast pure-Lean byte hash
-    (SHA-256 / SHA3-256, truncated to 250 bits, binding `arity`, shapes, and full commitment keys
-    `ckPrimary`/`ckSecondary` per `AUD-19`), also resolving `AUD-24`'s raw `t = 3` combiner tag.
+- **F6. ~~Accelerate setup `ppDigest`~~ (DONE, `RG-106`, `D63`):** switched `computePPDigest` to
+  pure-Lean parallel SHA-256 tree hash binding `arity`, shapes, and full commitment keys (`23,520 ms
+  → 87.43 ms`, **269× faster**; total Lurk setup `24.64 s → 1.19 s`).

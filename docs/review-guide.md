@@ -29,6 +29,22 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-106] Switch computePPDigest to parallel SHA-256 tree hash and encapsulate PublicParams (D63 / F6 / AUD-19 / AUD-24) (2026-11-23)
+
+- **Pure-Lean FIPS 180-4 SHA-256 & domain-separated `computePPDigest`** (`Lurk/Nova/Digest.lean`):
+  Verify `Sha256` (`compress`, `finalize`, zero deps per `D4`, zero new `@[extern]` per `D2`/`D40`),
+  injective serialization of `arity`, `shapePrimary`, `shapeSecondary`, and full `ckPrimary`/`ckSecondary`
+  generator coordinates (`G_i`, `H`, `isInf` via canonical `toLimbs4`), deterministic `4096`-row
+  parallel matrix chunking, and 250-bit truncation (`bytesToTrunc250 < 2^250 < min(Pasta.p, Pasta.q)`),
+  dropping Lurk setup `ppDigest` from `23,525 ms` to `87.43 ms` (**269× faster**, total setup
+  `24.64 s → 1.19 s`).
+- **`PublicParams` encapsulation boundary** (`Lurk/Nova/IVC.lean`): Verify `private mk` in plain
+  `public section`, `PublicParams.fromComponents`, `PublicParams.fromPrecomputed`, and
+  `PublicParams.isValid` prevent callers from substituting mismatched `(shape, ck, digest)` records.
+- **Tests & unreviewed implementation choices** (`Tests/NovaRelaxedR1CS.lean`, `Tests/NovaIVC.lean`,
+  `docs/open-questions.md` `I28`–`I29`): Verify NIST FIPS 180-4 SHA-256 KATs, `arity`/shape/CK
+  sensitivity tests, `PublicParams` tampering rejection tests, and `I28`–`I29`.
+
 ## [RG-105] Confirm I22–I27 and AUD-18/AUD-19/F6 as settled decisions D61–D66 (2026-11-23)
 
 - **Promoted decisions & cleared unreviewed choices** (`docs/decisions.md` `D61`–`D66`,

@@ -263,21 +263,12 @@ def main : IO Unit := do
     let ckSecondary := Lurk.Vesta.GeneratorParams.generate shapeSecondary.minGenerators
     (ckPrimaryTask.get, ckSecondary)
 
-  let (tDigest, digest) ← timeRun fun _ =>
-    computePPDigest shapePrimary shapeSecondary
+  let (tDigest, ppRes) ← timeRun fun _ =>
+    PublicParams.fromComponents compiledPrimary compiledSecondary compiledStep
+      stepOutWires ckPrimary ckSecondary
+  let pp ← unwrap! "assemble Lurk PublicParams (ppDigest)" ppRes
 
   let tSetupTotal := tCompile + tKeygen + tDigest
-  let pp : PublicParams 6 Store := {
-    compiledPrimary
-    compiledSecondary
-    compiledStep
-    stepOutWires
-    shapePrimary
-    shapeSecondary
-    ckPrimary
-    ckSecondary
-    digest
-  }
   checksum := checksum ^^^ pp.digest.primary.val.l0 ^^^ pp.digest.secondary.val.l0
 
   -- 2. Circuit size breakdown: Lurk / Nova / Both
