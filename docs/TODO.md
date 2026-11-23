@@ -28,14 +28,15 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
   into R4 benchmarks.
 - **C6. Nova protocol and security audit follow-ups (`AUD-18`–`AUD-25`).** From
   [audit-2026-11-23.md](audit-2026-11-23.md):
-  - **`AUD-18` (needs decision, blocks `E8` ZK)**: add random per-step state-hash blinding salt
+  - **`AUD-18` (decided: `D62`, blocks `E8` ZK)**: add random per-step state-hash blinding salt
     `r_i` / `r_next` to `IVCStateHashInput`, `PrimaryAdvice`, `SecondaryAdvice`, `Augmented.lean`,
     `BlindingSchedule`, and `RecursiveSNARK` (and update `NovaAugmented.lean` proofs) so a 2-step
     `CompressedSNARK` cannot leak `h1Out_1 = H_P(ppDigest, 1, z_0, z_1, default)` via
-    `rU2.x[0] * (rU2.u)⁻¹ mod p` (or explicitly defer the circuit change to `E8`).
-  - **`AUD-19` (needs decision)**: bind `arity`, `ckPrimary`, and `ckSecondary` into
-    `computePPDigest` (`Lurk/Nova/Digest.lean`, resolving the gap against `D49` and `microsoft/Nova`),
-    and encapsulate `PublicParams` (or validate `pp` in `verify`) so `pp.digest` cannot diverge from
+    `rU2.x[0] * (rU2.u)⁻¹ mod p`.
+  - **`AUD-19` (decided: `D63`, pairs with `F6`)**: switch off-circuit `computePPDigest`
+    (`Lurk/Nova/Digest.lean`) to a fast pure-Lean byte hash (SHA-256 / SHA3-256, truncated to 250
+    bits), bind `arity` and full `ckPrimary`/`ckSecondary` generator coordinates, and encapsulate
+    `PublicParams` (or validate `pp` in `verify`) so `pp.digest` cannot diverge from
     `(shapePrimary, shapeSecondary, ckPrimary, ckSecondary)`.
   - **`AUD-20`**: tighten the step-count guard in `RecursiveSNARK.verify` (and `proveStep`) from
     `numSteps < min(Pasta.p, Pasta.q)` to `numSteps * 2^128 < min(Pasta.p, Pasta.q)` (`D39`
@@ -140,11 +141,10 @@ theorems (`R4`).
   - *Levers*: eliminate currying overhead for multi-arg calls / `let` bindings, accelerate de Bruijn
     variable lookups (multi-hop or grouped frames), and fuse continuation push/pop transitions where
     net total prover work (`steps × constraints/step`) decreases.
-- **F6. Accelerate setup `ppDigest` (`34.7×` setup gap: `24.64 s` vs. `0.71 s`).**
-  - *Scope*: `Lurk/Nova/Digest.lean` *(coordinate with `C6` `AUD-19` / `AUD-24`)*.
+- **F6. Accelerate setup `ppDigest` (`34.7×` setup gap: `24.64 s` vs. `0.71 s`; decided: `D63`).**
+  - *Scope*: `Lurk/Nova/Digest.lean` *(pairs directly with `C6` `AUD-19` / `AUD-24`)*.
   - *Baseline*: `computePPDigest` takes `23.52 s` (`95.5%` of `24.64 s` setup) hashing `1.08M`
     sparse R1CS entries with `t = 5` Poseidon across only 2 parallel tasks.
-  - *Levers*: parallelize shape hashing across row chunks (Merkle/tree-hashed chunk digests via
-    `Task.spawn`), or switch off-circuit `ppDigest` to a faster pure-Lean byte hash (SHA-256 /
-    Blake3, matching `arecibo`'s SHA3-256 since `ppDigest` is never computed in-circuit — requires
-    confirming a design change to `I24` / `AUD-19`).
+  - *Levers*: per `D63`, switch off-circuit `computePPDigest` to a fast pure-Lean byte hash
+    (SHA-256 / SHA3-256, truncated to 250 bits, binding `arity`, shapes, and full commitment keys
+    `ckPrimary`/`ckSecondary` per `AUD-19`), also resolving `AUD-24`'s raw `t = 3` combiner tag.

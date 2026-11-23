@@ -117,3 +117,9 @@ Chronological log of sessions that changed the design.
   `sorry`, standard Lean axioms only), and the `lurk` CLI & REPL (`Lurk/CLI.lean`, `Main.lean`,
   `Tests/LurkCLI.lean`), recording `I26` (`ShortSyms` `≤ 93`-byte symbol boundary) and `I27`
   (`lean4-cli` `v4.36.0` CLI) with `1,419/1,419` passing `lake test` checks.
+- 2026-11-23. Matej confirmed/resolved `I22`–`I27` and audit decisions `AUD-18`/`AUD-19`/`F6` as
+  settled decisions `D61`–`D66`: confirmed `PubShape`/`PubCircuit` (`D61`), 250-bit IVC state hash
+  + per-step blinding salt `r_i` for `C6` (`D62`, `AUD-18`), fast pure-Lean byte-hashed `ppDigest`
+  binding `arity` and full commitment keys (`D63`, superseding `I24` and resolving `AUD-19`/`AUD-24`/`F6`),
+  cycle role/`evalStep`/`BlindingSchedule` (`D64`), `ShortSyms` `≤ 93`-byte boundary (`D65`), and
+  `lean4-cli` CLI/REPL (`D66`).

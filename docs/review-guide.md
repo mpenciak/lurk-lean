@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-105] Confirm I22–I27 and AUD-18/AUD-19/F6 as settled decisions D61–D66 (2026-11-23)
+
+- **Promoted decisions & cleared unreviewed choices** (`docs/decisions.md` `D61`–`D66`,
+  `docs/open-questions.md`): Verify `I22`, `I23` (+ `AUD-18` `r_i`/`r_next` salt), `I24`
+  (superseded by `D63` fast pure-Lean byte-hashed `ppDigest` binding `arity` + full commitment keys
+  for `AUD-19`/`AUD-24`/`F6`), `I25`, `I26`, and `I27` are recorded accurately as `D61`–`D66` and
+  cleared from `docs/open-questions.md`.
+- **Audit, TODO, status & log updates** (`docs/TODO.md`, `docs/README.md`, `docs/log.md`): Verify
+  `C6` (`AUD-18`/`AUD-19`) and `F6` reflect `D62`/`D63`, cross-references in `docs/README.md` are
+  updated, and `docs/log.md` records the session.
+
 ## [RG-104] Record fleet-ready Lurk/Nova optimization levers (`F1`–`F6`) in `docs/TODO.md` (2026-11-23)
 
 - **Optimization backlog (`docs/TODO.md` Section F, `F1`–`F6`)**: Review the 6 parallelizable

@@ -751,3 +751,62 @@ using probability monads is recorded as a future item (`E9`) in [TODO.md](TODO.m
 Reason: gives a self-contained, standard-axioms-only mathematical theorem over finite `VestaFp`
 without pulling probability/measure theory into `E5`, while cleanly isolating the exact cryptographic
 assumption on `neptuneVestaT5`.
+
+### D61. `PubShape` and `PubCircuit` tracked public-input allocation (Decided, 2026-11-23; was I22)
+
+Tracked public-input allocation (resolving `D36` per `D51`) uses a `PubShape` typeclass extending
+`Shape` (`pubWidth`, `pubWires`, `encodePub`, `decodePub`), a sequential `PubCircuit F H α` builder
+monad (`allocPub`, `allocPubVec`, `allocPubShape`, `exposePub`, single-pass `PubCircuit.compile`),
+and `compileWithPubShape` (automatically deriving `numPub := PubShape.pubWidth (T := In)`). Core
+instances live in `Lurk/Circuit/PubInput.lean`; gadget instances live in `Lurk/Gadgets/PubInput.lean`
+to avoid circular imports; low-level `pubInput` and `Circuit.compile` remain intact so existing
+gadget proofs stay unbroken. Verified end-to-end in `proofs/LurkProofs/PublicInput.lean`.
+
+### D62. 250-bit cross-field IVC state hash, `assertNativeMatchesLimbs`, and per-step blinding salt `r_i` (Decided, 2026-11-23; was I23, resolves AUD-18)
+
+Primary (`stateArity = arity`) and Secondary (`stateArity = 0`) augmented circuits share
+`ivcStateHashCompact` (`Lurk/Nova/AugmentedGadgets.lean`) absorbing
+`(ppDigest, i, z0, zi, U, r_i)` into a SAFE pattern-bound Neptune Poseidon `t = 3` sponge
+(`"IVCS"`), truncating the output to 250 bits (`< 2^250 < min(Pasta.p, Pasta.q)`), and enforcing
+`assertNativeMatchesLimbs 64 250` in Secondary to prevent `Pasta.q > Pasta.p` wraparound aliasing.
+Per `AUD-18` ([audit-2026-11-23.md](audit-2026-11-23.md)), adding the per-step random blinding salt
+`r_i` / `r_next` (defaulting to `0` in deterministic tests) is confirmed for `C6` so `E8`
+`CompressedSNARK` zero-knowledge is a drop-in addition (`D50`).
+
+### D63. Fast pure-Lean byte-hashed `ppDigest` binding full commitment keys and `arity` (Decided, 2026-11-23; supersedes I24, resolves AUD-19, AUD-24, F6)
+
+Off-circuit `computePPDigest` (`Lurk/Nova/Digest.lean`) switches from streaming Poseidon `t = 5`
+(`23.52 s` = 95.5% of setup) to a fast pure-Lean byte hash (e.g., SHA-256 or SHA3-256, zero
+external dependencies per `D4`) truncated to 250 bits, binding `arity`, `shapePrimary`,
+`shapeSecondary`, and the full `ckPrimary` and `ckSecondary` generator coordinates, with
+`PublicParams` encapsulated (`private` constructor or `isValid` validation) so callers cannot
+substitute mismatched `(shape, ck, digest)` records.
+
+Reason: `ppDigest` is never computed in-circuit, so hashing 1.08M sparse matrix entries with
+Poseidon paid a ~35× setup penalty for no circuit benefit; switching to a pure-Lean byte hash and
+binding full commitment keys + `arity` resolves `AUD-19`, `AUD-24`, and `F6` in one step while
+aligning with `D49` and `microsoft/Nova` / `arecibo`.
+
+### D64. Pallas/Vesta cycle role assignment, standalone compiled `evalStep`, and `BlindingSchedule` (Decided, 2026-11-23; was I25)
+
+Primary circuits run over `VestaFp` (committing on Pallas) and execute the user's
+`StepCircuit` / `StepCircuitWithAdvice`; Secondary circuits run over `PallasFp` (committing on
+Vesta) with `stateArity = 0`. `PublicParams.setupWithAdvice` compiles the step circuit standalone
+as `evalStep` so `RecursiveSNARK.proveStep` computes `z_{i+1}` directly via `evalStep.witgen`
+(eliminating native-vs-circuit drift), and Pedersen blinding scalars are passed via an explicit
+pure `BlindingSchedule` (zero default in deterministic tests, random in production).
+
+### D65. `ShortSyms` (`≤ 93` UTF-8 bytes) boundary in `hashSym` collision extraction (Decided, 2026-11-23; was I26)
+
+`hashSym` (`Lurk/Lang/CEK.lean`) folds 3-limb (93-byte) UTF-8 blocks through lane-1
+`poseidonPerm neptuneVestaT5` starting from `acc₀ = VestaFp.ofNat s.utf8ByteSize`. Keeping
+`PoseidonCollision` strictly a single-permutation collision (`D60`), `Collision.lean` and
+`StepSoundness.lean` carry `*.ShortSyms` (`utf8ByteSize ≤ 93`, single-block symbols) alongside
+`*.WellFormed` without adding an extra final length-binding permutation.
+
+### D66. Lurk CLI and interactive REPL via `leanprover/lean4-cli` (`v4.36.0`) (Decided, 2026-11-23; was I27)
+
+The `lurk` executable (`Main.lean` + `Lurk/CLI.lean`, tested by `Tests/LurkCLI.lean`) uses
+`leanprover/lean4-cli` (`v4.36.0`, pure Lean, Mathlib-free per `D4`) for standard CLI subcommands
+(`eval`, `repl`, `prove`, `parse`) and an interactive multi-line REPL mirroring `lurk-beta`'s core
+workflows (`!(def ...)`, `!(defrec ...)`, `!(commit ...)`, `!(prove ...)`, etc.).

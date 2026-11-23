@@ -44,7 +44,7 @@ completeness) are implemented and passing `lake build --wfail`, `lake build --wf
 - **Circuit DSL (`Lurk/Circuit/`)**: O(N) well-formed `Array`-accumulator builder monad (`Op.fail`
   / `guard` for build-time parameter checks; D22, D16), tracked public-input allocation (`PubShape`
   and `PubCircuit` in `PubInput.lean`, with gadget-type `PubShape` instances in
-  `Lurk/Gadgets/PubInput.lean`; D36, D51, I22), `Lin` combinators and zero-constraint
+  `Lurk/Gadgets/PubInput.lean`; D36, D51, D61), `Lin` combinators and zero-constraint
   `Lin.compact`, `materialize`, collection combinators (`forList`/`forVec`/`forFin`,
   `mapList`/`mapVec`, `foldList`/`foldVec`/`foldFin`), `Shape` library, `Spec` / `AssertSpec`,
   O(n log n) `List.mergeSort` R1CS compiler (with `R1CS.isSat` size checks and scope-name
@@ -54,13 +54,13 @@ completeness) are implemented and passing `lake build --wfail`, `lake build --wf
   over Pallas/Vesta (D49–D52): native Relaxed R1CS (`RelaxedR1CS.lean`, blinded Pedersen witnesses
   and cross-term computation per D50), cycle-aware native NIFS (`NIFS.lean`, bit-for-bit aligned
   with `cycleNovaNIFSVerifyCheckedCompact`), dual-field parallel `t = 5` SAFE Poseidon `ppDigest`
-  (`Digest.lean`, I24), reusable verified augmented-circuit helpers (`AugmentedGadgets.lean`:
+  (`Digest.lean`, pending D63 byte-hash upgrade), reusable verified augmented-circuit helpers (`AugmentedGadgets.lean`:
   conditional/unconditional structural assertions, base-case muxes, 250-bit cross-field
-  `ivcStateHashCompact`, and `assertNativeMatchesLimbs`; I23), Primary (`VestaFp`/Pallas, 28,428c
+  `ivcStateHashCompact`, and `assertNativeMatchesLimbs`; D62), Primary (`VestaFp`/Pallas, 28,428c
   for `cubicStep`) and Secondary (`PallasFp`/Vesta, 28,208c) augmented step circuits
   (`Augmented.lean`, using `compileWithPubShape`), and end-to-end `PublicParams` /
   `RecursiveSNARK.{proveStep,verify}` (`IVC.lean`, standalone `evalStep` witness execution and
-  `BlindingSchedule`; I25), tested across `Tests/Nova*.lean` and benchmarked in
+  `BlindingSchedule`; D64), tested across `Tests/Nova*.lean` and benchmarked in
   `Tests/NovaBench.lean` ([benchmarks.md](benchmarks.md), [poc-results.md](poc-results.md)).
 - **Gadget library (`Lurk/Gadgets/`)**: `Basic`, `Bool` (boolean ops, `assertNotZero`, `condSwap`,
   `divUnchecked`, `divChecked`), `Bits` (`fromBits`, `toBits`, `lessThanConst`, `toBitsStrict`,
@@ -101,7 +101,7 @@ completeness) are implemented and passing `lake build --wfail`, `lake build --wf
   Primary 47,253c, Secondary 28,208c, end-to-end Pallas/Vesta Nova `RecursiveSNARK` proofs in
   `Tests/LurkNovaIVC.lean`), `Tests/LurkBench.lean` + `bench/lurk_beta_compare.rs` end-to-end
   Lurk-vs-`lurk-beta` benchmarks (`lake exe bench lurk`, [benchmarks.md](benchmarks.md)), and
-  `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL (`D53`–`D60`, `I26`–`I27`).
+  `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL (`D53`–`D60`, `D65`–`D66`).
 - **Not yet built**: Nova protocol audit follow-ups ([audit-2026-11-23.md](audit-2026-11-23.md),
   `AUD-18`–`AUD-25` / C6 in [TODO.md](TODO.md)), deferred native curve/MSM optimization and
   verification (`E6`–`E7` per `D42`/`D45`), Nova `CompressedSNARK` via Spartan + IPA (`E8` per
