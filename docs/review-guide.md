@@ -29,6 +29,14 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-104] Record fleet-ready Lurk/Nova optimization levers (`F1`–`F6`) in `docs/TODO.md` (2026-11-23)
+
+- **Optimization backlog (`docs/TODO.md` Section F, `F1`–`F6`)**: Review the 6 parallelizable
+  optimization tracks derived from the `RG-103` high-water mark (`F1` Nova folding circuit size,
+  `F2` Lurk step circuit size, `F3` prover witgen/SpMV/NIFS parallelism pairing with `E6`, `F4`
+  multi-frame `rc > 1` batching, `F5` VM step-count reduction, and `F6` setup `ppDigest` speedup),
+  their file-ownership boundaries, and coordination notes.
+
 ## [RG-103] Add Lurk VM + Nova IVC benchmark suite and Rust `lurk-beta` comparison baselines (2026-11-23)
 
 - **Lean Lurk benchmark suite** (`Tests/LurkBench.lean`, `Tests/BenchMain.lean`): Review the 5
