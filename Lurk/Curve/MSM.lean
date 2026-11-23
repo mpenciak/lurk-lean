@@ -164,6 +164,13 @@ structure PackedChunk where
   scalarBytes : ByteArray
   len : Nat
 
+/-- A packed read-only chunk of `len` canonical `Limbs4` scalars (`len * 32` bytes) referencing
+pre-packed bases starting at point index `baseStart`. -/
+structure ScalarChunk where
+  scalarBytes : ByteArray
+  baseStart : Nat
+  len : Nat
+
 end Lurk.MSM
 
 /-! ## Pallas Flat XYZZ Buckets & Parallel Pippenger MSM -/
@@ -551,6 +558,171 @@ def msm (bases : Array Affine) (scalars : Array VestaFp) : Jacobian :=
   if n < 64 then msmSeqWithWindow c bases scalars
   else msmWithWindow c bases scalars
 
+/-- Pack an array of Pallas affine bases into a contiguous `64 * bases.size`-byte `ByteArray`
+(little-endian Montgomery limbs `(x, y)`, with `(0, 0)` encoding infinity) for reuse across
+Pedersen commitments (`msmPrepacked`). -/
+def packBases (bases : Array Affine) : ByteArray := Id.run do
+  let n := bases.size
+  let mut bBa := ByteArray.emptyWithCapacity (n * 64)
+  for p in bases do
+    if p.isInf then
+      bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
+    else
+      bBa := pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
+  return bBa
+
+/-- Pack range `[lo, hi)` of `VestaFp` scalars into a `ScalarChunk` referencing pre-packed bases. -/
+def packScalarsChunk (scalars : Array VestaFp) (lo hi : Nat) : ScalarChunk := Id.run do
+  let len := hi - lo
+  let mut sBa := ByteArray.emptyWithCapacity (len * 32)
+  for idx in [lo:hi] do
+    sBa := pushLimbs4LE sBa scalars[idx]!.toLimbs4
+  return ⟨sBa, lo, len⟩
+
+/-- Pack `n` `VestaFp` scalars into `numChunks` parallel `ScalarChunk`s (when `n ≥ 2048`). -/
+def packScalarsPar (scalars : Array VestaFp) (n : Nat) (numChunks : Nat := 16) :
+    Array ScalarChunk :=
+  if n < 2048 then
+    #[packScalarsChunk scalars 0 n]
+  else
+    Id.run do
+      let kMax := min numChunks n
+      let step := (n + kMax - 1) / kMax
+      let mut tasks : Array (Task ScalarChunk) := Array.mkEmpty kMax
+      for k in [:kMax] do
+        let lo := k * step
+        if lo < n then
+          let hi := min (lo + step) n
+          tasks := tasks.push (Task.spawn fun _ => packScalarsChunk scalars lo hi)
+      return tasks.map Task.get
+
+/-- Accumulate a single `ScalarChunk` against a shared pre-packed Pallas `baseBytes` buffer. -/
+def accumPrepackedChunkPallas (buckets : Array FlatXYZZ) (baseBytes : ByteArray)
+    (chunk : ScalarChunk) (c w limbIdx : Nat) (bitOff : UInt64) (spans : Bool)
+    (hiShift mask half full : UInt64) : Array FlatXYZZ := Id.run do
+  let scalarBytes := chunk.scalarBytes
+  let baseStart := chunk.baseStart
+  let len := chunk.len
+  let mut bkts := buckets
+  if hBound : (baseStart + len) * 64 ≤ baseBytes.size ∧ len * 32 ≤ scalarBytes.size ∧
+      (baseStart + len) * 64 < USize.size then
+    for hi : i in [:len] do
+      let hiLt : i < len := hi.2.1
+      let sOffN := i * 32
+      let bOffN := (baseStart + i) * 64
+      have hsUS : sOffN + 32 < USize.size := by omega
+      have hbUS : bOffN + 64 < USize.size := by omega
+      let sOff : USize := USize.ofNat sOffN
+      have hsOff : sOff.toNat = sOffN := USize.toNat_ofNat_of_lt (by omega)
+      have hsOff8 : (sOff + 8).toNat = sOffN + 8 := by simpa [hsOff] using usize_add_toNat (off := sOff) (k := 8) (by omega)
+      have hsOff16 : (sOff + 16).toNat = sOffN + 16 := by simpa [hsOff] using usize_add_toNat (off := sOff) (k := 16) (by omega)
+      have hsOff24 : (sOff + 24).toNat = sOffN + 24 := by simpa [hsOff] using usize_add_toNat (off := sOff) (k := 24) (by omega)
+      let s0 := ugetU64LE scalarBytes sOff (by omega) (by omega)
+      let s1 := ugetU64LE scalarBytes (sOff + 8) (by omega) (by omega)
+      let s2 := ugetU64LE scalarBytes (sOff + 16) (by omega) (by omega)
+      let s3 := ugetU64LE scalarBytes (sOff + 24) (by omega) (by omega)
+      let raw := extractWindowPre s0 s1 s2 s3 limbIdx bitOff spans hiShift mask
+      let carry := carryIntoWindow4 s0 s1 s2 s3 c half w
+      let val := raw + carry
+      let isNeg := val > half
+      let mag := if isNeg then full - val else val
+      if mag != 0 then
+        let bOff : USize := USize.ofNat bOffN
+        have hbOff : bOff.toNat = bOffN := USize.toNat_ofNat_of_lt (by omega)
+        have hbOff8 : (bOff + 8).toNat = bOffN + 8 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 8) (by omega)
+        have hbOff16 : (bOff + 16).toNat = bOffN + 16 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 16) (by omega)
+        have hbOff24 : (bOff + 24).toNat = bOffN + 24 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 24) (by omega)
+        have hbOff32 : (bOff + 32).toNat = bOffN + 32 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 32) (by omega)
+        have hbOff40 : (bOff + 40).toNat = bOffN + 40 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 40) (by omega)
+        have hbOff48 : (bOff + 48).toNat = bOffN + 48 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 48) (by omega)
+        have hbOff56 : (bOff + 56).toNat = bOffN + 56 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 56) (by omega)
+        let qx0 := ugetU64LE baseBytes bOff (by omega) (by omega)
+        let qx1 := ugetU64LE baseBytes (bOff + 8) (by omega) (by omega)
+        let qx2 := ugetU64LE baseBytes (bOff + 16) (by omega) (by omega)
+        let qx3 := ugetU64LE baseBytes (bOff + 24) (by omega) (by omega)
+        let qy0 := ugetU64LE baseBytes (bOff + 32) (by omega) (by omega)
+        let qy1 := ugetU64LE baseBytes (bOff + 40) (by omega) (by omega)
+        let qy2 := ugetU64LE baseBytes (bOff + 48) (by omega) (by omega)
+        let qy3 := ugetU64LE baseBytes (bOff + 56) (by omega) (by omega)
+        if (qx0 ||| qx1 ||| qx2 ||| qx3 ||| qy0 ||| qy1 ||| qy2 ||| qy3) != 0 then
+          let idx := (mag - 1).toNat
+          bkts := bkts.modify idx fun cur =>
+            cur.addMixed qx0 qx1 qx2 qx3 qy0 qy1 qy2 qy3 isNeg
+  return bkts
+
+/-- Accumulate and reduce a single window `w` over pre-packed Pallas bases and scalar chunks. -/
+def msmWindowPrepacked (baseBytes : ByteArray) (chunks : Array ScalarChunk) (c w : Nat) :
+    Jacobian := Id.run do
+  let numBuckets := 1 <<< (c - 1)
+  let bitPos := w * c
+  let limbIdx := bitPos / 64
+  let bitOffNat := bitPos % 64
+  let bitOff : UInt64 := bitOffNat.toUInt64
+  let spans : Bool := bitOffNat + c > 64
+  let hiShift : UInt64 := (64 - bitOffNat).toUInt64
+  let mask : UInt64 := (1 <<< c.toUInt64) - 1
+  let half : UInt64 := 1 <<< (c - 1).toUInt64
+  let full : UInt64 := 1 <<< c.toUInt64
+  let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
+  for chunk in chunks do
+    buckets := accumPrepackedChunkPallas buckets baseBytes chunk c w limbIdx bitOff spans hiShift mask half full
+  let mut running := FlatXYZZ.inf
+  let mut windowSum := FlatXYZZ.inf
+  for k in [:numBuckets] do
+    let idx := numBuckets - 1 - k
+    let bkt := buckets[idx]!
+    if !bkt.isInf then
+      running := running.add bkt
+    if !running.isInf then
+      windowSum := windowSum.add running
+  return windowSum.toJacobian
+
+/-- Parallel signed-bucket Pippenger MSM on Pallas using pre-packed `baseBytes` (skipping base
+re-packing on every Pedersen commitment). -/
+def msmPrepacked (baseBytes : ByteArray) (scalars : Array VestaFp) : Jacobian := Id.run do
+  let n := min (baseBytes.size / 64) scalars.size
+  if n == 0 then return Jacobian.inf
+  let c := clampWindowBits (optimalWindowBits n)
+  let nw := numWindows c
+  if n < 64 then
+    let chunks := #[packScalarsChunk scalars 0 n]
+    let mut sums : Array Jacobian := Array.mkEmpty nw
+    for w in [:nw] do
+      sums := sums.push (msmWindowPrepacked baseBytes chunks c w)
+    return combineWindows sums c
+  let s := if n >= 32768 then 3 else 1
+  let numChunks := max 16 s
+  let chunks := packScalarsPar scalars n numChunks
+  if s == 1 then
+    let mut tasks : Array (Task Jacobian) := Array.mkEmpty nw
+    for w in [:nw] do
+      tasks := tasks.push (Task.spawn fun _ => msmWindowPrepacked baseBytes chunks c w)
+    let sums := tasks.map Task.get
+    return combineWindows sums c
+  else
+    let nc := chunks.size
+    let mut tasks : Array (Task Jacobian) := Array.mkEmpty (nw * s)
+    for w in [:nw] do
+      for j in [:s] do
+        let lo := j * nc / s
+        let hi := (j + 1) * nc / s
+        if lo < hi then
+          let sub := chunks.extract lo hi
+          tasks := tasks.push (Task.spawn fun _ => msmWindowPrepacked baseBytes sub c w)
+    let partials := tasks.map Task.get
+    let mut sums : Array Jacobian := Array.mkEmpty nw
+    let mut idx := 0
+    for _ in [:nw] do
+      let mut acc := Jacobian.inf
+      for j in [:s] do
+        let lo := j * nc / s
+        let hi := (j + 1) * nc / s
+        if lo < hi then
+          acc := acc.add partials[idx]!
+          idx := idx + 1
+      sums := sums.push acc
+    return combineWindows sums c
+
 end Lurk.Pallas
 
 /-! ## Vesta Flat XYZZ Buckets & Parallel Pippenger MSM -/
@@ -935,5 +1107,170 @@ def msm (bases : Array Affine) (scalars : Array PallasFp) : Jacobian :=
   let c := optimalWindowBits n
   if n < 64 then msmSeqWithWindow c bases scalars
   else msmWithWindow c bases scalars
+
+/-- Pack an array of Vesta affine bases into a contiguous `64 * bases.size`-byte `ByteArray`
+(little-endian Montgomery limbs `(x, y)`, with `(0, 0)` encoding infinity) for reuse across
+Pedersen commitments (`msmPrepacked`). -/
+def packBases (bases : Array Affine) : ByteArray := Id.run do
+  let n := bases.size
+  let mut bBa := ByteArray.emptyWithCapacity (n * 64)
+  for p in bases do
+    if p.isInf then
+      bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
+    else
+      bBa := pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
+  return bBa
+
+/-- Pack range `[lo, hi)` of `PallasFp` scalars into a `ScalarChunk` referencing pre-packed bases. -/
+def packScalarsChunk (scalars : Array PallasFp) (lo hi : Nat) : ScalarChunk := Id.run do
+  let len := hi - lo
+  let mut sBa := ByteArray.emptyWithCapacity (len * 32)
+  for idx in [lo:hi] do
+    sBa := pushLimbs4LE sBa scalars[idx]!.toLimbs4
+  return ⟨sBa, lo, len⟩
+
+/-- Pack `n` `PallasFp` scalars into `numChunks` parallel `ScalarChunk`s (when `n ≥ 2048`). -/
+def packScalarsPar (scalars : Array PallasFp) (n : Nat) (numChunks : Nat := 16) :
+    Array ScalarChunk :=
+  if n < 2048 then
+    #[packScalarsChunk scalars 0 n]
+  else
+    Id.run do
+      let kMax := min numChunks n
+      let step := (n + kMax - 1) / kMax
+      let mut tasks : Array (Task ScalarChunk) := Array.mkEmpty kMax
+      for k in [:kMax] do
+        let lo := k * step
+        if lo < n then
+          let hi := min (lo + step) n
+          tasks := tasks.push (Task.spawn fun _ => packScalarsChunk scalars lo hi)
+      return tasks.map Task.get
+
+/-- Accumulate a single `ScalarChunk` against a shared pre-packed Vesta `baseBytes` buffer. -/
+def accumPrepackedChunkVesta (buckets : Array FlatXYZZ) (baseBytes : ByteArray)
+    (chunk : ScalarChunk) (c w limbIdx : Nat) (bitOff : UInt64) (spans : Bool)
+    (hiShift mask half full : UInt64) : Array FlatXYZZ := Id.run do
+  let scalarBytes := chunk.scalarBytes
+  let baseStart := chunk.baseStart
+  let len := chunk.len
+  let mut bkts := buckets
+  if hBound : (baseStart + len) * 64 ≤ baseBytes.size ∧ len * 32 ≤ scalarBytes.size ∧
+      (baseStart + len) * 64 < USize.size then
+    for hi : i in [:len] do
+      let hiLt : i < len := hi.2.1
+      let sOffN := i * 32
+      let bOffN := (baseStart + i) * 64
+      have hsUS : sOffN + 32 < USize.size := by omega
+      have hbUS : bOffN + 64 < USize.size := by omega
+      let sOff : USize := USize.ofNat sOffN
+      have hsOff : sOff.toNat = sOffN := USize.toNat_ofNat_of_lt (by omega)
+      have hsOff8 : (sOff + 8).toNat = sOffN + 8 := by simpa [hsOff] using usize_add_toNat (off := sOff) (k := 8) (by omega)
+      have hsOff16 : (sOff + 16).toNat = sOffN + 16 := by simpa [hsOff] using usize_add_toNat (off := sOff) (k := 16) (by omega)
+      have hsOff24 : (sOff + 24).toNat = sOffN + 24 := by simpa [hsOff] using usize_add_toNat (off := sOff) (k := 24) (by omega)
+      let s0 := ugetU64LE scalarBytes sOff (by omega) (by omega)
+      let s1 := ugetU64LE scalarBytes (sOff + 8) (by omega) (by omega)
+      let s2 := ugetU64LE scalarBytes (sOff + 16) (by omega) (by omega)
+      let s3 := ugetU64LE scalarBytes (sOff + 24) (by omega) (by omega)
+      let raw := extractWindowPre s0 s1 s2 s3 limbIdx bitOff spans hiShift mask
+      let carry := carryIntoWindow4 s0 s1 s2 s3 c half w
+      let val := raw + carry
+      let isNeg := val > half
+      let mag := if isNeg then full - val else val
+      if mag != 0 then
+        let bOff : USize := USize.ofNat bOffN
+        have hbOff : bOff.toNat = bOffN := USize.toNat_ofNat_of_lt (by omega)
+        have hbOff8 : (bOff + 8).toNat = bOffN + 8 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 8) (by omega)
+        have hbOff16 : (bOff + 16).toNat = bOffN + 16 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 16) (by omega)
+        have hbOff24 : (bOff + 24).toNat = bOffN + 24 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 24) (by omega)
+        have hbOff32 : (bOff + 32).toNat = bOffN + 32 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 32) (by omega)
+        have hbOff40 : (bOff + 40).toNat = bOffN + 40 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 40) (by omega)
+        have hbOff48 : (bOff + 48).toNat = bOffN + 48 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 48) (by omega)
+        have hbOff56 : (bOff + 56).toNat = bOffN + 56 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 56) (by omega)
+        let qx0 := ugetU64LE baseBytes bOff (by omega) (by omega)
+        let qx1 := ugetU64LE baseBytes (bOff + 8) (by omega) (by omega)
+        let qx2 := ugetU64LE baseBytes (bOff + 16) (by omega) (by omega)
+        let qx3 := ugetU64LE baseBytes (bOff + 24) (by omega) (by omega)
+        let qy0 := ugetU64LE baseBytes (bOff + 32) (by omega) (by omega)
+        let qy1 := ugetU64LE baseBytes (bOff + 40) (by omega) (by omega)
+        let qy2 := ugetU64LE baseBytes (bOff + 48) (by omega) (by omega)
+        let qy3 := ugetU64LE baseBytes (bOff + 56) (by omega) (by omega)
+        if (qx0 ||| qx1 ||| qx2 ||| qx3 ||| qy0 ||| qy1 ||| qy2 ||| qy3) != 0 then
+          let idx := (mag - 1).toNat
+          bkts := bkts.modify idx fun cur =>
+            cur.addMixed qx0 qx1 qx2 qx3 qy0 qy1 qy2 qy3 isNeg
+  return bkts
+
+/-- Accumulate and reduce a single window `w` over pre-packed Vesta bases and scalar chunks. -/
+def msmWindowPrepacked (baseBytes : ByteArray) (chunks : Array ScalarChunk) (c w : Nat) :
+    Jacobian := Id.run do
+  let numBuckets := 1 <<< (c - 1)
+  let bitPos := w * c
+  let limbIdx := bitPos / 64
+  let bitOffNat := bitPos % 64
+  let bitOff : UInt64 := bitOffNat.toUInt64
+  let spans : Bool := bitOffNat + c > 64
+  let hiShift : UInt64 := (64 - bitOffNat).toUInt64
+  let mask : UInt64 := (1 <<< c.toUInt64) - 1
+  let half : UInt64 := 1 <<< (c - 1).toUInt64
+  let full : UInt64 := 1 <<< c.toUInt64
+  let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
+  for chunk in chunks do
+    buckets := accumPrepackedChunkVesta buckets baseBytes chunk c w limbIdx bitOff spans hiShift mask half full
+  let mut running := FlatXYZZ.inf
+  let mut windowSum := FlatXYZZ.inf
+  for k in [:numBuckets] do
+    let idx := numBuckets - 1 - k
+    let bkt := buckets[idx]!
+    if !bkt.isInf then
+      running := running.add bkt
+    if !running.isInf then
+      windowSum := windowSum.add running
+  return windowSum.toJacobian
+
+/-- Parallel signed-bucket Pippenger MSM on Vesta using pre-packed `baseBytes` (skipping base
+re-packing on every Pedersen commitment). -/
+def msmPrepacked (baseBytes : ByteArray) (scalars : Array PallasFp) : Jacobian := Id.run do
+  let n := min (baseBytes.size / 64) scalars.size
+  if n == 0 then return Jacobian.inf
+  let c := clampWindowBits (optimalWindowBits n)
+  let nw := numWindows c
+  if n < 64 then
+    let chunks := #[packScalarsChunk scalars 0 n]
+    let mut sums : Array Jacobian := Array.mkEmpty nw
+    for w in [:nw] do
+      sums := sums.push (msmWindowPrepacked baseBytes chunks c w)
+    return combineWindows sums c
+  let s := if n >= 32768 then 3 else 1
+  let numChunks := max 16 s
+  let chunks := packScalarsPar scalars n numChunks
+  if s == 1 then
+    let mut tasks : Array (Task Jacobian) := Array.mkEmpty nw
+    for w in [:nw] do
+      tasks := tasks.push (Task.spawn fun _ => msmWindowPrepacked baseBytes chunks c w)
+    let sums := tasks.map Task.get
+    return combineWindows sums c
+  else
+    let nc := chunks.size
+    let mut tasks : Array (Task Jacobian) := Array.mkEmpty (nw * s)
+    for w in [:nw] do
+      for j in [:s] do
+        let lo := j * nc / s
+        let hi := (j + 1) * nc / s
+        if lo < hi then
+          let sub := chunks.extract lo hi
+          tasks := tasks.push (Task.spawn fun _ => msmWindowPrepacked baseBytes sub c w)
+    let partials := tasks.map Task.get
+    let mut sums : Array Jacobian := Array.mkEmpty nw
+    let mut idx := 0
+    for _ in [:nw] do
+      let mut acc := Jacobian.inf
+      for j in [:s] do
+        let lo := j * nc / s
+        let hi := (j + 1) * nc / s
+        if lo < hi then
+          acc := acc.add partials[idx]!
+          idx := idx + 1
+      sums := sums.push acc
+    return combineWindows sums c
 
 end Lurk.Vesta

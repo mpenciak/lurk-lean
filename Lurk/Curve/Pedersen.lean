@@ -54,31 +54,36 @@ def deriveGenerator (idx : Nat) : Affine :=
 def deriveBlindingGenerator : Affine :=
   hashToCurveWithParams poseidonT3Params DomainTag.pedersenGenPallasBlindingTag 0
 
-/-- Pedersen commitment generator parameters `(G_0, ..., G_{n-1}, H)` on Pallas. -/
+/-- Pedersen commitment generator parameters `(G_0, ..., G_{n-1}, H)` on Pallas, with a pre-packed
+`64 * gens.size`-byte `ByteArray` cache (`packedBases`) so repeated MSM commitments avoid
+re-packing immutable generator bases. -/
 structure GeneratorParams where
   /-- Message generators `G_0, ..., G_{n-1}`. -/
   gens : Array Affine
   /-- Domain-separated blinding generator `H`. -/
   h : Affine
+  /-- Pre-packed little-endian Montgomery limbs `(x, y)` for `gens` (`64` bytes/pt). -/
+  packedBases : ByteArray := ByteArray.empty
   deriving DecidableEq, Inhabited
 
 namespace GeneratorParams
 
 /-- Deterministically generate `n` Pallas Pedersen message generators plus blinding generator `H`.
-Parallelizes across chunks with `Task.spawn` when `n ≥ 64`. -/
+Parallelizes across chunks with `Task.spawn` when `n ≥ 64`, packing `packedBases` in the same
+pass. -/
 def generate (n : Nat) : GeneratorParams := Id.run do
   let params := poseidonT3Params
   let h := hashToCurveWithParams params DomainTag.pedersenGenPallasBlindingTag 0
   if n == 0 then
-    return ⟨#[], h⟩
+    return ⟨#[], h, ByteArray.empty⟩
   if n < 64 then
     let mut gens : Array Affine := Array.mkEmpty n
     for i in [:n] do
       gens := gens.push (hashToCurveWithParams params DomainTag.pedersenGenPallasTag i)
-    return ⟨gens, h⟩
+    return ⟨gens, h, packBases gens⟩
   let numChunks := min 16 ((n + 15) / 16)
   let chunkSize := (n + numChunks - 1) / numChunks
-  let mut tasks : Array (Task (Array Affine)) := Array.mkEmpty numChunks
+  let mut tasks : Array (Task (Array Affine × ByteArray)) := Array.mkEmpty numChunks
   for t in [:numChunks] do
     let lo := t * chunkSize
     let hi := min n (lo + chunkSize)
@@ -87,21 +92,27 @@ def generate (n : Nat) : GeneratorParams := Id.run do
         let mut chunk : Array Affine := Array.mkEmpty (hi - lo)
         for i in [lo:hi] do
           chunk := chunk.push (hashToCurveWithParams params DomainTag.pedersenGenPallasTag i)
-        return chunk)
+        return (chunk, packBases chunk))
   let mut gens : Array Affine := Array.mkEmpty n
+  let mut packed : ByteArray := ByteArray.emptyWithCapacity (n * 64)
   for task in tasks do
-    gens := gens ++ task.get
-  return ⟨gens, h⟩
+    let (ch, chBytes) := task.get
+    gens := gens ++ ch
+    packed := packed ++ chBytes
+  return ⟨gens, h, packed⟩
 
 end GeneratorParams
 
 /-- Unblinded Pedersen vector commitment `∑_{i} vals[i] · G_i` on Pallas. -/
 def commit (params : GeneratorParams) (vals : Array VestaFp) : Jacobian :=
-  msm params.gens vals
+  if params.packedBases.size == params.gens.size * 64 then
+    msmPrepacked params.packedBases vals
+  else
+    msm params.gens vals
 
 /-- Blinded Pedersen vector commitment `∑_{i} vals[i] · G_i + blind · H` on Pallas. -/
 def commitBlinded (params : GeneratorParams) (vals : Array VestaFp) (blind : VestaFp) : Jacobian :=
-  (msm params.gens vals).add (params.h.scalarMul blind)
+  (commit params vals).add (params.h.scalarMul blind)
 
 /-- Unblinded Pedersen vector commitment in affine form on Pallas. -/
 def commitAffine (params : GeneratorParams) (vals : Array VestaFp) : Affine :=
@@ -145,31 +156,36 @@ def deriveGenerator (idx : Nat) : Affine :=
 def deriveBlindingGenerator : Affine :=
   hashToCurveWithParams poseidonT3Params DomainTag.pedersenGenVestaBlindingTag 0
 
-/-- Pedersen commitment generator parameters `(G_0, ..., G_{n-1}, H)` on Vesta. -/
+/-- Pedersen commitment generator parameters `(G_0, ..., G_{n-1}, H)` on Vesta, with a pre-packed
+`64 * gens.size`-byte `ByteArray` cache (`packedBases`) so repeated MSM commitments avoid
+re-packing immutable generator bases. -/
 structure GeneratorParams where
   /-- Message generators `G_0, ..., G_{n-1}`. -/
   gens : Array Affine
   /-- Domain-separated blinding generator `H`. -/
   h : Affine
+  /-- Pre-packed little-endian Montgomery limbs `(x, y)` for `gens` (`64` bytes/pt). -/
+  packedBases : ByteArray := ByteArray.empty
   deriving DecidableEq, Inhabited
 
 namespace GeneratorParams
 
 /-- Deterministically generate `n` Vesta Pedersen message generators plus blinding generator `H`.
-Parallelizes across chunks with `Task.spawn` when `n ≥ 64`. -/
+Parallelizes across chunks with `Task.spawn` when `n ≥ 64`, packing `packedBases` in the same
+pass. -/
 def generate (n : Nat) : GeneratorParams := Id.run do
   let params := poseidonT3Params
   let h := hashToCurveWithParams params DomainTag.pedersenGenVestaBlindingTag 0
   if n == 0 then
-    return ⟨#[], h⟩
+    return ⟨#[], h, ByteArray.empty⟩
   if n < 64 then
     let mut gens : Array Affine := Array.mkEmpty n
     for i in [:n] do
       gens := gens.push (hashToCurveWithParams params DomainTag.pedersenGenVestaTag i)
-    return ⟨gens, h⟩
+    return ⟨gens, h, packBases gens⟩
   let numChunks := min 16 ((n + 15) / 16)
   let chunkSize := (n + numChunks - 1) / numChunks
-  let mut tasks : Array (Task (Array Affine)) := Array.mkEmpty numChunks
+  let mut tasks : Array (Task (Array Affine × ByteArray)) := Array.mkEmpty numChunks
   for t in [:numChunks] do
     let lo := t * chunkSize
     let hi := min n (lo + chunkSize)
@@ -178,21 +194,27 @@ def generate (n : Nat) : GeneratorParams := Id.run do
         let mut chunk : Array Affine := Array.mkEmpty (hi - lo)
         for i in [lo:hi] do
           chunk := chunk.push (hashToCurveWithParams params DomainTag.pedersenGenVestaTag i)
-        return chunk)
+        return (chunk, packBases chunk))
   let mut gens : Array Affine := Array.mkEmpty n
+  let mut packed : ByteArray := ByteArray.emptyWithCapacity (n * 64)
   for task in tasks do
-    gens := gens ++ task.get
-  return ⟨gens, h⟩
+    let (ch, chBytes) := task.get
+    gens := gens ++ ch
+    packed := packed ++ chBytes
+  return ⟨gens, h, packed⟩
 
 end GeneratorParams
 
 /-- Unblinded Pedersen vector commitment `∑_{i} vals[i] · G_i` on Vesta. -/
 def commit (params : GeneratorParams) (vals : Array PallasFp) : Jacobian :=
-  msm params.gens vals
+  if params.packedBases.size == params.gens.size * 64 then
+    msmPrepacked params.packedBases vals
+  else
+    msm params.gens vals
 
 /-- Blinded Pedersen vector commitment `∑_{i} vals[i] · G_i + blind · H` on Vesta. -/
 def commitBlinded (params : GeneratorParams) (vals : Array PallasFp) (blind : PallasFp) : Jacobian :=
-  (msm params.gens vals).add (params.h.scalarMul blind)
+  (commit params vals).add (params.h.scalarMul blind)
 
 /-- Unblinded Pedersen vector commitment in affine form on Vesta. -/
 def commitAffine (params : GeneratorParams) (vals : Array PallasFp) : Affine :=

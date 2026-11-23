@@ -29,6 +29,18 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-115] Pre-pack Pedersen generator bases for zero-repack MSM commitments (F3/E6) (2026-11-23)
+
+- **Pre-packed base MSM (`Lurk/Curve/MSM.lean`, `Lurk/Curve/Pedersen.lean`)**: Verify `packBases`,
+  `accumPrepackedChunk{Pallas,Vesta}` (`USize` bounds proofs on `(baseStart + i) * 64`), and
+  `msmPrepacked` match `packChunk` + `msm` bit-for-bit, and verify `packedBases : ByteArray :=
+  ByteArray.empty` in `GeneratorParams` is populated in parallel during `GeneratorParams.generate`
+  with a size-guarded fallback in `commit`/`commitBlinded` (keeping `gens`/`h` intact for
+  `Digest.lean`). Combined post-E6+F1–F4+F6 results: Lurk `rc = 1` setup **`545.7 ms`** (beating
+  Rust `lurk-beta`'s `710.9 ms` by 23%), `rc = 1` proving **`49.84 s`** (`74.6 ms/cycle`), `rc = 10`
+  proving **`10.02 s`** (`15.0 ms/step`, **24.2× faster** than baseline), and `verify` **`35.2 ms`**
+  (`rc = 1`) / **`58 ms`** (`rc = 10`).
+
 ## [RG-114] Optimize Pasta fields, flat 12-UInt64 Jacobian curves, and zero-alloc XYZZ Pippenger MSM (E6) (2026-11-23)
 
 - **Branchless 4-limb field arithmetic, dedicated `montSqr`, & addition chains** (`Lurk/Field/Limbs4.lean`,
