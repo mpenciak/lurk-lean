@@ -112,11 +112,11 @@ enforce `numSteps * 2^128 < min(Pasta.p, Pasta.q)` (`AUD-20`).
 
 ## Open questions
 
-- **Q5. Modelling hash collision resistance** in the top-level statement about Lurk reduction.
 - **Q7. What to build next.** The candidate work and a suggested order are in [TODO.md](TODO.md). The
   order has not been agreed.
 
 ## Answered questions
 
-Q1 became D9, Q2 became D6, Q4 became D41, Q6 became D5. Q3 (variable bookkeeping in proofs) is
-answered in part under "What we learned" in [poc-results.md](poc-results.md) and survives as gap 1.
+Q1 became D9, Q2 became D6, Q4 became D41, Q5 became D60, Q6 became D5. Q3 (variable bookkeeping in
+proofs) is answered in part under "What we learned" in [poc-results.md](poc-results.md) and survives
+as gap 1.

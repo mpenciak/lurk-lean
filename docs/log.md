@@ -101,3 +101,8 @@ Chronological log of sessions that changed the design.
   `RecursiveSNARK` IVC soundness and recorded follow-up items in `docs/TODO.md` (`C6`) and audit
   notes on `I23`–`I25` in `docs/open-questions.md` (`AUD-18` state-hash ZK blinding salt `r_i` for
   `E8` and `AUD-19` commitment-key/`arity` binding in `computePPDigest` awaiting Matej's decision).
+- 2026-11-23. Settled full design for the Lurk language, frontend, backend CEK/pointer VM, R1CS step
+  circuit, and verification suite (`E5`, `RG-92`): recorded requirements `R5`–`R11` and decisions
+  `D53`–`D60` (revising `D13` for `fgdorais/lean4-parseit` `v1.0.0`, closing `Q5` via deterministic
+  `neptuneVestaT5` collision extraction, and adding `E9` in `TODO.md` for future probability-monad
+  cryptographic modelling) and wrote the standalone blueprint `docs/lurk-design.md`.

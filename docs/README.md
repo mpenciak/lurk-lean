@@ -91,9 +91,11 @@ Lean `module` system enabled across both packages):
   runtime `Fp p` `R1CS.isSat` soundness and completeness theorems for core gadgets and both
   single-field and cycle-aware `NovaFold` (`Causality/NovaFold.lean`, AUD-8).
 - **Not yet built**: Nova protocol audit follow-ups ([audit-2026-11-23.md](audit-2026-11-23.md),
-  `AUD-18`–`AUD-25` / C6 in [TODO.md](TODO.md)), the Lurk language/VM step circuit (E5), deferred
-  native curve/MSM optimization and verification (E6–E7 per D42/D45), and Nova `CompressedSNARK` via
-  Spartan + IPA (E8 per D49).
+  `AUD-18`–`AUD-25` / C6 in [TODO.md](TODO.md)), the Lurk language/VM step circuit (`E5`, design
+  settled in [lurk-design.md](lurk-design.md) per `R5`–`R11` and `D53`–`D60`), deferred native
+  curve/MSM optimization and verification (`E6`–`E7` per `D42`/`D45`), Nova `CompressedSNARK` via
+  Spartan + IPA (`E8` per `D49`), and optional probabilistic cryptographic soundness modelling via
+  probability monads (`E9` per `D60`).
 
 Code layout:
 
@@ -132,6 +134,7 @@ Code layout:
 | [prior-art.md](prior-art.md) | Surveyed external projects. |
 | [review-guide.md](review-guide.md) | Per-commit human review guides (`RG` entries). |
 | [gadget-guide.md](gadget-guide.md) | Practical developer guide to writing and verifying gadgets. |
+| [lurk-design.md](lurk-design.md) | Complete specification and implementation blueprint for the Lurk language, VM, step circuit, and proofs (`E5`). |
 | [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` deferred to R4. |
 | [audit-2026-11-23.md](audit-2026-11-23.md) | Full Nova protocol and security audit against the Nova paper and `microsoft/Nova` (`AUD-18`–`AUD-25`; open in `TODO.md` C6). |
 | [log.md](log.md) | Chronological log of sessions that changed the design. |

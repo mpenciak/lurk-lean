@@ -180,7 +180,9 @@ Small choices that are cheap to revisit.
 - Witness closures are total. A hint that cannot find its data returns a default value, and the
   checker reports the constraint that fails as a result.
 - Scope names are explicit strings.
-- The runtime is a Lake package with no dependencies. Proofs are a second package in `proofs/`.
+- The runtime is a Lake package with no dependencies *(revised by D53 on 2026-11-23 to allow
+  `fgdorais/lean4-parseit` while keeping D4's Mathlib-free rule)*. Proofs are a second package in
+  `proofs/`.
 
 ### D14. Keep a clean git history with small, focused commits (Decided, 2026-11-19)
 
@@ -622,3 +624,130 @@ rejection tests); formalizing the native Nova protocol algebra in `proofs/` is d
 
 Reason: keeps our circuit soundness guarantees intact while getting the full recursive prover
 running end to end before investing in native-prover protocol proofs.
+
+### D53. Frontend parser via `fgdorais/lean4-parseit`, `[lurk| ...]` DSL with antiquotations, and shared `SExpr → Expr` elaboration (Decided, 2026-11-23; revises D13)
+
+The Lurk text parser (`R5`) uses `fgdorais/lean4-parseit` (`v1.0.0`, which already targets
+`leanprover/lean4:v4.36.0` and Lean's `module` system with pure-Lean dependencies and zero Mathlib
+imports, revising D13's zero-dependency working default while preserving D4). Both `.lurk` files and
+the embedded Lean DSL (`[lurk_sexp| ...]` / `[lurk| ...]`, `R6`) elaborate through a shared
+`SurfaceSExpr Hole → Expr` pass (`R7`) supporting Lean antiquotations (`$(x)` via `ToLurkSExpr` /
+`ToLurkExpr`) and compile-time syntax/scope validation in `[lurk| ...]`. Full specification in
+[lurk-design.md](lurk-design.md).
+
+Reason: `fgdorais/lean4-parser` is deprecated upstream in favor of `lean4-parseit` (total `Std.Iter`
+combinators); sharing one `SurfaceSExpr` elaborator eliminates semantic drift between `.lurk` files
+and Lean macros while catching arity and scope errors before proving.
+
+Alternatives rejected:
+
+- Using deprecated `fgdorais/lean4-parser`.
+- Separate elaboration codepaths for `.lurk` text and `[lurk| ...]`.
+
+### D54. Language subset: `VestaFp` + `UInt64` numbers, `quote`, Poseidon commitments, and no dynamic `eval` (Decided, 2026-11-23)
+
+The supported Lurk subset (`R9`, [lurk-design.md](lurk-design.md)) includes both native `VestaFp`
+field elements (`Num`: `+`, `-`, `*`, `/`, `=`) and 64-bit unsigned integers (`U64`: `+`, `-`, `*`,
+`/`, `%`, `=`, `<`, `<=`, `>`, `>=`), explicit `(num x)` / `(u64 x)` / `(comm x)` casts (stepping
+mixed `(Num, U64)` arithmetic to `Cont.error`), quoted S-expression data (`quote`), list primitives
+(`cons`, `car`, `cdr`, `atom`, `eq`), and cryptographic commitments (`commit`, `hide`, `open`,
+`secret`, including over closures for functional commitments), while **omitting dynamic `eval`**.
+
+Reason: omitting `eval` avoids embedding an S-expression parser and symbol-to-de-Bruijn compiler
+inside the R1CS step circuit while retaining Lisp list manipulation (`quote`) and higher-order
+functional commitments (`commit`/`open` operate directly on evaluated `Closure` values, as in
+`lurk-beta`); restricting `%` and `<`/`<=`/`>`/`>=` to `U64` avoids `lurk-beta`'s 255-bit half-field
+sign convention in the unoptimized circuit.
+
+Alternatives rejected:
+
+- Supporting dynamic `(eval sexp)` in-circuit (conflicts with static `SExpr → de Bruijn Expr`
+  compilation in `R7` / `D55`).
+- Implicit `U64 → Num` coercion and 255-bit half-field `<` on `Num`.
+
+### D55. Curried unary core AST with de Bruijn indices and `RecClosure` `letrec` (Decided, 2026-11-23)
+
+Core `Expr` uses curried unary `lam`, binary `app`, unary `let_`, and de Bruijn lexical variable
+indices (`Expr.var idx`), desugaring multi-argument `lambda`/`fn`/calls, sequential multi-binding
+`let`/`letrec`, `begin`, `and`, `or`, and `cond` during elaboration. Recursive `letrec` bindings use
+a dedicated `Val.recClosure fnBody env` tag (inspired by `lurk-beta`'s `Expr::Rec`) restricted
+statically to syntactic `lambda` right-hand sides (non-recursive non-lambda bindings in `letrec`
+lower to `let_`). Full rules in [lurk-design.md](lurk-design.md).
+
+Reason: currying and de Bruijn indices shrink the VM continuation set and make formal capture-free
+semantics clean; restricting self-referential `letrec` bindings to syntactic `lambda`s avoids cyclic
+hashes (impossible under Poseidon), eliminates uninitialized `Dummy` environment slots, and prevents
+de Bruijn index shifts when extending `closedEnv` with `RecClosure` on application.
+
+Alternatives rejected:
+
+- Named-symbol alist environments in the VM (slower lookup and symbol-aliasing proof overhead).
+- Allowing arbitrary non-lambda self-referential `letrec` expressions (cannot evaluate to a value in
+  strict CBV Lisp without cyclic pointers, and shifts `closedEnv` indices if inner `let`s wrap a
+  `lambda`).
+
+### D56. `lurk-beta`-style deterministic `Cont.error`, `nil` falsiness, and `Terminal`/`Error` stutter (Decided, 2026-11-23)
+
+Following `lurk-beta`, `Val.nil` is the sole falsy value (all other values are truthy; predicates
+return `'t` or `nil`), dynamic runtime errors (type mismatches, unbound empty-env lookups, `/ 0`,
+`% 0`, applying non-closures) transition deterministically to canonical `State.errorState`
+(`⟨.expr (.val .nil), [], .error⟩`), `Cont.outermost` clears `env := []` when transitioning to
+`Cont.terminal`, and both `Cont.terminal` and `Cont.error` stutter (`s ↦ s`). Calling `open`/`secret`
+on a `Comm`/`Num` digest with no known preimage is stuck (`none`) rather than `Cont.error`.
+
+Reason: deterministic `Cont.error` makes evaluation total on all non-commitment-opening steps;
+clearing `env` (and `control` on `errorState`) prevents leaking private environment state in public
+Nova outputs and lets all circuit error branches share one constant target; keeping missing
+commitment preimages stuck (`none`) preserves monotonicity so a malicious prover cannot withhold a
+commitment preimage from `Store` to force an `Error` transition.
+
+### D57. Total 1-step tree `CEK.step?` as primary semantics, plus `BigStep` equivalence in `proofs/` (Decided, 2026-11-23)
+
+The primary formal semantics (`R9`) is the non-recursive (zero-fuel) single-step tree transition
+`CEK.step? : CommOracle → State → Option State`, paired with a `CommMap`-threaded `evalFuel` runner
+(`R8`) in `Lurk/Lang/CEK.lean`, plus a fuel-free inductive `BigStep` relation over `Expr` in
+`proofs/LurkProofs/Lang/BigStep.lean` proved equivalent to multi-step `CEK` for terminating runs.
+
+Reason: `CEK.step?` aligns 1-to-1 with Nova IVC steps and handles non-terminating programs without
+fuel in its single-step definition, while `BigStep` provides continuation-free compositional
+reasoning over Lurk programs.
+
+### D58. 6-wire `(control, env, cont)` pointer VM with uniform `neptuneVestaT5` pair and commitment hashing (Decided, 2026-11-23)
+
+The backend VM represents machine states as three `Ptr VestaFp` values (`6` `VestaFp` wires,
+`StepCircuitWithAdvice 6 Store`) using disjoint tag ranges (`Val` `0..7`, `Env`/`Aux` `16..19`,
+`Lookup` `24`, `Expr` `32..39`, `Cont` `48..58`, with `Tag.cons = 1 = Lurk.consTag`). Multi-field
+AST and continuation nodes nest binary `Tag.pair` cells so every heap node hashes uniformly via our
+already-verified `neptuneVestaT5` permutation (`lane 0 = 15`), while commitments (`lane 0 = customTag 6`)
+and chained symbol hashes (`lane 0 = customTag 7`) reuse `neptuneVestaT5` with disjoint capacity
+domain tags (`D18`, `D21`; [lurk-design.md](lurk-design.md)).
+
+Reason: reuses the audited, bijectivity-proved `neptuneVestaT5` parameter set with zero new Poseidon
+instantiations, uses a single uniform 2-pointer `Store.pairs` map, and reduces all hash collisions
+across pairs, commitments, and symbols to lane 1 of `poseidonPerm neptuneVestaT5`.
+
+### D59. Unoptimized muxed CEK step circuit first with conditional openings and zero-gated `U64` gadgets (Decided, 2026-11-23)
+
+`lurkStepCircuit` (`R11`, [lurk-design.md](lurk-design.md)) synthesizes one candidate block per CEK
+rule using `poseidonPermCompactGadget`, `condUnconsPair` / `condOpenComm` (gating preimage equality
+checks on the active rule selector), zero-gated `U64` inputs (`mul active v.hash` before sub-modulus
+`toBits` so 255-bit `Num` wires on inactive branches never break bit-width completeness), and
+`caseSelectOneHot`. Shared Poseidon coprocessor pooling (as in `lurk-beta`) is deferred to verified
+`R4` optimization passes.
+
+Reason: prioritizes clarity and end-to-end formal verification (`R10`); compacted `neptuneVestaT5`
+(`288` constraints/permutation) keeps even the unpooled step circuit small relative to Nova's
+~28k-constraint folding verifier.
+
+### D60. Deterministic Poseidon collision extraction for top-level circuit soundness; defer probability monads (Decided, 2026-11-23; was Q5)
+
+Top-level soundness of `lurkStepCircuit` (`R10`, resolving `Q5`; [lurk-design.md](lurk-design.md))
+is stated via **deterministic collision extraction**: any satisfying R1CS witness for one step from
+`encodeState st` either decodes to the unique valid `CEK.step?` transition `encodeState st'` or
+yields an explicit witness to `PoseidonCollision` (`∃ x ≠ y, (poseidonPerm neptuneVestaT5 x)[1] =
+(poseidonPerm neptuneVestaT5 y)[1]`). Probabilistic / game-based cryptographic soundness modelling
+using probability monads is recorded as a future item (`E9`) in [TODO.md](TODO.md).
+
+Reason: gives a self-contained, standard-axioms-only mathematical theorem over finite `VestaFp`
+without pulling probability/measure theory into `E5`, while cleanly isolating the exact cryptographic
+assumption on `neptuneVestaT5`.

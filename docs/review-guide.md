@@ -29,6 +29,30 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-92] Add Lurk language and VM design (E5) (2026-11-23)
+
+- **Authoritative `E5` design blueprint** (`docs/lurk-design.md`): Verify the end-to-end Lurk
+  language, VM, circuit, and proof specification before agents begin implementation:
+  - *Frontend & core AST* (Sections 3–4): `SExpr`, `ParseIt` (`v1.0.0`) lexical/grammar rules,
+    `[lurk_sexp| ...]` / `[lurk| ...]` `$(x)` antiquotations, curried de Bruijn `Expr` / `Val`,
+    built-in `Op1` (`0..8`) & `Op2` (`0..12`, `U64`-only `%`/`<`/`<=`/`>`/`>=` and explicit numeric
+    casts), and syntactic-lambda `letrec` (`Val.recClosure`).
+  - *Operational semantics & commitment boundary* (Section 5): non-recursive `CEK.step?` with
+    deterministic `State.errorState` on dynamic errors, `Terminal`/`Error` stuttering (clearing
+    `env`), and `CommOracle` monotonicity (missing `Comm`/`Num` preimages on `open`/`secret` are
+    stuck `none` rather than `Cont.error` so a malicious prover cannot withhold preimages to force an
+    error branch).
+  - *Pointer VM, domain tags, & muxed circuit invariants* (Sections 6–7): disjoint `Tag` ranges
+    (`0..58`), reuse of `neptuneVestaT5` across pairs (`15`), commitments (`customTag 6`), and
+    chained symbol hashes (`customTag 7`), `condUnconsPair` / `condOpenComm`, and mandatory
+    zero-gating before sub-modulus `toBits` in `U64` branches.
+  - *Top-level collision-extraction theorem* (Section 8): single `PoseidonCollision` proposition on
+    lane 1 of `poseidonPerm neptuneVestaT5` covering pairs, commitments, and symbols (`D60`).
+- **Requirements, decisions, and backlog updates** (`docs/requirements.md` `R5`–`R11`,
+  `docs/decisions.md` `D13` & `D53`–`D60`, `docs/open-questions.md` `Q5`, `docs/TODO.md` `E5a`–`E5f`
+  & `E9`, `docs/prior-art.md`, `docs/README.md`, `docs/log.md`): Confirm settled statuses and the new
+  `E9` probability-monad backlog item.
+
 ## [RG-91] Add Nova protocol and security audit (2026-11-23)
 
 - **Protocol & security audit report** (`docs/audit-2026-11-23.md`): Review the 3-way parity matrix
