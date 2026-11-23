@@ -29,3 +29,4 @@ public import Lurk.Gadgets.Transcript
 public import Lurk.Gadgets.PubInput
 public import Lurk.Nova.RelaxedR1CS
 public import Lurk.Nova.NIFS
+public import Lurk.Nova.AugmentedGadgets

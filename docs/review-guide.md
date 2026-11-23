@@ -29,6 +29,24 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-84] Add Nova IVC domain tags and augmented-circuit helper gadgets (2026-11-22)
+
+- **Nova SAFE domain tags** (`Lurk/Gadgets/DomainTag.lean`, `Tests/GadgetsPoseidon.lean`): Verify
+  `novaIVCStateDomainSep` (`"IVCS"`), `novaPPDigestDomainSep` (`"PPDG"`), `novaIVCStateIOPattern`,
+  `novaPPDigestIOPattern`, and domain-tag distinctness across `Nat`, `PallasScalar`, and
+  `VestaScalar` (D18).
+- **Unified 250-bit IVC state hash** (`Lurk/Nova/AugmentedGadgets.lean` — `IVCStateHashInput`,
+  `IVCHashOut`, `ivcStateHashAbsorbCount`, `ivcStateHashFullWith`/`ivcStateHashWith`,
+  `ivcStateHashGadgetWith`/`ivcStateHashCompact`): Verify transcript absorption order (`ppDigest`,
+  `i`, `z0`, `zi`, `U.commW`, `U.commE`, `U.u`, `limbsVecFlat U.x`;
+  `9 + 2 * stateArity + ioArity * k` elements), `novaHashBits = 250` truncation, and compile-time
+  `guard`s (`hashBits ≤ k * w && 2 ^ hashBits ≤ modulus F && 2 ^ w ≤ modulus F`, D16).
+- **Augmented-circuit helper gadgets** (`Lurk/Nova/AugmentedGadgets.lean` —
+  `assertNativeMatchesLimbsWith`/`assertNativeMatchesLimbs`, `condAssert*`, `assert*`, `select*`,
+  `defaultCycleRelaxedInstance*`): Verify `assertNativeMatchesLimbs` enforces `< 2 ^ hashBits` and
+  limb bounds (preventing cross-field wraparound or unreduced limbs), `select*` follows
+  `cond = 1 → a, cond = 0 → b`, zero Mathlib (D4), and `module` structure (D31, D49, D52).
+
 ## [RG-83] Add native Nova NIFS prover and verifier on the Pallas/Vesta cycle (2026-11-22)
 
 - **Cycle-aware NIFS & transcript pairing** (`Lurk/Nova/NIFS.lean` — `nifsArity`/`nifsLimbs`/

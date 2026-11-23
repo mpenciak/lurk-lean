@@ -283,11 +283,16 @@ def runTests : IO Nat := do
     , DomainTag.encryptionTag
     , DomainTag.novaNIFSDomainSep.toNat
     , DomainTag.novaCycleNIFSDomainSep.toNat
+    , DomainTag.novaIVCStateDomainSep.toNat
+    , DomainTag.novaPPDigestDomainSep.toNat
     , DomainTag.lurkConsDomainSep.toNat
     , DomainTag.lurkStepDomainSep.toNat
     , DomainTag.poseidonSpongeDomainSep.toNat
     , DomainTag.ioPatternTag DomainTag.novaNIFSIOPattern DomainTag.novaNIFSDomainSep
     , DomainTag.ioPatternTag (DomainTag.novaCycleNIFSIOPattern 14) DomainTag.novaCycleNIFSDomainSep
+    , DomainTag.ioPatternTag (DomainTag.novaIVCStateIOPattern 17) DomainTag.novaIVCStateDomainSep
+    , DomainTag.ioPatternTag (DomainTag.novaIVCStateIOPattern 19) DomainTag.novaIVCStateDomainSep
+    , DomainTag.ioPatternTag (DomainTag.novaPPDigestIOPattern 16) DomainTag.novaPPDigestDomainSep
     , DomainTag.ioPatternTag [.absorb 1, .squeeze 1] DomainTag.lurkConsDomainSep
     , DomainTag.ioPatternTag [.absorb 2, .squeeze 1] DomainTag.lurkStepDomainSep
     , DomainTag.ioPatternTag [] DomainTag.poseidonSpongeDomainSep ]

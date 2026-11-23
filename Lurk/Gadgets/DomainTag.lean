@@ -12,8 +12,8 @@ Includes:
 - SAFE sponge API (`SpongeOp`, `IOPattern`, `HASHER_BASE`, `ioPatternTag`) matching
   `lurk-lab/neptune/src/sponge/api.rs`.
 - Named `UInt32` protocol domain separators (`novaNIFSDomainSep`, `novaCycleNIFSDomainSep`,
-  `lurkConsDomainSep`, `lurkStepDomainSep`, `poseidonSpongeDomainSep`) and registry tag list
-  for distinctness testing.
+  `novaIVCStateDomainSep`, `novaPPDigestDomainSep`, `lurkConsDomainSep`, `lurkStepDomainSep`,
+  `poseidonSpongeDomainSep`) and registry tag list for distinctness testing.
 -/
 
 @[expose] public section
@@ -132,6 +132,12 @@ def novaNIFSDomainSep : UInt32 := 0x4e494653
 /-- SAFE protocol separator for cycle-aware Nova NIFS verifier challenges (`"NCYC"`). -/
 def novaCycleNIFSDomainSep : UInt32 := 0x4e435943
 
+/-- SAFE protocol separator for Nova IVC running-state hashes (`"IVCS"`). -/
+def novaIVCStateDomainSep : UInt32 := 0x49564353
+
+/-- SAFE protocol separator for Nova public-parameter digests (`"PPDG"`). -/
+def novaPPDigestDomainSep : UInt32 := 0x50504447
+
 /-- SAFE protocol separator for Lurk cons-cell / pointer hashing protocols (`"CONS"`). -/
 def lurkConsDomainSep : UInt32 := 0x434f4e53
 
@@ -166,6 +172,18 @@ def novaNIFSIOPattern : IOPattern := [.absorb 16, .squeeze 1]
 followed by 1 squeezed challenge). Parameterized by the number of absorbed field elements
 `absorbedFields`. -/
 def novaCycleNIFSIOPattern (absorbedFields : Nat) : IOPattern :=
+  [.absorb absorbedFields, .squeeze 1]
+
+/-- Standard SAFE I/O pattern for Nova IVC running-state hashes (`ppDigest`, `i`, `z₀`, `zᵢ`,
+running `CycleRelaxedR1CSInstance`, followed by 1 squeezed digest). Parameterized by the number of
+absorbed field elements `absorbedFields`. -/
+def novaIVCStateIOPattern (absorbedFields : Nat) : IOPattern :=
+  [.absorb absorbedFields, .squeeze 1]
+
+/-- Standard SAFE I/O pattern for Nova public-parameter digests (absorbing R1CS shape and generator
+metadata, followed by 1 squeezed digest). Parameterized by the number of absorbed field elements
+`absorbedFields`. -/
+def novaPPDigestIOPattern (absorbedFields : Nat) : IOPattern :=
   [.absorb absorbedFields, .squeeze 1]
 
 end DomainTag
