@@ -29,6 +29,33 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-88] Add Nova `RecursiveSNARK` (IVC) prover and verifier on the Pallas/Vesta cycle (2026-11-22)
+
+- **Public parameters & standalone step evaluation** (`Lurk/Nova/IVC.lean` — `PublicParams`,
+  `PublicParams.setupWithAdvice`, `PublicParams.setup`, `PublicParams.evalStep`): Verify tracked
+  `compileWithPubShape (In := Vec 2)` compilation (D51), standalone compiled user step evaluation
+  (`evalStep`) eliminating native/circuit evaluator drift, parallel `Task.spawn` Pedersen key
+  derivation (`minGenerators`), `computePPDigest`, zero Mathlib (D4), and `module` structure (D31).
+- **IVC prover** (`Lurk/Nova/IVC.lean` — `BlindingSchedule`, `RecursiveSNARK`,
+  `RecursiveSNARK.{proveStep, init, step}`): Verify Pallas/Vesta cycle pairing in both base
+  (`i = 0 → 1`) and recursive (`i ≥ 1 → i + 1`) steps — Primary (`VestaFp`) folds Secondary
+  (`Vesta`) with `pp.digest.primary` and emits `pub1 = #[h1Out, secFwd]`; Secondary (`PallasFp`)
+  folds Primary (`Pallas`) with `pp.digest.secondary` and emits
+  `pub2 = #[PallasFp.ofNat h1Out.toNat, h2Out]` — plus D50 blinding scalar propagation and
+  `isSatConstraints` checks before committing.
+- **IVC verifier** (`Lurk/Nova/IVC.lean` — `RecursiveSNARK.verify`): Verify all soundness checks —
+  `0 < numSteps < min(Pasta.p, Pasta.q)`, `snark.i == numSteps`, `snark.z0 == z0`, public-input
+  arities `== 2` for `l_u2`/`rU1`/`rU2`, `rU1.u.toNat < Pasta.p` no-wrap guard, `Affine.isOnCurve`
+  (including canonical infinity) on all 5 commitments, both `pp.digest`-bound IVC state hashes
+  (`expectedH1`, `expectedH2`), and `Pallas.isSatRelaxed` / `Vesta.isSatRelaxed` / `Vesta.isSat`
+  (D49, D50, D52).
+- **End-to-end tests** (`Tests/NovaIVC.lean`): Verify positive coverage (cubic `arity = 1`
+  1/2/5-step zero-blinded & blinded, Fibonacci `arity = 2` 1/2/5-step blinded, advice-carrying
+  `StepCircuitWithAdvice` 2-step) and negative rejection coverage (bad `numSteps`, `z0`, `zi`, all
+  5 commitments shifted & off-curve, all witness vectors/blindings `rW1`/`rW2`/`l_w2`,
+  `l_u2.x[0..1]`, modified `pp.digest` + cross-circuit `PublicParams`, tampered `commT` fold, and
+  invalid prover advice).
+
 ## [RG-87] Add Nova Primary and Secondary augmented step circuits (2026-11-22)
 
 - **Primary augmented circuit** (`Lurk/Nova/Augmented.lean` — `primaryAugmentedBody`,

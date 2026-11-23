@@ -1,0 +1,340 @@
+module
+
+public import Lurk.Circuit.PubInput
+public import Lurk.Nova.RelaxedR1CS
+public import Lurk.Nova.NIFS
+public import Lurk.Nova.Digest
+public import Lurk.Nova.Augmented
+
+/-!
+# Nova RecursiveSNARK (IVC) on the Pallas/Vesta Curve Cycle
+
+Implements the full cycle-of-curves Nova Incrementally Verifiable Computation (IVC) prover and
+verifier (Kothapalli–Setty–Tzialla; docs/decisions.md D49, D50, D51, D52):
+
+- **`PublicParams`**: compiles the Primary (`VestaFp`, commits on `Pallas`) and Secondary
+  (`PallasFp`, commits on `Vesta`) augmented step circuits using tracked public-input allocation
+  (`compileWithPubShape (In := Vec 2)`, D51), derives both Pedersen generator tables in parallel
+  via `Task.spawn`, and computes the dual-field `PPDigest` binding both R1CS shapes.
+- **`BlindingSchedule`**: carries per-step Pedersen blinding scalars `(rW1, rT1, rW2, rT2)`
+  defaulting to `0` for deterministic tests and supporting arbitrary hiding scalars (D50).
+- **`RecursiveSNARK`**: maintains the running folded Primary relaxed instance-witness pair
+  `(rU1, rW1)`, the running folded Secondary relaxed instance-witness pair `(rU2, rW2)`, the
+  latest fresh Secondary instance-witness pair `(l_u2, l_w2)`, initial/current states `(z0, zi)`,
+  and step counter `i ≥ 1`.
+- **`RecursiveSNARK.proveStep`** (with convenience `init` and `step`): executes one IVC step,
+  folding the previous Secondary instance in-circuit inside Primary (`i ≥ 1`), stepping the user
+  circuit `F : z_i ↦ z_{i+1}`, folding the fresh Primary instance into `(rU1, rW1)`, and running
+  Secondary to verify that fold and emit the updated IVC state hashes.
+- **`RecursiveSNARK.verify`**: verifies the step count, initial state, public-input arities,
+  curve membership (and canonical infinity) of all 5 commitments, both Primary and Secondary IVC
+  state hashes bound to `pp.digest`, and satisfiability of `(rU1, rW1)`, `(rU2, rW2)`, and
+  `(l_u2, l_w2)`.
+-/
+
+@[expose] public section
+
+namespace Lurk.Nova
+
+open Lurk
+
+/-! ## Public Parameters (`PublicParams`) -/
+
+/-- Compiled public parameters for a Nova IVC instance over a user step circuit of arity `arity`
+with prover-side user advice `UserH`. -/
+structure PublicParams (arity : Nat) (UserH : Type) where
+  /-- Compiled Primary augmented circuit over `VestaFp` (`numPub = 2`). -/
+  compiledPrimary : Compiled VestaFp (PrimaryAdvice arity UserH)
+  /-- Compiled Secondary augmented circuit over `PallasFp` (`numPub = 2`). -/
+  compiledSecondary : Compiled PallasFp SecondaryAdvice
+  /-- Standalone compiled user step circuit used to evaluate `z_{i+1} = F(z_i)` consistently with
+  in-circuit witness generation. -/
+  compiledStep : Compiled VestaFp UserH
+  /-- Output wires of `compiledStep` evaluated against `(z_i, aux)` to obtain `z_{i+1}`. -/
+  stepOutWires : Vector (Lin VestaFp) arity
+  /-- Primary R1CS shape (`VestaFp`). -/
+  shapePrimary : R1CSShape VestaFp
+  /-- Secondary R1CS shape (`PallasFp`). -/
+  shapeSecondary : R1CSShape PallasFp
+  /-- Pallas Pedersen commitment key for Primary witnesses/errors (`≥ shapePrimary.minGenerators`). -/
+  ckPrimary : Lurk.Pallas.GeneratorParams
+  /-- Vesta Pedersen commitment key for Secondary witnesses/errors (`≥ shapeSecondary.minGenerators`). -/
+  ckSecondary : Lurk.Vesta.GeneratorParams
+  /-- Dual-field cryptographic digest binding both `shapePrimary` and `shapeSecondary`. -/
+  digest : PPDigest
+
+namespace PublicParams
+
+/-- Compile the Primary and Secondary augmented circuits using tracked public-input allocation
+(`compileWithPubShape (In := Vec 2)`, D51), derive both Pedersen commitment keys in parallel via
+`Task.spawn`, and compute the dual-field `PPDigest`. -/
+def setupWithAdvice {arity : Nat} {UserH : Type}
+    (step : StepCircuitWithAdvice arity UserH) :
+    Except String (PublicParams arity UserH) := do
+  let compiledPrimary ← compileWithPubShape (In := Vec 2) (primaryAugmentedBody step)
+  let compiledSecondary ← compileWithPubShape (In := Vec 2) secondaryAugmentedBody
+  let stepCircuit := step.synthesize id (PubShape.pubWires (T := Vec arity) 0)
+  let (stepOutWires, stepOps) := stepCircuit.build 0
+  let compiledStep ← compileOps arity stepOps
+  let shapePrimary := R1CSShape.ofCompiled compiledPrimary
+  let shapeSecondary := R1CSShape.ofCompiled compiledSecondary
+  let ckPrimaryTask : Task Lurk.Pallas.GeneratorParams :=
+    Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generate shapePrimary.minGenerators
+  let ckSecondary : Lurk.Vesta.GeneratorParams :=
+    Lurk.Vesta.GeneratorParams.generate shapeSecondary.minGenerators
+  let ckPrimary : Lurk.Pallas.GeneratorParams := ckPrimaryTask.get
+  let digest := computePPDigest shapePrimary shapeSecondary
+  pure {
+    compiledPrimary
+    compiledSecondary
+    compiledStep
+    stepOutWires
+    shapePrimary
+    shapeSecondary
+    ckPrimary
+    ckSecondary
+    digest
+  }
+
+/-- Setup `PublicParams` for a pure `StepCircuit` requiring no external prover advice (`UserH = Unit`). -/
+def setup {arity : Nat} (step : StepCircuit arity) :
+    Except String (PublicParams arity Unit) :=
+  setupWithAdvice step.withUnitAdvice
+
+/-- Evaluate one step `z_i ↦ z_{i+1}` of the user step circuit using its compiled witness program. -/
+def evalStep {arity : Nat} {UserH : Type} (pp : PublicParams arity UserH)
+    (userAdvice : UserH) (zi : Vector VestaFp arity) : Vector VestaFp arity :=
+  let pub := zi.toArray
+  let aux := pp.compiledStep.witgen userAdvice pub
+  let env := Env.ofArrays pub aux
+  pp.stepOutWires.map (Lin.eval env)
+
+end PublicParams
+
+/-! ## Blinding Schedule (D50) -/
+
+/-- Per-step Pedersen blinding scalars for Nova IVC proving (D50).
+Defaults to all zeros for deterministic tests; supply fresh random scalars for hiding proofs. -/
+structure BlindingSchedule where
+  /-- Blinding scalar for the fresh Primary witness commitment `u1.commW` (`VestaFp`). -/
+  rW1 : VestaFp := 0
+  /-- Blinding scalar for the Primary NIFS cross-term commitment `commT1` (`VestaFp`). -/
+  rT1 : VestaFp := 0
+  /-- Blinding scalar for the fresh Secondary witness commitment `l_u2.commW` (`PallasFp`). -/
+  rW2 : PallasFp := 0
+  /-- Blinding scalar for the Secondary NIFS cross-term commitment `commT2` (`PallasFp`,
+  used during recursive steps `i ≥ 1`). -/
+  rT2 : PallasFp := 0
+  deriving DecidableEq, Inhabited
+
+/-! ## RecursiveSNARK -/
+
+/-- A Nova RecursiveSNARK attesting to `i ≥ 1` valid iterations of a step circuit `F` from initial
+state `z0` to current state `zi`. -/
+structure RecursiveSNARK (arity : Nat) where
+  /-- Running folded Primary relaxed R1CS instance (committed on Pallas). -/
+  rU1 : Lurk.Nova.Pallas.RelaxedR1CSInstance
+  /-- Running folded Primary relaxed R1CS witness (`VestaFp`). -/
+  rW1 : RelaxedR1CSWitness VestaFp
+  /-- Running folded Secondary relaxed R1CS instance (committed on Vesta). -/
+  rU2 : Lurk.Nova.Vesta.RelaxedR1CSInstance
+  /-- Running folded Secondary relaxed R1CS witness (`PallasFp`). -/
+  rW2 : RelaxedR1CSWitness PallasFp
+  /-- Latest fresh Secondary R1CS instance (committed on Vesta), carrying the final IVC hashes. -/
+  l_u2 : Lurk.Nova.Vesta.R1CSInstance
+  /-- Witness for `l_u2` (`PallasFp`). -/
+  l_w2 : R1CSWitness PallasFp
+  /-- Initial computation state `z_0`. -/
+  z0 : Vector VestaFp arity
+  /-- Current computation state `z_i = F^i(z_0)`. -/
+  zi : Vector VestaFp arity
+  /-- Number of steps proved so far (`i ≥ 1`). -/
+  i : Nat
+
+namespace RecursiveSNARK
+
+/-- Execute and prove one Nova IVC step (`i = 0 → 1` when `prev = none`, or `s.i → s.i + 1` when
+`prev = some s`).
+
+In the base case (`prev = none`), runs Primary at `i = 0` with dummy Secondary inputs, folds the
+resulting Primary instance into the default running Primary instance, and runs Secondary at `i = 0`
+to commit the updated IVC state hashes.
+
+In recursive steps (`prev = some s`), folds `s.l_u2` into `s.rU2` on Vesta, runs Primary at `s.i`
+verifying that fold and stepping `F`, folds the resulting Primary instance into `s.rU1` on Pallas,
+and runs Secondary at `s.i` verifying that fold and emitting the new IVC state hashes. -/
+def proveStep {arity : Nat} {UserH : Type}
+    (pp : PublicParams arity UserH)
+    (prev : Option (RecursiveSNARK arity))
+    (z0 : Vector VestaFp arity)
+    (userAdvice : UserH)
+    (blinding : BlindingSchedule := {}) :
+    Except String (RecursiveSNARK arity) := do
+  match prev with
+  | none =>
+    -- Base case: i = 0 → 1
+    let rU1 := Lurk.Nova.Pallas.RelaxedR1CSInstance.default 2
+    let rW1 := RelaxedR1CSWitness.default (F := VestaFp) pp.shapePrimary
+    let rU2 := Lurk.Nova.Vesta.RelaxedR1CSInstance.default 2
+    let rW2 := RelaxedR1CSWitness.default (F := PallasFp) pp.shapeSecondary
+    let zNext := pp.evalStep userAdvice z0
+    let h1Out := ivcHashPrimary pp.digest.primary 1 z0 zNext rU2.toCycleInstance
+    let pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, VestaFp.zero]
+    let adv1 : PrimaryAdvice arity UserH := PrimaryAdvice.mkBase userAdvice pp.digest.primary z0
+    let W1 := pp.compiledPrimary.witgen adv1 pub1
+    if !isSatConstraints pp.shapePrimary W1 pub1 then
+      throw "RecursiveSNARK.proveStep (base): Primary augmented circuit not satisfied"
+    let w1 : R1CSWitness VestaFp := ⟨W1, blinding.rW1⟩
+    let u1 := Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1
+    let (proof1, rU1', rW1') := Lurk.Nova.Pallas.NIFS.prove
+      pp.digest.secondary pp.shapePrimary pp.ckPrimary rU1 rW1 u1 w1 blinding.rT1
+    let h2Out := ivcHashSecondary pp.digest.secondary 1 rU1'.toCycleInstance
+    let pub2 : Array PallasFp :=
+      PubShape.encodePub (T := Vec 2) #v[PallasFp.ofNat h1Out.toNat, h2Out]
+    let adv2 : SecondaryAdvice :=
+      SecondaryAdvice.mkBase pp.digest.secondary u1.toCycleInstance proof1.commT.toCurvePoint
+    let W2 := pp.compiledSecondary.witgen adv2 pub2
+    if !isSatConstraints pp.shapeSecondary W2 pub2 then
+      throw "RecursiveSNARK.proveStep (base): Secondary augmented circuit not satisfied"
+    let l_w2 : R1CSWitness PallasFp := ⟨W2, blinding.rW2⟩
+    let l_u2 := Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2
+    pure {
+      rU1 := rU1'
+      rW1 := rW1'
+      rU2
+      rW2
+      l_u2
+      l_w2
+      z0
+      zi := zNext
+      i := 1
+    }
+  | some s =>
+    -- Recursive case: i = s.i ≥ 1 → s.i + 1
+    if s.i == 0 then
+      throw "RecursiveSNARK.proveStep: previous RecursiveSNARK has invalid step count i = 0"
+    if s.z0 != z0 then
+      throw "RecursiveSNARK.proveStep: z0 does not match previous RecursiveSNARK"
+    let (proof2, rU2', rW2') := Lurk.Nova.Vesta.NIFS.prove
+      pp.digest.primary pp.shapeSecondary pp.ckSecondary s.rU2 s.rW2 s.l_u2 s.l_w2 blinding.rT2
+    let zNext := pp.evalStep userAdvice s.zi
+    let h1Out := ivcHashPrimary pp.digest.primary (s.i + 1) s.z0 zNext rU2'.toCycleInstance
+    let secFwd : VestaFp := VestaFp.ofNat (s.l_u2.x.getD 1 PallasFp.zero).toNat
+    let pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, secFwd]
+    let adv1 : PrimaryAdvice arity UserH := {
+      userAdvice
+      ppDigest := pp.digest.primary
+      i := VestaFp.ofNat s.i
+      z0 := s.z0
+      zi := s.zi
+      U2 := s.rU2.toCycleInstance
+      u2 := s.l_u2.toCycleInstance
+      commT2 := proof2.commT.toCurvePoint
+    }
+    let W1 := pp.compiledPrimary.witgen adv1 pub1
+    if !isSatConstraints pp.shapePrimary W1 pub1 then
+      throw s!"RecursiveSNARK.proveStep (step {s.i}): Primary augmented circuit not satisfied"
+    let w1 : R1CSWitness VestaFp := ⟨W1, blinding.rW1⟩
+    let u1 := Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1
+    let (proof1, rU1', rW1') := Lurk.Nova.Pallas.NIFS.prove
+      pp.digest.secondary pp.shapePrimary pp.ckPrimary s.rU1 s.rW1 u1 w1 blinding.rT1
+    let h2Out := ivcHashSecondary pp.digest.secondary (s.i + 1) rU1'.toCycleInstance
+    let pub2 : Array PallasFp :=
+      PubShape.encodePub (T := Vec 2) #v[PallasFp.ofNat h1Out.toNat, h2Out]
+    let adv2 : SecondaryAdvice := {
+      ppDigest := pp.digest.secondary
+      i := PallasFp.ofNat s.i
+      U1 := s.rU1.toCycleInstance
+      u1 := u1.toCycleInstance
+      commT1 := proof1.commT.toCurvePoint
+    }
+    let W2 := pp.compiledSecondary.witgen adv2 pub2
+    if !isSatConstraints pp.shapeSecondary W2 pub2 then
+      throw s!"RecursiveSNARK.proveStep (step {s.i}): Secondary augmented circuit not satisfied"
+    let l_w2 : R1CSWitness PallasFp := ⟨W2, blinding.rW2⟩
+    let l_u2 := Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2
+    pure {
+      rU1 := rU1'
+      rW1 := rW1'
+      rU2 := rU2'
+      rW2 := rW2'
+      l_u2
+      l_w2
+      z0 := s.z0
+      zi := zNext
+      i := s.i + 1
+    }
+
+/-- Prove the base IVC step (`i = 0 → 1`) starting from `z0`. -/
+def init {arity : Nat} {UserH : Type}
+    (pp : PublicParams arity UserH) (z0 : Vector VestaFp arity)
+    (userAdvice : UserH) (blinding : BlindingSchedule := {}) :
+    Except String (RecursiveSNARK arity) :=
+  proveStep pp none z0 userAdvice blinding
+
+/-- Extend an existing `RecursiveSNARK` by one additional step (`snark.i → snark.i + 1`). -/
+def step {arity : Nat} {UserH : Type}
+    (pp : PublicParams arity UserH) (snark : RecursiveSNARK arity)
+    (userAdvice : UserH) (blinding : BlindingSchedule := {}) :
+    Except String (RecursiveSNARK arity) :=
+  proveStep pp (some snark) snark.z0 userAdvice blinding
+
+/-- Verify a Nova `RecursiveSNARK` claiming `numSteps` valid iterations starting from `z0`.
+
+Checks:
+1. `0 < numSteps < min(Pasta.p, Pasta.q)`, `snark.i == numSteps`, and `snark.z0 == z0`.
+2. Public-input arities of `rU1`, `rU2`, and `l_u2` all equal `2`, and `rU1.u.toNat < Pasta.p`
+   (preventing cross-field `u` wraparound when encoding `rU1.toCycleInstance`).
+3. All five curve commitments (`rU1.commW`, `rU1.commE`, `rU2.commW`, `rU2.commE`, `l_u2.commW`)
+   lie on their respective Pasta curves with canonical infinity encoding.
+4. `l_u2.x[0]` matches `ivcHashPrimary pp.digest.primary numSteps z0 snark.zi snark.rU2` and
+   `l_u2.x[1]` matches `ivcHashSecondary pp.digest.secondary numSteps snark.rU1`.
+5. Direct satisfiability of the final folded relaxed instances `(rU1, rW1)` on Pallas and
+   `(rU2, rW2)` on Vesta, plus the latest fresh Secondary pair `(l_u2, l_w2)` on Vesta.
+
+Returns `.ok snark.zi` upon success. -/
+def verify {arity : Nat} {UserH : Type}
+    (pp : PublicParams arity UserH) (snark : RecursiveSNARK arity)
+    (numSteps : Nat) (z0 : Vector VestaFp arity) :
+    Except String (Vector VestaFp arity) := do
+  if numSteps == 0 then
+    throw "RecursiveSNARK.verify: numSteps must be > 0"
+  if numSteps >= min Pasta.p Pasta.q then
+    throw "RecursiveSNARK.verify: numSteps exceeds Pasta field modulus"
+  if snark.i != numSteps then
+    throw s!"RecursiveSNARK.verify: step count mismatch (proof has {snark.i}, expected {numSteps})"
+  if snark.z0 != z0 then
+    throw "RecursiveSNARK.verify: initial state z0 mismatch"
+  if snark.l_u2.x.size != 2 then
+    throw s!"RecursiveSNARK.verify: invalid Secondary public IO arity ({snark.l_u2.x.size})"
+  if snark.rU1.x.size != 2 || snark.rU2.x.size != 2 then
+    throw "RecursiveSNARK.verify: invalid relaxed instance public IO arity"
+  if snark.rU1.u.toNat >= Pasta.p then
+    throw "RecursiveSNARK.verify: Primary running scalar u violates cycle no-wrap bound"
+  if !snark.rU1.commW.isOnCurve then
+    throw "RecursiveSNARK.verify: rU1.commW is not a valid Pallas curve point"
+  if !snark.rU1.commE.isOnCurve then
+    throw "RecursiveSNARK.verify: rU1.commE is not a valid Pallas curve point"
+  if !snark.rU2.commW.isOnCurve then
+    throw "RecursiveSNARK.verify: rU2.commW is not a valid Vesta curve point"
+  if !snark.rU2.commE.isOnCurve then
+    throw "RecursiveSNARK.verify: rU2.commE is not a valid Vesta curve point"
+  if !snark.l_u2.commW.isOnCurve then
+    throw "RecursiveSNARK.verify: l_u2.commW is not a valid Vesta curve point"
+  let expectedH1 := ivcHashPrimary pp.digest.primary numSteps z0 snark.zi snark.rU2.toCycleInstance
+  let expectedH2 := ivcHashSecondary pp.digest.secondary numSteps snark.rU1.toCycleInstance
+  if snark.l_u2.x[0]!.toNat != expectedH1.toNat then
+    throw "RecursiveSNARK.verify: Primary IVC state hash mismatch"
+  if snark.l_u2.x[1]! != expectedH2 then
+    throw "RecursiveSNARK.verify: Secondary IVC state hash mismatch"
+  if !Lurk.Nova.Pallas.isSatRelaxed pp.shapePrimary pp.ckPrimary snark.rU1 snark.rW1 then
+    throw "RecursiveSNARK.verify: Primary relaxed R1CS witness is not satisfied"
+  if !Lurk.Nova.Vesta.isSatRelaxed pp.shapeSecondary pp.ckSecondary snark.rU2 snark.rW2 then
+    throw "RecursiveSNARK.verify: Secondary relaxed R1CS witness is not satisfied"
+  if !Lurk.Nova.Vesta.isSat pp.shapeSecondary pp.ckSecondary snark.l_u2 snark.l_w2 then
+    throw "RecursiveSNARK.verify: Secondary fresh R1CS witness is not satisfied"
+  pure snark.zi
+
+end RecursiveSNARK
+
+end Lurk.Nova

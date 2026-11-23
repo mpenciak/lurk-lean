@@ -32,3 +32,4 @@ public import Lurk.Nova.NIFS
 public import Lurk.Nova.Digest
 public import Lurk.Nova.AugmentedGadgets
 public import Lurk.Nova.Augmented
+public import Lurk.Nova.IVC
