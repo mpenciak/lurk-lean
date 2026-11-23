@@ -29,6 +29,14 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-79] Confirm implementation choices I19–I21 as decisions D46–D48 (2026-11-22)
+
+- **Promoted decisions & cleared unreviewed choices** (`docs/decisions.md` D46–D48,
+  `docs/open-questions.md`): Verify `I19` (`sqrtCanonical` even root), `I20` (prefix-stable
+  `customTag 2..5` Pedersen generator derivation), and `I21` (on-the-fly `carryIntoWindow` +
+  `optimalWindowBits` heuristic) are promoted to `D46`–`D48` and cleared from `open-questions.md`,
+  with cross-references updated in `docs/README.md` and `docs/log.md`.
+
 ## [RG-78] Record Lean vs. Rust pasta_curves benchmark baselines and E6 targets (2026-11-22)
 
 - **Benchmark baselines** ([docs/benchmarks.md](benchmarks.md)): Verify the Lean (`lake exe bench`)

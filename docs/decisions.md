@@ -550,3 +550,27 @@ until after the Nova prover (`E4`) is running end to end (tracked in `docs/TODO.
 Reason: gets the full Nova proving stack running and benchmarkable faster while keeping strong
 confidence via differential tests against the already-verified affine curve model; proofs can then
 target the final stabilized curve/MSM representation without reproving throwaway intermediate layouts.
+
+### D46. Canonical square root selects the even representative (`sqrtCanonical`) (Decided, 2026-11-22; was I19)
+
+`PallasFp.sqrtCanonical` and `VestaFp.sqrtCanonical` return the unique square root $y$ whose
+canonical representative in $[0, \text{modulus})$ is even (`(y.toLimbs4.l0 &&& 1) == 0`), and `0`
+for `0`. Used by Pedersen try-and-increment hash-to-curve (`Lurk/Curve/Pedersen.lean`) so generator
+$y$-coordinates are deterministic and independent of Tonelli-Shanks's internal sign choice or future
+`sqrt` optimizations (TODO E6).
+
+### D47. Prefix-stable Pedersen generator domain tags and Poseidon input layout (Decided, 2026-11-22; was I20)
+
+`Lurk/Gadgets/DomainTag.lean` allocates four Neptune `customTag` identifiers (`customTag 2..5`)
+separating Pallas $G_i$, Pallas $H$, Vesta $G_i$, and Vesta $H$. `hashToCurveWithParams` feeds
+`#v[tag, idx, attempt]` into Neptune Poseidon (`t = 3`) and reads lane 1 as the candidate
+$x$-coordinate, so `GeneratorParams.generate n` is prefix-stable as $n$ grows, parallelizable
+across generator indices, and keeps $H$ independent of $n$.
+
+### D48. On-the-fly signed-digit `carryIntoWindow` and `optimalWindowBits` heuristic (Decided, 2026-11-22; was I21)
+
+`Lurk/Curve/MSM.lean` computes each window's incoming signed-digit carry on the fly directly from
+`Limbs4` via `carryIntoWindow` (amortized $O(1)$ with zero recoded digit-matrix allocation, keeping
+`Task.spawn` windows read-only and independent), uses `optimalWindowBits` (`c = 4..16` across $n$),
+and runs sequentially for $n < 64$ to avoid thread-spawn overhead on tiny inputs. Deeper heuristic
+and layout tuning remains deferred to TODO `E6` (D42).

@@ -25,7 +25,7 @@ Lean `module` system enabled across both packages):
   `Fp p` (`Reference.lean`), and verified 4-limb `UInt64` CIOS Montgomery arithmetic (`Limbs4.lean`,
   `Pasta.lean`: `PallasFp` for `Pasta.p` and `VestaFp` for `Pasta.q`) with a single `@[extern]`
   `mulHi` primitive (D2, D40), zero runtime dependencies (D4), Tonelli-Shanks `sqrt` /
-  `sqrtCanonical` (I19), 3-way differential testing against CompPoly's 8-limb implementation and
+  `sqrtCanonical` (D46), 3-way differential testing against CompPoly's 8-limb implementation and
   `Fp` (`Tests/FieldPasta.lean`, `Tests/FieldBench.lean`), and 1.9–4.1× speedups over CompPoly8 /
   6.6–77× over `Nat` `Fp` (D5; [poc-results.md](poc-results.md)).
 - **Native Pasta curves, parallel Pippenger MSM & Pedersen commitments (`Lurk/Curve/`)**:
@@ -33,9 +33,9 @@ Lean `module` system enabled across both packages):
   `madd-2007-bl`, `add-2007-bl`, Montgomery `batchToAffine`, zero-GMP `scalarMul`, and lossless
   `CurvePoint` conversions; D42, D45), `MSM.lean` (signed-bucket Pippenger MSM with O(1)-amortized
   `carryIntoWindow` and `Task.spawn` window parallelism: 70.35 ms for `2^16` points, 8.19×
-  parallel speedup; D43, I21), and `Pedersen.lean` (pure-Lean Neptune Poseidon try-and-increment
+  parallel speedup; D43, D48), and `Pedersen.lean` (pure-Lean Neptune Poseidon try-and-increment
   generator derivation with domain tags in `DomainTag.lean` and `GeneratorParams` / `commit` /
-  `commitBlinded`; D44, I20), differential-tested in `Tests/CurvePasta.lean` and `Tests/CurveMSM.lean`
+  `commitBlinded`; D44, D47), differential-tested in `Tests/CurvePasta.lean` and `Tests/CurveMSM.lean`
   and benchmarked in `Tests/CurveBench.lean`.
 
 - **Circuit DSL (`Lurk/Circuit/`)**: O(N) well-formed `Array`-accumulator builder monad (`Op.fail`
