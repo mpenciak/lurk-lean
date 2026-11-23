@@ -40,3 +40,5 @@ public import Lurk.Lang.Parser
 public import Lurk.Lang.DSL
 public import Lurk.Lang.CEK
 public import Lurk.VM.Tag
+public import Lurk.VM.Store
+public import Lurk.VM.PointerStep

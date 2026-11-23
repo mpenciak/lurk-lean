@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-96] Add content-addressed pointer VM Store, PointerStep, and differential tests (E5d) (2026-11-23)
+
+- **Content-addressed `Store` & pointer machine** (`Lurk/VM/Store.lean`, `Lurk/VM/PointerStep.lean`):
+  Verify `Store` (`pairs`, `comms`, `syms`) implements `HasConsPreimage` and `HasCommPreimage`,
+  `internState` matches `encodeState` bit-for-bit, `reifyVal` decodes values/closures back to `Val`,
+  and `ptrStep` mirrors `CEK.step?` across all Section 6.2 tag encodings (returning `.error` only on
+  missing preimages and `PtrState.errorState` on dynamic runtime errors; D58).
+- **Differential test coverage** (`Tests/LurkVM.lean`): Verify step-by-step differential checks
+  between `CEK.step?` and `ptrStep` across every `Expr`, `Cont`, `Op1`, `Op2`, lookup depth,
+  `letrec`, commitment, functional commitment, missing preimage, and error transition.
+
 ## [RG-95] Formalize BigStep semantics and BigStep ≃ CEK* adequacy (E5c) (2026-11-23)
 
 - **Big-step relational semantics & adequacy** (`proofs/LurkProofs/Lang/BigStep.lean`): Verify the
