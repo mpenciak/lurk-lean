@@ -28,6 +28,12 @@ None currently awaiting confirmation. Earlier proposals P1 to P8 were confirmed 
   and 7 `U64` `toBits` calls down to 3 (`u64ArithPool`), shrinking `lurkStepCircuit` from
   `16,452c → 5,234c` (`3.14×`) while preserving the modular boundaries of all 5 step sub-gadgets
   and keeping `StepOps`/`StepRules`/`StepSoundness` proofs decoupled.
+- **I31. Recursive `lurkMultiStepBody` (`rc > 1`) with `D56` stutter padding and `ptrRunCheckpoints` `zNext?` wiring (Implemented, not reviewed, 2026-11-23; implements F4 / R4).**
+  `Lurk/VM/StepCircuit.lean` chains `rc` sequential `scope s!"frame_{k}" (lurkStepBody proj)` calls
+  with zero extra in-circuit padding muxes (relying on `D56` `Tag.terminal`/`Tag.error` stuttering),
+  wires per-cycle checkpoints `zNext?` from `ptrRunCheckpoints` into `RecursiveSNARK.{init,step}`,
+  and adds `rc`/`numCycles` fields (defaulting to `1`/`numSteps`) to `LurkProof` so
+  `LurkProof.verify` checks `numCycles`.
 
 Earlier choices I1 to I18 were confirmed as D22 to D39, I19 to I21
 were confirmed as D46 to D48, and I22 to I27 were confirmed/resolved as D61 to D66 (see

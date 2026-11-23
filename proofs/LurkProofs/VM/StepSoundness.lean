@@ -3657,4 +3657,330 @@ theorem lurkStep_multistep_bigStep_err (proj : H → Store) (co : Lang.CommOracl
 
 end CompiledAndBigStep
 
+/-! ## Section 5: Multi-Frame Batching (`lurkMultiStepBody`, `rc` steps/cycle, F4) -/
+
+section MultiFrameBatching
+
+variable {H : Type}
+
+/-- Compose two CEK multi-step traces (`CEK.Steps co m s1 s2` and `CEK.Steps co n s2 s3`) into
+`CEK.Steps co (m + n) s1 s3`. -/
+private theorem cek_steps_trans {co : Lang.CommOracle} {m n : Nat} {s1 s2 s3 : Lang.State}
+    (h1 : Lang.CEK.Steps co m s1 s2) (h2 : Lang.CEK.Steps co n s2 s3) :
+    Lang.CEK.Steps co (m + n) s1 s3 := by
+  induction h1 with
+  | refl => simpa using h2
+  | @step k a b c hstep _ ih =>
+    simpa [Nat.succ_add] using Lang.CEK.Steps.step hstep (ih h2)
+
+/-- Specification of `lurkMultiStepBody proj rc` (`rc` sequential CEK frames per Nova IVC cycle):
+- **Precondition**: `zIn` encodes a well-formed short-symbol `Lang.State` whose commitment oracle
+  covers every intermediate state reachable in `< rc` CEK steps.
+- **Advice** (completeness only): `zIn` encodes such a state whose store `proj h` is ready for
+  every intermediate state reachable in `< rc` CEK steps, and `¬ PoseidonCollision` holds when
+  `rc > 1` (so each frame's honest output matches the exact next `Lang.State` encoding).
+- **Postcondition** (soundness, unconditional on `¬ PoseidonCollision`): either an explicit
+  `PoseidonCollision` on `neptuneVestaT5` holds, or `zOut` encodes a well-formed short-symbol
+  state `st'` reachable in `rc` CEK steps (`CEK.Steps co rc st st'`). -/
+def lurkMultiStepBodySpec (proj : H → Store) (co : Lang.CommOracle) (rc : Nat) :
+    Spec VestaFp H (Vec 6) (Vec 6) where
+  pre zIn :=
+    ∃ st : Lang.State, State.WellFormed st ∧ State.ShortSyms st ∧
+      zIn = Lang.encodeState st ∧
+      ∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
+        CommOracleCoversStep co st'
+  advice h zIn :=
+    (rc ≤ 1 ∨ ¬ PoseidonCollision) ∧
+    ∃ st : Lang.State, State.WellFormed st ∧ State.ShortSyms st ∧
+      zIn = Lang.encodeState st ∧
+      ∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
+        CommOracleCoversStep co st' ∧ StepStoreReady (proj h) co st'
+  post zIn zOut :=
+    ∀ st : Lang.State, State.WellFormed st → State.ShortSyms st →
+      zIn = Lang.encodeState st →
+      (∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
+        CommOracleCoversStep co st') →
+      PoseidonCollision ∨
+        ∃ st' : Lang.State, State.WellFormed st' ∧ State.ShortSyms st' ∧
+          Lang.CEK.Steps co rc st st' ∧ zOut = Lang.encodeState st'
+
+theorem lurkMultiStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) :
+    ∀ rc : Nat, (lurkMultiStepBodySpec (H := H) proj co rc).Sound (lurkMultiStepBody proj rc)
+  | 0 => by
+    intro n env zIn _ _ st hwf hss hz _
+    exact Or.inr ⟨st, hwf, hss, Lang.CEK.Steps.refl st, by simpa [lurkMultiStepBody] using hz⟩
+  | k + 1 => by
+    intro n env zIn _ hc st hwf hss hz hcov
+    dsimp only [lurkMultiStepBody] at hc ⊢
+    rw [Circuit.constraintsHold_bind_eq, constraintsHold_scope, size_scope, output_scope] at hc
+    rw [Circuit.output_bind_eq, output_scope, size_scope]
+    have hcov0 : CommOracleCoversStep co st := hcov 0 st (by omega) (Lang.CEK.Steps.refl st)
+    have hstep1 := lurkStepBody_sound proj co hCoWF n env zIn ⟨st, hwf, hss, hcov0, hz⟩ hc.1
+      st hwf hss hcov0 hz
+    rcases hstep1 with hcol | ⟨st1, hwf1, hss1, hs1, hz1⟩
+    · exact Or.inl hcol
+    · have hcov1 : ∀ (j : Nat) (st' : Lang.State), j < k → Lang.CEK.Steps co j st1 st' →
+          CommOracleCoversStep co st' :=
+        fun j st' hj hsteps => hcov (j + 1) st' (by omega) (Lang.CEK.Steps.step hs1 hsteps)
+      rcases lurkMultiStepBody_sound proj co hCoWF k
+          (n + (lurkStepBody proj zIn).size n) env ((lurkStepBody proj zIn).output n)
+          ⟨st1, hwf1, hss1, hz1, hcov1⟩ hc.2 st1 hwf1 hss1 hz1 hcov1 with
+        hcol | ⟨stEnd, hwfE, hssE, hstepsE, hzE⟩
+      · exact Or.inl hcol
+      · exact Or.inr ⟨stEnd, hwfE, hssE, Lang.CEK.Steps.step hs1 hstepsE, hzE⟩
+
+theorem lurkMultiStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) :
+    ∀ rc : Nat, (lurkMultiStepBodySpec (H := H) proj co rc).Complete (lurkMultiStepBody proj rc)
+  | 0 => by
+    intro n _ env zIn _ _ _
+    simp [lurkMultiStepBody, constraintsHold_nil]
+  | k + 1 => by
+    intro n h env zIn _ hadv hh
+    obtain ⟨hNoCol, st, hwf, hss, hz, hready⟩ := hadv
+    dsimp only [lurkMultiStepBody] at hh ⊢
+    rw [Circuit.honest_bind_eq, honest_scope, size_scope, output_scope] at hh
+    rw [Circuit.constraintsHold_bind_eq, constraintsHold_scope, size_scope, output_scope]
+    have ⟨hcov0, hst0⟩ := hready 0 st (by omega) (Lang.CEK.Steps.refl st)
+    have hc1 := lurkStepBody_complete proj co hCoWF n h env zIn
+      ⟨st, hwf, hss, hcov0, hz⟩ ⟨st, hwf, hss, hcov0, hz, hst0⟩ hh.1
+    refine ⟨hc1, ?_⟩
+    cases k with
+    | zero =>
+      simp [lurkMultiStepBody, constraintsHold_nil]
+    | succ k' =>
+      have hnc : ¬ PoseidonCollision := hNoCol.resolve_left (by omega)
+      have hstep1 := lurkStepBody_sound proj co hCoWF n env zIn ⟨st, hwf, hss, hcov0, hz⟩ hc1
+        st hwf hss hcov0 hz
+      rcases hstep1 with hcol | ⟨st1, hwf1, hss1, hs1, hz1⟩
+      · exact absurd hcol hnc
+      · have hready1 : ∀ (j : Nat) (st' : Lang.State), j < k' + 1 → Lang.CEK.Steps co j st1 st' →
+            CommOracleCoversStep co st' ∧ StepStoreReady (proj h) co st' :=
+          fun j st' hj hsteps => hready (j + 1) st' (by omega) (Lang.CEK.Steps.step hs1 hsteps)
+        exact lurkMultiStepBody_complete proj co hCoWF (k' + 1)
+          (n + (lurkStepBody proj zIn).size n) h env ((lurkStepBody proj zIn).output n)
+          ⟨st1, hwf1, hss1, hz1, fun j st' hj hs => (hready1 j st' hj hs).1⟩
+          ⟨Or.inr hnc, st1, hwf1, hss1, hz1, hready1⟩ hh.2
+
+theorem lurkMultiStepBody_causal (proj : H → Store) :
+    ∀ rc : Nat, GadgetCausal (F := VestaFp) (H := H) (In := Vec 6) (Out := Vec 6)
+      (lurkMultiStepBody proj rc)
+  | 0 => by
+    intro n zIn hzIn
+    simpa [lurkMultiStepBody] using hzIn
+  | k + 1 => by
+    intro n zIn hzIn
+    dsimp only [lurkMultiStepBody]
+    have h1 := lurkStepBody_causal proj n zIn hzIn
+    have h1s : OpsCausal n ((scope s!"frame_{k}" (lurkStepBody proj zIn)).ops n) ∧
+        AllWires.all (T := Vec 6)
+          (Lin.auxBelow (n + (scope s!"frame_{k}" (lurkStepBody proj zIn)).size n))
+          ((scope s!"frame_{k}" (lurkStepBody proj zIn)).output n) := by
+      rw [opsCausal_scope, size_scope, output_scope]
+      exact h1
+    refine causal_bind (P := fun m z => AllWires.all (T := Vec 6) (Lin.auxBelow m) z)
+      (Q := fun m z => AllWires.all (T := Vec 6) (Lin.auxBelow m) z) h1s
+      fun m zNext _ hzNext => ?_
+    exact lurkMultiStepBody_causal proj k m zNext hzNext
+
+/-- Full `Spec.Verified` bundle (`Implements ∧ GadgetCausal`) for `lurkMultiStepBody proj rc`. -/
+theorem lurkMultiStepBody_verified (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) (rc : Nat) :
+    (lurkMultiStepBodySpec (H := H) proj co rc).Verified (lurkMultiStepBody proj rc) :=
+  ⟨⟨lurkMultiStepBody_sound proj co hCoWF rc, lurkMultiStepBody_complete proj co hCoWF rc⟩,
+   lurkMultiStepBody_causal proj rc⟩
+
+/-- **Compiled Multi-Frame Soundness**: a single satisfied `rc`-frame compiled R1CS cycle
+starting from `encodeState st` implies either `PoseidonCollision` or a valid `rc`-step CEK
+trace `CEK.Steps co rc st st'` ending at `encodeState st'`. -/
+theorem lurkMultiStep_compile_sound (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) (rc : Nat)
+    {c : Compiled VestaFp H}
+    (hcomp : compileWithPubShape (In := Vec 6) (lurkMultiStepBody proj rc) = .ok c)
+    {st : Lang.State} (hwf : State.WellFormed st) (hss : State.ShortSyms st)
+    (hcov : ∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
+      CommOracleCoversStep co st')
+    {aux : Array VestaFp} (haux : aux.size = c.shape.numAux)
+    (hsat : c.shape.isSat (R1CS.assemble aux (Lang.encodeState st).toArray) = true) :
+    PoseidonCollision ∨
+      ∃ st', State.WellFormed st' ∧ State.ShortSyms st' ∧
+        Lang.CEK.Steps co rc st st' ∧
+        evalShape (In := Vec 6) (Env.ofArrays (Lang.encodeState st).toArray aux)
+          ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).output 0) =
+        Lang.encodeState st' := by
+  have hsat' : c.shape.isSat
+      (R1CS.assemble aux (PubShape.encodePub (T := Vec 6) (Lang.encodeState st))) = true := by
+    rwa [encodePub_vec6]
+  have hpost := (lurkMultiStepBody_verified proj co hCoWF rc).compilePub_sound_isSat
+    hcomp haux ⟨st, hwf, hss, rfl, hcov⟩ hsat'
+  rw [encodePub_vec6] at hpost
+  exact hpost st hwf hss rfl hcov
+
+/-- **Compiled Multi-Frame Completeness**: on a store ready for all `< rc`-step intermediate
+states (assuming `rc ≤ 1 ∨ ¬ PoseidonCollision`), `c.witgen` unconditionally satisfies the
+compiled `rc`-frame R1CS. -/
+theorem lurkMultiStep_compile_complete (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) (rc : Nat)
+    {c : Compiled VestaFp H}
+    (hcomp : compileWithPubShape (In := Vec 6) (lurkMultiStepBody proj rc) = .ok c)
+    {h : H} {st : Lang.State}
+    (hwf : State.WellFormed st) (hss : State.ShortSyms st)
+    (hNoCol : rc ≤ 1 ∨ ¬ PoseidonCollision)
+    (hready : ∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
+      CommOracleCoversStep co st' ∧ StepStoreReady (proj h) co st') :
+    c.isSat h (Lang.encodeState st).toArray = true := by
+  have hsat' := (lurkMultiStepBody_verified proj co hCoWF rc).compilePub_complete_isSat
+    hcomp (h := h) (x := Lang.encodeState st)
+    ⟨st, hwf, hss, rfl, fun k st' hk hs => (hready k st' hk hs).1⟩
+    ⟨hNoCol, st, hwf, hss, rfl, hready⟩
+  rwa [encodePub_vec6] at hsat'
+
+/-- **Multi-Cycle CEK Soundness (`rc` frames/cycle)**: chaining `C` satisfied `rc`-frame cycles
+yields either `PoseidonCollision` or `CEK.Steps co (C * rc) st0 stEnd`. -/
+theorem lurkMultiStep_multistep_cek (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) (rc : Nat)
+    {c : Compiled VestaFp H}
+    (hcomp : compileWithPubShape (In := Vec 6) (lurkMultiStepBody proj rc) = .ok c) :
+    ∀ (C : Nat) (st0 : Lang.State)
+      (z : Fin (C + 1) → Vector VestaFp 6)
+      (aux : Fin C → Array VestaFp),
+      State.WellFormed st0 →
+      State.ShortSyms st0 →
+      z 0 = Lang.encodeState st0 →
+      (∀ i : Fin C, (aux i).size = c.shape.numAux) →
+      (∀ i : Fin C, c.shape.isSat (R1CS.assemble (aux i) (z i.castSucc).toArray) = true) →
+      (∀ i : Fin C, z i.succ =
+        evalShape (In := Vec 6) (Env.ofArrays (z i.castSucc).toArray (aux i))
+          ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).output 0)) →
+      (∀ (i : Fin C) (st : Lang.State), State.WellFormed st → State.ShortSyms st →
+        z i.castSucc = Lang.encodeState st →
+        ∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
+          CommOracleCoversStep co st') →
+      PoseidonCollision ∨
+        ∃ stEnd, State.WellFormed stEnd ∧ State.ShortSyms stEnd ∧
+          Lang.CEK.Steps co (C * rc) st0 stEnd ∧ z (Fin.last C) = Lang.encodeState stEnd
+  | 0, st0, z, _, hwf0, hss0, hz0, _, _, _, _ =>
+      Or.inr ⟨st0, hwf0, hss0, by simpa using Lang.CEK.Steps.refl st0, hz0⟩
+  | C + 1, st0, z, aux, hwf0, hss0, hz0, haux, hsat, hnext, hcov => by
+      have hcov0 := hcov 0 st0 hwf0 hss0 hz0
+      have hsat0 : c.shape.isSat (R1CS.assemble (aux 0) (Lang.encodeState st0).toArray) = true := by
+        rw [← hz0]; exact hsat 0
+      rcases lurkMultiStep_compile_sound proj co hCoWF rc hcomp hwf0 hss0 hcov0 (haux 0) hsat0 with
+        hcol | ⟨st1, hwf1, hss1, hsteps1, hout1⟩
+      · exact Or.inl hcol
+      · have hz1 : z ⟨1, by omega⟩ = Lang.encodeState st1 := by
+          have hn := hnext 0
+          simp only [Fin.succ_zero_eq_one, Fin.castSucc_zero, hz0] at hn
+          exact hn.trans hout1
+        let z' : Fin (C + 1) → Vector VestaFp 6 := fun j => z j.succ
+        let aux' : Fin C → Array VestaFp := fun j => aux j.succ
+        rcases lurkMultiStep_multistep_cek proj co hCoWF rc hcomp C st1 z' aux' hwf1 hss1 hz1
+            (fun i => haux i.succ)
+            (fun i => by simpa [z', aux', Fin.castSucc_succ] using hsat i.succ)
+            (fun i => by simpa [z', aux', Fin.castSucc_succ] using hnext i.succ)
+            (fun i st hw hs hz => hcov i.succ st hw hs (by simpa [z', Fin.castSucc_succ] using hz))
+          with hcol | ⟨stEnd, hwfE, hssE, hstepsE, hzE⟩
+        · exact Or.inl hcol
+        · refine Or.inr ⟨stEnd, hwfE, hssE, ?_, by simpa [z', Fin.succ_last] using hzE⟩
+          have hadd : rc + C * rc = (C + 1) * rc := by ring
+          rw [← hadd]
+          exact cek_steps_trans hsteps1 hstepsE
+
+/-- **Multi-Frame `BigStep` Bridge (Terminating Value, `rc` frames/cycle)**:
+Chaining `C` satisfied `rc`-frame compiled R1CS cycles from `State.init e` to a terminal value
+state (including any trailing stutter frames in the final cycle) implies either `PoseidonCollision`
+or `BigStep co [] e (.val v)` with `vPtr = encodeVal v`. -/
+theorem lurkMultiStep_bigStep_val (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) (rc : Nat)
+    {c : Compiled VestaFp H}
+    (hcomp : compileWithPubShape (In := Vec 6) (lurkMultiStepBody proj rc) = .ok c)
+    {C : Nat} {e : Lang.Expr} {vPtr : Ptr VestaFp}
+    (hwf : Lang.Expr.WellFormed e) (hss : Expr.ShortSyms e)
+    (z : Fin (C + 1) → Vector VestaFp 6)
+    (aux : Fin C → Array VestaFp)
+    (hz0 : z 0 = Lang.encodeState (Lang.State.init e))
+    (hzEnd : z (Fin.last C) = #v[vPtr.tag, vPtr.hash, Tag.envEmpty, 0, Tag.terminal, 0])
+    (haux : ∀ i : Fin C, (aux i).size = c.shape.numAux)
+    (hsat : ∀ i : Fin C, c.shape.isSat (R1CS.assemble (aux i) (z i.castSucc).toArray) = true)
+    (hnext : ∀ i : Fin C, z i.succ =
+      evalShape (In := Vec 6) (Env.ofArrays (z i.castSucc).toArray (aux i))
+        ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).output 0))
+    (hcov : ∀ (i : Fin C) (st : Lang.State), State.WellFormed st → State.ShortSyms st →
+      z i.castSucc = Lang.encodeState st →
+      ∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
+        CommOracleCoversStep co st') :
+    PoseidonCollision ∨
+      ∃ v : Lang.Val, Lang.Val.WellFormed v ∧ Val.ShortSyms v ∧
+        LurkProofs.Lang.BigStep co [] e (.val v) ∧ vPtr = Lang.encodeVal v := by
+  have hwf0 : State.WellFormed (Lang.State.init e) := ⟨hwf, trivial, trivial⟩
+  have hss0 : State.ShortSyms (Lang.State.init e) := ⟨hss, trivial, trivial⟩
+  rcases lurkMultiStep_multistep_cek proj co hCoWF rc hcomp C (Lang.State.init e) z aux
+      hwf0 hss0 hz0 haux hsat hnext hcov with hcol | ⟨stN, hwfN, hssN, hsteps, hzN⟩
+  · exact Or.inl hcol
+  · have heqVec : Lang.encodeState stN =
+        #v[vPtr.tag, vPtr.hash, Tag.envEmpty, 0, Tag.terminal, 0] := hzN.symm.trans hzEnd
+    have hcontEq : Lang.encodeCont stN.cont = ⟨Tag.terminal, 0⟩ := by
+      have h4 := congrArg (fun v : Vector VestaFp 6 => v[4]) heqVec
+      have h5 := congrArg (fun v : Vector VestaFp 6 => v[5]) heqVec
+      cases hk : Lang.encodeCont stN.cont
+      simp only [Lang.encodeState, hk] at h4 h5
+      congr
+    have henvEq : Lang.encodeEnv stN.env = ⟨Tag.envEmpty, 0⟩ := by
+      have h2 := congrArg (fun v : Vector VestaFp 6 => v[2]) heqVec
+      have h3 := congrArg (fun v : Vector VestaFp 6 => v[3]) heqVec
+      cases he : Lang.encodeEnv stN.env
+      simp only [Lang.encodeState, he] at h2 h3
+      congr
+    have hkTerm : stN.cont = .terminal := (encodeCont_eq_terminal hcontEq).1
+    have henvNil : stN.env = [] := (encodeEnv_eq_empty henvEq).1
+    obtain ⟨v, hvCtrl⟩ := cek_steps_terminal_has_val (s1 := Lang.State.init e)
+      (Or.inr (Or.inr trivial)) (fun h => by cases h) hsteps hkTerm
+    have hstN_eq : stN = ⟨.expr (.val v), [], .terminal⟩ := by
+      cases stN; simp only at hvCtrl henvNil hkTerm; subst hvCtrl henvNil hkTerm; rfl
+    subst hstN_eq
+    have hvPtrEq : vPtr = Lang.encodeVal v := by
+      have h0 := congrArg (fun w : Vector VestaFp 6 => w[0]) heqVec
+      have h1 := congrArg (fun w : Vector VestaFp 6 => w[1]) heqVec
+      cases vPtr; cases hv' : Lang.encodeVal v
+      simp only [Lang.encodeState, Lang.encodeControl, Lang.encodeExpr, hv'] at h0 h1
+      congr <;> exact Eq.symm (by assumption)
+    exact Or.inr ⟨v, hwfN.1, hssN.1, LurkProofs.Lang.BigStep.ofCEK_val hsteps, hvPtrEq⟩
+
+/-- **Multi-Frame `BigStep` Bridge (Deterministic Error, `rc` frames/cycle)**:
+Chaining `C` satisfied `rc`-frame compiled R1CS cycles from `State.init e` to `State.errorState`
+implies either `PoseidonCollision` or `BigStep co [] e .err`. -/
+theorem lurkMultiStep_bigStep_err (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) (rc : Nat)
+    {c : Compiled VestaFp H}
+    (hcomp : compileWithPubShape (In := Vec 6) (lurkMultiStepBody proj rc) = .ok c)
+    {C : Nat} {e : Lang.Expr}
+    (hwf : Lang.Expr.WellFormed e) (hss : Expr.ShortSyms e)
+    (z : Fin (C + 1) → Vector VestaFp 6)
+    (aux : Fin C → Array VestaFp)
+    (hz0 : z 0 = Lang.encodeState (Lang.State.init e))
+    (hzEnd : z (Fin.last C) = Lang.encodeState Lang.State.errorState)
+    (haux : ∀ i : Fin C, (aux i).size = c.shape.numAux)
+    (hsat : ∀ i : Fin C, c.shape.isSat (R1CS.assemble (aux i) (z i.castSucc).toArray) = true)
+    (hnext : ∀ i : Fin C, z i.succ =
+      evalShape (In := Vec 6) (Env.ofArrays (z i.castSucc).toArray (aux i))
+        ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).output 0))
+    (hcov : ∀ (i : Fin C) (st : Lang.State), State.WellFormed st → State.ShortSyms st →
+      z i.castSucc = Lang.encodeState st →
+      ∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
+        CommOracleCoversStep co st') :
+    PoseidonCollision ∨ LurkProofs.Lang.BigStep co [] e .err := by
+  have hwf0 : State.WellFormed (Lang.State.init e) := ⟨hwf, trivial, trivial⟩
+  have hss0 : State.ShortSyms (Lang.State.init e) := ⟨hss, trivial, trivial⟩
+  rcases lurkMultiStep_multistep_cek proj co hCoWF rc hcomp C (Lang.State.init e) z aux
+      hwf0 hss0 hz0 haux hsat hnext hcov with hcol | ⟨stN, hwfN, hssN, hsteps, hzN⟩
+  · exact Or.inl hcol
+  · have heq : Lang.encodeState stN = Lang.encodeState Lang.State.errorState := hzN.symm.trans hzEnd
+    rcases encodeState_eq_imp_eq_or_collision hwfN state_errorState_wf hssN state_errorState_ss heq with
+      rfl | hcol
+    · exact Or.inr (LurkProofs.Lang.BigStep.ofCEK_err hsteps)
+    · exact Or.inl hcol
+
+end MultiFrameBatching
+
 end LurkProofs.VM

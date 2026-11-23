@@ -118,6 +118,46 @@ def run : IO Nat := do
   expect failed "LurkNovaIVC/neg-wrong-numSteps-rejected"
     (!Lurk.VM.verify pp arithProof.snark (arithProof.numSteps + 1) arithProof.z0 arithProof.zOut)
 
+  -- 7. Multi-frame batching (`rc = 4`, exercising stutter padding and `zNext?` wiring)
+  let t4_0 ← IO.monoMsNow
+  let pp4 ← unwrap! "Lurk.VM.setupWithRC 4" (Lurk.VM.setupWithRC 4)
+  let t4_setup ← IO.monoMsNow
+  IO.println s!"  [timing] Lurk.VM.setupWithRC 4: {t4_setup - t4_0} ms \
+    (Step {pp4.compiledStep.shape.numConstraints}c/{pp4.compiledStep.shape.numAux}a, \
+     Primary {pp4.shapePrimary.numCons}c/{pp4.shapePrimary.numAux}a, \
+     Secondary {pp4.shapeSecondary.numCons}c/{pp4.shapeSecondary.numAux}a)"
+  expect failed "LurkNovaIVC/rc4-setup-0-blowupWarnings"
+    (pp4.compiledStep.blowupWarnings.isEmpty &&
+     pp4.compiledPrimary.blowupWarnings.isEmpty &&
+     pp4.compiledSecondary.blowupWarnings.isEmpty &&
+     pp4.compiledStep.shape.numConstraints == 4 * pp.compiledStep.shape.numConstraints)
+
+  let arithExpr ← unwrap! "parseAndElaborate rc4 closure-arith"
+    (parseAndElaborate "((lambda (x) (+ (* x x) 1)) 6)")
+  let t4p0 ← IO.monoMsNow
+  let arithProof4 ← unwrap! "Lurk.VM.proveWithRC 4 closure-arith"
+    (Lurk.VM.proveWithRC 4 pp4 arithExpr 200)
+  let t4p1 ← IO.monoMsNow
+  let arithVer4 := arithProof4.verify pp4
+  let t4p2 ← IO.monoMsNow
+  let finalPtr4 := PtrState.ofVec arithProof4.zOut
+  let reified4 := arithProof4.store.reifyVal 256 finalPtr4.ctrl
+  let isTerm4 := finalPtr4.cont == terminalPtr && finalPtr4.env == envEmptyPtr
+  IO.println s!"  [timing] rc=4 closure-arith: {arithProof4.numSteps} steps / {arithProof4.numCycles} cycles, \
+    prove {t4p1 - t4p0} ms, verify {t4p2 - t4p1} ms"
+  expect failed "LurkNovaIVC/rc4-closure-arith"
+    (arithVer4 && isTerm4 && reified4 == some (numV 37) &&
+     arithProof4.numCycles == (arithProof4.numSteps + 3) / 4)
+    s!"verified={arithVer4}, isTerm={isTerm4}, reified={repr reified4}, cycles={arithProof4.numCycles}"
+
+  let errProof4 ← unwrap! "Lurk.VM.proveWithRC 4 div-by-zero"
+    (Lurk.VM.proveWithRC 4 pp4 errExpr 100)
+  expect failed "LurkNovaIVC/rc4-error-div-by-zero"
+    (errProof4.verify pp4 && errProof4.zOut == PtrState.errorState.toVec)
+
+  expect failed "LurkNovaIVC/rc4-neg-wrong-numCycles-rejected"
+    (!Lurk.VM.verify pp4 arithProof4.snark (arithProof4.numCycles + 1) arithProof4.z0 arithProof4.zOut)
+
   let numFailed ← failed.get
   IO.println s!"Tests.LurkNovaIVC: {if numFailed == 0 then "ALL PASSED" else s!"{numFailed} FAILED"}"
   return numFailed

@@ -29,6 +29,24 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-111] Add verified multi-frame batching (F4: rc > 1, rc = 10) and zNext? checkpoint wiring (2026-11-23)
+
+- **Multi-frame step circuit & checkpoint runner** (`Lurk/VM/StepCircuit.lean`, `I31`): Verify
+  `lurkMultiStepBody` (`guard (0 < rc)` chaining `rc` sequential `lurkStepBody` frames with zero
+  extra in-circuit padding muxes via `D56` `terminal`/`error` stuttering), `ptrRunCheckpoints`
+  (mid-cycle fuel-exhaustion error vs. stutter padding), `proveWithRC` (`zNext?` wiring into
+  `RecursiveSNARK.{init,step}`), and `LurkProof.verify` checking `proof.numCycles`.
+- **Formal soundness, completeness, & `BigStep` proofs for `rc > 1`**
+  (`proofs/LurkProofs/VM/StepSoundness.lean`): Verify `lurkMultiStepBodySpec` (unconditional
+  soundness up to `PoseidonCollision`; completeness requires `rc ≤ 1 ∨ ¬ PoseidonCollision`),
+  `lurkMultiStepBody_verified`, `lurkMultiStep_compile_sound`, `lurkMultiStep_compile_complete`,
+  and `lurkMultiStep_bigStep_val`/`err` over stutter-padded `C * rc` traces (4,355 jobs, zero
+  `sorry`, zero warnings, standard Lean axioms only).
+- **Tests & benchmarks** (`Tests/LurkNovaIVC.lean`, `Tests/LurkBench.lean`): Verify `rc = 4`
+  stutter-padded IVC tests and `rc = 1` + `rc = 10` benchmark reporting (at `rc = 10`: `52,340c`
+  step [2.08× smaller than `lurk-beta`'s `109,127c`], 668 steps in 68 cycles in **18.83 s** =
+  **28.18 ms/step**, **12.8× faster** than baseline; `rc = 1` setup **757 ms**).
+
 ## [RG-110] Pool Poseidon and U64 bit-decomposition slots in lurkStepCircuit (F2: 16,452c → 5,234c) (2026-11-23)
 
 - **Shared conditional Poseidon & `U64` arithmetic pool gadgets** (`Lurk/VM/CircuitGadgets.lean`,

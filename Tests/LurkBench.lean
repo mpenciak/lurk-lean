@@ -157,6 +157,7 @@ private def benchCases : List BenchCase := [
 private structure BenchResult where
   name : String
   numSteps : Nat
+  numCycles : Nat
   tEval : Nat
   tBase : Nat
   tRecAvg : Nat
@@ -171,29 +172,30 @@ private partial def findScope? (target : String) (node : ScopeNode) : Option Sco
   if node.name == target then some node
   else node.children.findSome? (findScope? target)
 
-private def runOne (pp : Nova.PublicParams 6 Store) (bc : BenchCase) : IO BenchResult := do
+private def runOne (rc : Nat) (pp : Nova.PublicParams 6 Store) (bc : BenchCase) : IO BenchResult := do
   let expr ← unwrap! s!"parseAndElaborate {bc.name}" (parseAndElaborate bc.src)
   let (tEval, evalRes) ← timeRun fun _ => do
     let (z0, store0) := Store.empty.internState (Lang.State.init expr)
     let p0 := PtrState.ofVec z0
-    let (pEnd, fullStore, numSteps) ← ptrRun bc.fuel store0 p0
-    pure (z0, pEnd, fullStore, numSteps)
-  let (z0, pEnd, fullStore, numSteps) ← unwrap! s!"ptrRun {bc.name}" evalRes
-  if numSteps == 0 then
+    let (pEnd, fullStore, numSteps, ckpts) ← ptrRunCheckpoints rc bc.fuel store0 p0
+    pure (z0, pEnd, fullStore, numSteps, ckpts)
+  let (z0, pEnd, fullStore, numSteps, ckpts) ← unwrap! s!"ptrRunCheckpoints {bc.name}" evalRes
+  if numSteps == 0 || ckpts.isEmpty then
     throw (IO.userError s!"{bc.name}: took 0 steps")
+  let numCycles := ckpts.size
   let zOut := pEnd.toVec
 
   let (tBase, baseRes) ← timeRun fun _ =>
-    RecursiveSNARK.init pp z0 fullStore (blindingForStep 0)
-  let mut snark ← unwrap! s!"base step {bc.name}" baseRes
+    RecursiveSNARK.init pp z0 fullStore (blindingForStep 0) (zNext? := ckpts[0]?)
+  let mut snark ← unwrap! s!"base cycle {bc.name}" baseRes
   let mut recTotal : Nat := 0
   let mut recMin : Nat := 0
   let mut recMax : Nat := 0
-  for k in [1:numSteps] do
+  for k in [1:numCycles] do
     let prev := snark
     let (tk, stepRes) ← timeRun fun _ =>
-      RecursiveSNARK.step pp prev fullStore (blindingForStep k)
-    snark ← unwrap! s!"step {k} {bc.name}" stepRes
+      RecursiveSNARK.step pp prev fullStore (blindingForStep k) (zNext? := ckpts[k]?)
+    snark ← unwrap! s!"cycle {k} {bc.name}" stepRes
     recTotal := recTotal + tk
     if k == 1 then
       recMin := tk
@@ -203,15 +205,15 @@ private def runOne (pp : Nova.PublicParams 6 Store) (bc : BenchCase) : IO BenchR
       if tk > recMax then recMax := tk
 
   if snark.zi != zOut then
-    throw (IO.userError s!"{bc.name}: final Nova IVC state mismatch")
+    throw (IO.userError s!"{bc.name} (rc={rc}): final Nova IVC state mismatch")
   let tProveTotal := tBase + recTotal
-  let recCount := numSteps - 1
+  let recCount := numCycles - 1
   let tRecAvg := if recCount == 0 then 0 else recTotal / recCount
 
   let (tVerify, verified) ← timeRun fun _ =>
-    Lurk.VM.verify pp snark numSteps z0 zOut
+    Lurk.VM.verify pp snark numCycles z0 zOut
   if !verified then
-    throw (IO.userError s!"{bc.name}: Nova IVC verification failed")
+    throw (IO.userError s!"{bc.name} (rc={rc}): Nova IVC verification failed")
 
   let finalPtr := PtrState.ofVec zOut
   let isTerm := finalPtr.cont == terminalPtr && finalPtr.env == envEmptyPtr
@@ -224,6 +226,7 @@ private def runOne (pp : Nova.PublicParams 6 Store) (bc : BenchCase) : IO BenchR
   pure {
     name := bc.name
     numSteps
+    numCycles
     tEval
     tBase
     tRecAvg
@@ -234,25 +237,29 @@ private def runOne (pp : Nova.PublicParams 6 Store) (bc : BenchCase) : IO BenchR
     checksum := cs
   }
 
-/-- Run the Lurk VM + Nova `RecursiveSNARK` benchmark suite. -/
-def main : IO Unit := do
-  IO.println "\n=== Lurk 2.0 VM + Nova RecursiveSNARK Benchmarks (Pallas/Vesta, 1 step/cycle) ==="
+/-- Run the complete setup + circuit-size + end-to-end benchmark suite for a given reduction count `rc`. -/
+private def runSuite (rc : Nat) : IO UInt64 := do
+  let stepCirc : Nova.StepCircuitWithAdvice 6 Store :=
+    if rc == 1 then lurkStepCircuit else lurkMultiStepCircuit rc
+  IO.println s!"\n=== Lurk 2.0 VM + Nova RecursiveSNARK Benchmarks (Pallas/Vesta, rc = {rc} step(s)/cycle) ==="
   let mut checksum : UInt64 := 0
 
-  -- 1. Setup breakdown (compile, parallel Pedersen keygen, parallel dual-shape ppDigest)
+  -- 1. Setup breakdown (parallel compile, parallel Pedersen keygen, parallel dual-shape ppDigest)
   let (tCompile, compRes) ← timeRun fun _ => do
-    let compiledPrimary ← compileWithPubShape (In := Vec 2) (primaryAugmentedBody lurkStepCircuit)
-    let compiledSecondary ← compileWithPubShape (In := Vec 2) secondaryAugmentedBody
-    let stepCircuit := lurkStepCircuit.synthesize id (PubShape.pubWires (T := Vec 6) 0)
+    let tPrim := Task.spawn fun _ => compileWithPubShape (In := Vec 2) (primaryAugmentedBody stepCirc)
+    let tSec := Task.spawn fun _ => compileWithPubShape (In := Vec 2) secondaryAugmentedBody
+    let stepCircuit := stepCirc.synthesize id (PubShape.pubWires (T := Vec 6) 0)
     let (stepOutWires, stepOps) := stepCircuit.build 0
     let compiledStep ← compileOps 6 stepOps
+    let compiledPrimary ← tPrim.get
+    let compiledSecondary ← tSec.get
     pure (compiledPrimary, compiledSecondary, compiledStep, stepOutWires)
   let (compiledPrimary, compiledSecondary, compiledStep, stepOutWires) ←
-    unwrap! "compile Lurk + Nova circuits" compRes
+    unwrap! s!"compile Lurk + Nova circuits (rc={rc})" compRes
   if !compiledStep.blowupWarnings.isEmpty ||
      !compiledPrimary.blowupWarnings.isEmpty ||
      !compiledSecondary.blowupWarnings.isEmpty then
-    throw (IO.userError "unexpected blowupWarnings in Lurk/Nova circuits")
+    throw (IO.userError s!"unexpected blowupWarnings in Lurk/Nova circuits (rc={rc})")
 
   let shapePrimary := R1CSShape.ofCompiled compiledPrimary
   let shapeSecondary := R1CSShape.ofCompiled compiledSecondary
@@ -266,7 +273,7 @@ def main : IO Unit := do
   let (tDigest, ppRes) ← timeRun fun _ =>
     PublicParams.fromComponents compiledPrimary compiledSecondary compiledStep
       stepOutWires ckPrimary ckSecondary
-  let pp ← unwrap! "assemble Lurk PublicParams (ppDigest)" ppRes
+  let pp ← unwrap! s!"assemble Lurk PublicParams (ppDigest, rc={rc})" ppRes
 
   let tSetupTotal := tCompile + tKeygen + tDigest
   checksum := checksum ^^^ pp.digest.primary.val.l0 ^^^ pp.digest.secondary.val.l0
@@ -291,63 +298,74 @@ def main : IO Unit := do
   IO.println "\n#### Circuit Sizes (Lurk / Nova / Both)"
   IO.println "| Component | Constraints | Aux Vars | Public | NNZ | Generators |"
   IO.println "| :--- | ---: | ---: | ---: | ---: | ---: |"
-  IO.println s!"| Lurk step circuit (`lurkStepCircuit`, 1 step) | {lurkCons} | {lurkAux} | {compiledStep.shape.numPub} | {lurkNnz} | — |"
+  IO.println s!"| Lurk step circuit (`rc = {rc}`) | {lurkCons} | {lurkAux} | {compiledStep.shape.numPub} | {lurkNnz} | — |"
   IO.println s!"| Primary Nova overhead (`Primary - Lurk`) | {primNovaCons} | {primNovaAux} | — | {primNovaNnz} | — |"
   IO.println s!"| **Primary total** (`Lurk + Primary Nova`, `VestaFp`) | **{primCons}** | **{primAux}** | {shapePrimary.numPub} | {primNnz} | {shapePrimary.minGenerators} Pallas |"
   IO.println s!"| **Secondary total** (`Secondary Nova`, `PallasFp`) | **{secCons}** | **{secAux}** | {shapeSecondary.numPub} | {secNnz} | {shapeSecondary.minGenerators} Vesta |"
   IO.println s!"| **Combined per cycle** (`Primary + Secondary`) | **{bothCons}** | **{bothAux}** | {shapePrimary.numPub + shapeSecondary.numPub} | {bothNnz} | {shapePrimary.minGenerators + shapeSecondary.minGenerators} |"
 
-  IO.println "\n#### Lurk Step Circuit Per-Scope Breakdown (`lurkStepCircuit`)"
-  IO.println "| Sub-gadget Scope | Constraints | % of Step | Aux Vars | NNZ |"
-  IO.println "| :--- | ---: | ---: | ---: | ---: |"
-  let topScopeNames := ["stepValCont", "stepVarLookup", "stepCompoundExpr"]
-  let mut accountedCons : Nat := 0
-  for sname in topScopeNames do
-    match findScope? sname compiledStep.scopes with
-    | some node =>
-      let st := node.total
-      accountedCons := accountedCons + st.constraints
-      IO.println s!"| `{sname}` | {st.constraints} | {fmtFixed2 (st.constraints * 100) lurkCons}% | {st.allocs} | {st.nnz} |"
-      if sname == "stepValCont" then
-        for subName in ["stepOp1", "stepOp2"] do
-          match findScope? subName node with
-          | some sub =>
-            let sst := sub.total
-            IO.println s!"| &nbsp;&nbsp;↳ `{subName}` (inside `stepValCont`) | {sst.constraints} | {fmtFixed2 (sst.constraints * 100) lurkCons}% | {sst.allocs} | {sst.nnz} |"
-          | none => pure ()
-    | none => pure ()
-  let dispatchCons := lurkCons - accountedCons
-  IO.println s!"| top-level dispatch & mux (`lurkStepBody`) | {dispatchCons} | {fmtFixed2 (dispatchCons * 100) lurkCons}% | — | — |"
+  if rc == 1 then
+    IO.println "\n#### Lurk Step Circuit Per-Scope Breakdown (`lurkStepCircuit`)"
+    IO.println "| Sub-gadget Scope | Constraints | % of Step | Aux Vars | NNZ |"
+    IO.println "| :--- | ---: | ---: | ---: | ---: |"
+    let topScopeNames := ["stepValCont", "stepVarLookup", "stepCompoundExpr"]
+    let mut accountedCons : Nat := 0
+    for sname in topScopeNames do
+      match findScope? sname compiledStep.scopes with
+      | some node =>
+        let st := node.total
+        accountedCons := accountedCons + st.constraints
+        IO.println s!"| `{sname}` | {st.constraints} | {fmtFixed2 (st.constraints * 100) lurkCons}% | {st.allocs} | {st.nnz} |"
+        if sname == "stepValCont" then
+          for subName in ["stepOp1", "stepOp2"] do
+            match findScope? subName node with
+            | some sub =>
+              let sst := sub.total
+              IO.println s!"| &nbsp;&nbsp;↳ `{subName}` (inside `stepValCont`) | {sst.constraints} | {fmtFixed2 (sst.constraints * 100) lurkCons}% | {sst.allocs} | {sst.nnz} |"
+            | none => pure ()
+      | none => pure ()
+    let dispatchCons := lurkCons - accountedCons
+    IO.println s!"| top-level dispatch & mux (`lurkStepBody`) | {dispatchCons} | {fmtFixed2 (dispatchCons * 100) lurkCons}% | — | — |"
 
-  IO.println "\n#### Setup Timing (`Lurk.VM.setup`)"
+  IO.println s!"\n#### Setup Timing (`Lurk.VM.setupWithRC {rc}`)"
   IO.println "| Stage | Time (ms) |"
   IO.println "| :--- | ---: |"
-  IO.println s!"| Setup: compile Primary + Secondary + step | {fmtMs tCompile} |"
+  IO.println s!"| Setup: parallel compile Primary + Secondary + step | {fmtMs tCompile} |"
   IO.println s!"| Setup: parallel Pedersen keygen (Pallas + Vesta) | {fmtMs tKeygen} |"
   IO.println s!"| Setup: parallel dual-shape `ppDigest` | {fmtMs tDigest} |"
   IO.println s!"| **Setup total** | **{fmtMs tSetupTotal}** |"
 
   -- 3. End-to-end workloads
-  IO.println "\n#### End-to-End Workloads (Blinded Pallas/Vesta Nova `RecursiveSNARK`, 1 step/cycle)"
-  IO.println "| Benchmark | Steps (= Cycles) | Eval (ms) | Prove (ms) | Base (ms) | Rec Avg (ms) | Rec Min/Max (ms) | ms/Cycle | Verify (ms) |"
-  IO.println "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+  IO.println s!"\n#### End-to-End Workloads (Blinded Pallas/Vesta Nova `RecursiveSNARK`, rc = {rc})"
+  IO.println "| Benchmark | Steps | Cycles | Eval (ms) | Prove (ms) | Base (ms) | Rec Avg (ms) | Rec Min/Max (ms) | ms/Cycle | ms/Step | Verify (ms) |"
+  IO.println "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
 
   let mut totalSteps : Nat := 0
+  let mut totalCycles : Nat := 0
   let mut totalProveNs : Nat := 0
   for bc in benchCases do
-    let r ← runOne pp bc
+    let r ← runOne rc pp bc
     checksum := checksum ^^^ r.checksum
     totalSteps := totalSteps + r.numSteps
+    totalCycles := totalCycles + r.numCycles
     totalProveNs := totalProveNs + r.tProveTotal
-    let msPerCycle := r.tProveTotal / r.numSteps
-    IO.println s!"| `{r.name}` | {r.numSteps} | {fmtMs r.tEval} | {fmtMs r.tProveTotal} | {fmtMs r.tBase} | {fmtMs r.tRecAvg} | {fmtMs r.tRecMin} / {fmtMs r.tRecMax} | {fmtMs msPerCycle} | {fmtMs r.tVerify} |"
+    let msPerCycle := r.tProveTotal / r.numCycles
+    let msPerStep := r.tProveTotal / r.numSteps
+    IO.println s!"| `{r.name}` | {r.numSteps} | {r.numCycles} | {fmtMs r.tEval} | {fmtMs r.tProveTotal} | {fmtMs r.tBase} | {fmtMs r.tRecAvg} | {fmtMs r.tRecMin} / {fmtMs r.tRecMax} | {fmtMs msPerCycle} | {fmtMs msPerStep} | {fmtMs r.tVerify} |"
     (← IO.getStdout).flush
 
-  let avgNsPerCycle := if totalSteps == 0 then 0 else totalProveNs / totalSteps
-  let cyclesPerSec := if totalProveNs == 0 then "∞" else fmtFixed2 (totalSteps * 1_000_000_000) totalProveNs
-  IO.println s!"\nSummary: {totalSteps} total Lurk steps/cycles proved in {fmtMs totalProveNs} ms \
-    ({fmtMs avgNsPerCycle} ms/cycle, {cyclesPerSec} cycles/sec)"
-  IO.println s!"  [lurk-bench checksum={checksum}]"
+  let avgNsPerCycle := if totalCycles == 0 then 0 else totalProveNs / totalCycles
+  let avgNsPerStep := if totalSteps == 0 then 0 else totalProveNs / totalSteps
+  let stepsPerSec := if totalProveNs == 0 then "∞" else fmtFixed2 (totalSteps * 1_000_000_000) totalProveNs
+  IO.println s!"\nSummary (rc={rc}): {totalSteps} Lurk steps in {totalCycles} cycles proved in {fmtMs totalProveNs} ms \
+    ({fmtMs avgNsPerCycle} ms/cycle, {fmtMs avgNsPerStep} ms/step, {stepsPerSec} steps/sec)"
+  pure checksum
+
+/-- Run the Lurk VM + Nova `RecursiveSNARK` benchmark suite for `rc = 1` and `rc = 10`. -/
+def main : IO Unit := do
+  let cs1 ← runSuite 1
+  let cs10 ← runSuite 10
+  IO.println s!"\n  [lurk-bench checksum={cs1 ^^^ cs10}]"
 
 /-- Print native pointer-VM step counts and eval times for all benchmark cases without proving. -/
 def evalOnly : IO Unit := do

@@ -566,56 +566,118 @@ def lurkStepBody (proj : H → Store) (zIn : Vector (Lin VestaFp) 6) :
   let outCont ← selectPtr chosen.isErr errorContPtrLin chosen.cont
   pure #v[outCtrl.tag, outCtrl.hash, outEnv.tag, outEnv.hash, outCont.tag, outCont.hash]
 
+/-- Chain `rc` sequential `lurkStepBody` frames in a single circuit (`rc = 0` is identity).
+Used with `rc ≥ 1` for multi-frame Nova IVC batching: because `Tag.terminal` and `Tag.error`
+stutter (`s ↦ s`, D56), traces whose step count is not a multiple of `rc` pad cleanly to
+`numCycles = (numSteps + rc - 1) / rc` with zero extra in-circuit padding muxes. -/
+def lurkMultiStepBody (proj : H → Store) :
+    (rc : Nat) → Vector (Lin VestaFp) 6 → Circuit VestaFp H (Vector (Lin VestaFp) 6)
+  | 0, zIn => pure zIn
+  | k + 1, zIn => do
+    let zNext ← scope s!"frame_{k}" (lurkStepBody proj zIn)
+    lurkMultiStepBody proj k zNext
+
 end Gadgets
 
 /-! ## Nova `StepCircuitWithAdvice` & End-to-End IVC Helpers -/
 
-/-- Lurk CEK step circuit packaged as a `Nova.StepCircuitWithAdvice 6 Store`. -/
+/-- Lurk CEK step circuit (`rc = 1`) packaged as a `Nova.StepCircuitWithAdvice 6 Store`. -/
 def lurkStepCircuit : Nova.StepCircuitWithAdvice 6 Store where
   synthesize proj zIn := lurkStepBody proj zIn
 
+/-- Multi-frame Lurk CEK step circuit (`rc` CEK steps per Nova IVC cycle). -/
+def lurkMultiStepCircuit (rc : Nat) : Nova.StepCircuitWithAdvice 6 Store where
+  synthesize proj zIn := lurkMultiStepBody proj rc zIn
+
 /-- End-to-end Nova IVC proof bundle for a Lurk execution trace. -/
 structure LurkProof where
-  snark    : Nova.RecursiveSNARK 6
-  z0       : Vector VestaFp 6
-  zOut     : Vector VestaFp 6
-  numSteps : Nat
-  store    : Store
+  snark     : Nova.RecursiveSNARK 6
+  z0        : Vector VestaFp 6
+  zOut      : Vector VestaFp 6
+  numSteps  : Nat
+  store     : Store
+  rc        : Nat := 1
+  numCycles : Nat := numSteps
 
-/-- Compile `lurkStepCircuit` and generate Pallas/Vesta Nova `PublicParams`. -/
+/-- Compile `lurkStepCircuit` (`rc = 1`) and generate Pallas/Vesta Nova `PublicParams`. -/
 def setup : Except String (Nova.PublicParams 6 Store) :=
   Nova.PublicParams.setupWithAdvice lurkStepCircuit
 
-/-- Execute `expr` via `ptrRun` to collect the full content-addressed `Store` and step count `N ≥ 1`,
-then prove all `N` steps using `Nova.RecursiveSNARK.proveStep`. -/
-def prove (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel : Nat)
+/-- Compile `lurkMultiStepCircuit rc` (`rc ≥ 1`) and generate Pallas/Vesta Nova `PublicParams`. -/
+def setupWithRC (rc : Nat) : Except String (Nova.PublicParams 6 Store) := do
+  if rc == 0 then
+    throw "Lurk.VM.setupWithRC: rc must be > 0"
+  Nova.PublicParams.setupWithAdvice (lurkMultiStepCircuit rc)
+
+/-- Run `ptrStep` up to `fuel` steps until reaching `Tag.terminal` or `Tag.error`, recording the
+state vector `z_{(c+1)*rc}` at every `rc`-step Nova IVC cycle boundary (with automatic stutter
+padding of the final cycle on `Tag.terminal`/`Tag.error` when `numSteps % rc ≠ 0`). -/
+def ptrRunCheckpoints (rc fuel : Nat) (store : Store) (st : PtrState) :
+    Except String (PtrState × Store × Nat × Array (Vector VestaFp 6)) := do
+  if rc == 0 then
+    throw "Lurk.VM.ptrRunCheckpoints: rc must be > 0"
+  go fuel 0 store st #[]
+where
+  go : Nat → Nat → Store → PtrState → Array (Vector VestaFp 6) →
+      Except String (PtrState × Store × Nat × Array (Vector VestaFp 6))
+    | remFuel, steps, s, cur, ckpts =>
+      if cur.cont.tag == Tag.terminal || cur.cont.tag == Tag.error then
+        let ckpts' := if steps > 0 && steps % rc != 0 then ckpts.push cur.toVec else ckpts
+        .ok (cur, s, steps, ckpts')
+      else
+        match remFuel with
+        | 0 =>
+          if steps > 0 && steps % rc != 0 then
+            throw s!"Lurk.VM.ptrRunCheckpoints: fuel exhausted mid-cycle (steps={steps}, rc={rc})"
+          else
+            .ok (cur, s, steps, ckpts)
+        | remFuel' + 1 => do
+          let (next, s') ← ptrStep s cur
+          let steps' := steps + 1
+          let ckpts' := if steps' % rc == 0 then ckpts.push next.toVec else ckpts
+          go remFuel' steps' s' next ckpts'
+
+/-- Execute `expr` via `ptrRunCheckpoints` with `rc ≥ 1` frames per Nova IVC cycle to collect the
+full content-addressed `Store`, step count `numSteps ≥ 1`, and per-cycle checkpoints `zNext?`,
+then prove all `numCycles = (numSteps + rc - 1) / rc` cycles using `Nova.RecursiveSNARK`. -/
+def proveWithRC (rc : Nat) (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel : Nat)
     (initComms : Lang.CommMap := {}) (blinding : Nova.BlindingSchedule := {}) :
     Except String LurkProof := do
+  if rc == 0 then
+    throw "Lurk.VM.proveWithRC: rc must be > 0"
   if fuel == 0 then
-    throw "Lurk.VM.prove: fuel must be > 0"
+    throw "Lurk.VM.proveWithRC: fuel must be > 0"
   let baseStore := Store.empty.internCommMap initComms
   let (z0, store0) := baseStore.internState (Lang.State.init expr)
   let p0 := PtrState.ofVec z0
-  let (pEnd, fullStore, numSteps) ← ptrRun fuel store0 p0
-  if numSteps == 0 then
-    throw "Lurk.VM.prove: execution took 0 steps"
-  let mut snark ← Nova.RecursiveSNARK.init pp z0 fullStore blinding
-  for _ in [1:numSteps] do
-    snark ← Nova.RecursiveSNARK.step pp snark fullStore blinding
+  let (pEnd, fullStore, numSteps, ckpts) ← ptrRunCheckpoints rc fuel store0 p0
+  if numSteps == 0 || ckpts.isEmpty then
+    throw "Lurk.VM.proveWithRC: execution took 0 steps"
+  let numCycles := ckpts.size
+  let mut snark ← Nova.RecursiveSNARK.init pp z0 fullStore blinding (zNext? := ckpts[0]?)
+  for c in [1:numCycles] do
+    snark ← Nova.RecursiveSNARK.step pp snark fullStore blinding (zNext? := ckpts[c]?)
   let zOut := pEnd.toVec
   if snark.zi != zOut then
-    throw "Lurk.VM.prove: final Nova IVC state does not match pointer VM output"
-  pure { snark, z0, zOut, numSteps, store := fullStore }
+    throw "Lurk.VM.proveWithRC: final Nova IVC state does not match pointer VM output"
+  pure { snark, z0, zOut, numSteps, store := fullStore, rc, numCycles }
 
-/-- Verify a Nova `RecursiveSNARK` against `(pp, numSteps, z0, zOut)`. -/
+/-- Execute `expr` via `ptrRunCheckpoints 1` (`rc = 1`) and prove all `N` steps using
+`Nova.RecursiveSNARK` with `zNext?` pre-supplied from the native pointer VM. -/
+def prove (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel : Nat)
+    (initComms : Lang.CommMap := {}) (blinding : Nova.BlindingSchedule := {}) :
+    Except String LurkProof :=
+  proveWithRC 1 pp expr fuel initComms blinding
+
+/-- Verify a Nova `RecursiveSNARK` against `(pp, numCycles, z0, zOut)`. -/
 def verify (pp : Nova.PublicParams 6 Store) (snark : Nova.RecursiveSNARK 6)
-    (numSteps : Nat) (z0 zOut : Vector VestaFp 6) : Bool :=
-  match snark.verify pp numSteps z0 with
+    (numCycles : Nat) (z0 zOut : Vector VestaFp 6) : Bool :=
+  match snark.verify pp numCycles z0 with
   | .ok zi => zi == zOut
   | .error _ => false
 
-/-- Convenience verifier for a `LurkProof` bundle. -/
+/-- Convenience verifier for a `LurkProof` bundle (verifies `proof.numCycles` Nova IVC cycles). -/
 def LurkProof.verify (pp : Nova.PublicParams 6 Store) (proof : LurkProof) : Bool :=
-  Lurk.VM.verify pp proof.snark proof.numSteps proof.z0 proof.zOut
+  Lurk.VM.verify pp proof.snark proof.numCycles proof.z0 proof.zOut
 
 end Lurk.VM

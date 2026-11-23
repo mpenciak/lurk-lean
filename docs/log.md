@@ -141,3 +141,8 @@ Chronological log of sessions that changed the design.
   Lurk step circuit from `16,452c → 5,234c` (`3.14×` smaller, >2× below `lurk-beta`'s `10,973c`,
   `0 blowupWarnings`) while preserving full compiled `R1CS.isSat` soundness, completeness, causality,
   and `BigStep` bridge proofs.
+- 2026-11-23. Landed `F4` (`RG-111`, `I31`): verified `rc > 1` multi-frame batching
+  (`lurkMultiStepBody`, `ptrRunCheckpoints` `zNext?` wiring, `lurkMultiStepBody_verified` /
+  `lurkMultiStep_compile_sound` / `complete` / `BigStep` proofs in `StepSoundness.lean`). At
+  `rc = 10`, `lurkStepCircuit` is `52,340c` (`2.08×` smaller than `lurk-beta`'s `109,127c`) and
+  total 668-step proving drops from `242.1 s` to `18.83 s` (`28.18 ms/step`, `12.8×` faster).

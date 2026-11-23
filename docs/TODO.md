@@ -119,13 +119,12 @@ theorems (`R4`).
   zero-blinded) and Lurk proving `~362 ms → ~180–199 ms/step` (**~1.9×**). *(Note: streaming
   `PointerStep`/`Store` ahead of Nova was evaluated and rejected as NO-GO because `ptrRun` takes
   only `0.02%` of prove time.)*
-- **F4. Multi-frame batching (`rc > 1` Lurk steps per Nova fold cycle).**
-  - *Scope*: `Lurk/VM/StepCircuit.lean`, `Lurk/Nova/{Augmented,IVC}.lean`, `Tests/LurkBench.lean`,
-    and `proofs/LurkProofs/VM/StepSoundness.lean` *(coordinate with `F2`)*.
-  - *Baseline*: `lurk2` currently folds `rc = 1` step/cycle (paying `59,009`c Nova overhead on every
-    Lurk step); `lurk-beta` gains `3.6×` end-to-end going from `rc = 1` → `rc = 10` (`9.84 s` → `2.72 s`).
-  - *Levers*: chain `rc` sequential copies of `lurkStepBody` inside one Primary Nova step circuit
-    (with terminal/error stutter padding) so Nova folding overhead is amortized across `rc` steps.
+- **F4. ~~Multi-frame batching (`rc > 1` Lurk steps per Nova fold cycle)~~ (DONE, `RG-111`, `I31`):**
+  implemented `lurkMultiStepBody`/`lurkMultiStepCircuit rc` + `ptrRunCheckpoints` `zNext?` wiring +
+  full `lurkMultiStepBody_verified`/`lurkMultiStep_compile_sound`/`complete`/`BigStep` proofs in
+  `StepSoundness.lean`. At `rc = 10`, step circuit is `52,340c` (`2.08×` smaller than `lurk-beta`'s
+  `109,127c`) and 668 steps prove in 68 cycles in **`18.83 s`** (`28.18 ms/step`, **12.8× faster**
+  than the `242.1 s` baseline).
 - **F5. Reduce VM step count (`1.97×` gap: `668` Lean steps vs. `339` `lurk-beta` frames).**
   - *Scope*: `Lurk/Lang/{AST,Elaborate,CEK}.lean`, `Lurk/VM/{Tag,Store,PointerStep,StepCircuit}.lean`,
     and `proofs/LurkProofs/{Lang,VM}/*` *(coordinate with `F2`; touches core semantics)*.
