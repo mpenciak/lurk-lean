@@ -1,0 +1,4281 @@
+module
+
+public import Lurk.VM.StepCircuit
+public import LurkProofs.VM.CircuitGadgets
+public import LurkProofs.Causality.VMGadgets
+public import LurkProofs.VM.Collision
+public import LurkProofs.Causality.Mux
+public import LurkProofs.Causality.Bool
+public import LurkProofs.Causality.Basic
+public import LurkProofs.PastaField
+
+/-!
+# Verification of Pointer/Mux Helpers and Built-in Operator Gadgets (`Lurk.VM.StepCircuit`)
+
+Proves `Spec` soundness, completeness, and `GadgetCausal` for:
+1. Constant/boolean pointer helpers (`constPtr`, `boolPtrLin`) and `StepOut` shape instances.
+2. Pointer and `StepOut` multiplexer gadgets (`selectPtr`, `caseSelectPtr`, `caseSelectOneHotPtr`,
+   `caseSelectOneHotStepOut`).
+3. Unary built-in operator dispatcher (`stepOp1`): pointer-level `Spec` + `GadgetCausal`,
+   honest output agreement with `evalPtrOp1`, and semantic `Lang.Val` soundness/completeness
+   matching `evalOp1` (up to `PoseidonCollision` for `car`/`cdr` on `cons`).
+4. Binary built-in operator dispatcher (`stepOp2`): pointer-level `Spec` + `GadgetCausal`,
+   and semantic `Lang.Val` soundness/completeness matching `evalOp2` (up to `PoseidonCollision`
+   for `eq`).
+-/
+
+@[expose] public section
+
+namespace LurkProofs.VM
+
+open Lurk Lurk.Lang Lurk.VM
+
+/-! ## `VestaFp` Modulus, `UInt64`, Tag, and Boolean Helpers -/
+
+section Helpers
+
+theorem vestaFp_modulus_eq : FieldModel.modulus VestaFp = Pasta.q := rfl
+
+theorem vestaFp_toNat_eq (x : VestaFp) : FieldModel.toNat x = x.toNat := rfl
+
+theorem vestaFp_mod_ge_64 : 2 ^ 64 ≤ FieldModel.modulus VestaFp := by decide
+theorem vestaFp_mod_ge_65 : 2 ^ 65 ≤ FieldModel.modulus VestaFp := by decide
+theorem vestaFp_mod_ge_128 : 2 ^ 128 ≤ FieldModel.modulus VestaFp := by decide
+theorem vestaFp_mod_ge_129 : 2 ^ 129 ≤ FieldModel.modulus VestaFp := by decide
+theorem vestaFp_mod_le_255 : FieldModel.modulus VestaFp ≤ 2 ^ 255 := by decide
+
+theorem isBool_ite_eq {F : Type} [FieldModel F] (a b : F) :
+    IsBool (if a = b then (1 : F) else 0) := by
+  split_ifs <;> simp [IsBool]
+
+theorem isBool_one_sub {F : Type} [FieldModel F] {x : F} (hx : IsBool x) :
+    IsBool (1 - x) := by
+  rcases hx with rfl | rfl <;> simp [IsBool]
+
+theorem isBool_add_of_disjoint {F : Type} [FieldModel F] {x y : F}
+    (hx : IsBool x) (hy : IsBool y) (hdisj : ¬ (x = 1 ∧ y = 1)) :
+    IsBool (x + y) := by
+  rcases hx with rfl | rfl <;> rcases hy with rfl | rfl
+  · exact Or.inl (by simp)
+  · exact Or.inr (by simp)
+  · exact Or.inr (by simp)
+  · exact absurd ⟨rfl, rfl⟩ hdisj
+
+theorem isBool_eq_one_add_of_disjoint {F : Type} [FieldModel F] {x y : F}
+    (hx : IsBool x) (hy : IsBool y) (hdisj : ¬ (x = 1 ∧ y = 1)) :
+    (x + y = 1) ↔ (x = 1 ∨ y = 1) := by
+  rcases hx with rfl | rfl <;> rcases hy with rfl | rfl <;> simp_all
+
+theorem isBool_eq_zero_add_of_disjoint {F : Type} [FieldModel F] {x y : F}
+    (hx : IsBool x) (hy : IsBool y) (hdisj : ¬ (x = 1 ∧ y = 1)) :
+    (x + y = 0) ↔ (x = 0 ∧ y = 0) := by
+  rcases hx with rfl | rfl <;> rcases hy with rfl | rfl <;> simp_all
+
+theorem isBool_ite_add_disjoint {F : Type} [FieldModel F] {P Q : Prop} [Decidable P] [Decidable Q]
+    (hdisj : ¬ (P ∧ Q)) :
+    (if P then (1 : F) else 0) + (if Q then (1 : F) else 0) = if P ∨ Q then 1 else 0 := by
+  by_cases hP : P <;> by_cases hQ : Q
+  · exact absurd ⟨hP, hQ⟩ hdisj
+  · simp [hP, hQ]
+  · simp [hP, hQ]
+  · simp [hP, hQ]
+
+theorem vestaFp_ofNat_ne_of_lt_100 {a b : Nat} (ha : a < 100) (hb : b < 100) (hne : a ≠ b) :
+    VestaFp.ofNat a ≠ VestaFp.ofNat b :=
+  vestaFp_ofNat_ne_of_lt (lt_trans ha hundred_lt_pasta_q) (lt_trans hb hundred_lt_pasta_q) hne
+
+theorem tag_ne_of_toNat_ne {a b : VestaFp} (h : a.toNat ≠ b.toNat) : a ≠ b :=
+  fun heq => h (congrArg VestaFp.toNat heq)
+
+theorem vestaFp_ofNat_toNat_u64 (u : UInt64) : (VestaFp.ofNat u.toNat).toNat = u.toNat :=
+  vestaFp_ofNat_toNat_of_lt (lt_trans u.toNat_lt_size pow64_lt_pasta_q)
+
+theorem vestaFp_ofNat_u64_lt (u : UInt64) : (VestaFp.ofNat u.toNat).toNat < 2 ^ 64 := by
+  rw [vestaFp_ofNat_toNat_u64]
+  exact u.toNat_lt_size
+
+theorem u64_ofNat_toNat_mod (n : Nat) : (UInt64.ofNat n).toNat = n % 2 ^ 64 :=
+  UInt64.toNat_ofNat'
+
+theorem u64_add_toNat (a b : UInt64) : (a + b).toNat = (a.toNat + b.toNat) % 2 ^ 64 :=
+  UInt64.toNat_add a b
+
+theorem u64_sub_toNat (a b : UInt64) : (a - b).toNat = (a.toNat + 2 ^ 64 - b.toNat) % 2 ^ 64 := by
+  rw [UInt64.toNat_sub]
+  have hb : b.toNat < 2 ^ 64 := b.toNat_lt_size
+  congr 1
+  omega
+
+theorem u64_mul_toNat (a b : UInt64) : (a * b).toNat = (a.toNat * b.toNat) % 2 ^ 64 :=
+  UInt64.toNat_mul a b
+
+theorem u64_div_toNat (a b : UInt64) : (a / b).toNat = a.toNat / b.toNat :=
+  UInt64.toNat_div a b
+
+theorem u64_mod_toNat (a b : UInt64) : (a % b).toNat = a.toNat % b.toNat :=
+  UInt64.toNat_mod a b
+
+theorem encodeVal_ofBool (b : Bool) : encodeVal (Val.ofBool b) = boolPtr b := by
+  cases b <;> rfl
+
+theorem poseidonCommHash_eq_lang (s : VestaFp) (p : Ptr VestaFp) :
+    LurkProofs.VM.poseidonCommHash Lang.poseidonT5Params s p = Lang.poseidonCommHash s p := rfl
+
+theorem poseidonHashPtrs_eq_lang (a b : Ptr VestaFp) :
+    poseidonHashPtrs Lang.poseidonT5Params a b = Lang.hashPair a b := rfl
+
+/-- Step through `let out ← main x; f out` in an honest-output proof, providing both `S.post`
+and the `Honest` witness for the prefix `main x`. -/
+theorem bind_honest_step {F H : Type} [FieldModel F] {In Out : Type → Type}
+    [Shape In] [Shape Out] {main : In (Lin F) → Circuit F H (Out (Lin F))}
+    {S : Spec F H In Out}
+    (hi : Implements main S)
+    {β : Type} {f : Out (Lin F) → Circuit F H β} {P : β → Prop}
+    {n : Nat} {h : H} {env : Env F} {x : In (Lin F)}
+    (hh : Honest h env n ((main x >>= f).ops n))
+    (hpre : S.pre (evalShape env x))
+    (hadv : S.advice h (evalShape env x))
+    (hcont : ∀ (out : Out (Lin F)) (m : Nat),
+      out = (main x).output n →
+      Honest h env n ((main x).ops n) →
+      S.post (evalShape env x) (evalShape env out) →
+      Honest h env m ((f out).ops m) →
+      P ((f out).output m)) :
+    P ((main x >>= f).output n) := by
+  simp only [Circuit.ops_bind, honest_append, Circuit.allocCount_ops, Circuit.output_bind] at hh ⊢
+  have hc1 := hi.complete n h env x hpre hadv hh.1
+  have hpost := hi.sound n env x hpre hc1
+  exact hcont ((main x).output n) (n + (main x).size n) rfl hh.1 hpost hh.2
+
+/-- First-order causality bind step when the intermediate result is a `Ptr (Lin F)`. -/
+theorem causal_bind_ptr {F H β : Type} {n : Nat} {c : Circuit F H (Ptr (Lin F))}
+    {f : Ptr (Lin F) → Circuit F H β} {Q : Nat → β → Prop}
+    (hc : OpsCausal n (c.ops n) ∧ AllWires.all (T := Ptr) (Lin.auxBelow (n + c.size n)) (c.output n))
+    (hf : ∀ m (p : Ptr (Lin F)), n ≤ m → AllWires.all (T := Ptr) (Lin.auxBelow m) p →
+      OpsCausal m ((f p).ops m) ∧ Q (m + (f p).size m) ((f p).output m)) :
+    OpsCausal n ((Bind.bind c f).ops n) ∧
+      Q (n + (Bind.bind c f).size n) ((Bind.bind c f).output n) :=
+  causal_bind (P := fun m p => AllWires.all (T := Ptr) (Lin.auxBelow m) p) hc hf
+
+end Helpers
+
+/-! ## `StepOut` Shape Instances, `constPtr`, and `boolPtrLin` -/
+
+section BasicPtrHelpers
+
+instance : Shape StepOut where
+  map f o := ⟨Shape.map f o.ctrl, Shape.map f o.env, Shape.map f o.cont, f o.isErr⟩
+
+instance : AllWires StepOut where
+  all P o :=
+    AllWires.all (T := Ptr) P o.ctrl ∧
+    AllWires.all (T := Ptr) P o.env ∧
+    AllWires.all (T := Ptr) P o.cont ∧
+    P o.isErr
+
+@[simp] theorem evalShape_stepOut {F : Type} [PrimeField F] (env : Env F) (o : StepOut (Lin F)) :
+    evalShape (In := StepOut) env o =
+      ⟨evalShape (In := Ptr) env o.ctrl,
+       evalShape (In := Ptr) env o.env,
+       evalShape (In := Ptr) env o.cont,
+       o.isErr.eval env⟩ := rfl
+
+@[simp] theorem allWires_stepOut {α : Type} (P : α → Prop) (o : StepOut α) :
+    AllWires.all (T := StepOut) P o ↔
+      (P o.ctrl.tag ∧ P o.ctrl.hash) ∧
+      (P o.env.tag ∧ P o.env.hash) ∧
+      (P o.cont.tag ∧ P o.cont.hash) ∧
+      P o.isErr := Iff.rfl
+
+@[simp] theorem evalShape_constPtr (env : Env VestaFp) (p : Ptr VestaFp) :
+    evalShape (In := Ptr) env (constPtr p) = p := by
+  cases p
+  simp [constPtr, evalShape_ptr]
+
+@[simp] theorem allWires_constPtr (n : Nat) (p : Ptr VestaFp) :
+    AllWires.all (T := Ptr) (Lin.auxBelow n) (constPtr p) := by
+  simp [constPtr]
+
+@[simp] theorem evalShape_nilPtrLin (env : Env VestaFp) :
+    evalShape (In := Ptr) env nilPtrLin = nilPtr :=
+  evalShape_constPtr env nilPtr
+
+@[simp] theorem evalShape_tPtrLin (env : Env VestaFp) :
+    evalShape (In := Ptr) env tPtrLin = tPtr :=
+  evalShape_constPtr env tPtr
+
+@[simp] theorem evalShape_envEmptyPtrLin (env : Env VestaFp) :
+    evalShape (In := Ptr) env envEmptyPtrLin = envEmptyPtr :=
+  evalShape_constPtr env envEmptyPtr
+
+@[simp] theorem evalShape_terminalPtrLin (env : Env VestaFp) :
+    evalShape (In := Ptr) env terminalPtrLin = terminalPtr :=
+  evalShape_constPtr env terminalPtr
+
+@[simp] theorem evalShape_errorContPtrLin (env : Env VestaFp) :
+    evalShape (In := Ptr) env errorContPtrLin = errorContPtr :=
+  evalShape_constPtr env errorContPtr
+
+theorem evalShape_boolPtrLin (env : Env VestaFp) (b : Lin VestaFp)
+    (hb : IsBool (b.eval env)) :
+    evalShape (In := Ptr) env (boolPtrLin b) = if b.eval env = 1 then tPtr else nilPtr := by
+  rcases hb with h0 | h1
+  · simp [boolPtrLin, evalShape_ptr, nilPtr, Tag.nil, h0]
+  · simp [boolPtrLin, evalShape_ptr, tPtr, h1]
+
+theorem allWires_boolPtrLin {n : Nat} {b : Lin VestaFp} (hb : b.auxBelow n) :
+    AllWires.all (T := Ptr) (Lin.auxBelow n) (boolPtrLin b) := by
+  simp [boolPtrLin, hb]
+
+end BasicPtrHelpers
+
+/-! ## Pointer & `StepOut` Mux Gadgets -/
+
+section PtrMuxGadgets
+
+variable {H : Type}
+
+/-! ### `selectPtr` -/
+
+/-- Specification of `selectPtr`: under a boolean selector `cond`, returns `a` if `cond = 1`
+and `b` if `cond = 0`. -/
+def selectPtrSpec : Spec VestaFp H (Triple Single Ptr Ptr) Ptr where
+  pre cab := IsBool cab.1
+  post cab out := out = if cab.1 = 1 then cab.2.1 else cab.2.2
+
+theorem selectPtr_sound :
+    (selectPtrSpec (H := H)).Sound (fun cab => VM.selectPtr (H := H) cab.1 cab.2.1 cab.2.2) := by
+  intro n env ⟨cond, a, b⟩ hpre hc
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre ⊢
+  dsimp only [VM.selectPtr] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  let P : Ptr (Lin VestaFp) → Prop := fun out =>
+    (⟨out.tag.eval env, out.hash.eval env⟩ : Ptr VestaFp) =
+      if cond.eval env = 1 then ⟨a.tag.eval env, a.hash.eval env⟩
+      else ⟨b.tag.eval env, b.hash.eval env⟩
+  refine bind_sound_step (P := P) (x := (cond, a.tag, b.tag))
+    (select_sound (F := VestaFp) (H := H)) hc hpre fun tag _ htag hc => ?_
+  refine bind_sound_step (P := P) (x := (cond, a.hash, b.hash))
+    (select_sound (F := VestaFp) (H := H)) hc hpre fun hash _ hhash _ => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single] at htag hhash
+  simp only [P, Circuit.output_pure, htag, hhash]
+  split_ifs <;> rfl
+
+theorem selectPtr_complete :
+    (selectPtrSpec (H := H)).Complete (fun cab => VM.selectPtr (H := H) cab.1 cab.2.1 cab.2.2) := by
+  intro n h env ⟨cond, a, b⟩ hpre _ hh
+  simp only [selectPtrSpec, evalShape_both, evalShape_single] at hpre
+  dsimp only [VM.selectPtr] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  refine bind_complete_step (x := (cond, a.tag, b.tag))
+    (select_implements (F := VestaFp) (H := H)) hh hpre trivial fun tag _ _ hh => ?_
+  refine bind_complete_step (x := (cond, a.hash, b.hash))
+    (select_implements (F := VestaFp) (H := H)) hh hpre trivial fun hash _ _ _ => ?_
+  simp
+
+theorem selectPtr_implements :
+    (selectPtrSpec (H := H)).Implements (fun cab => VM.selectPtr (H := H) cab.1 cab.2.1 cab.2.2) :=
+  ⟨selectPtr_sound, selectPtr_complete⟩
+
+theorem selectPtr_causal :
+    GadgetCausal (F := VestaFp) (H := H) (In := Triple Single Ptr Ptr) (Out := Ptr)
+      (fun cab => VM.selectPtr (H := H) cab.1 cab.2.1 cab.2.2) := by
+  intro n ⟨cond, a, b⟩ hcab
+  simp only [VM.selectPtr, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hcab ⊢
+  obtain ⟨hc, ⟨hat, hah⟩, ⟨hbt, hbh⟩⟩ := hcab
+  let Q : Nat → Ptr (Lin VestaFp) → Prop := fun m p => p.tag.auxBelow m ∧ p.hash.auxBelow m
+  refine causal_bind_lin (Q := Q)
+    (select_causal (F := VestaFp) (H := H) n (cond, a.tag, b.tag) ⟨hc, hat, hbt⟩)
+    fun m1 tag hm1 htag => ?_
+  refine causal_bind_lin (Q := Q)
+    (select_causal (F := VestaFp) (H := H) m1 (cond, a.hash, b.hash)
+      ⟨hc.mono hm1, hah.mono hm1, hbh.mono hm1⟩)
+    fun m2 hash hm2 hhash => ?_
+  exact ⟨by simp, by simpa [Q] using ⟨htag.mono hm2, hhash⟩⟩
+
+theorem selectPtr_verified :
+    (selectPtrSpec (H := H)).Verified (fun cab => VM.selectPtr (H := H) cab.1 cab.2.1 cab.2.2) :=
+  ⟨selectPtr_implements, selectPtr_causal⟩
+
+/-! ### `weightedSumPtr`, `caseSelectPtr`, and `caseSelectOneHotPtr` -/
+
+/-- Pure weighted sum over tagged pointers (componentwise `weightedSum` on `tag` and `hash`). -/
+def weightedSumPtr (cases : List (VestaFp × Ptr VestaFp)) : Ptr VestaFp :=
+  ⟨weightedSum (cases.map fun p => (p.1, p.2.tag)),
+   weightedSum (cases.map fun p => (p.1, p.2.hash))⟩
+
+theorem weightedSumPtr_of_allZero (cases : List (VestaFp × Ptr VestaFp))
+    (hall : ∀ p ∈ cases, p.1 = 0) :
+    weightedSumPtr cases = ⟨0, 0⟩ := by
+  unfold weightedSumPtr
+  congr 1
+  · apply weightedSum_of_allZero
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    exact hall p hp
+  · apply weightedSum_of_allZero
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    exact hall p hp
+
+theorem weightedSumPtr_of_oneHot (cases : List (VestaFp × Ptr VestaFp))
+    (j : Fin cases.length)
+    (hj1 : cases[j].1 = 1)
+    (hj0 : ∀ i : Fin cases.length, i ≠ j → cases[i].1 = 0) :
+    weightedSumPtr cases = cases[j].2 := by
+  unfold weightedSumPtr
+  have htag := weightedSum_of_oneHot (cases.map fun p => (p.1, p.2.tag))
+    ⟨j.val, by simp⟩
+    (by simpa using hj1)
+    (fun i hi => by
+      have hi' : (⟨i.val, by simpa using i.isLt⟩ : Fin cases.length) ≠ j := by
+        intro h; apply hi; exact Fin.ext (show i.val = j.val from congrArg Fin.val h)
+      simpa using hj0 ⟨i.val, by simpa using i.isLt⟩ hi')
+  have hhash := weightedSum_of_oneHot (cases.map fun p => (p.1, p.2.hash))
+    ⟨j.val, by simp⟩
+    (by simpa using hj1)
+    (fun i hi => by
+      have hi' : (⟨i.val, by simpa using i.isLt⟩ : Fin cases.length) ≠ j := by
+        intro h; apply hi; exact Fin.ext (show i.val = j.val from congrArg Fin.val h)
+      simpa using hj0 ⟨i.val, by simpa using i.isLt⟩ hi')
+  simp only [Fin.getElem_fin, List.getElem_map] at htag hhash
+  rw [htag, hhash]
+  rfl
+
+private theorem map_evalShape_ptrCase (env : Env VestaFp)
+    (cases : List (Lin VestaFp × Ptr (Lin VestaFp))) :
+    evalShape (In := ListOf (Both Single Ptr)) env cases =
+      cases.map fun p => (p.1.eval env, ⟨p.2.tag.eval env, p.2.hash.eval env⟩) := rfl
+
+private theorem map_tag_evalShape (env : Env VestaFp)
+    (cases : List (Lin VestaFp × Ptr (Lin VestaFp))) :
+    (cases.map fun p => (p.1, p.2.tag)).map (evalShape (In := Pair) env) =
+      (evalShape (In := ListOf (Both Single Ptr)) env cases).map fun p => (p.1, p.2.tag) := by
+  simp [map_evalShape_ptrCase, List.map_map, Function.comp_def]
+
+private theorem map_hash_evalShape (env : Env VestaFp)
+    (cases : List (Lin VestaFp × Ptr (Lin VestaFp))) :
+    (cases.map fun p => (p.1, p.2.hash)).map (evalShape (In := Pair) env) =
+      (evalShape (In := ListOf (Both Single Ptr)) env cases).map fun p => (p.1, p.2.hash) := by
+  simp [map_evalShape_ptrCase, List.map_map, Function.comp_def]
+
+/-- Specification of `caseSelectPtr`: unconditionally computes `weightedSumPtr cases`. -/
+def caseSelectPtrSpec : Spec VestaFp H (ListOf (Both Single Ptr)) Ptr where
+  post cases out := out = weightedSumPtr cases
+
+theorem caseSelectPtr_sound :
+    (caseSelectPtrSpec (H := H)).Sound (caseSelectPtr (H := H)) := by
+  intro n env cases _ hc
+  simp only [caseSelectPtrSpec]
+  dsimp only [caseSelectPtr] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  let P : Ptr (Lin VestaFp) → Prop := fun out =>
+    evalShape (In := Ptr) env out =
+      weightedSumPtr (evalShape (In := ListOf (Both Single Ptr)) env cases)
+  refine bind_sound_step (P := P) (x := cases.map fun p => (p.1, p.2.tag))
+    (caseSelect_implements (F := VestaFp) (H := H)).sound hc trivial fun tag _ htag hc => ?_
+  refine bind_sound_step (P := P) (x := cases.map fun p => (p.1, p.2.hash))
+    (caseSelect_implements (F := VestaFp) (H := H)).sound hc trivial fun hash _ hhash _ => ?_
+  simp only [caseSelectSpec, evalShape_listOf, evalShape_single] at htag hhash
+  rw [map_tag_evalShape] at htag
+  rw [map_hash_evalShape] at hhash
+  simp only [P, Circuit.output_pure, evalShape_ptr, weightedSumPtr, htag, hhash]
+
+theorem caseSelectPtr_complete :
+    (caseSelectPtrSpec (H := H)).Complete (caseSelectPtr (H := H)) := by
+  intro n h env cases _ _ hh
+  dsimp only [caseSelectPtr] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  refine bind_complete_step (x := cases.map fun p => (p.1, p.2.tag))
+    (caseSelect_implements (F := VestaFp) (H := H)) hh trivial trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := cases.map fun p => (p.1, p.2.hash))
+    (caseSelect_implements (F := VestaFp) (H := H)) hh trivial trivial fun _ _ _ _ => ?_
+  simp
+
+theorem caseSelectPtr_implements :
+    (caseSelectPtrSpec (H := H)).Implements (caseSelectPtr (H := H)) :=
+  ⟨caseSelectPtr_sound, caseSelectPtr_complete⟩
+
+theorem caseSelectPtr_causal :
+    GadgetCausal (F := VestaFp) (H := H) (In := ListOf (Both Single Ptr)) (Out := Ptr)
+      (caseSelectPtr (H := H)) := by
+  intro n cases hcases
+  simp only [caseSelectPtr, allWires_listOf, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hcases ⊢
+  let Q : Nat → Ptr (Lin VestaFp) → Prop := fun m p => p.tag.auxBelow m ∧ p.hash.auxBelow m
+  have htag_in : AllWires.all (T := ListOf Pair) (Lin.auxBelow n)
+      (cases.map fun p => (p.1, p.2.tag)) := by
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    exact ⟨(hcases p hp).1, (hcases p hp).2.1⟩
+  refine causal_bind_lin (Q := Q)
+    (caseSelect_causal (F := VestaFp) (H := H) n _ htag_in) fun m1 tag hm1 htag => ?_
+  have hhash_in : AllWires.all (T := ListOf Pair) (Lin.auxBelow m1)
+      (cases.map fun p => (p.1, p.2.hash)) := by
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    exact ⟨(hcases p hp).1.mono hm1, (hcases p hp).2.2.mono hm1⟩
+  refine causal_bind_lin (Q := Q)
+    (caseSelect_causal (F := VestaFp) (H := H) m1 _ hhash_in) fun m2 hash hm2 hhash => ?_
+  exact ⟨by simp, by simpa [Q] using ⟨htag.mono hm2, hhash⟩⟩
+
+theorem caseSelectPtr_verified :
+    (caseSelectPtrSpec (H := H)).Verified (caseSelectPtr (H := H)) :=
+  ⟨caseSelectPtr_implements, caseSelectPtr_causal⟩
+
+/-- Specification of `caseSelectOneHotPtr`: when `cases` is empty or its condition column sums
+to `1`, computes `weightedSumPtr cases`. -/
+def caseSelectOneHotPtrSpec : Spec VestaFp H (ListOf (Both Single Ptr)) Ptr where
+  pre cases := cases = [] ∨ (cases.map Prod.fst).sum = 1
+  post cases out := out = weightedSumPtr cases
+
+theorem caseSelectOneHotPtr_sound :
+    (caseSelectOneHotPtrSpec (H := H)).Sound (caseSelectOneHotPtr (H := H)) := by
+  intro n env cases hpre hc
+  simp only [caseSelectOneHotPtrSpec] at hpre ⊢
+  dsimp only [caseSelectOneHotPtr] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  have hpre_tag : (caseSelectOneHotSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := ListOf Pair) env (cases.map fun p => (p.1, p.2.tag))) := by
+    simp only [caseSelectOneHotSpec, evalShape_listOf]
+    rw [map_tag_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right
+      simpa [List.map_map, Function.comp_def] using hsum
+  have hpre_hash : (caseSelectOneHotSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := ListOf Pair) env (cases.map fun p => (p.1, p.2.hash))) := by
+    simp only [caseSelectOneHotSpec, evalShape_listOf]
+    rw [map_hash_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right
+      simpa [List.map_map, Function.comp_def] using hsum
+  let P : Ptr (Lin VestaFp) → Prop := fun out =>
+    evalShape (In := Ptr) env out =
+      weightedSumPtr (evalShape (In := ListOf (Both Single Ptr)) env cases)
+  refine bind_sound_step (P := P) (x := cases.map fun p => (p.1, p.2.tag))
+    (caseSelectOneHot_implements (F := VestaFp) (H := H)).sound hc hpre_tag fun tag _ htag hc => ?_
+  refine bind_sound_step (P := P) (x := cases.map fun p => (p.1, p.2.hash))
+    (caseSelectOneHot_implements (F := VestaFp) (H := H)).sound hc hpre_hash fun hash _ hhash _ => ?_
+  simp only [caseSelectOneHotSpec, evalShape_listOf, evalShape_single] at htag hhash
+  rw [map_tag_evalShape] at htag
+  rw [map_hash_evalShape] at hhash
+  simp only [P, Circuit.output_pure, evalShape_ptr, weightedSumPtr, htag, hhash]
+
+theorem caseSelectOneHotPtr_complete :
+    (caseSelectOneHotPtrSpec (H := H)).Complete (caseSelectOneHotPtr (H := H)) := by
+  intro n h env cases hpre _ hh
+  simp only [caseSelectOneHotPtrSpec] at hpre
+  dsimp only [caseSelectOneHotPtr] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  have hpre_tag : (caseSelectOneHotSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := ListOf Pair) env (cases.map fun p => (p.1, p.2.tag))) := by
+    simp only [caseSelectOneHotSpec, evalShape_listOf]
+    rw [map_tag_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  have hpre_hash : (caseSelectOneHotSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := ListOf Pair) env (cases.map fun p => (p.1, p.2.hash))) := by
+    simp only [caseSelectOneHotSpec, evalShape_listOf]
+    rw [map_hash_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  refine bind_complete_step (x := cases.map fun p => (p.1, p.2.tag))
+    (caseSelectOneHot_implements (F := VestaFp) (H := H)) hh hpre_tag trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := cases.map fun p => (p.1, p.2.hash))
+    (caseSelectOneHot_implements (F := VestaFp) (H := H)) hh hpre_hash trivial fun _ _ _ _ => ?_
+  simp
+
+theorem caseSelectOneHotPtr_implements :
+    (caseSelectOneHotPtrSpec (H := H)).Implements (caseSelectOneHotPtr (H := H)) :=
+  ⟨caseSelectOneHotPtr_sound, caseSelectOneHotPtr_complete⟩
+
+theorem caseSelectOneHotPtr_causal :
+    GadgetCausal (F := VestaFp) (H := H) (In := ListOf (Both Single Ptr)) (Out := Ptr)
+      (caseSelectOneHotPtr (H := H)) := by
+  intro n cases hcases
+  simp only [caseSelectOneHotPtr, allWires_listOf, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hcases ⊢
+  let Q : Nat → Ptr (Lin VestaFp) → Prop := fun m p => p.tag.auxBelow m ∧ p.hash.auxBelow m
+  have htag_in : AllWires.all (T := ListOf Pair) (Lin.auxBelow n)
+      (cases.map fun p => (p.1, p.2.tag)) := by
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    exact ⟨(hcases p hp).1, (hcases p hp).2.1⟩
+  refine causal_bind_lin (Q := Q)
+    (caseSelectOneHot_causal (F := VestaFp) (H := H) n _ htag_in) fun m1 tag hm1 htag => ?_
+  have hhash_in : AllWires.all (T := ListOf Pair) (Lin.auxBelow m1)
+      (cases.map fun p => (p.1, p.2.hash)) := by
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    exact ⟨(hcases p hp).1.mono hm1, (hcases p hp).2.2.mono hm1⟩
+  refine causal_bind_lin (Q := Q)
+    (caseSelectOneHot_causal (F := VestaFp) (H := H) m1 _ hhash_in) fun m2 hash hm2 hhash => ?_
+  exact ⟨by simp, by simpa [Q] using ⟨htag.mono hm2, hhash⟩⟩
+
+theorem caseSelectOneHotPtr_verified :
+    (caseSelectOneHotPtrSpec (H := H)).Verified (caseSelectOneHotPtr (H := H)) :=
+  ⟨caseSelectOneHotPtr_implements, caseSelectOneHotPtr_causal⟩
+
+/-! ### `weightedSumStepOut` and `caseSelectOneHotStepOut` -/
+
+/-- Pure weighted sum over `StepOut` records. -/
+def weightedSumStepOut (cases : List (VestaFp × StepOut VestaFp)) : StepOut VestaFp :=
+  ⟨weightedSumPtr (cases.map fun p => (p.1, p.2.ctrl)),
+   weightedSumPtr (cases.map fun p => (p.1, p.2.env)),
+   weightedSumPtr (cases.map fun p => (p.1, p.2.cont)),
+   weightedSum (cases.map fun p => (p.1, p.2.isErr))⟩
+
+theorem weightedSumStepOut_of_oneHot (cases : List (VestaFp × StepOut VestaFp))
+    (j : Fin cases.length)
+    (hj1 : cases[j].1 = 1)
+    (hj0 : ∀ i : Fin cases.length, i ≠ j → cases[i].1 = 0) :
+    weightedSumStepOut cases = cases[j].2 := by
+  unfold weightedSumStepOut
+  have hctrl := weightedSumPtr_of_oneHot (cases.map fun p => (p.1, p.2.ctrl))
+    ⟨j.val, by simp⟩ (by simpa using hj1)
+    (fun i hi => by
+      have hi' : (⟨i.val, by simpa using i.isLt⟩ : Fin cases.length) ≠ j := by
+        intro h; apply hi; exact Fin.ext (show i.val = j.val from congrArg Fin.val h)
+      simpa using hj0 ⟨i.val, by simpa using i.isLt⟩ hi')
+  have henv := weightedSumPtr_of_oneHot (cases.map fun p => (p.1, p.2.env))
+    ⟨j.val, by simp⟩ (by simpa using hj1)
+    (fun i hi => by
+      have hi' : (⟨i.val, by simpa using i.isLt⟩ : Fin cases.length) ≠ j := by
+        intro h; apply hi; exact Fin.ext (show i.val = j.val from congrArg Fin.val h)
+      simpa using hj0 ⟨i.val, by simpa using i.isLt⟩ hi')
+  have hcont := weightedSumPtr_of_oneHot (cases.map fun p => (p.1, p.2.cont))
+    ⟨j.val, by simp⟩ (by simpa using hj1)
+    (fun i hi => by
+      have hi' : (⟨i.val, by simpa using i.isLt⟩ : Fin cases.length) ≠ j := by
+        intro h; apply hi; exact Fin.ext (show i.val = j.val from congrArg Fin.val h)
+      simpa using hj0 ⟨i.val, by simpa using i.isLt⟩ hi')
+  have herr := weightedSum_of_oneHot (cases.map fun p => (p.1, p.2.isErr))
+    ⟨j.val, by simp⟩ (by simpa using hj1)
+    (fun i hi => by
+      have hi' : (⟨i.val, by simpa using i.isLt⟩ : Fin cases.length) ≠ j := by
+        intro h; apply hi; exact Fin.ext (show i.val = j.val from congrArg Fin.val h)
+      simpa using hj0 ⟨i.val, by simpa using i.isLt⟩ hi')
+  simp only [Fin.getElem_fin, List.getElem_map] at hctrl henv hcont herr
+  rw [hctrl, henv, hcont, herr]
+  rfl
+
+private theorem map_evalShape_stepOutCase (env : Env VestaFp)
+    (cases : List (Lin VestaFp × StepOut (Lin VestaFp))) :
+    evalShape (In := ListOf (Both Single StepOut)) env cases =
+      cases.map fun p => (p.1.eval env, evalShape (In := StepOut) env p.2) := rfl
+
+private theorem map_ctrl_evalShape (env : Env VestaFp)
+    (cases : List (Lin VestaFp × StepOut (Lin VestaFp))) :
+    evalShape (In := ListOf (Both Single Ptr)) env (cases.map fun p => (p.1, p.2.ctrl)) =
+      (evalShape (In := ListOf (Both Single StepOut)) env cases).map fun p => (p.1, p.2.ctrl) := by
+  simp [map_evalShape_stepOutCase, List.map_map, Function.comp_def]
+
+private theorem map_env_evalShape (env : Env VestaFp)
+    (cases : List (Lin VestaFp × StepOut (Lin VestaFp))) :
+    evalShape (In := ListOf (Both Single Ptr)) env (cases.map fun p => (p.1, p.2.env)) =
+      (evalShape (In := ListOf (Both Single StepOut)) env cases).map fun p => (p.1, p.2.env) := by
+  simp [map_evalShape_stepOutCase, List.map_map, Function.comp_def]
+
+private theorem map_cont_evalShape (env : Env VestaFp)
+    (cases : List (Lin VestaFp × StepOut (Lin VestaFp))) :
+    evalShape (In := ListOf (Both Single Ptr)) env (cases.map fun p => (p.1, p.2.cont)) =
+      (evalShape (In := ListOf (Both Single StepOut)) env cases).map fun p => (p.1, p.2.cont) := by
+  simp [map_evalShape_stepOutCase, List.map_map, Function.comp_def]
+
+private theorem map_isErr_evalShape (env : Env VestaFp)
+    (cases : List (Lin VestaFp × StepOut (Lin VestaFp))) :
+    evalShape (In := ListOf Pair) env (cases.map fun p => (p.1, p.2.isErr)) =
+      (evalShape (In := ListOf (Both Single StepOut)) env cases).map fun p => (p.1, p.2.isErr) := by
+  simp [evalShape_listOf, map_evalShape_stepOutCase, List.map_map, Function.comp_def]
+
+/-- Specification of `caseSelectOneHotStepOut`: when `cases` is empty or its condition column
+sums to `1`, computes `weightedSumStepOut cases`. -/
+def caseSelectOneHotStepOutSpec : Spec VestaFp H (ListOf (Both Single StepOut)) StepOut where
+  pre cases := cases = [] ∨ (cases.map Prod.fst).sum = 1
+  post cases out := out = weightedSumStepOut cases
+
+theorem caseSelectOneHotStepOut_sound :
+    (caseSelectOneHotStepOutSpec (H := H)).Sound (caseSelectOneHotStepOut (H := H)) := by
+  intro n env cases hpre hc
+  simp only [caseSelectOneHotStepOutSpec] at hpre ⊢
+  dsimp only [caseSelectOneHotStepOut] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  have hpre_ctrl : (caseSelectOneHotPtrSpec (H := H)).pre
+      (evalShape (In := ListOf (Both Single Ptr)) env (cases.map fun p => (p.1, p.2.ctrl))) := by
+    simp only [caseSelectOneHotPtrSpec, map_ctrl_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  have hpre_env : (caseSelectOneHotPtrSpec (H := H)).pre
+      (evalShape (In := ListOf (Both Single Ptr)) env (cases.map fun p => (p.1, p.2.env))) := by
+    simp only [caseSelectOneHotPtrSpec, map_env_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  have hpre_cont : (caseSelectOneHotPtrSpec (H := H)).pre
+      (evalShape (In := ListOf (Both Single Ptr)) env (cases.map fun p => (p.1, p.2.cont))) := by
+    simp only [caseSelectOneHotPtrSpec, map_cont_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  have hpre_err : (caseSelectOneHotSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := ListOf Pair) env (cases.map fun p => (p.1, p.2.isErr))) := by
+    simp only [caseSelectOneHotSpec, map_isErr_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  let P : StepOut (Lin VestaFp) → Prop := fun out =>
+    evalShape (In := StepOut) env out =
+      weightedSumStepOut (evalShape (In := ListOf (Both Single StepOut)) env cases)
+  refine bind_sound_step (P := P) (x := cases.map fun p => (p.1, p.2.ctrl))
+    (caseSelectOneHotPtr_sound (H := H)) hc hpre_ctrl fun ctrl _ hctrl hc => ?_
+  refine bind_sound_step (P := P) (x := cases.map fun p => (p.1, p.2.env))
+    (caseSelectOneHotPtr_sound (H := H)) hc hpre_env fun env' _ henv hc => ?_
+  refine bind_sound_step (P := P) (x := cases.map fun p => (p.1, p.2.cont))
+    (caseSelectOneHotPtr_sound (H := H)) hc hpre_cont fun cont _ hcont hc => ?_
+  refine bind_sound_step (P := P) (x := cases.map fun p => (p.1, p.2.isErr))
+    (caseSelectOneHot_implements (F := VestaFp) (H := H)).sound hc hpre_err fun isErr _ herr _ => ?_
+  simp only [caseSelectOneHotPtrSpec, caseSelectOneHotSpec, evalShape_single] at hctrl henv hcont herr
+  rw [map_ctrl_evalShape] at hctrl
+  rw [map_env_evalShape] at henv
+  rw [map_cont_evalShape] at hcont
+  rw [map_isErr_evalShape] at herr
+  simp only [P, Circuit.output_pure, evalShape_stepOut, weightedSumStepOut, hctrl, henv, hcont, herr]
+
+theorem caseSelectOneHotStepOut_complete :
+    (caseSelectOneHotStepOutSpec (H := H)).Complete (caseSelectOneHotStepOut (H := H)) := by
+  intro n h env cases hpre _ hh
+  simp only [caseSelectOneHotStepOutSpec] at hpre
+  dsimp only [caseSelectOneHotStepOut] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  have hpre_ctrl : (caseSelectOneHotPtrSpec (H := H)).pre
+      (evalShape (In := ListOf (Both Single Ptr)) env (cases.map fun p => (p.1, p.2.ctrl))) := by
+    simp only [caseSelectOneHotPtrSpec, map_ctrl_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  have hpre_env : (caseSelectOneHotPtrSpec (H := H)).pre
+      (evalShape (In := ListOf (Both Single Ptr)) env (cases.map fun p => (p.1, p.2.env))) := by
+    simp only [caseSelectOneHotPtrSpec, map_env_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  have hpre_cont : (caseSelectOneHotPtrSpec (H := H)).pre
+      (evalShape (In := ListOf (Both Single Ptr)) env (cases.map fun p => (p.1, p.2.cont))) := by
+    simp only [caseSelectOneHotPtrSpec, map_cont_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  have hpre_err : (caseSelectOneHotSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := ListOf Pair) env (cases.map fun p => (p.1, p.2.isErr))) := by
+    simp only [caseSelectOneHotSpec, map_isErr_evalShape]
+    rcases hpre with hemp | hsum
+    · exact Or.inl (by rw [hemp]; rfl)
+    · right; simpa [List.map_map, Function.comp_def] using hsum
+  refine bind_complete_step (x := cases.map fun p => (p.1, p.2.ctrl))
+    (caseSelectOneHotPtr_implements (H := H)) hh hpre_ctrl trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := cases.map fun p => (p.1, p.2.env))
+    (caseSelectOneHotPtr_implements (H := H)) hh hpre_env trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := cases.map fun p => (p.1, p.2.cont))
+    (caseSelectOneHotPtr_implements (H := H)) hh hpre_cont trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := cases.map fun p => (p.1, p.2.isErr))
+    (caseSelectOneHot_implements (F := VestaFp) (H := H)) hh hpre_err trivial fun _ _ _ _ => ?_
+  simp
+
+theorem caseSelectOneHotStepOut_implements :
+    (caseSelectOneHotStepOutSpec (H := H)).Implements (caseSelectOneHotStepOut (H := H)) :=
+  ⟨caseSelectOneHotStepOut_sound, caseSelectOneHotStepOut_complete⟩
+
+theorem caseSelectOneHotStepOut_causal :
+    GadgetCausal (F := VestaFp) (H := H) (In := ListOf (Both Single StepOut)) (Out := StepOut)
+      (caseSelectOneHotStepOut (H := H)) := by
+  intro n cases hcases
+  simp only [caseSelectOneHotStepOut, allWires_listOf, allWires_both, allWires_single,
+    allWires_stepOut, opsCausal_scope, output_scope, size_scope] at hcases ⊢
+  let Q : Nat → StepOut (Lin VestaFp) → Prop := fun m o =>
+    AllWires.all (T := StepOut) (Lin.auxBelow m) o
+  have hctrl_in : AllWires.all (T := ListOf (Both Single Ptr)) (Lin.auxBelow n)
+      (cases.map fun p => (p.1, p.2.ctrl)) := by
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    exact ⟨(hcases p hp).1, (hcases p hp).2.1⟩
+  refine causal_bind_ptr (Q := Q)
+    (caseSelectOneHotPtr_causal (H := H) n _ hctrl_in) fun m1 ctrl hm1 hctrl => ?_
+  have henv_in : AllWires.all (T := ListOf (Both Single Ptr)) (Lin.auxBelow m1)
+      (cases.map fun p => (p.1, p.2.env)) := by
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    exact ⟨(hcases p hp).1.mono hm1,
+      (hcases p hp).2.2.1.1.mono hm1, (hcases p hp).2.2.1.2.mono hm1⟩
+  refine causal_bind_ptr (Q := Q)
+    (caseSelectOneHotPtr_causal (H := H) m1 _ henv_in) fun m2 env' hm2 henv => ?_
+  have hcont_in : AllWires.all (T := ListOf (Both Single Ptr)) (Lin.auxBelow m2)
+      (cases.map fun p => (p.1, p.2.cont)) := by
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    have hm12 : n ≤ m2 := Nat.le_trans hm1 hm2
+    exact ⟨(hcases p hp).1.mono hm12,
+      (hcases p hp).2.2.2.1.1.mono hm12, (hcases p hp).2.2.2.1.2.mono hm12⟩
+  refine causal_bind_ptr (Q := Q)
+    (caseSelectOneHotPtr_causal (H := H) m2 _ hcont_in) fun m3 cont hm3 hcont => ?_
+  have herr_in : AllWires.all (T := ListOf Pair) (Lin.auxBelow m3)
+      (cases.map fun p => (p.1, p.2.isErr)) := by
+    intro q hq
+    simp only [List.mem_map] at hq
+    obtain ⟨p, hp, rfl⟩ := hq
+    have hm13 : n ≤ m3 := Nat.le_trans hm1 (Nat.le_trans hm2 hm3)
+    exact ⟨(hcases p hp).1.mono hm13, (hcases p hp).2.2.2.2.mono hm13⟩
+  refine causal_bind_lin (Q := Q)
+    (caseSelectOneHot_causal (F := VestaFp) (H := H) m3 _ herr_in) fun m4 isErr hm4 herr => ?_
+  have hm14 : m1 ≤ m4 := Nat.le_trans hm2 (Nat.le_trans hm3 hm4)
+  have hm24 : m2 ≤ m4 := Nat.le_trans hm3 hm4
+  exact ⟨by simp, by
+    simpa [Q] using ⟨⟨hctrl.1.mono hm14, hctrl.2.mono hm14⟩,
+      ⟨henv.1.mono hm24, henv.2.mono hm24⟩,
+      ⟨hcont.1.mono hm4, hcont.2.mono hm4⟩, herr⟩⟩
+
+theorem caseSelectOneHotStepOut_verified :
+    (caseSelectOneHotStepOutSpec (H := H)).Verified (caseSelectOneHotStepOut (H := H)) :=
+  ⟨caseSelectOneHotStepOut_implements, caseSelectOneHotStepOut_causal⟩
+
+end PtrMuxGadgets
+
+/-! ## Unary Built-in Operator Dispatcher (`stepOp1`) -/
+
+section StepOp1
+
+variable {H : Type}
+
+/-- Advice condition for `stepOp1`: when `active = 0`, no advice is required; when `active = 1`,
+`proj h` must supply a valid pair preimage for `car`/`cdr` on `Tag.cons` and a valid commitment
+preimage for `open_`/`secret` on `Tag.comm`/`Tag.num`. -/
+def stepOp1PtrAdvice (proj : H → Store) (h : H)
+    (inp : Triple Single Ptr Ptr VestaFp) : Prop :=
+  let (active, opPtr, v) := inp
+  active = 0 ∨
+  (active = 1 ∧
+    (opPtr.tag = Tag.op → (opPtr.hash = VestaFp.ofNat 0 ∨ opPtr.hash = VestaFp.ofNat 1) →
+      v.tag = Tag.cons →
+      ∃ a b, (proj h).pairs[v.hash]? = some (a, b) ∧ Lang.hashPair a b = v.hash) ∧
+    (opPtr.tag = Tag.op → (opPtr.hash = VestaFp.ofNat 4 ∨ opPtr.hash = VestaFp.ofNat 5) →
+      (v.tag = Tag.comm ∨ v.tag = Tag.num) →
+      ∃ s p, (proj h).comms[v.hash]? = some (s, p) ∧ Lang.poseidonCommHash s p = v.hash))
+
+/-- Pointer-level postcondition of `stepOp1`. -/
+def stepOp1PtrPost (inp : Triple Single Ptr Ptr VestaFp) (out : Ptr VestaFp × VestaFp) : Prop :=
+  let (active, opPtr, v) := inp
+  let (res, isErr) := out
+  IsBool isErr ∧
+  (active = 1 →
+    if opPtr.tag ≠ Tag.op then isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 0 then
+      if v.tag = Tag.cons then isErr = 0 ∧ ∃ b, Lang.hashPair res b = v.hash
+      else if v.tag = Tag.nil then isErr = 0 ∧ res = nilPtr
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 1 then
+      if v.tag = Tag.cons then isErr = 0 ∧ ∃ a, Lang.hashPair a res = v.hash
+      else if v.tag = Tag.nil then isErr = 0 ∧ res = nilPtr
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 2 then
+      isErr = 0 ∧ res = if v.tag = Tag.cons then nilPtr else tPtr
+    else if opPtr.hash = VestaFp.ofNat 3 then
+      isErr = 0 ∧ res = ⟨Tag.comm, Lang.poseidonCommHash 0 v⟩
+    else if opPtr.hash = VestaFp.ofNat 4 then
+      if v.tag = Tag.comm ∨ v.tag = Tag.num then
+        isErr = 0 ∧ ∃ sec, Lang.poseidonCommHash sec res = v.hash
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 5 then
+      if v.tag = Tag.comm ∨ v.tag = Tag.num then
+        isErr = 0 ∧ ∃ sec payload, Lang.poseidonCommHash sec payload = v.hash ∧ res = ⟨Tag.num, sec⟩
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 6 then
+      if v.tag = Tag.num ∨ v.tag = Tag.u64 ∨ v.tag = Tag.comm then
+        isErr = 0 ∧ res = ⟨Tag.num, v.hash⟩
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 7 then
+      if v.tag = Tag.num then
+        isErr = 0 ∧ res = ⟨Tag.u64, VestaFp.ofNat (v.hash.toNat % 2 ^ 64)⟩
+      else if v.tag = Tag.u64 then
+        isErr = 0 ∧ res = ⟨Tag.u64, v.hash⟩
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 8 then
+      if v.tag = Tag.comm ∨ v.tag = Tag.num then
+        isErr = 0 ∧ res = ⟨Tag.comm, v.hash⟩
+      else isErr = 1
+    else isErr = 1)
+
+/-- Pointer-level specification of `stepOp1`. -/
+def stepOp1PtrSpec (proj : H → Store) :
+    Spec VestaFp H (Triple Single Ptr Ptr) (Both Ptr Single) where
+  pre inp := IsBool inp.1
+  advice h inp := stepOp1PtrAdvice proj h inp
+  post inp out := stepOp1PtrPost inp out
+
+private theorem op1_ne (i j : Nat) (hi : i < 13) (hj : j < 13) (hne : i ≠ j) :
+    VestaFp.ofNat i ≠ VestaFp.ofNat j :=
+  vestaFp_ofNat_ne_of_lt_100 (by omega) (by omega) hne
+
+private theorem isBool_opSum2 (x : VestaFp) {i j : Nat} (hi : i < 13) (hj : j < 13) (hne : i ≠ j) :
+    IsBool ((if x = VestaFp.ofNat i then (1 : VestaFp) else 0) +
+            (if x = VestaFp.ofNat j then 1 else 0)) := by
+  by_cases h1 : x = VestaFp.ofNat i
+  · subst h1; simp [op1_ne i j hi hj hne, IsBool]
+  · by_cases h2 : x = VestaFp.ofNat j
+    · subst h2; simp [op1_ne j i hj hi hne.symm, IsBool]
+    · simp [h1, h2, IsBool]
+
+private theorem isBool_tagSum2 (x : VestaFp) {t1 t2 : VestaFp} (hne : t1 ≠ t2) :
+    IsBool ((if x = t1 then (1 : VestaFp) else 0) + (if x = t2 then 1 else 0)) := by
+  by_cases h1 : x = t1
+  · subst h1; simp [hne, IsBool]
+  · by_cases h2 : x = t2
+    · subst h2; simp [hne.symm, IsBool]
+    · simp [h1, h2, IsBool]
+
+private theorem isBool_tagSum3 (x : VestaFp) {t1 t2 t3 : VestaFp}
+    (h12 : t1 ≠ t2) (h13 : t1 ≠ t3) (h23 : t2 ≠ t3) :
+    IsBool ((if x = t1 then (1 : VestaFp) else 0) +
+            (if x = t2 then 1 else 0) + (if x = t3 then 1 else 0)) := by
+  by_cases hx1 : x = t1
+  · subst hx1; simp [h12, h13, IsBool]
+  · by_cases hx2 : x = t2
+    · subst hx2; simp [h12.symm, h23, IsBool]
+    · by_cases hx3 : x = t3
+      · subst hx3; simp [h13.symm, h23.symm, IsBool]
+      · simp [hx1, hx2, hx3, IsBool]
+
+private theorem tag_nil_ne_cons : Tag.nil ≠ Tag.cons :=
+  tag_ne_of_toNat_ne (by simp)
+private theorem tag_comm_ne_num : Tag.comm ≠ Tag.num :=
+  tag_ne_of_toNat_ne (by simp)
+private theorem tag_num_ne_u64 : Tag.num ≠ Tag.u64 :=
+  tag_ne_of_toNat_ne (by simp)
+private theorem tag_num_ne_comm : Tag.num ≠ Tag.comm :=
+  tag_ne_of_toNat_ne (by simp)
+private theorem tag_u64_ne_comm : Tag.u64 ≠ Tag.comm :=
+  tag_ne_of_toNat_ne (by simp)
+
+private theorem isBool_weightedSum_op1 (h : VestaFp) (v0 v1 v2 v3 v4 v5 v6 v7 v8 : VestaFp)
+    (hv0 : IsBool v0) (hv1 : IsBool v1) (hv2 : IsBool v2) (hv3 : IsBool v3) (hv4 : IsBool v4)
+    (hv5 : IsBool v5) (hv6 : IsBool v6) (hv7 : IsBool v7) (hv8 : IsBool v8) :
+    IsBool (weightedSum [
+      (if h = VestaFp.ofNat 0 then 1 else 0, v0),
+      (if h = VestaFp.ofNat 1 then 1 else 0, v1),
+      (if h = VestaFp.ofNat 2 then 1 else 0, v2),
+      (if h = VestaFp.ofNat 3 then 1 else 0, v3),
+      (if h = VestaFp.ofNat 4 then 1 else 0, v4),
+      (if h = VestaFp.ofNat 5 then 1 else 0, v5),
+      (if h = VestaFp.ofNat 6 then 1 else 0, v6),
+      (if h = VestaFp.ofNat 7 then 1 else 0, v7),
+      (if h = VestaFp.ofNat 8 then 1 else 0, v8)
+    ]) := by
+  by_cases h0 : h = VestaFp.ofNat 0
+  · subst h0; simp [weightedSum, op1_ne, hv0]
+  by_cases h1 : h = VestaFp.ofNat 1
+  · subst h1; simp [weightedSum, op1_ne, hv1]
+  by_cases h2 : h = VestaFp.ofNat 2
+  · subst h2; simp [weightedSum, op1_ne, hv2]
+  by_cases h3 : h = VestaFp.ofNat 3
+  · subst h3; simp [weightedSum, op1_ne, hv3]
+  by_cases h4 : h = VestaFp.ofNat 4
+  · subst h4; simp [weightedSum, op1_ne, hv4]
+  by_cases h5 : h = VestaFp.ofNat 5
+  · subst h5; simp [weightedSum, op1_ne, hv5]
+  by_cases h6 : h = VestaFp.ofNat 6
+  · subst h6; simp [weightedSum, op1_ne, hv6]
+  by_cases h7 : h = VestaFp.ofNat 7
+  · subst h7; simp [weightedSum, op1_ne, hv7]
+  by_cases h8 : h = VestaFp.ofNat 8
+  · subst h8; simp [weightedSum, op1_ne, hv8]
+  simp [weightedSum, h0, h1, h2, h3, h4, h5, h6, h7, h8, IsBool]
+
+private theorem eq_ite_of_eq_ite {α : Type} {P : Prop} {d1 d2 : Decidable P} {x a b : α}
+    (h : x = @ite α P d1 a b) : x = @ite α P d2 a b := by
+  cases d1 <;> cases d2 <;> simp_all
+
+private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
+    (isOpTag opValid opCar opCdr opAtom opCommit opOpen opSecret opNum opU64 opComm
+      vIsNil vIsCons vIsNum vIsU64 vIsComm
+      carOrCdrCons activeConsUnpack : VestaFp)
+    (pair1 pair2 carRes cdrRes : Ptr VestaFp)
+    (commitH openOrSecretValid activeOpenComm commSec : VestaFp)
+    (commPayload : Ptr VestaFp)
+    (u64Num activeTrunc truncHash u64Hash okPerOp isOk : VestaFp)
+    (resVal : Ptr VestaFp)
+    (hisOpTag : isOpTag = if opPtr.tag = Tag.op then 1 else 0)
+    (hopValid : opValid = if active = 1 ∧ isOpTag = 1 then 1 else 0)
+    (hopCar : opCar = if opPtr.hash = VestaFp.ofNat 0 then 1 else 0)
+    (hopCdr : opCdr = if opPtr.hash = VestaFp.ofNat 1 then 1 else 0)
+    (hopAtom : opAtom = if opPtr.hash = VestaFp.ofNat 2 then 1 else 0)
+    (hopCommit : opCommit = if opPtr.hash = VestaFp.ofNat 3 then 1 else 0)
+    (hopOpen : opOpen = if opPtr.hash = VestaFp.ofNat 4 then 1 else 0)
+    (hopSecret : opSecret = if opPtr.hash = VestaFp.ofNat 5 then 1 else 0)
+    (hopNum : opNum = if opPtr.hash = VestaFp.ofNat 6 then 1 else 0)
+    (hopU64 : opU64 = if opPtr.hash = VestaFp.ofNat 7 then 1 else 0)
+    (hopComm : opComm = if opPtr.hash = VestaFp.ofNat 8 then 1 else 0)
+    (hvIsNil : vIsNil = if v.tag = Tag.nil then 1 else 0)
+    (hvIsCons : vIsCons = if v.tag = Tag.cons then 1 else 0)
+    (hvIsNum : vIsNum = if v.tag = Tag.num then 1 else 0)
+    (hvIsU64 : vIsU64 = if v.tag = Tag.u64 then 1 else 0)
+    (hvIsComm : vIsComm = if v.tag = Tag.comm then 1 else 0)
+    (hcarOrCdrCons : carOrCdrCons = if opCar + opCdr = 1 ∧ vIsCons = 1 then 1 else 0)
+    (hactiveConsUnpack : activeConsUnpack = if opValid = 1 ∧ carOrCdrCons = 1 then 1 else 0)
+    (hpairRes : activeConsUnpack = 1 → v.tag = Tag.cons ∧ Lang.hashPair pair1 pair2 = v.hash)
+    (hcarRes : carRes = if vIsCons = 1 then pair1 else nilPtr)
+    (hcdrRes : cdrRes = if vIsCons = 1 then pair2 else nilPtr)
+    (hcommitH : commitH = Lang.poseidonCommHash 0 v)
+    (hopenOrSecretValid : openOrSecretValid = if opOpen + opSecret = 1 ∧ vIsComm + vIsNum = 1 then 1 else 0)
+    (hactiveOpenComm : activeOpenComm = if opValid = 1 ∧ openOrSecretValid = 1 then 1 else 0)
+    (hcommRes : activeOpenComm = 1 → Lang.poseidonCommHash commSec commPayload = v.hash)
+    (hu64Num : u64Num = if opU64 = 1 ∧ vIsNum = 1 then 1 else 0)
+    (hactiveTrunc : activeTrunc = if opValid = 1 ∧ u64Num = 1 then 1 else 0)
+    (htruncHash : truncHash = if activeTrunc = 1 then VestaFp.ofNat (v.hash.toNat % 2 ^ 64) else 0)
+    (hu64Hash : u64Hash = if vIsNum = 1 then truncHash else v.hash)
+    (hokPerOp : okPerOp = weightedSum [
+      (opCar, vIsNil + vIsCons), (opCdr, vIsNil + vIsCons), (opAtom, 1), (opCommit, 1),
+      (opOpen, vIsComm + vIsNum), (opSecret, vIsComm + vIsNum),
+      (opNum, vIsNum + vIsU64 + vIsComm), (opU64, vIsNum + vIsU64), (opComm, vIsComm + vIsNum)])
+    (hisOk : isOk = if isOpTag = 1 ∧ okPerOp = 1 then 1 else 0)
+    (hresVal : resVal = weightedSumPtr [
+      (opCar, carRes), (opCdr, cdrRes),
+      (opAtom, if 1 - vIsCons = 1 then tPtr else nilPtr),
+      (opCommit, ⟨Tag.comm, commitH⟩), (opOpen, commPayload),
+      (opSecret, ⟨Tag.num, commSec⟩), (opNum, ⟨Tag.num, v.hash⟩),
+      (opU64, ⟨Tag.u64, u64Hash⟩), (opComm, ⟨Tag.comm, v.hash⟩)])
+    (hisOkB : IsBool isOk) :
+    stepOp1PtrPost (active, opPtr, v) (resVal, 1 - isOk) := by
+  rcases opPtr with ⟨opTag, opHash⟩
+  dsimp only at hisOpTag hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm
+  unfold stepOp1PtrPost
+  dsimp only
+  refine ⟨isBool_one_sub hisOkB, fun hact1 => ?_⟩
+  by_cases htag : opTag ≠ Tag.op
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true htag)]
+    have h0 : isOpTag = 0 := by simp [hisOpTag, htag]
+    have hok0 : isOk = 0 := by simp [hisOk, h0]
+    simp [hok0]
+  · rw [ite_eq_right_of_eq_false _ _ (eq_false htag)]
+    push Not at htag
+    have hisOpTag1 : isOpTag = 1 := by simp [hisOpTag, htag]
+    have hopValid1 : opValid = 1 := by simp [hopValid, hact1, hisOpTag1]
+    by_cases h0 : opHash = VestaFp.ofNat 0
+    · subst h0
+      simp only [↓reduceIte, op1_ne 0 1 (by omega) (by omega) (by omega),
+        op1_ne 0 2 (by omega) (by omega) (by omega), op1_ne 0 3 (by omega) (by omega) (by omega),
+        op1_ne 0 4 (by omega) (by omega) (by omega), op1_ne 0 5 (by omega) (by omega) (by omega),
+        op1_ne 0 6 (by omega) (by omega) (by omega), op1_ne 0 7 (by omega) (by omega) (by omega),
+        op1_ne 0 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+      have hok : okPerOp = vIsNil + vIsCons := by
+        simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64,
+          hopComm, weightedSum]
+      have hres : resVal = carRes := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom, hopCommit,
+          hopOpen, hopSecret, hopNum, hopU64, hopComm]
+      by_cases hcons : v.tag = Tag.cons
+      · have hnil : v.tag ≠ Tag.nil := hcons ▸ tag_nil_ne_cons.symm
+        have hvCons1 : vIsCons = 1 := by simp [hvIsCons, hcons]
+        have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
+        have hactUnp : activeConsUnpack = 1 := by
+          simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, hopCar, hopCdr, hvCons1]
+        have ⟨_, hpair⟩ := hpairRes hactUnp
+        simp only [hcons, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil0, hvCons1, zero_add, and_self,
+          sub_self, true_and]
+        simp only [hres, hcarRes, hvCons1, ↓reduceIte]
+        exact ⟨pair2, hpair⟩
+      · simp only [hcons, ↓reduceIte]
+        have hvCons0 : vIsCons = 0 := by simp [hvIsCons, hcons]
+        by_cases hnil : v.tag = Tag.nil
+        · have hvNil1 : vIsNil = 1 := by simp [hvIsNil, hnil]
+          simp only [hnil, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil1, hvCons0, add_zero, and_self,
+            sub_self, true_and]
+          simp [hres, hcarRes, hvCons0]
+        · have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
+          simp [hnil, hisOk, hisOpTag1, hok, hvNil0, hvCons0]
+    · simp only [h0, ↓reduceIte]
+      by_cases h1 : opHash = VestaFp.ofNat 1
+      · subst h1
+        simp only [↓reduceIte, op1_ne 1 0 (by omega) (by omega) (by omega),
+          op1_ne 1 2 (by omega) (by omega) (by omega), op1_ne 1 3 (by omega) (by omega) (by omega),
+          op1_ne 1 4 (by omega) (by omega) (by omega), op1_ne 1 5 (by omega) (by omega) (by omega),
+          op1_ne 1 6 (by omega) (by omega) (by omega), op1_ne 1 7 (by omega) (by omega) (by omega),
+          op1_ne 1 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+        have hok : okPerOp = vIsNil + vIsCons := by
+          simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64,
+            hopComm, weightedSum]
+        have hres : resVal = cdrRes := by
+          rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom, hopCommit,
+            hopOpen, hopSecret, hopNum, hopU64, hopComm]
+        by_cases hcons : v.tag = Tag.cons
+        · have hnil : v.tag ≠ Tag.nil := hcons ▸ tag_nil_ne_cons.symm
+          have hvCons1 : vIsCons = 1 := by simp [hvIsCons, hcons]
+          have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
+          have hactUnp : activeConsUnpack = 1 := by
+            simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, hopCar, hopCdr, hvCons1]
+          have ⟨_, hpair⟩ := hpairRes hactUnp
+          simp only [hcons, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil0, hvCons1, zero_add, and_self,
+            sub_self, true_and]
+          simp only [hres, hcdrRes, hvCons1, ↓reduceIte]
+          exact ⟨pair1, hpair⟩
+        · simp only [hcons, ↓reduceIte]
+          have hvCons0 : vIsCons = 0 := by simp [hvIsCons, hcons]
+          by_cases hnil : v.tag = Tag.nil
+          · have hvNil1 : vIsNil = 1 := by simp [hvIsNil, hnil]
+            simp only [hnil, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil1, hvCons0, add_zero, and_self,
+              sub_self, true_and]
+            simp [hres, hcdrRes, hvCons0]
+          · have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
+            simp [hnil, hisOk, hisOpTag1, hok, hvNil0, hvCons0]
+      · simp only [h1, ↓reduceIte]
+        by_cases h2 : opHash = VestaFp.ofNat 2
+        · subst h2
+          simp only [↓reduceIte, op1_ne 2 0 (by omega) (by omega) (by omega),
+            op1_ne 2 1 (by omega) (by omega) (by omega), op1_ne 2 3 (by omega) (by omega) (by omega),
+            op1_ne 2 4 (by omega) (by omega) (by omega), op1_ne 2 5 (by omega) (by omega) (by omega),
+            op1_ne 2 6 (by omega) (by omega) (by omega), op1_ne 2 7 (by omega) (by omega) (by omega),
+            op1_ne 2 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+          have hok : okPerOp = 1 := by
+            simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64,
+              hopComm, weightedSum]
+          have hres : resVal = if 1 - vIsCons = 1 then tPtr else nilPtr := by
+            rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom, hopCommit,
+              hopOpen, hopSecret, hopNum, hopU64, hopComm]
+          refine ⟨by simp [hisOk, hisOpTag1, hok], ?_⟩
+          rw [hres, hvIsCons]
+          by_cases hc' : v.tag = Tag.cons <;> simp [hc']
+        · simp only [h2, ↓reduceIte]
+          by_cases h3 : opHash = VestaFp.ofNat 3
+          · subst h3
+            simp only [↓reduceIte, op1_ne 3 0 (by omega) (by omega) (by omega),
+              op1_ne 3 1 (by omega) (by omega) (by omega), op1_ne 3 2 (by omega) (by omega) (by omega),
+              op1_ne 3 4 (by omega) (by omega) (by omega), op1_ne 3 5 (by omega) (by omega) (by omega),
+              op1_ne 3 6 (by omega) (by omega) (by omega), op1_ne 3 7 (by omega) (by omega) (by omega),
+              op1_ne 3 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+            have hok : okPerOp = 1 := by
+              simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum,
+                hopU64, hopComm, weightedSum]
+            refine ⟨by simp [hisOk, hisOpTag1, hok], ?_⟩
+            rw [hresVal]
+            simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom, hopCommit, hopOpen,
+              hopSecret, hopNum, hopU64, hopComm, hcommitH]
+          · simp only [h3, ↓reduceIte]
+            by_cases h4 : opHash = VestaFp.ofNat 4
+            · subst h4
+              simp only [↓reduceIte, op1_ne 4 0 (by omega) (by omega) (by omega),
+                op1_ne 4 1 (by omega) (by omega) (by omega), op1_ne 4 2 (by omega) (by omega) (by omega),
+                op1_ne 4 3 (by omega) (by omega) (by omega), op1_ne 4 5 (by omega) (by omega) (by omega),
+                op1_ne 4 6 (by omega) (by omega) (by omega), op1_ne 4 7 (by omega) (by omega) (by omega),
+                op1_ne 4 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+              have hok : okPerOp = vIsComm + vIsNum := by
+                simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum,
+                  hopU64, hopComm, weightedSum]
+              have hres : resVal = commPayload := by
+                rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom, hopCommit,
+                  hopOpen, hopSecret, hopNum, hopU64, hopComm]
+              by_cases hcn : v.tag = Tag.comm ∨ v.tag = Tag.num
+              · have hcn1 : vIsComm + vIsNum = 1 := by
+                  rcases hcn with hc' | hn'
+                  · simp [hvIsComm, hvIsNum, hc', tag_comm_ne_num]
+                  · simp [hvIsComm, hvIsNum, hn', tag_comm_ne_num.symm]
+                have hactO : activeOpenComm = 1 := by
+                  simp [hactiveOpenComm, hopValid1, hopenOrSecretValid, hopOpen, hopSecret, hcn1]
+                simp only [hcn, ↓reduceIte, hisOk, hisOpTag1, hok, hcn1, and_self, sub_self, true_and]
+                rw [hres]
+                exact ⟨commSec, hcommRes hactO⟩
+              · push Not at hcn
+                have hcn0 : vIsComm + vIsNum = 0 := by simp [hvIsComm, hvIsNum, hcn.1, hcn.2]
+                simp [hcn.1, hcn.2, hisOk, hisOpTag1, hok, hcn0]
+            · simp only [h4, ↓reduceIte]
+              by_cases h5 : opHash = VestaFp.ofNat 5
+              · subst h5
+                simp only [↓reduceIte, op1_ne 5 0 (by omega) (by omega) (by omega),
+                  op1_ne 5 1 (by omega) (by omega) (by omega), op1_ne 5 2 (by omega) (by omega) (by omega),
+                  op1_ne 5 3 (by omega) (by omega) (by omega), op1_ne 5 4 (by omega) (by omega) (by omega),
+                  op1_ne 5 6 (by omega) (by omega) (by omega), op1_ne 5 7 (by omega) (by omega) (by omega),
+                  op1_ne 5 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+                have hok : okPerOp = vIsComm + vIsNum := by
+                  simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum,
+                    hopU64, hopComm, weightedSum]
+                have hres : resVal = ⟨Tag.num, commSec⟩ := by
+                  rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom,
+                    hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm]
+                by_cases hcn : v.tag = Tag.comm ∨ v.tag = Tag.num
+                · have hcn1 : vIsComm + vIsNum = 1 := by
+                    rcases hcn with hc' | hn'
+                    · simp [hvIsComm, hvIsNum, hc', tag_comm_ne_num]
+                    · simp [hvIsComm, hvIsNum, hn', tag_comm_ne_num.symm]
+                  have hactO : activeOpenComm = 1 := by
+                    simp [hactiveOpenComm, hopValid1, hopenOrSecretValid, hopOpen, hopSecret, hcn1]
+                  simp only [hcn, ↓reduceIte, hisOk, hisOpTag1, hok, hcn1, and_self, sub_self,
+                    true_and]
+                  exact ⟨commSec, commPayload, hcommRes hactO, hres⟩
+                · push Not at hcn
+                  have hcn0 : vIsComm + vIsNum = 0 := by simp [hvIsComm, hvIsNum, hcn.1, hcn.2]
+                  simp [hcn.1, hcn.2, hisOk, hisOpTag1, hok, hcn0]
+              · simp only [h5, ↓reduceIte]
+                by_cases h6 : opHash = VestaFp.ofNat 6
+                · subst h6
+                  simp only [↓reduceIte, op1_ne 6 0 (by omega) (by omega) (by omega),
+                    op1_ne 6 1 (by omega) (by omega) (by omega), op1_ne 6 2 (by omega) (by omega) (by omega),
+                    op1_ne 6 3 (by omega) (by omega) (by omega), op1_ne 6 4 (by omega) (by omega) (by omega),
+                    op1_ne 6 5 (by omega) (by omega) (by omega), op1_ne 6 7 (by omega) (by omega) (by omega),
+                    op1_ne 6 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+                  have hok : okPerOp = vIsNum + vIsU64 + vIsComm := by
+                    simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum,
+                      hopU64, hopComm, weightedSum]
+                  have hres : resVal = ⟨Tag.num, v.hash⟩ := by
+                    rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom,
+                      hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm]
+                  by_cases hty : v.tag = Tag.num ∨ v.tag = Tag.u64 ∨ v.tag = Tag.comm
+                  · have hty1 : vIsNum + vIsU64 + vIsComm = 1 := by
+                      rcases hty with ht | ht | ht
+                      · simp [hvIsNum, hvIsU64, hvIsComm, ht, tag_num_ne_u64, tag_num_ne_comm]
+                      · simp [hvIsNum, hvIsU64, hvIsComm, ht, tag_num_ne_u64.symm, tag_u64_ne_comm]
+                      · simp [hvIsNum, hvIsU64, hvIsComm, ht, tag_num_ne_comm.symm, tag_u64_ne_comm.symm]
+                    simp only [hty, ↓reduceIte, hisOk, hisOpTag1, hok, hty1, and_self, sub_self,
+                      true_and]
+                    exact hres
+                  · push Not at hty
+                    have hty0 : vIsNum + vIsU64 + vIsComm = 0 := by
+                      simp [hvIsNum, hvIsU64, hvIsComm, hty.1, hty.2.1, hty.2.2]
+                    simp [hty.1, hty.2.1, hty.2.2, hisOk, hisOpTag1, hok, hty0]
+                · simp only [h6, ↓reduceIte]
+                  by_cases h7 : opHash = VestaFp.ofNat 7
+                  · subst h7
+                    simp only [↓reduceIte, op1_ne 7 0 (by omega) (by omega) (by omega),
+                      op1_ne 7 1 (by omega) (by omega) (by omega), op1_ne 7 2 (by omega) (by omega) (by omega),
+                      op1_ne 7 3 (by omega) (by omega) (by omega), op1_ne 7 4 (by omega) (by omega) (by omega),
+                      op1_ne 7 5 (by omega) (by omega) (by omega), op1_ne 7 6 (by omega) (by omega) (by omega),
+                      op1_ne 7 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+                    have hok : okPerOp = vIsNum + vIsU64 := by
+                      simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret,
+                        hopNum, hopU64, hopComm, weightedSum]
+                    have hres : resVal = ⟨Tag.u64, u64Hash⟩ := by
+                      rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom,
+                        hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm]
+                    by_cases hnum : v.tag = Tag.num
+                    · have hvNum1 : vIsNum = 1 := by simp [hvIsNum, hnum]
+                      have hvU64_0 : vIsU64 = 0 := by simp [hvIsU64, hnum, tag_num_ne_u64]
+                      have hactT : activeTrunc = 1 := by
+                        simp [hactiveTrunc, hopValid1, hu64Num, hopU64, hvNum1]
+                      simp only [hnum, ↓reduceIte, hisOk, hisOpTag1, hok, hvNum1, hvU64_0,
+                        add_zero, and_self, sub_self, true_and]
+                      simp [hres, hu64Hash, hvNum1, htruncHash, hactT]
+                    · simp only [hnum, ↓reduceIte]
+                      have hvNum0 : vIsNum = 0 := by simp [hvIsNum, hnum]
+                      by_cases hu64t : v.tag = Tag.u64
+                      · have hvU64_1 : vIsU64 = 1 := by simp [hvIsU64, hu64t]
+                        simp only [hu64t, ↓reduceIte, hisOk, hisOpTag1, hok, hvNum0, hvU64_1,
+                          zero_add, and_self, sub_self, true_and]
+                        simp [hres, hu64Hash, hvNum0]
+                      · have hvU64_0 : vIsU64 = 0 := by simp [hvIsU64, hu64t]
+                        simp [hu64t, hisOk, hisOpTag1, hok, hvNum0, hvU64_0]
+                  · simp only [h7, ↓reduceIte]
+                    by_cases h8 : opHash = VestaFp.ofNat 8
+                    · subst h8
+                      simp only [↓reduceIte, op1_ne 8 0 (by omega) (by omega) (by omega),
+                        op1_ne 8 1 (by omega) (by omega) (by omega), op1_ne 8 2 (by omega) (by omega) (by omega),
+                        op1_ne 8 3 (by omega) (by omega) (by omega), op1_ne 8 4 (by omega) (by omega) (by omega),
+                        op1_ne 8 5 (by omega) (by omega) (by omega), op1_ne 8 6 (by omega) (by omega) (by omega),
+                        op1_ne 8 7 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+                      have hok : okPerOp = vIsComm + vIsNum := by
+                        simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret,
+                          hopNum, hopU64, hopComm, weightedSum]
+                      have hres : resVal = ⟨Tag.comm, v.hash⟩ := by
+                        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom,
+                          hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm]
+                      by_cases hcn : v.tag = Tag.comm ∨ v.tag = Tag.num
+                      · have hcn1 : vIsComm + vIsNum = 1 := by
+                          rcases hcn with hc' | hn'
+                          · simp [hvIsComm, hvIsNum, hc', tag_comm_ne_num]
+                          · simp [hvIsComm, hvIsNum, hn', tag_comm_ne_num.symm]
+                        simp only [hcn, ↓reduceIte, hisOk, hisOpTag1, hok, hcn1, and_self, sub_self,
+                          true_and]
+                        exact hres
+                      · push Not at hcn
+                        have hcn0 : vIsComm + vIsNum = 0 := by simp [hvIsComm, hvIsNum, hcn.1, hcn.2]
+                        simp [hcn.1, hcn.2, hisOk, hisOpTag1, hok, hcn0]
+                    · simp only [h8, ↓reduceIte]
+                      have hok0 : okPerOp = 0 := by
+                        simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret,
+                          hopNum, hopU64, hopComm, h0, h1, h2, h3, h4, h5, h6, h7, h8, weightedSum]
+                      simp [hisOk, hisOpTag1, hok0]
+
+theorem stepOp1Ptr_sound (proj : H → Store) :
+    (stepOp1PtrSpec (H := H) proj).Sound
+      (fun inp => stepOp1 (H := H) proj inp.1 inp.2.1 inp.2.2) := by
+  intro n env ⟨active, opPtr, v⟩ hpre hc
+  simp only [stepOp1PtrSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre ⊢
+  dsimp only [stepOp1] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  let P : Ptr (Lin VestaFp) × Lin VestaFp → Prop := fun out =>
+    stepOp1PtrPost (active.eval env, ⟨opPtr.tag.eval env, opPtr.hash.eval env⟩,
+      ⟨v.tag.eval env, v.hash.eval env⟩)
+      (⟨out.1.tag.eval env, out.1.hash.eval env⟩, out.2.eval env)
+  have hisEq := (isEqual_verified (F := VestaFp) (H := H)).sound
+  have hAnd := boolAnd_sound (F := VestaFp) (H := H)
+  refine bind_sound_step (P := P) (x := (opPtr.tag, .const Tag.op)) hisEq hc trivial
+    fun isOpTag _ hisOpTag hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisOpTag
+  have hisOpTagB : IsBool (isOpTag.eval env) := by rw [hisOpTag]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (active, isOpTag)) hAnd hc ⟨hpre, hisOpTagB⟩
+    fun opValid _ hopValid hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hopValid
+  have hopValidB : IsBool (opValid.eval env) := by rw [hopValid]; split_ifs <;> simp [IsBool]
+  -- 9 op selectors
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 0))) hisEq hc trivial fun opCar _ hopCar hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 1))) hisEq hc trivial fun opCdr _ hopCdr hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 2))) hisEq hc trivial fun opAtom _ hopAtom hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 3))) hisEq hc trivial fun opCommit _ hopCommit hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 4))) hisEq hc trivial fun opOpen _ hopOpen hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 5))) hisEq hc trivial fun opSecret _ hopSecret hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 6))) hisEq hc trivial fun opNum _ hopNum hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 7))) hisEq hc trivial fun opU64 _ hopU64 hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 8))) hisEq hc trivial fun opComm _ hopComm hc => ?_
+  -- 5 value tag selectors
+  refine bind_sound_step (P := P) (x := (v.tag, .const Tag.nil)) hisEq hc trivial fun vIsNil _ hvIsNil hc => ?_
+  refine bind_sound_step (P := P) (x := (v.tag, .const Tag.cons)) hisEq hc trivial fun vIsCons _ hvIsCons hc => ?_
+  refine bind_sound_step (P := P) (x := (v.tag, .const Tag.num)) hisEq hc trivial fun vIsNum _ hvIsNum hc => ?_
+  refine bind_sound_step (P := P) (x := (v.tag, .const Tag.u64)) hisEq hc trivial fun vIsU64 _ hvIsU64 hc => ?_
+  refine bind_sound_step (P := P) (x := (v.tag, .const Tag.comm)) hisEq hc trivial fun vIsComm _ hvIsComm hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm hvIsNil hvIsCons hvIsNum hvIsU64 hvIsComm
+  have hvIsConsB : IsBool (vIsCons.eval env) := by rw [hvIsCons]; split_ifs <;> simp [IsBool]
+  have hvIsNumB : IsBool (vIsNum.eval env) := by rw [hvIsNum]; split_ifs <;> simp [IsBool]
+  have hopU64B : IsBool (opU64.eval env) := by rw [hopU64]; split_ifs <;> simp [IsBool]
+  have hCarCdrB : IsBool ((opCar + opCdr).eval env) := by
+    rw [Lin.eval_add, hopCar, hopCdr]
+    exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  have hOpenSecB : IsBool ((opOpen + opSecret).eval env) := by
+    rw [Lin.eval_add, hopOpen, hopSecret]
+    exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  have hvCommNumB : IsBool ((vIsComm + vIsNum).eval env) := by
+    rw [Lin.eval_add, hvIsComm, hvIsNum]
+    exact isBool_tagSum2 _ tag_comm_ne_num
+  -- car / cdr
+  refine bind_sound_step (P := P) (x := (opCar + opCdr, vIsCons)) hAnd hc ⟨hCarCdrB, hvIsConsB⟩
+    fun carOrCdrCons _ hcarOrCdrCons hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hcarOrCdrCons
+  have hcarOrCdrConsB : IsBool (carOrCdrCons.eval env) := by rw [hcarOrCdrCons]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opValid, carOrCdrCons)) hAnd hc ⟨hopValidB, hcarOrCdrConsB⟩
+    fun activeConsUnpack _ hactiveConsUnpack hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveConsUnpack
+  refine bind_sound_step (P := P) (x := (activeConsUnpack, v))
+    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons) hc trivial
+    fun pairRes _ hpairRes hc => ?_
+  simp only [condUnconsPairSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpairRes
+  refine bind_sound_step (P := P) (x := (vIsCons, pairRes.1, nilPtrLin)) (selectPtr_sound (H := H))
+    hc hvIsConsB fun carRes _ hcarRes hc => ?_
+  refine bind_sound_step (P := P) (x := (vIsCons, pairRes.2, nilPtrLin)) (selectPtr_sound (H := H))
+    hc hvIsConsB fun cdrRes _ hcdrRes hc => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    at hcarRes hcdrRes
+  -- commit
+  refine bind_sound_step (P := P) (x := ((0 : Lin VestaFp), v))
+    (poseidonCommHashCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
+    fun commitH _ hcommitH hc => ?_
+  simp only [poseidonCommHashCompactSpec, evalShape_both, evalShape_single, evalShape_ptr,
+    Lin.eval_zero, poseidonCommHash_eq_lang] at hcommitH
+  -- open / secret
+  refine bind_sound_step (P := P) (x := (opOpen + opSecret, vIsComm + vIsNum)) hAnd hc
+    ⟨hOpenSecB, hvCommNumB⟩ fun openOrSecretValid _ hopenOrSecretValid hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hopenOrSecretValid
+  have hopenOrSecretValidB : IsBool (openOrSecretValid.eval env) := by
+    rw [hopenOrSecretValid]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opValid, openOrSecretValid)) hAnd hc
+    ⟨hopValidB, hopenOrSecretValidB⟩ fun activeOpenComm _ hactiveOpenComm hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveOpenComm
+  refine bind_sound_step (P := P) (x := (activeOpenComm, v.hash))
+    (condOpenComm_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
+    fun commRes _ hcommRes hc => ?_
+  simp only [condOpenCommSpec, evalShape_both, evalShape_single, evalShape_ptr,
+    poseidonCommHash_eq_lang] at hcommRes
+  -- u64 truncate
+  refine bind_sound_step (P := P) (x := (opU64, vIsNum)) hAnd hc ⟨hopU64B, hvIsNumB⟩
+    fun u64Num _ hu64Num hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64Num
+  have hu64NumB : IsBool (u64Num.eval env) := by rw [hu64Num]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opValid, u64Num)) hAnd hc ⟨hopValidB, hu64NumB⟩
+    fun activeTrunc _ hactiveTrunc hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveTrunc
+  have hactiveTruncB : IsBool (activeTrunc.eval env) := by rw [hactiveTrunc]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (activeTrunc, v.hash))
+    (u64Truncate_sound (F := VestaFp) (H := H) 255 vestaFp_mod_le_255) hc hactiveTruncB
+    fun truncHash _ htruncHash hc => ?_
+  simp only [u64TruncateSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at htruncHash
+  refine bind_sound_step (P := P) (x := (vIsNum, truncHash, v.hash))
+    (select_sound (F := VestaFp) (H := H)) hc hvIsNumB fun u64Hash _ hu64Hash hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single] at hu64Hash
+  -- okPerOp, isOk, resVal
+  refine bind_sound_step (P := P)
+    (caseSelect_implements (F := VestaFp) (H := H)).sound hc trivial fun okPerOp _ hokPerOp hc => ?_
+  simp only [caseSelectSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_add, Lin.eval_one] at hokPerOp
+  have hokPerOpB : IsBool (okPerOp.eval env) := by
+    rw [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm,
+      hvIsNil, hvIsCons, hvIsNum, hvIsU64, hvIsComm]
+    exact isBool_weightedSum_op1 _ _ _ _ _ _ _ _ _ _
+      (isBool_tagSum2 _ tag_nil_ne_cons)
+      (isBool_tagSum2 _ tag_nil_ne_cons)
+      IsBool.one IsBool.one
+      (isBool_tagSum2 _ tag_comm_ne_num)
+      (isBool_tagSum2 _ tag_comm_ne_num)
+      (isBool_tagSum3 _ tag_num_ne_u64 tag_num_ne_comm tag_u64_ne_comm)
+      (isBool_tagSum2 _ tag_num_ne_u64)
+      (isBool_tagSum2 _ tag_comm_ne_num)
+  refine bind_sound_step (P := P) (x := (isOpTag, okPerOp)) hAnd hc ⟨hisOpTagB, hokPerOpB⟩
+    fun isOk _ hisOk hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hisOk
+  have hisOkB : IsBool (isOk.eval env) := by rw [hisOk]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (caseSelectPtr_sound (H := H)) hc trivial
+    fun resVal _ hresVal _ => ?_
+  simp only [caseSelectPtrSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_const] at hresVal
+  simp only [P, Circuit.output_pure, Lin.eval_sub, Lin.eval_one]
+  exact stepOp1Ptr_post_aux (active.eval env) ⟨opPtr.tag.eval env, opPtr.hash.eval env⟩
+    ⟨v.tag.eval env, v.hash.eval env⟩
+    (isOpTag.eval env) (opValid.eval env)
+    (opCar.eval env) (opCdr.eval env) (opAtom.eval env) (opCommit.eval env)
+    (opOpen.eval env) (opSecret.eval env) (opNum.eval env) (opU64.eval env) (opComm.eval env)
+    (vIsNil.eval env) (vIsCons.eval env) (vIsNum.eval env) (vIsU64.eval env) (vIsComm.eval env)
+    (carOrCdrCons.eval env) (activeConsUnpack.eval env)
+    ⟨pairRes.1.tag.eval env, pairRes.1.hash.eval env⟩
+    ⟨pairRes.2.tag.eval env, pairRes.2.hash.eval env⟩
+    ⟨carRes.tag.eval env, carRes.hash.eval env⟩
+    ⟨cdrRes.tag.eval env, cdrRes.hash.eval env⟩
+    (commitH.eval env)
+    (openOrSecretValid.eval env) (activeOpenComm.eval env)
+    (commRes.1.eval env) ⟨commRes.2.tag.eval env, commRes.2.hash.eval env⟩
+    (u64Num.eval env) (activeTrunc.eval env) (truncHash.eval env) (u64Hash.eval env)
+    (okPerOp.eval env) (isOk.eval env)
+    ⟨resVal.tag.eval env, resVal.hash.eval env⟩
+    (eq_ite_of_eq_ite hisOpTag) (eq_ite_of_eq_ite hopValid)
+    (eq_ite_of_eq_ite hopCar) (eq_ite_of_eq_ite hopCdr) (eq_ite_of_eq_ite hopAtom)
+    (eq_ite_of_eq_ite hopCommit) (eq_ite_of_eq_ite hopOpen) (eq_ite_of_eq_ite hopSecret)
+    (eq_ite_of_eq_ite hopNum) (eq_ite_of_eq_ite hopU64) (eq_ite_of_eq_ite hopComm)
+    (eq_ite_of_eq_ite hvIsNil) (eq_ite_of_eq_ite hvIsCons) (eq_ite_of_eq_ite hvIsNum)
+    (eq_ite_of_eq_ite hvIsU64) (eq_ite_of_eq_ite hvIsComm)
+    (by rw [Lin.eval_add] at hcarOrCdrCons; exact eq_ite_of_eq_ite hcarOrCdrCons)
+    (eq_ite_of_eq_ite hactiveConsUnpack)
+    (fun hact => by
+      have ⟨ht, hh⟩ := hpairRes hact
+      rw [poseidonHashPtrs_eq_lang] at hh
+      exact ⟨ht, hh⟩)
+    (eq_ite_of_eq_ite hcarRes) (eq_ite_of_eq_ite hcdrRes) hcommitH
+    (by rw [Lin.eval_add, Lin.eval_add] at hopenOrSecretValid; exact eq_ite_of_eq_ite hopenOrSecretValid)
+    (eq_ite_of_eq_ite hactiveOpenComm) hcommRes
+    (eq_ite_of_eq_ite hu64Num) (eq_ite_of_eq_ite hactiveTrunc)
+    (eq_ite_of_eq_ite htruncHash) (eq_ite_of_eq_ite hu64Hash)
+    hokPerOp (eq_ite_of_eq_ite hisOk)
+    (by
+      have hbt := evalShape_boolPtrLin env (1 - vIsCons) (by
+        simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hvIsConsB)
+      simp only [evalShape_ptr, Lin.eval_sub, Lin.eval_one] at hbt
+      rw [hbt] at hresVal
+      exact hresVal)
+    hisOkB
+
+theorem stepOp1Ptr_complete (proj : H → Store) :
+    (stepOp1PtrSpec (H := H) proj).Complete
+      (fun inp => stepOp1 (H := H) proj inp.1 inp.2.1 inp.2.2) := by
+  intro n h env ⟨active, opPtr, v⟩ hpre hadv hh
+  simp only [stepOp1PtrSpec, stepOp1PtrAdvice, evalShape_both, evalShape_single, evalShape_ptr]
+    at hpre hadv
+  dsimp only [stepOp1] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  have hisEq := (isEqual_verified (F := VestaFp) (H := H)).implements
+  have hAnd := boolAnd_implements (F := VestaFp) (H := H)
+  refine bind_complete_step (x := (opPtr.tag, .const Tag.op)) hisEq hh trivial trivial
+    fun isOpTag _ hisOpTag hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisOpTag
+  have hisOpTagB : IsBool (isOpTag.eval env) := by rw [hisOpTag]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (active, isOpTag)) hAnd hh ⟨hpre, hisOpTagB⟩ trivial
+    fun opValid _ hopValid hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hopValid
+  have hopValidB : IsBool (opValid.eval env) := by rw [hopValid]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 0))) hisEq hh trivial trivial fun opCar _ hopCar hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 1))) hisEq hh trivial trivial fun opCdr _ hopCdr hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 2))) hisEq hh trivial trivial fun opAtom _ hopAtom hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 3))) hisEq hh trivial trivial fun opCommit _ hopCommit hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 4))) hisEq hh trivial trivial fun opOpen _ hopOpen hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 5))) hisEq hh trivial trivial fun opSecret _ hopSecret hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 6))) hisEq hh trivial trivial fun opNum _ hopNum hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 7))) hisEq hh trivial trivial fun opU64 _ hopU64 hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 8))) hisEq hh trivial trivial fun opComm _ hopComm hh => ?_
+  refine bind_complete_step (x := (v.tag, .const Tag.nil)) hisEq hh trivial trivial fun vIsNil _ hvIsNil hh => ?_
+  refine bind_complete_step (x := (v.tag, .const Tag.cons)) hisEq hh trivial trivial fun vIsCons _ hvIsCons hh => ?_
+  refine bind_complete_step (x := (v.tag, .const Tag.num)) hisEq hh trivial trivial fun vIsNum _ hvIsNum hh => ?_
+  refine bind_complete_step (x := (v.tag, .const Tag.u64)) hisEq hh trivial trivial fun vIsU64 _ hvIsU64 hh => ?_
+  refine bind_complete_step (x := (v.tag, .const Tag.comm)) hisEq hh trivial trivial fun vIsComm _ hvIsComm hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm hvIsNil hvIsCons hvIsNum hvIsU64 hvIsComm
+  have hvIsConsB : IsBool (vIsCons.eval env) := by rw [hvIsCons]; split_ifs <;> simp [IsBool]
+  have hvIsNumB : IsBool (vIsNum.eval env) := by rw [hvIsNum]; split_ifs <;> simp [IsBool]
+  have hopU64B : IsBool (opU64.eval env) := by rw [hopU64]; split_ifs <;> simp [IsBool]
+  have hCarCdrB : IsBool ((opCar + opCdr).eval env) := by
+    rw [Lin.eval_add, hopCar, hopCdr]
+    exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  have hOpenSecB : IsBool ((opOpen + opSecret).eval env) := by
+    rw [Lin.eval_add, hopOpen, hopSecret]
+    exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  have hvCommNumB : IsBool ((vIsComm + vIsNum).eval env) := by
+    rw [Lin.eval_add, hvIsComm, hvIsNum]
+    exact isBool_tagSum2 _ tag_comm_ne_num
+  refine bind_complete_step (x := (opCar + opCdr, vIsCons)) hAnd hh ⟨hCarCdrB, hvIsConsB⟩ trivial
+    fun carOrCdrCons _ hcarOrCdrCons hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hcarOrCdrCons
+  have hcarOrCdrConsB : IsBool (carOrCdrCons.eval env) := by rw [hcarOrCdrCons]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opValid, carOrCdrCons)) hAnd hh ⟨hopValidB, hcarOrCdrConsB⟩
+    trivial fun activeConsUnpack _ hactiveConsUnpack hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveConsUnpack
+  have hconsAdv : (condUnconsPairSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons).advice h
+      (evalShape (In := Both Single Ptr) env (activeConsUnpack, v)) := by
+    simp only [condUnconsPairSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    by_cases hact : activeConsUnpack.eval env = 1
+    · right
+      have ⟨hopV1, hcc1⟩ : opValid.eval env = 1 ∧ carOrCdrCons.eval env = 1 := by
+        rw [hactiveConsUnpack] at hact
+        split_ifs at hact with hc'
+        · exact hc'
+        · exact absurd hact zero_ne_one
+      have ⟨hact1, htag1⟩ : active.eval env = 1 ∧ isOpTag.eval env = 1 := by
+        rw [hopValid] at hopV1
+        split_ifs at hopV1 with hc'
+        · exact hc'
+        · exact absurd hopV1 zero_ne_one
+      have htagEq : opPtr.tag.eval env = Tag.op := by
+        rw [hisOpTag] at htag1; split_ifs at htag1 with h'; exact h'; exact absurd htag1 zero_ne_one
+      have ⟨hsum1, hvcons1⟩ : (opCar + opCdr).eval env = 1 ∧ vIsCons.eval env = 1 := by
+        rw [hcarOrCdrCons] at hcc1
+        split_ifs at hcc1 with hc'
+        · exact hc'
+        · exact absurd hcc1 zero_ne_one
+      have hvtag : v.tag.eval env = Tag.cons := by
+        rw [hvIsCons] at hvcons1; split_ifs at hvcons1 with h'; exact h'; exact absurd hvcons1 zero_ne_one
+      have hcc_or : opPtr.hash.eval env = VestaFp.ofNat 0 ∨ opPtr.hash.eval env = VestaFp.ofNat 1 := by
+        rw [Lin.eval_add, hopCar, hopCdr] at hsum1
+        by_cases h0' : opPtr.hash.eval env = VestaFp.ofNat 0
+        · exact Or.inl h0'
+        · by_cases h1' : opPtr.hash.eval env = VestaFp.ofNat 1
+          · exact Or.inr h1'
+          · simp [h0', h1'] at hsum1
+      rcases hadv with h0' | ⟨_, hpairAdv, _⟩
+      · exact absurd (h0'.symm.trans hact1) zero_ne_one
+      · obtain ⟨a, b, hpre', hhash'⟩ := hpairAdv htagEq hcc_or hvtag
+        exact ⟨hact, hvtag, a, b, hpre', hhash'⟩
+    · left
+      rw [hactiveConsUnpack] at hact ⊢
+      split_ifs at hact ⊢
+      · exact absurd rfl hact
+      · rfl
+  refine bind_complete_step (x := (activeConsUnpack, v))
+    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons)
+    hh trivial hconsAdv fun pairRes _ _ hh => ?_
+  refine bind_complete_step (x := (vIsCons, pairRes.1, nilPtrLin)) (selectPtr_implements (H := H))
+    hh hvIsConsB trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (vIsCons, pairRes.2, nilPtrLin)) (selectPtr_implements (H := H))
+    hh hvIsConsB trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := ((0 : Lin VestaFp), v))
+    (poseidonCommHashCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params)
+    hh trivial trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (opOpen + opSecret, vIsComm + vIsNum)) hAnd hh
+    ⟨hOpenSecB, hvCommNumB⟩ trivial fun openOrSecretValid _ hopenOrSecretValid hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hopenOrSecretValid
+  have hopenOrSecretValidB : IsBool (openOrSecretValid.eval env) := by
+    rw [hopenOrSecretValid]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opValid, openOrSecretValid)) hAnd hh
+    ⟨hopValidB, hopenOrSecretValidB⟩ trivial fun activeOpenComm _ hactiveOpenComm hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveOpenComm
+  have hcommAdv : (condOpenCommSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).advice h
+      (evalShape (In := Pair) env (activeOpenComm, v.hash)) := by
+    simp only [condOpenCommSpec, evalShape_both, evalShape_single]
+    by_cases hact : activeOpenComm.eval env = 1
+    · right
+      have ⟨hopV1, hos1⟩ : opValid.eval env = 1 ∧ openOrSecretValid.eval env = 1 := by
+        rw [hactiveOpenComm] at hact
+        split_ifs at hact with hc'
+        · exact hc'
+        · exact absurd hact zero_ne_one
+      have ⟨hact1, htag1⟩ : active.eval env = 1 ∧ isOpTag.eval env = 1 := by
+        rw [hopValid] at hopV1
+        split_ifs at hopV1 with hc'
+        · exact hc'
+        · exact absurd hopV1 zero_ne_one
+      have htagEq : opPtr.tag.eval env = Tag.op := by
+        rw [hisOpTag] at htag1; split_ifs at htag1 with h'; exact h'; exact absurd htag1 zero_ne_one
+      have ⟨hsum1, hvcn1⟩ : (opOpen + opSecret).eval env = 1 ∧ (vIsComm + vIsNum).eval env = 1 := by
+        rw [hopenOrSecretValid] at hos1
+        split_ifs at hos1 with hc'
+        · exact hc'
+        · exact absurd hos1 zero_ne_one
+      have hos_or : opPtr.hash.eval env = VestaFp.ofNat 4 ∨ opPtr.hash.eval env = VestaFp.ofNat 5 := by
+        rw [Lin.eval_add, hopOpen, hopSecret] at hsum1
+        by_cases h4' : opPtr.hash.eval env = VestaFp.ofNat 4
+        · exact Or.inl h4'
+        · by_cases h5' : opPtr.hash.eval env = VestaFp.ofNat 5
+          · exact Or.inr h5'
+          · simp [h4', h5'] at hsum1
+      have hcn_or : v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num := by
+        rw [Lin.eval_add, hvIsComm, hvIsNum] at hvcn1
+        by_cases hc' : v.tag.eval env = Tag.comm
+        · exact Or.inl hc'
+        · by_cases hn' : v.tag.eval env = Tag.num
+          · exact Or.inr hn'
+          · simp [hc', hn'] at hvcn1
+      rcases hadv with h0' | ⟨_, _, hcommAdv'⟩
+      · exact absurd (h0'.symm.trans hact1) zero_ne_one
+      · obtain ⟨s, p, hpre', hhash'⟩ := hcommAdv' htagEq hos_or hcn_or
+        exact ⟨hact, s, p, hpre', hhash'⟩
+    · left
+      rw [hactiveOpenComm] at hact ⊢
+      split_ifs at hact ⊢
+      · exact absurd rfl hact
+      · rfl
+  refine bind_complete_step (x := (activeOpenComm, v.hash))
+    (condOpenComm_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params)
+    hh trivial hcommAdv fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (opU64, vIsNum)) hAnd hh ⟨hopU64B, hvIsNumB⟩ trivial
+    fun u64Num _ hu64Num hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64Num
+  have hu64NumB : IsBool (u64Num.eval env) := by rw [hu64Num]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opValid, u64Num)) hAnd hh ⟨hopValidB, hu64NumB⟩ trivial
+    fun activeTrunc _ hactiveTrunc hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveTrunc
+  have hactiveTruncB : IsBool (activeTrunc.eval env) := by rw [hactiveTrunc]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (activeTrunc, v.hash))
+    (u64Truncate_implements (F := VestaFp) (H := H) 255 (by omega) vestaFp_mod_ge_64 vestaFp_mod_le_255)
+    hh hactiveTruncB trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (vIsNum, _, v.hash))
+    (select_implements (F := VestaFp) (H := H)) hh hvIsNumB trivial fun _ _ _ hh => ?_
+  refine bind_complete_step
+    (caseSelect_implements (F := VestaFp) (H := H)) hh trivial trivial fun okPerOp _ hokPerOp hh => ?_
+  simp only [caseSelectSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_add, Lin.eval_one] at hokPerOp
+  have hokPerOpB : IsBool (okPerOp.eval env) := by
+    rw [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm,
+      hvIsNil, hvIsCons, hvIsNum, hvIsU64, hvIsComm]
+    exact isBool_weightedSum_op1 _ _ _ _ _ _ _ _ _ _
+      (isBool_tagSum2 _ tag_nil_ne_cons)
+      (isBool_tagSum2 _ tag_nil_ne_cons)
+      IsBool.one IsBool.one
+      (isBool_tagSum2 _ tag_comm_ne_num)
+      (isBool_tagSum2 _ tag_comm_ne_num)
+      (isBool_tagSum3 _ tag_num_ne_u64 tag_num_ne_comm tag_u64_ne_comm)
+      (isBool_tagSum2 _ tag_num_ne_u64)
+      (isBool_tagSum2 _ tag_comm_ne_num)
+  refine bind_complete_step (x := (isOpTag, okPerOp)) hAnd hh ⟨hisOpTagB, hokPerOpB⟩ trivial
+    fun _ _ _ hh => ?_
+  refine bind_complete_step (caseSelectPtr_implements (H := H)) hh trivial trivial fun _ _ _ _ => ?_
+  simp
+
+theorem stepOp1Ptr_implements (proj : H → Store) :
+    (stepOp1PtrSpec (H := H) proj).Implements
+      (fun inp => stepOp1 (H := H) proj inp.1 inp.2.1 inp.2.2) :=
+  ⟨stepOp1Ptr_sound proj, stepOp1Ptr_complete proj⟩
+
+theorem stepOp1_causal (proj : H → Store) :
+    GadgetCausal (F := VestaFp) (H := H) (In := Triple Single Ptr Ptr) (Out := Both Ptr Single)
+      (fun inp => stepOp1 (H := H) proj inp.1 inp.2.1 inp.2.2) := by
+  intro n ⟨active, opPtr, v⟩ hinp
+  simp only [stepOp1, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hinp ⊢
+  obtain ⟨hact, ⟨hopT, hopH⟩, ⟨hvT, hvH⟩⟩ := hinp
+  let Q : Nat → Ptr (Lin VestaFp) × Lin VestaFp → Prop := fun m out =>
+    (out.1.tag.auxBelow m ∧ out.1.hash.auxBelow m) ∧ out.2.auxBelow m
+  have hisEq := isEqual_causal (F := VestaFp) (H := H)
+  have hAnd := boolAnd_causal (F := VestaFp) (H := H)
+  refine causal_bind_lin (Q := Q) (hisEq n (opPtr.tag, .const Tag.op) ⟨hopT, trivial⟩)
+    fun m0 isOpTag h0 hisOpTag => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m0 (active, isOpTag) ⟨hact.mono h0, hisOpTag⟩)
+    fun m1 opValid h1 hopValid => ?_
+  have h01 : n ≤ m1 := Nat.le_trans h0 h1
+  refine causal_bind_lin (Q := Q) (hisEq m1 (opPtr.hash, .const (VestaFp.ofNat 0)) ⟨hopH.mono h01, trivial⟩)
+    fun m2 opCar h2 hopCar => ?_
+  have h02 : n ≤ m2 := Nat.le_trans h01 h2
+  refine causal_bind_lin (Q := Q) (hisEq m2 (opPtr.hash, .const (VestaFp.ofNat 1)) ⟨hopH.mono h02, trivial⟩)
+    fun m3 opCdr h3 hopCdr => ?_
+  have h03 : n ≤ m3 := Nat.le_trans h02 h3
+  refine causal_bind_lin (Q := Q) (hisEq m3 (opPtr.hash, .const (VestaFp.ofNat 2)) ⟨hopH.mono h03, trivial⟩)
+    fun m4 opAtom h4 hopAtom => ?_
+  have h04 : n ≤ m4 := Nat.le_trans h03 h4
+  refine causal_bind_lin (Q := Q) (hisEq m4 (opPtr.hash, .const (VestaFp.ofNat 3)) ⟨hopH.mono h04, trivial⟩)
+    fun m5 opCommit h5 hopCommit => ?_
+  have h05 : n ≤ m5 := Nat.le_trans h04 h5
+  refine causal_bind_lin (Q := Q) (hisEq m5 (opPtr.hash, .const (VestaFp.ofNat 4)) ⟨hopH.mono h05, trivial⟩)
+    fun m6 opOpen h6 hopOpen => ?_
+  have h06 : n ≤ m6 := Nat.le_trans h05 h6
+  refine causal_bind_lin (Q := Q) (hisEq m6 (opPtr.hash, .const (VestaFp.ofNat 5)) ⟨hopH.mono h06, trivial⟩)
+    fun m7 opSecret h7 hopSecret => ?_
+  have h07 : n ≤ m7 := Nat.le_trans h06 h7
+  refine causal_bind_lin (Q := Q) (hisEq m7 (opPtr.hash, .const (VestaFp.ofNat 6)) ⟨hopH.mono h07, trivial⟩)
+    fun m8 opNum h8 hopNum => ?_
+  have h08 : n ≤ m8 := Nat.le_trans h07 h8
+  refine causal_bind_lin (Q := Q) (hisEq m8 (opPtr.hash, .const (VestaFp.ofNat 7)) ⟨hopH.mono h08, trivial⟩)
+    fun m9 opU64 h9 hopU64 => ?_
+  have h09 : n ≤ m9 := Nat.le_trans h08 h9
+  refine causal_bind_lin (Q := Q) (hisEq m9 (opPtr.hash, .const (VestaFp.ofNat 8)) ⟨hopH.mono h09, trivial⟩)
+    fun m10 opComm h10 hopComm => ?_
+  have h0_10 : n ≤ m10 := Nat.le_trans h09 h10
+  refine causal_bind_lin (Q := Q) (hisEq m10 (v.tag, .const Tag.nil) ⟨hvT.mono h0_10, trivial⟩)
+    fun m11 vIsNil h11 hvIsNil => ?_
+  have h0_11 : n ≤ m11 := Nat.le_trans h0_10 h11
+  refine causal_bind_lin (Q := Q) (hisEq m11 (v.tag, .const Tag.cons) ⟨hvT.mono h0_11, trivial⟩)
+    fun m12 vIsCons h12 hvIsCons => ?_
+  have h0_12 : n ≤ m12 := Nat.le_trans h0_11 h12
+  refine causal_bind_lin (Q := Q) (hisEq m12 (v.tag, .const Tag.num) ⟨hvT.mono h0_12, trivial⟩)
+    fun m13 vIsNum h13 hvIsNum => ?_
+  have h0_13 : n ≤ m13 := Nat.le_trans h0_12 h13
+  refine causal_bind_lin (Q := Q) (hisEq m13 (v.tag, .const Tag.u64) ⟨hvT.mono h0_13, trivial⟩)
+    fun m14 vIsU64 h14 hvIsU64 => ?_
+  have h0_14 : n ≤ m14 := Nat.le_trans h0_13 h14
+  refine causal_bind_lin (Q := Q) (hisEq m14 (v.tag, .const Tag.comm) ⟨hvT.mono h0_14, trivial⟩)
+    fun m15 vIsComm h15 hvIsComm => ?_
+  have hm2_15 : m2 ≤ m15 := by omega
+  have hm3_15 : m3 ≤ m15 := by omega
+  have hm12_15 : m12 ≤ m15 := by omega
+  refine causal_bind_lin (Q := Q)
+    (hAnd m15 (opCar + opCdr, vIsCons) ⟨⟨hopCar.mono hm2_15, hopCdr.mono hm3_15⟩, hvIsCons.mono hm12_15⟩)
+    fun m16 carOrCdrCons h16 hcarOrCdrCons => ?_
+  refine causal_bind_lin (Q := Q)
+    (hAnd m16 (opValid, carOrCdrCons) ⟨hopValid.mono (by omega), hcarOrCdrCons⟩)
+    fun m17 activeConsUnpack h17 hactiveConsUnpack => ?_
+  refine causal_bind (P := fun m (p : Ptr (Lin VestaFp) × Ptr (Lin VestaFp)) =>
+      AllWires.all (T := Both Ptr Ptr) (Lin.auxBelow m) p) (Q := Q)
+    (condUnconsPair_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons m17
+      (activeConsUnpack, v) ⟨hactiveConsUnpack, hvT.mono (by omega), hvH.mono (by omega)⟩)
+    fun m18 pairRes h18 hpairRes => ?_
+  refine causal_bind_ptr (Q := Q)
+    (selectPtr_causal (H := H) m18 (vIsCons, pairRes.1, nilPtrLin)
+      ⟨hvIsCons.mono (by omega), hpairRes.1, allWires_constPtr m18 nilPtr⟩)
+    fun m19 carRes h19 hcarRes => ?_
+  refine causal_bind_ptr (Q := Q)
+    (selectPtr_causal (H := H) m19 (vIsCons, pairRes.2, nilPtrLin)
+      ⟨hvIsCons.mono (by omega), ⟨hpairRes.2.1.mono h19, hpairRes.2.2.mono h19⟩,
+       allWires_constPtr m19 nilPtr⟩)
+    fun m20 cdrRes h20 hcdrRes => ?_
+  refine causal_bind_lin (Q := Q)
+    (poseidonCommHashCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m20 (0, v)
+      ⟨trivial, hvT.mono (by omega), hvH.mono (by omega)⟩)
+    fun m21 commitH h21 hcommitH => ?_
+  refine causal_bind_lin (Q := Q)
+    (hAnd m21 (opOpen + opSecret, vIsComm + vIsNum)
+      ⟨⟨hopOpen.mono (by omega), hopSecret.mono (by omega)⟩,
+       ⟨hvIsComm.mono (by omega), hvIsNum.mono (by omega)⟩⟩)
+    fun m22 openOrSecretValid h22 hopenOrSecretValid => ?_
+  refine causal_bind_lin (Q := Q)
+    (hAnd m22 (opValid, openOrSecretValid) ⟨hopValid.mono (by omega), hopenOrSecretValid⟩)
+    fun m23 activeOpenComm h23 hactiveOpenComm => ?_
+  refine causal_bind (P := fun m (p : Lin VestaFp × Ptr (Lin VestaFp)) =>
+      AllWires.all (T := Both Single Ptr) (Lin.auxBelow m) p) (Q := Q)
+    (condOpenComm_causal (F := VestaFp) (H := H) proj Lang.poseidonT5Params m23
+      (activeOpenComm, v.hash) ⟨hactiveOpenComm, hvH.mono (by omega)⟩)
+    fun m24 commRes h24 hcommRes => ?_
+  refine causal_bind_lin (Q := Q)
+    (hAnd m24 (opU64, vIsNum) ⟨hopU64.mono (by omega), hvIsNum.mono (by omega)⟩)
+    fun m25 u64Num h25 hu64Num => ?_
+  refine causal_bind_lin (Q := Q)
+    (hAnd m25 (opValid, u64Num) ⟨hopValid.mono (by omega), hu64Num⟩)
+    fun m26 activeTrunc h26 hactiveTrunc => ?_
+  refine causal_bind_lin (Q := Q)
+    (u64Truncate_causal (F := VestaFp) (H := H) 255 m26 (activeTrunc, v.hash)
+      ⟨hactiveTrunc, hvH.mono (by omega)⟩)
+    fun m27 truncHash h27 htruncHash => ?_
+  refine causal_bind_lin (Q := Q)
+    (select_causal (F := VestaFp) (H := H) m27 (vIsNum, truncHash, v.hash)
+      ⟨hvIsNum.mono (by omega), htruncHash, hvH.mono (by omega)⟩)
+    fun m28 u64Hash h28 hu64Hash => ?_
+  refine causal_bind_lin (Q := Q) (caseSelect_causal (F := VestaFp) (H := H) m28 _ (by
+    intro p hp
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact ⟨hopCar.mono (by omega), hvIsNil.mono (by omega), hvIsCons.mono (by omega)⟩
+    · exact ⟨hopCdr.mono (by omega), hvIsNil.mono (by omega), hvIsCons.mono (by omega)⟩
+    · exact ⟨hopAtom.mono (by omega), trivial⟩
+    · exact ⟨hopCommit.mono (by omega), trivial⟩
+    · exact ⟨hopOpen.mono (by omega), hvIsComm.mono (by omega), hvIsNum.mono (by omega)⟩
+    · exact ⟨hopSecret.mono (by omega), hvIsComm.mono (by omega), hvIsNum.mono (by omega)⟩
+    · exact ⟨hopNum.mono (by omega), ⟨hvIsNum.mono (by omega), hvIsU64.mono (by omega)⟩, hvIsComm.mono (by omega)⟩
+    · exact ⟨hopU64.mono (by omega), hvIsNum.mono (by omega), hvIsU64.mono (by omega)⟩
+    · exact ⟨hopComm.mono (by omega), hvIsComm.mono (by omega), hvIsNum.mono (by omega)⟩))
+    fun m29 okPerOp h29 hokPerOp => ?_
+  refine causal_bind_lin (Q := Q)
+    (hAnd m29 (isOpTag, okPerOp) ⟨hisOpTag.mono (by omega), hokPerOp⟩)
+    fun m30 isOk h30 hisOk => ?_
+  refine causal_bind_ptr (Q := Q) (caseSelectPtr_causal (H := H) m30 _ (by
+    intro p hp
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact ⟨hopCar.mono (by omega), hcarRes.1.mono (by omega), hcarRes.2.mono (by omega)⟩
+    · exact ⟨hopCdr.mono (by omega), hcdrRes.1.mono (by omega), hcdrRes.2.mono (by omega)⟩
+    · exact ⟨hopAtom.mono (by omega), allWires_boolPtrLin (by simpa using hvIsCons.mono (by omega))⟩
+    · exact ⟨hopCommit.mono (by omega), trivial, hcommitH.mono (by omega)⟩
+    · exact ⟨hopOpen.mono (by omega), hcommRes.2.1.mono (by omega), hcommRes.2.2.mono (by omega)⟩
+    · exact ⟨hopSecret.mono (by omega), trivial, hcommRes.1.mono (by omega)⟩
+    · exact ⟨hopNum.mono (by omega), trivial, hvH.mono (by omega)⟩
+    · exact ⟨hopU64.mono (by omega), trivial, hu64Hash.mono (by omega)⟩
+    · exact ⟨hopComm.mono (by omega), trivial, hvH.mono (by omega)⟩))
+    fun m31 resVal h31 hresVal => ?_
+  exact ⟨by simp, by simpa [Q] using ⟨⟨hresVal.1, hresVal.2⟩, hisOk.mono h31⟩⟩
+
+theorem stepOp1Ptr_verified (proj : H → Store) :
+    (stepOp1PtrSpec (H := H) proj).Verified
+      (fun inp => stepOp1 (H := H) proj inp.1 inp.2.1 inp.2.2) :=
+  ⟨stepOp1Ptr_implements proj, stepOp1_causal proj⟩
+
+/-! ### Semantic `Lang.Val` Soundness & Completeness for `stepOp1` -/
+
+/-- Semantic soundness relation for `stepOp1` on `op : Op1` and `val : Val`. -/
+def StepOp1SoundRel (op : Op1) (val : Val) (res : Ptr VestaFp) (isErr : VestaFp) : Prop :=
+  match op with
+  | .car =>
+    match val with
+    | .cons a _ => PoseidonCollision ∨ (isErr = 0 ∧ res = encodeVal a)
+    | .nil => isErr = 0 ∧ res = nilPtr
+    | _ => isErr = 1
+  | .cdr =>
+    match val with
+    | .cons _ d => PoseidonCollision ∨ (isErr = 0 ∧ res = encodeVal d)
+    | .nil => isErr = 0 ∧ res = nilPtr
+    | _ => isErr = 1
+  | .atom =>
+    isErr = 0 ∧ res = match val with | .cons _ _ => nilPtr | _ => tPtr
+  | .commit =>
+    isErr = 0 ∧ res = ⟨Tag.comm, commitHash 0 val⟩
+  | .open_ =>
+    match val with
+    | .comm h | .num h => isErr = 0 ∧ ∃ sec, Lang.poseidonCommHash sec res = h
+    | _ => isErr = 1
+  | .secret =>
+    match val with
+    | .comm h | .num h =>
+      isErr = 0 ∧ ∃ sec payload, Lang.poseidonCommHash sec payload = h ∧ res = ⟨Tag.num, sec⟩
+    | _ => isErr = 1
+  | .num | .u64 | .comm =>
+    match evalOp1 (fun _ => none) op val with
+    | .ok v' => isErr = 0 ∧ res = encodeVal v'
+    | .typeError | .missingPreimage => isErr = 1
+
+/-- Semantic soundness of `stepOp1`: when `active = 1`, `opPtr = VM.op1Ptr op`, and
+`v = encodeVal val`, satisfied `stepOp1` constraints imply `StepOp1SoundRel op val res isErr`. -/
+theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
+    (active : Lin VestaFp) (opPtr v : Ptr (Lin VestaFp))
+    (op : Op1) (val : Val)
+    (hact : active.eval env = 1)
+    (hop : evalShape (In := Ptr) env opPtr = VM.op1Ptr op)
+    (hv : evalShape (In := Ptr) env v = encodeVal val)
+    (hc : ConstraintsHold env ((stepOp1 (H := H) proj active opPtr v).ops n)) :
+    let out := evalShape (In := Both Ptr Single) env
+      ((stepOp1 (H := H) proj active opPtr v).output n)
+    StepOp1SoundRel op val out.1 out.2 := by
+  have hpost := stepOp1Ptr_sound proj n env (active, opPtr, v)
+    (by simp [stepOp1PtrSpec, hact, IsBool]) hc
+  simp only [stepOp1PtrSpec, stepOp1PtrPost, evalShape_both, evalShape_single] at hpost
+  have h1 := hpost.2 hact
+  rw [hop, hv] at h1
+  dsimp only
+  cases op with
+  | car =>
+    simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte] at h1
+    cases val with
+    | cons a d =>
+      simp only [encodeVal, ↓reduceIte] at h1
+      obtain ⟨herr, b, hhash⟩ := h1
+      rcases hashPair_eq_imp_eq_or_collision hhash with ⟨ha, _⟩ | hcol
+      · exact Or.inr ⟨herr, ha⟩
+      · exact Or.inl hcol
+    | nil =>
+      split_ifs at h1 with hc' hn'
+      · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
+      · exact h1
+      · exact absurd rfl hn'
+    | sym _ | num _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
+      split_ifs at h1 with hc' hn'
+      · have := congrArg VestaFp.toNat hc'; simp [encodeVal] at this
+      · have := congrArg VestaFp.toNat hn'; simp [encodeVal] at this
+      · exact h1
+  | cdr =>
+    have h01 : VestaFp.ofNat 1 ≠ VestaFp.ofNat 0 := op1_ne 1 0 (by omega) (by omega) (by omega)
+    simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte, h01] at h1
+    cases val with
+    | cons a d =>
+      simp only [encodeVal, ↓reduceIte] at h1
+      obtain ⟨herr, a', hhash⟩ := h1
+      rcases hashPair_eq_imp_eq_or_collision hhash with ⟨_, hd⟩ | hcol
+      · exact Or.inr ⟨herr, hd⟩
+      · exact Or.inl hcol
+    | nil =>
+      split_ifs at h1 with hc' hn'
+      · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
+      · exact h1
+      · exact absurd rfl hn'
+    | sym _ | num _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
+      split_ifs at h1 with hc' hn'
+      · have := congrArg VestaFp.toNat hc'; simp [encodeVal] at this
+      · have := congrArg VestaFp.toNat hn'; simp [encodeVal] at this
+      · exact h1
+  | atom =>
+    simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 2 0 (by omega) (by omega) (by omega),
+      op1_ne 2 1 (by omega) (by omega) (by omega)] at h1
+    cases val with
+    | cons a d =>
+      simp only [encodeVal, ↓reduceIte] at h1
+      exact h1
+    | nil | sym _ | num _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
+      split_ifs at h1 with hc'
+      · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
+      · exact h1
+  | commit =>
+    simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 3 0 (by omega) (by omega) (by omega),
+      op1_ne 3 1 (by omega) (by omega) (by omega),
+      op1_ne 3 2 (by omega) (by omega) (by omega)] at h1
+    exact h1
+  | open_ =>
+    simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 4 0 (by omega) (by omega) (by omega),
+      op1_ne 4 1 (by omega) (by omega) (by omega),
+      op1_ne 4 2 (by omega) (by omega) (by omega),
+      op1_ne 4 3 (by omega) (by omega) (by omega)] at h1
+    cases val with
+    | comm h | num h =>
+      simp only [encodeVal, true_or, or_true, ↓reduceIte] at h1
+      exact h1
+    | nil | cons _ _ | sym _ | u64 _ | closure _ _ | recClosure _ _ =>
+      split_ifs at h1 with h'
+      · rcases h' with hc' | hn'
+        · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
+        · have := congrArg VestaFp.toNat hn'; simp [encodeVal, nilPtr] at this
+      · exact h1
+  | secret =>
+    simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 5 0 (by omega) (by omega) (by omega),
+      op1_ne 5 1 (by omega) (by omega) (by omega),
+      op1_ne 5 2 (by omega) (by omega) (by omega),
+      op1_ne 5 3 (by omega) (by omega) (by omega),
+      op1_ne 5 4 (by omega) (by omega) (by omega)] at h1
+    cases val with
+    | comm h | num h =>
+      simp only [encodeVal, true_or, or_true, ↓reduceIte] at h1
+      exact h1
+    | nil | cons _ _ | sym _ | u64 _ | closure _ _ | recClosure _ _ =>
+      split_ifs at h1 with h'
+      · rcases h' with hc' | hn'
+        · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
+        · have := congrArg VestaFp.toNat hn'; simp [encodeVal, nilPtr] at this
+      · exact h1
+  | num =>
+    simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 6 0 (by omega) (by omega) (by omega),
+      op1_ne 6 1 (by omega) (by omega) (by omega),
+      op1_ne 6 2 (by omega) (by omega) (by omega),
+      op1_ne 6 3 (by omega) (by omega) (by omega),
+      op1_ne 6 4 (by omega) (by omega) (by omega),
+      op1_ne 6 5 (by omega) (by omega) (by omega)] at h1
+    cases val with
+    | num x | u64 x | comm x =>
+      simp only [encodeVal, true_or, or_true, ↓reduceIte] at h1
+      exact h1
+    | nil | cons _ _ | sym _ | closure _ _ | recClosure _ _ =>
+      split_ifs at h1 with h'
+      · rcases h' with ht | ht | ht <;>
+        · have := congrArg VestaFp.toNat ht; simp [encodeVal, nilPtr] at this
+      · exact h1
+  | u64 =>
+    simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 7 0 (by omega) (by omega) (by omega),
+      op1_ne 7 1 (by omega) (by omega) (by omega),
+      op1_ne 7 2 (by omega) (by omega) (by omega),
+      op1_ne 7 3 (by omega) (by omega) (by omega),
+      op1_ne 7 4 (by omega) (by omega) (by omega),
+      op1_ne 7 5 (by omega) (by omega) (by omega),
+      op1_ne 7 6 (by omega) (by omega) (by omega)] at h1
+    cases val with
+    | num x =>
+      simp only [encodeVal, ↓reduceIte] at h1
+      simp only [StepOp1SoundRel, evalOp1, encodeVal, u64_ofNat_toNat_mod]
+      exact h1
+    | u64 u =>
+      split_ifs at h1 with hn' hu'
+      · have := congrArg VestaFp.toNat hn'; simp [encodeVal] at this
+      · exact h1
+      · exact absurd rfl hu'
+    | nil | cons _ _ | sym _ | comm _ | closure _ _ | recClosure _ _ =>
+      split_ifs at h1 with hn' hu'
+      · have := congrArg VestaFp.toNat hn'; simp [encodeVal, nilPtr] at this
+      · have := congrArg VestaFp.toNat hu'; simp [encodeVal, nilPtr] at this
+      · exact h1
+  | comm =>
+    simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 8 0 (by omega) (by omega) (by omega),
+      op1_ne 8 1 (by omega) (by omega) (by omega),
+      op1_ne 8 2 (by omega) (by omega) (by omega),
+      op1_ne 8 3 (by omega) (by omega) (by omega),
+      op1_ne 8 4 (by omega) (by omega) (by omega),
+      op1_ne 8 5 (by omega) (by omega) (by omega),
+      op1_ne 8 6 (by omega) (by omega) (by omega),
+      op1_ne 8 7 (by omega) (by omega) (by omega)] at h1
+    cases val with
+    | comm h | num h =>
+      simp only [encodeVal, true_or, or_true, ↓reduceIte] at h1
+      exact h1
+    | nil | cons _ _ | sym _ | u64 _ | closure _ _ | recClosure _ _ =>
+      split_ifs at h1 with h'
+      · rcases h' with hc' | hn'
+        · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
+        · have := congrArg VestaFp.toNat hn'; simp [encodeVal, nilPtr] at this
+      · exact h1
+
+/-- Inactive completeness of `stepOp1`: when `active = 0`, `stepOp1` ALWAYS satisfies its
+constraints under an honest witness, for ANY `opPtr`, `v`, and `h`. -/
+theorem stepOp1_complete_inactive (proj : H → Store) (n : Nat) (h : H) (env : Env VestaFp)
+    (active : Lin VestaFp) (opPtr v : Ptr (Lin VestaFp))
+    (hact : active.eval env = 0)
+    (hh : Honest h env n ((stepOp1 (H := H) proj active opPtr v).ops n)) :
+    ConstraintsHold env ((stepOp1 (H := H) proj active opPtr v).ops n) :=
+  stepOp1Ptr_complete proj n h env (active, opPtr, v)
+    (by simp [stepOp1PtrSpec, hact, IsBool])
+    (Or.inl hact) hh
+
+private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (env : Env VestaFp)
+    (active : Lin VestaFp) (opPtr v : Ptr (Lin VestaFp))
+    (hpre : IsBool (active.eval env))
+    (hact1 : active.eval env = 1)
+    (hadv : stepOp1PtrAdvice proj h
+      (active.eval env, evalShape (In := Ptr) env opPtr, evalShape (In := Ptr) env v))
+    (hh : Honest h env n ((stepOp1 (H := H) proj active opPtr v).ops n)) :
+    let out := evalShape (In := Both Ptr Single) env
+      ((stepOp1 (H := H) proj active opPtr v).output n)
+    opPtr.tag.eval env = Tag.op →
+      (opPtr.hash.eval env = VestaFp.ofNat 0 → v.tag.eval env = Tag.cons →
+        ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) → out.1 = a) ∧
+      (opPtr.hash.eval env = VestaFp.ofNat 1 → v.tag.eval env = Tag.cons →
+        ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) → out.1 = b) ∧
+      (opPtr.hash.eval env = VestaFp.ofNat 4 →
+        (v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num) →
+        ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) → out.1 = p) ∧
+      (opPtr.hash.eval env = VestaFp.ofNat 5 →
+        (v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num) →
+        ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) → out.1 = ⟨Tag.num, s⟩) := by
+  dsimp only [stepOp1] at hh ⊢
+  simp only [honest_scope, output_scope] at hh ⊢
+  let P : Ptr (Lin VestaFp) × Lin VestaFp → Prop := fun out =>
+    opPtr.tag.eval env = Tag.op →
+      (opPtr.hash.eval env = VestaFp.ofNat 0 → v.tag.eval env = Tag.cons →
+        ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) →
+          evalShape (In := Ptr) env out.1 = a) ∧
+      (opPtr.hash.eval env = VestaFp.ofNat 1 → v.tag.eval env = Tag.cons →
+        ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) →
+          evalShape (In := Ptr) env out.1 = b) ∧
+      (opPtr.hash.eval env = VestaFp.ofNat 4 →
+        (v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num) →
+        ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) →
+          evalShape (In := Ptr) env out.1 = p) ∧
+      (opPtr.hash.eval env = VestaFp.ofNat 5 →
+        (v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num) →
+        ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) →
+          evalShape (In := Ptr) env out.1 = ⟨Tag.num, s⟩)
+  change P _
+  have hisEq := (isEqual_verified (F := VestaFp) (H := H)).implements
+  have hAnd := boolAnd_implements (F := VestaFp) (H := H)
+  refine bind_honest_step (P := P) (x := (opPtr.tag, .const Tag.op)) hisEq hh trivial trivial
+    fun isOpTag _ _ _ hisOpTag hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisOpTag
+  have hisOpTagB : IsBool (isOpTag.eval env) := by rw [hisOpTag]; split_ifs <;> simp [IsBool]
+  refine bind_honest_step (P := P) (x := (active, isOpTag)) hAnd hh ⟨hpre, hisOpTagB⟩ trivial
+    fun opValid _ _ _ hopValid hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hopValid
+  have hopValidB : IsBool (opValid.eval env) := by rw [hopValid]; split_ifs <;> simp [IsBool]
+  refine bind_honest_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 0))) hisEq hh trivial trivial fun opCar _ _ _ hopCar hh => ?_
+  refine bind_honest_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 1))) hisEq hh trivial trivial fun opCdr _ _ _ hopCdr hh => ?_
+  refine bind_honest_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 2))) hisEq hh trivial trivial fun opAtom _ _ _ hopAtom hh => ?_
+  refine bind_honest_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 3))) hisEq hh trivial trivial fun opCommit _ _ _ hopCommit hh => ?_
+  refine bind_honest_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 4))) hisEq hh trivial trivial fun opOpen _ _ _ hopOpen hh => ?_
+  refine bind_honest_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 5))) hisEq hh trivial trivial fun opSecret _ _ _ hopSecret hh => ?_
+  refine bind_honest_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 6))) hisEq hh trivial trivial fun opNum _ _ _ hopNum hh => ?_
+  refine bind_honest_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 7))) hisEq hh trivial trivial fun opU64 _ _ _ hopU64 hh => ?_
+  refine bind_honest_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 8))) hisEq hh trivial trivial fun opComm _ _ _ hopComm hh => ?_
+  refine bind_honest_step (P := P) (x := (v.tag, .const Tag.nil)) hisEq hh trivial trivial fun vIsNil _ _ _ hvIsNil hh => ?_
+  refine bind_honest_step (P := P) (x := (v.tag, .const Tag.cons)) hisEq hh trivial trivial fun vIsCons _ _ _ hvIsCons hh => ?_
+  refine bind_honest_step (P := P) (x := (v.tag, .const Tag.num)) hisEq hh trivial trivial fun vIsNum _ _ _ hvIsNum hh => ?_
+  refine bind_honest_step (P := P) (x := (v.tag, .const Tag.u64)) hisEq hh trivial trivial fun vIsU64 _ _ _ hvIsU64 hh => ?_
+  refine bind_honest_step (P := P) (x := (v.tag, .const Tag.comm)) hisEq hh trivial trivial fun vIsComm _ _ _ hvIsComm hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm hvIsNil hvIsCons hvIsNum hvIsU64 hvIsComm
+  have hvIsConsB : IsBool (vIsCons.eval env) := by rw [hvIsCons]; split_ifs <;> simp [IsBool]
+  have hvIsNumB : IsBool (vIsNum.eval env) := by rw [hvIsNum]; split_ifs <;> simp [IsBool]
+  have hopU64B : IsBool (opU64.eval env) := by rw [hopU64]; split_ifs <;> simp [IsBool]
+  have hCarCdrB : IsBool ((opCar + opCdr).eval env) := by
+    rw [Lin.eval_add, hopCar, hopCdr]
+    exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  have hOpenSecB : IsBool ((opOpen + opSecret).eval env) := by
+    rw [Lin.eval_add, hopOpen, hopSecret]
+    exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  have hvCommNumB : IsBool ((vIsComm + vIsNum).eval env) := by
+    rw [Lin.eval_add, hvIsComm, hvIsNum]
+    exact isBool_tagSum2 _ tag_comm_ne_num
+  refine bind_honest_step (P := P) (x := (opCar + opCdr, vIsCons)) hAnd hh ⟨hCarCdrB, hvIsConsB⟩ trivial
+    fun carOrCdrCons _ _ _ hcarOrCdrCons hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hcarOrCdrCons
+  have hcarOrCdrConsB : IsBool (carOrCdrCons.eval env) := by rw [hcarOrCdrCons]; split_ifs <;> simp [IsBool]
+  refine bind_honest_step (P := P) (x := (opValid, carOrCdrCons)) hAnd hh ⟨hopValidB, hcarOrCdrConsB⟩
+    trivial fun activeConsUnpack _ _ _ hactiveConsUnpack hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveConsUnpack
+  have hconsAdv : (condUnconsPairSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons).advice h
+      (evalShape (In := Both Single Ptr) env (activeConsUnpack, v)) := by
+    simp only [condUnconsPairSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    by_cases hact : activeConsUnpack.eval env = 1
+    · right
+      have ⟨hopV1, hcc1⟩ : opValid.eval env = 1 ∧ carOrCdrCons.eval env = 1 := by
+        rw [hactiveConsUnpack] at hact; split_ifs at hact with h'; exact h'; exact absurd hact zero_ne_one
+      have ⟨_, htag1⟩ : active.eval env = 1 ∧ isOpTag.eval env = 1 := by
+        rw [hopValid] at hopV1; split_ifs at hopV1 with h'; exact h'; exact absurd hopV1 zero_ne_one
+      have htagEq : opPtr.tag.eval env = Tag.op := by
+        rw [hisOpTag] at htag1; split_ifs at htag1 with h'; exact h'; exact absurd htag1 zero_ne_one
+      have ⟨hsum1, hvcons1⟩ : (opCar + opCdr).eval env = 1 ∧ vIsCons.eval env = 1 := by
+        rw [hcarOrCdrCons] at hcc1; split_ifs at hcc1 with h'; exact h'; exact absurd hcc1 zero_ne_one
+      have hvtag : v.tag.eval env = Tag.cons := by
+        rw [hvIsCons] at hvcons1; split_ifs at hvcons1 with h'; exact h'; exact absurd hvcons1 zero_ne_one
+      have hcc_or : opPtr.hash.eval env = VestaFp.ofNat 0 ∨ opPtr.hash.eval env = VestaFp.ofNat 1 := by
+        rw [Lin.eval_add, hopCar, hopCdr] at hsum1
+        by_cases h0' : opPtr.hash.eval env = VestaFp.ofNat 0
+        · exact Or.inl h0'
+        · by_cases h1' : opPtr.hash.eval env = VestaFp.ofNat 1
+          · exact Or.inr h1'
+          · simp [h0', h1'] at hsum1
+      rcases hadv with h0' | ⟨_, hpairAdv, _⟩
+      · exact absurd (h0'.symm.trans hact1) zero_ne_one
+      · obtain ⟨a, b, hpre', hhash'⟩ := hpairAdv htagEq hcc_or hvtag
+        exact ⟨hact, hvtag, a, b, hpre', hhash'⟩
+    · left
+      rw [hactiveConsUnpack] at hact ⊢; split_ifs at hact ⊢; exact absurd rfl hact; rfl
+  refine bind_honest_step (P := P) (x := (activeConsUnpack, v))
+    (condUnconsPair_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.cons)
+    hh trivial hconsAdv fun pairRes _ hpairEq hhPair _ hh => ?_
+  refine bind_honest_step (P := P) (x := (vIsCons, pairRes.1, nilPtrLin)) (selectPtr_implements (H := H))
+    hh hvIsConsB trivial fun carRes _ _ _ hcarRes hh => ?_
+  refine bind_honest_step (P := P) (x := (vIsCons, pairRes.2, nilPtrLin)) (selectPtr_implements (H := H))
+    hh hvIsConsB trivial fun cdrRes _ _ _ hcdrRes hh => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr]
+    at hcarRes hcdrRes
+  refine bind_honest_step (P := P) (x := ((0 : Lin VestaFp), v))
+    (poseidonCommHashCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params)
+    hh trivial trivial fun _ _ _ _ _ hh => ?_
+  refine bind_honest_step (P := P) (x := (opOpen + opSecret, vIsComm + vIsNum)) hAnd hh
+    ⟨hOpenSecB, hvCommNumB⟩ trivial fun openOrSecretValid _ _ _ hopenOrSecretValid hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hopenOrSecretValid
+  have hopenOrSecretValidB : IsBool (openOrSecretValid.eval env) := by
+    rw [hopenOrSecretValid]; split_ifs <;> simp [IsBool]
+  refine bind_honest_step (P := P) (x := (opValid, openOrSecretValid)) hAnd hh
+    ⟨hopValidB, hopenOrSecretValidB⟩ trivial fun activeOpenComm _ _ _ hactiveOpenComm hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveOpenComm
+  have hcommAdv : (condOpenCommSpec (F := VestaFp) (H := H) proj Lang.poseidonT5Params).advice h
+      (evalShape (In := Pair) env (activeOpenComm, v.hash)) := by
+    simp only [condOpenCommSpec, evalShape_both, evalShape_single]
+    by_cases hact : activeOpenComm.eval env = 1
+    · right
+      have ⟨hopV1, hos1⟩ : opValid.eval env = 1 ∧ openOrSecretValid.eval env = 1 := by
+        rw [hactiveOpenComm] at hact; split_ifs at hact with h'; exact h'; exact absurd hact zero_ne_one
+      have ⟨_, htag1⟩ : active.eval env = 1 ∧ isOpTag.eval env = 1 := by
+        rw [hopValid] at hopV1; split_ifs at hopV1 with h'; exact h'; exact absurd hopV1 zero_ne_one
+      have htagEq : opPtr.tag.eval env = Tag.op := by
+        rw [hisOpTag] at htag1; split_ifs at htag1 with h'; exact h'; exact absurd htag1 zero_ne_one
+      have ⟨hsum1, hvcn1⟩ : (opOpen + opSecret).eval env = 1 ∧ (vIsComm + vIsNum).eval env = 1 := by
+        rw [hopenOrSecretValid] at hos1; split_ifs at hos1 with h'; exact h'; exact absurd hos1 zero_ne_one
+      have hos_or : opPtr.hash.eval env = VestaFp.ofNat 4 ∨ opPtr.hash.eval env = VestaFp.ofNat 5 := by
+        rw [Lin.eval_add, hopOpen, hopSecret] at hsum1
+        by_cases h4' : opPtr.hash.eval env = VestaFp.ofNat 4
+        · exact Or.inl h4'
+        · by_cases h5' : opPtr.hash.eval env = VestaFp.ofNat 5
+          · exact Or.inr h5'
+          · simp [h4', h5'] at hsum1
+      have hcn_or : v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num := by
+        rw [Lin.eval_add, hvIsComm, hvIsNum] at hvcn1
+        by_cases hc' : v.tag.eval env = Tag.comm
+        · exact Or.inl hc'
+        · by_cases hn' : v.tag.eval env = Tag.num
+          · exact Or.inr hn'
+          · simp [hc', hn'] at hvcn1
+      rcases hadv with h0' | ⟨_, _, hcommAdv'⟩
+      · exact absurd (h0'.symm.trans hact1) zero_ne_one
+      · obtain ⟨s, p, hpre', hhash'⟩ := hcommAdv' htagEq hos_or hcn_or
+        exact ⟨hact, s, p, hpre', hhash'⟩
+    · left
+      rw [hactiveOpenComm] at hact ⊢; split_ifs at hact ⊢; exact absurd rfl hact; rfl
+  refine bind_honest_step (P := P) (x := (activeOpenComm, v.hash))
+    (condOpenComm_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params)
+    hh trivial hcommAdv fun commRes _ hcommEq hhComm _ hh => ?_
+  refine bind_honest_step (P := P) (x := (opU64, vIsNum)) hAnd hh ⟨hopU64B, hvIsNumB⟩ trivial
+    fun u64Num _ _ _ hu64Num hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64Num
+  have hu64NumB : IsBool (u64Num.eval env) := by rw [hu64Num]; split_ifs <;> simp [IsBool]
+  refine bind_honest_step (P := P) (x := (opValid, u64Num)) hAnd hh ⟨hopValidB, hu64NumB⟩ trivial
+    fun activeTrunc _ _ _ hactiveTrunc hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveTrunc
+  have hactiveTruncB : IsBool (activeTrunc.eval env) := by rw [hactiveTrunc]; split_ifs <;> simp [IsBool]
+  refine bind_honest_step (P := P) (x := (activeTrunc, v.hash))
+    (u64Truncate_implements (F := VestaFp) (H := H) 255 (by omega) vestaFp_mod_ge_64 vestaFp_mod_le_255)
+    hh hactiveTruncB trivial fun _ _ _ _ _ hh => ?_
+  refine bind_honest_step (P := P) (x := (vIsNum, _, v.hash))
+    (select_implements (F := VestaFp) (H := H)) hh hvIsNumB trivial fun _ _ _ _ _ hh => ?_
+  refine bind_honest_step
+    (caseSelect_implements (F := VestaFp) (H := H)) hh trivial trivial fun okPerOp _ _ _ hokPerOp hh => ?_
+  simp only [caseSelectSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_add, Lin.eval_one] at hokPerOp
+  have hokPerOpB : IsBool (okPerOp.eval env) := by
+    rw [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm,
+      hvIsNil, hvIsCons, hvIsNum, hvIsU64, hvIsComm]
+    exact isBool_weightedSum_op1 _ _ _ _ _ _ _ _ _ _
+      (isBool_tagSum2 _ tag_nil_ne_cons)
+      (isBool_tagSum2 _ tag_nil_ne_cons)
+      IsBool.one IsBool.one
+      (isBool_tagSum2 _ tag_comm_ne_num)
+      (isBool_tagSum2 _ tag_comm_ne_num)
+      (isBool_tagSum3 _ tag_num_ne_u64 tag_num_ne_comm tag_u64_ne_comm)
+      (isBool_tagSum2 _ tag_num_ne_u64)
+      (isBool_tagSum2 _ tag_comm_ne_num)
+  refine bind_honest_step (P := P) (x := (isOpTag, okPerOp)) hAnd hh ⟨hisOpTagB, hokPerOpB⟩ trivial
+    fun _ _ _ _ _ hh => ?_
+  refine bind_honest_step (P := P) (caseSelectPtr_implements (H := H)) hh trivial trivial
+    fun resVal _ _ _ hresVal _ => ?_
+  simp only [caseSelectPtrSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_const] at hresVal
+  simp only [P, Circuit.output_pure, evalShape_ptr]
+  intro htag
+  have hisOpTag1 : isOpTag.eval env = 1 := by simp [hisOpTag, htag]
+  have hopValid1 : opValid.eval env = 1 := by simp [hopValid, hact1, hisOpTag1]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro h0 hcons a b hpre'
+    have hactUnp : activeConsUnpack.eval env = 1 := by
+      simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, Lin.eval_add, hopCar, hopCdr, h0,
+        op1_ne 0 1 (by omega) (by omega) (by omega), hvIsCons, hcons]
+    have hout := condUnconsPair_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      Tag.cons _ h env activeConsUnpack v a b hactUnp hpre' hhPair
+    rw [← hpairEq] at hout
+    have hpair1 : (⟨pairRes.1.tag.eval env, pairRes.1.hash.eval env⟩ : Ptr VestaFp) = a :=
+      congrArg Prod.fst hout
+    rw [hresVal]
+    simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+      hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h0,
+      op1_ne 0 1 (by omega) (by omega) (by omega), op1_ne 0 2 (by omega) (by omega) (by omega),
+      op1_ne 0 3 (by omega) (by omega) (by omega), op1_ne 0 4 (by omega) (by omega) (by omega),
+      op1_ne 0 5 (by omega) (by omega) (by omega), op1_ne 0 6 (by omega) (by omega) (by omega),
+      op1_ne 0 7 (by omega) (by omega) (by omega), op1_ne 0 8 (by omega) (by omega) (by omega),
+      ↓reduceIte, one_mul, zero_mul, add_zero]
+    simp [hcarRes, hvIsCons, hcons, hpair1]
+  · intro h1' hcons a b hpre'
+    have hactUnp : activeConsUnpack.eval env = 1 := by
+      simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, Lin.eval_add, hopCar, hopCdr, h1',
+        op1_ne 1 0 (by omega) (by omega) (by omega), hvIsCons, hcons]
+    have hout := condUnconsPair_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      Tag.cons _ h env activeConsUnpack v a b hactUnp hpre' hhPair
+    rw [← hpairEq] at hout
+    have hpair2 : (⟨pairRes.2.tag.eval env, pairRes.2.hash.eval env⟩ : Ptr VestaFp) = b :=
+      congrArg Prod.snd hout
+    rw [hresVal]
+    simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+      hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h1',
+      op1_ne 1 0 (by omega) (by omega) (by omega), op1_ne 1 2 (by omega) (by omega) (by omega),
+      op1_ne 1 3 (by omega) (by omega) (by omega), op1_ne 1 4 (by omega) (by omega) (by omega),
+      op1_ne 1 5 (by omega) (by omega) (by omega), op1_ne 1 6 (by omega) (by omega) (by omega),
+      op1_ne 1 7 (by omega) (by omega) (by omega), op1_ne 1 8 (by omega) (by omega) (by omega),
+      ↓reduceIte, one_mul, zero_mul, add_zero, zero_add]
+    simp [hcdrRes, hvIsCons, hcons, hpair2]
+  · intro h4 hcn s p hpre'
+    have hcn1 : vIsComm.eval env + vIsNum.eval env = 1 := by
+      rcases hcn with hc' | hn'
+      · simp [hvIsComm, hvIsNum, hc', tag_comm_ne_num]
+      · simp [hvIsComm, hvIsNum, hn', tag_comm_ne_num.symm]
+    have hactO : activeOpenComm.eval env = 1 := by
+      simp [hactiveOpenComm, hopValid1, hopenOrSecretValid, Lin.eval_add, hopOpen, hopSecret, h4,
+        op1_ne 4 5 (by omega) (by omega) (by omega), hcn1]
+    have hout := condOpenComm_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      _ h env activeOpenComm v.hash s p hactO hpre' hhComm
+    rw [← hcommEq] at hout
+    have hp : (⟨commRes.2.tag.eval env, commRes.2.hash.eval env⟩ : Ptr VestaFp) = p :=
+      congrArg Prod.snd hout
+    rw [hresVal]
+    simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+      hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h4,
+      op1_ne 4 0 (by omega) (by omega) (by omega), op1_ne 4 1 (by omega) (by omega) (by omega),
+      op1_ne 4 2 (by omega) (by omega) (by omega), op1_ne 4 3 (by omega) (by omega) (by omega),
+      op1_ne 4 5 (by omega) (by omega) (by omega), op1_ne 4 6 (by omega) (by omega) (by omega),
+      op1_ne 4 7 (by omega) (by omega) (by omega), op1_ne 4 8 (by omega) (by omega) (by omega),
+      ↓reduceIte, one_mul, zero_mul, add_zero, zero_add]
+    exact hp
+  · intro h5 hcn s p hpre'
+    have hcn1 : vIsComm.eval env + vIsNum.eval env = 1 := by
+      rcases hcn with hc' | hn'
+      · simp [hvIsComm, hvIsNum, hc', tag_comm_ne_num]
+      · simp [hvIsComm, hvIsNum, hn', tag_comm_ne_num.symm]
+    have hactO : activeOpenComm.eval env = 1 := by
+      simp [hactiveOpenComm, hopValid1, hopenOrSecretValid, Lin.eval_add, hopOpen, hopSecret, h5,
+        op1_ne 5 4 (by omega) (by omega) (by omega), hcn1]
+    have hout := condOpenComm_honest_output (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+      _ h env activeOpenComm v.hash s p hactO hpre' hhComm
+    rw [← hcommEq] at hout
+    have hs : commRes.1.eval env = s := congrArg Prod.fst hout
+    rw [hresVal]
+    simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+      hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h5,
+      op1_ne 5 0 (by omega) (by omega) (by omega), op1_ne 5 1 (by omega) (by omega) (by omega),
+      op1_ne 5 2 (by omega) (by omega) (by omega), op1_ne 5 3 (by omega) (by omega) (by omega),
+      op1_ne 5 4 (by omega) (by omega) (by omega), op1_ne 5 6 (by omega) (by omega) (by omega),
+      op1_ne 5 7 (by omega) (by omega) (by omega), op1_ne 5 8 (by omega) (by omega) (by omega),
+      ↓reduceIte, one_mul, zero_mul, add_zero, zero_add, hs]
+
+private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
+    (out : Ptr VestaFp × VestaFp)
+    (hpost : stepOp1PtrPost (1, opV, vV) out)
+    (hadv : stepOp1PtrAdvice (fun s => s) store (1, opV, vV))
+    (hhonest : opV.tag = Tag.op →
+      (opV.hash = VestaFp.ofNat 0 → vV.tag = Tag.cons →
+        ∀ a b, store.pairs[vV.hash]? = some (a, b) → out.1 = a) ∧
+      (opV.hash = VestaFp.ofNat 1 → vV.tag = Tag.cons →
+        ∀ a b, store.pairs[vV.hash]? = some (a, b) → out.1 = b) ∧
+      (opV.hash = VestaFp.ofNat 4 → (vV.tag = Tag.comm ∨ vV.tag = Tag.num) →
+        ∀ s p, store.comms[vV.hash]? = some (s, p) → out.1 = p) ∧
+      (opV.hash = VestaFp.ofNat 5 → (vV.tag = Tag.comm ∨ vV.tag = Tag.num) →
+        ∀ s p, store.comms[vV.hash]? = some (s, p) → out.1 = ⟨Tag.num, s⟩)) :
+    match evalPtrOp1 store opV vV with
+    | .ok (some (res', _)) => out.2 = 0 ∧ out.1 = res'
+    | .ok none => out.2 = 1
+    | .error _ => False := by
+  have h1 := hpost.2 rfl
+  by_cases htag : opV.tag = Tag.op
+  · simp only [htag, ne_eq, not_true_eq_false, ↓reduceIte] at h1
+    simp only [stepOp1PtrAdvice] at hadv
+    have hadv1 := hadv.resolve_left one_ne_zero
+    have hpairAdv := hadv1.2.1
+    have hcommAdv := hadv1.2.2
+    have ⟨hcarH, hcdrH, hopenH, hsecH⟩ := hhonest htag
+    have hcast_eq : ∀ k : Nat, opV.hash.toNat = k → opV.hash = VestaFp.ofNat k := by
+      intro k htn
+      rw [← FieldModel.cast_toNat opV.hash, vestaFp_toNat_eq, htn]
+      rfl
+    by_cases hn0 : opV.hash.toNat = 0
+    · unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn0]
+      have h0 := hcast_eq 0 hn0
+      simp only [h0, ↓reduceIte] at h1
+      by_cases hnil : vV.tag = Tag.nil
+      · simp only [hnil, beq_self_eq_true, ↓reduceIte]
+        simpa [hnil, tag_nil_ne_cons] using h1
+      · simp only [beq_iff_eq, hnil, ↓reduceIte]
+        by_cases hcons : vV.tag = Tag.cons
+        · simp only [hcons, ↓reduceIte] at h1 ⊢
+          obtain ⟨a, b, hpre', _⟩ := hpairAdv htag (Or.inl h0) hcons
+          simp only [unpair, hpre', bind, Except.bind]
+          exact ⟨h1.1, hcarH h0 hcons a b hpre'⟩
+        · simp [hcons, hnil] at h1 ⊢
+          exact h1
+    by_cases hn1 : opV.hash.toNat = 1
+    · unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn1]
+      have h1' := hcast_eq 1 hn1
+      simp only [h1', op1_ne 1 0 (by omega) (by omega) (by omega), ↓reduceIte] at h1
+      by_cases hnil : vV.tag = Tag.nil
+      · simp only [hnil, beq_self_eq_true, ↓reduceIte]
+        simpa [hnil, tag_nil_ne_cons] using h1
+      · simp only [beq_iff_eq, hnil, ↓reduceIte]
+        by_cases hcons : vV.tag = Tag.cons
+        · simp only [hcons, ↓reduceIte] at h1 ⊢
+          obtain ⟨a, b, hpre', _⟩ := hpairAdv htag (Or.inr h1') hcons
+          simp only [unpair, hpre', bind, Except.bind]
+          exact ⟨h1.1, hcdrH h1' hcons a b hpre'⟩
+        · simp [hcons, hnil] at h1 ⊢
+          exact h1
+    by_cases hn2 : opV.hash.toNat = 2
+    · unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn2]
+      have h2 := hcast_eq 2 hn2
+      simp only [h2, op1_ne 2 0 (by omega) (by omega) (by omega),
+        op1_ne 2 1 (by omega) (by omega) (by omega), ↓reduceIte] at h1
+      by_cases hcons : vV.tag = Tag.cons <;> simp [hcons] at h1 ⊢ <;> exact h1
+    by_cases hn3 : opV.hash.toNat = 3
+    · unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn3]
+      have h3 := hcast_eq 3 hn3
+      simp only [h3, op1_ne 3 0 (by omega) (by omega) (by omega),
+        op1_ne 3 1 (by omega) (by omega) (by omega),
+        op1_ne 3 2 (by omega) (by omega) (by omega), ↓reduceIte] at h1
+      simpa [Store.internComm] using h1
+    by_cases hn4 : opV.hash.toNat = 4
+    · unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn4]
+      have h4 := hcast_eq 4 hn4
+      simp only [h4, op1_ne 4 0 (by omega) (by omega) (by omega),
+        op1_ne 4 1 (by omega) (by omega) (by omega),
+        op1_ne 4 2 (by omega) (by omega) (by omega),
+        op1_ne 4 3 (by omega) (by omega) (by omega), ↓reduceIte] at h1
+      by_cases hcn : vV.tag = Tag.comm ∨ vV.tag = Tag.num
+      · have hcnB : ((vV.tag == Tag.comm) || (vV.tag == Tag.num)) = true := by
+          rcases hcn with h' | h' <;> simp [h']
+        simp only [hcn, ↓reduceIte] at h1
+        simp only [hcnB, ↓reduceIte]
+        obtain ⟨s, p, hpre', _⟩ := hcommAdv htag (Or.inl h4) hcn
+        simp only [openComm, hpre', bind, Except.bind]
+        exact ⟨h1.1, hopenH h4 hcn s p hpre'⟩
+      · have hcnB : ((vV.tag == Tag.comm) || (vV.tag == Tag.num)) = false := by
+          push Not at hcn; simp [hcn.1, hcn.2]
+        simp only [hcn, ↓reduceIte] at h1
+        simp only [hcnB, Bool.false_eq_true, ↓reduceIte]
+        exact h1
+    by_cases hn5 : opV.hash.toNat = 5
+    · unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn5]
+      have h5 := hcast_eq 5 hn5
+      simp only [h5, op1_ne 5 0 (by omega) (by omega) (by omega),
+        op1_ne 5 1 (by omega) (by omega) (by omega),
+        op1_ne 5 2 (by omega) (by omega) (by omega),
+        op1_ne 5 3 (by omega) (by omega) (by omega),
+        op1_ne 5 4 (by omega) (by omega) (by omega), ↓reduceIte] at h1
+      by_cases hcn : vV.tag = Tag.comm ∨ vV.tag = Tag.num
+      · have hcnB : ((vV.tag == Tag.comm) || (vV.tag == Tag.num)) = true := by
+          rcases hcn with h' | h' <;> simp [h']
+        simp only [hcn, ↓reduceIte] at h1
+        simp only [hcnB, ↓reduceIte]
+        obtain ⟨s, p, hpre', _⟩ := hcommAdv htag (Or.inr h5) hcn
+        simp only [openComm, hpre', bind, Except.bind]
+        exact ⟨h1.1, hsecH h5 hcn s p hpre'⟩
+      · have hcnB : ((vV.tag == Tag.comm) || (vV.tag == Tag.num)) = false := by
+          push Not at hcn; simp [hcn.1, hcn.2]
+        simp only [hcn, ↓reduceIte] at h1
+        simp only [hcnB, Bool.false_eq_true, ↓reduceIte]
+        exact h1
+    by_cases hn6 : opV.hash.toNat = 6
+    · unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn6]
+      have h6 := hcast_eq 6 hn6
+      simp only [h6, op1_ne 6 0 (by omega) (by omega) (by omega),
+        op1_ne 6 1 (by omega) (by omega) (by omega),
+        op1_ne 6 2 (by omega) (by omega) (by omega),
+        op1_ne 6 3 (by omega) (by omega) (by omega),
+        op1_ne 6 4 (by omega) (by omega) (by omega),
+        op1_ne 6 5 (by omega) (by omega) (by omega), ↓reduceIte] at h1
+      by_cases hty : vV.tag = Tag.num ∨ vV.tag = Tag.u64 ∨ vV.tag = Tag.comm
+      · have htyB : ((vV.tag == Tag.num) || (vV.tag == Tag.u64) ||
+            (vV.tag == Tag.comm)) = true := by
+          rcases hty with h' | h' | h' <;> simp [h']
+        simp only [hty, ↓reduceIte] at h1
+        simp only [htyB, ↓reduceIte]
+        exact h1
+      · have htyB : ((vV.tag == Tag.num) || (vV.tag == Tag.u64) ||
+            (vV.tag == Tag.comm)) = false := by
+          push Not at hty; simp [hty.1, hty.2.1, hty.2.2]
+        simp only [hty, ↓reduceIte] at h1
+        simp only [htyB, Bool.false_eq_true, ↓reduceIte]
+        exact h1
+    by_cases hn7 : opV.hash.toNat = 7
+    · unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn7]
+      have h7 := hcast_eq 7 hn7
+      simp only [h7, op1_ne 7 0 (by omega) (by omega) (by omega),
+        op1_ne 7 1 (by omega) (by omega) (by omega),
+        op1_ne 7 2 (by omega) (by omega) (by omega),
+        op1_ne 7 3 (by omega) (by omega) (by omega),
+        op1_ne 7 4 (by omega) (by omega) (by omega),
+        op1_ne 7 5 (by omega) (by omega) (by omega),
+        op1_ne 7 6 (by omega) (by omega) (by omega), ↓reduceIte] at h1
+      by_cases hu64 : vV.tag = Tag.u64
+      · simp only [hu64, beq_self_eq_true, ↓reduceIte]
+        have h1' : out.2 = 0 ∧ out.1 = ⟨Tag.u64, vV.hash⟩ := by
+          simpa [hu64, tag_num_ne_u64.symm] using h1
+        cases vV; simp only at hu64 h1' ⊢; subst hu64; exact h1'
+      · simp only [beq_iff_eq, hu64, ↓reduceIte]
+        by_cases hnum : vV.tag = Tag.num
+        · simp only [hnum, ↓reduceIte] at h1 ⊢
+          simpa [u64_ofNat_toNat_mod] using h1
+        · simp [hnum, hu64] at h1 ⊢
+          exact h1
+    by_cases hn8 : opV.hash.toNat = 8
+    · unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn8]
+      have h8 := hcast_eq 8 hn8
+      simp only [h8, op1_ne 8 0 (by omega) (by omega) (by omega),
+        op1_ne 8 1 (by omega) (by omega) (by omega),
+        op1_ne 8 2 (by omega) (by omega) (by omega),
+        op1_ne 8 3 (by omega) (by omega) (by omega),
+        op1_ne 8 4 (by omega) (by omega) (by omega),
+        op1_ne 8 5 (by omega) (by omega) (by omega),
+        op1_ne 8 6 (by omega) (by omega) (by omega),
+        op1_ne 8 7 (by omega) (by omega) (by omega), ↓reduceIte] at h1
+      by_cases hcn : vV.tag = Tag.comm ∨ vV.tag = Tag.num
+      · have hcnB : ((vV.tag == Tag.comm) || (vV.tag == Tag.num)) = true := by
+          rcases hcn with h' | h' <;> simp [h']
+        simp only [hcn, ↓reduceIte] at h1
+        simp only [hcnB, ↓reduceIte]
+        exact h1
+      · have hcnB : ((vV.tag == Tag.comm) || (vV.tag == Tag.num)) = false := by
+          push Not at hcn; simp [hcn.1, hcn.2]
+        simp only [hcn, ↓reduceIte] at h1
+        simp only [hcnB, Bool.false_eq_true, ↓reduceIte]
+        exact h1
+    · obtain ⟨k', hk⟩ : ∃ k', opV.hash.toNat = k' + 9 := ⟨opV.hash.toNat - 9, by omega⟩
+      unfold evalPtrOp1
+      simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hk]
+      have hne : ∀ j : Nat, j < 9 → opV.hash ≠ VestaFp.ofNat j := by
+        intro j hj heq
+        have := congrArg VestaFp.toNat heq
+        rw [hk, vestaFp_ofNat_toNat_of_lt (lt_trans (by omega : j < 100) hundred_lt_pasta_q)] at this
+        omega
+      simp only [hne 0 (by omega), hne 1 (by omega), hne 2 (by omega), hne 3 (by omega),
+        hne 4 (by omega), hne 5 (by omega), hne 6 (by omega), hne 7 (by omega),
+        hne 8 (by omega), ↓reduceIte] at h1
+      exact h1
+  · unfold evalPtrOp1
+    simp only [bne_iff_ne, ne_eq, htag, not_false_eq_true, ↓reduceIte] at h1 ⊢
+    exact h1
+
+/-- Active completeness of `stepOp1` with exact output matching `evalPtrOp1` under an honest
+witness. -/
+theorem stepOp1_complete (proj : H → Store) (n : Nat) (h : H) (env : Env VestaFp)
+    (active : Lin VestaFp) (opPtr v : Ptr (Lin VestaFp))
+    (hpre : IsBool (active.eval env))
+    (hadv : stepOp1PtrAdvice proj h
+      (active.eval env, evalShape (In := Ptr) env opPtr, evalShape (In := Ptr) env v))
+    (hh : Honest h env n ((stepOp1 (H := H) proj active opPtr v).ops n)) :
+    ConstraintsHold env ((stepOp1 (H := H) proj active opPtr v).ops n) ∧
+    (active.eval env = 1 →
+      let out := evalShape (In := Both Ptr Single) env
+        ((stepOp1 (H := H) proj active opPtr v).output n)
+      match evalPtrOp1 (proj h) (evalShape (In := Ptr) env opPtr) (evalShape (In := Ptr) env v) with
+      | .ok (some (res', _)) => out.2 = 0 ∧ out.1 = res'
+      | .ok none => out.2 = 1
+      | .error _ => False) := by
+  have hc := stepOp1Ptr_complete proj n h env (active, opPtr, v) hpre hadv hh
+  refine ⟨hc, fun hact1 => ?_⟩
+  have hpost := stepOp1Ptr_sound proj n env (active, opPtr, v) hpre hc
+  have hhonest := stepOp1_honest_openings proj n h env active opPtr v hpre hact1 hadv hh
+  refine stepOp1_complete_aux (proj h) (evalShape (In := Ptr) env opPtr)
+    (evalShape (In := Ptr) env v)
+    (evalShape (In := Both Ptr Single) env ((stepOp1 (H := H) proj active opPtr v).output n))
+    (by rw [← hact1]; exact hpost)
+    (by simpa [stepOp1PtrAdvice, hact1] using hadv)
+    (by simpa [evalShape_ptr] using hhonest)
+
+end StepOp1
+
+/-! ## Binary Built-in Operator Dispatcher (`stepOp2`) -/
+
+section StepOp2
+
+variable {H : Type}
+
+/-- Pointer-level precondition of `stepOp2`: `active` is boolean, and when `active = 1`, any
+`Tag.u64` operand carries a canonical 64-bit value (`hash.toNat < 2 ^ 64`). -/
+def stepOp2PtrPre (inp : Quad Single Ptr Ptr Ptr VestaFp) : Prop :=
+  let (active, _, v1, v2) := inp
+  IsBool active ∧
+  (active = 1 →
+    (v1.tag = Tag.u64 → v1.hash.toNat < 2 ^ 64) ∧
+    (v2.tag = Tag.u64 → v2.hash.toNat < 2 ^ 64))
+
+/-- Pointer-level postcondition of `stepOp2`. -/
+def stepOp2PtrPost (inp : Quad Single Ptr Ptr Ptr VestaFp) (out : Ptr VestaFp × VestaFp) : Prop :=
+  let (active, opPtr, v1, v2) := inp
+  let (res, isErr) := out
+  IsBool isErr ∧
+  (active = 1 →
+    if opPtr.tag ≠ Tag.op then isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 0 then
+      isErr = 0 ∧ res = ⟨Tag.cons, Lang.hashPair v1 v2⟩
+    else if opPtr.hash = VestaFp.ofNat 1 then
+      if v1.tag = Tag.num then isErr = 0 ∧ res = ⟨Tag.comm, Lang.poseidonCommHash v1.hash v2⟩
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 2 then
+      isErr = 0 ∧ res = if v1 = v2 then tPtr else nilPtr
+    else if opPtr.hash = VestaFp.ofNat 3 then
+      if (v1.tag = Tag.num ∧ v2.tag = Tag.num) ∨ (v1.tag = Tag.u64 ∧ v2.tag = Tag.u64) then
+        isErr = 0 ∧ res = if v1.hash = v2.hash then tPtr else nilPtr
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 4 then
+      if v1.tag = Tag.num ∧ v2.tag = Tag.num then
+        isErr = 0 ∧ res = ⟨Tag.num, v1.hash + v2.hash⟩
+      else if v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 then
+        isErr = 0 ∧ res = ⟨Tag.u64, VestaFp.ofNat ((v1.hash.toNat + v2.hash.toNat) % 2 ^ 64)⟩
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 5 then
+      if v1.tag = Tag.num ∧ v2.tag = Tag.num then
+        isErr = 0 ∧ res = ⟨Tag.num, v1.hash - v2.hash⟩
+      else if v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 then
+        isErr = 0 ∧ res = ⟨Tag.u64, VestaFp.ofNat ((v1.hash.toNat + 2 ^ 64 - v2.hash.toNat) % 2 ^ 64)⟩
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 6 then
+      if v1.tag = Tag.num ∧ v2.tag = Tag.num then
+        isErr = 0 ∧ res = ⟨Tag.num, v1.hash * v2.hash⟩
+      else if v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 then
+        isErr = 0 ∧ res = ⟨Tag.u64, VestaFp.ofNat ((v1.hash.toNat * v2.hash.toNat) % 2 ^ 64)⟩
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 7 then
+      if v1.tag = Tag.num ∧ v2.tag = Tag.num ∧ v2.hash ≠ 0 then
+        isErr = 0 ∧ res = ⟨Tag.num, v1.hash / v2.hash⟩
+      else if v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 ∧ v2.hash ≠ 0 then
+        isErr = 0 ∧ res = ⟨Tag.u64, VestaFp.ofNat (v1.hash.toNat / v2.hash.toNat)⟩
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 8 then
+      if v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 ∧ v2.hash ≠ 0 then
+        isErr = 0 ∧ res = ⟨Tag.u64, VestaFp.ofNat (v1.hash.toNat % v2.hash.toNat)⟩
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 9 then
+      if v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 then
+        isErr = 0 ∧ res = if v1.hash.toNat < v2.hash.toNat then tPtr else nilPtr
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 10 then
+      if v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 then
+        isErr = 0 ∧ res = if v1.hash.toNat ≤ v2.hash.toNat then tPtr else nilPtr
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 11 then
+      if v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 then
+        isErr = 0 ∧ res = if v2.hash.toNat < v1.hash.toNat then tPtr else nilPtr
+      else isErr = 1
+    else if opPtr.hash = VestaFp.ofNat 12 then
+      if v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 then
+        isErr = 0 ∧ res = if v2.hash.toNat ≤ v1.hash.toNat then tPtr else nilPtr
+      else isErr = 1
+    else isErr = 1)
+
+/-- Pointer-level specification of `stepOp2`. -/
+def stepOp2PtrSpec :
+    Spec VestaFp H (Quad Single Ptr Ptr Ptr) (Both Ptr Single) where
+  pre inp := stepOp2PtrPre inp
+  post inp out := stepOp2PtrPost inp out
+
+private theorem isBool_opSum5 (x : VestaFp) :
+    IsBool ((if x = VestaFp.ofNat 5 then (1 : VestaFp) else 0) +
+            (if x = VestaFp.ofNat 9 then 1 else 0) +
+            (if x = VestaFp.ofNat 10 then 1 else 0) +
+            (if x = VestaFp.ofNat 11 then 1 else 0) +
+            (if x = VestaFp.ofNat 12 then 1 else 0)) := by
+  by_cases h5 : x = VestaFp.ofNat 5
+  · subst h5; simp [op1_ne 5 9 (by omega) (by omega) (by omega),
+      op1_ne 5 10 (by omega) (by omega) (by omega), op1_ne 5 11 (by omega) (by omega) (by omega),
+      op1_ne 5 12 (by omega) (by omega) (by omega), IsBool]
+  by_cases h9 : x = VestaFp.ofNat 9
+  · subst h9; simp [op1_ne 9 5 (by omega) (by omega) (by omega),
+      op1_ne 9 10 (by omega) (by omega) (by omega), op1_ne 9 11 (by omega) (by omega) (by omega),
+      op1_ne 9 12 (by omega) (by omega) (by omega), IsBool]
+  by_cases h10 : x = VestaFp.ofNat 10
+  · subst h10; simp [op1_ne 10 5 (by omega) (by omega) (by omega),
+      op1_ne 10 9 (by omega) (by omega) (by omega), op1_ne 10 11 (by omega) (by omega) (by omega),
+      op1_ne 10 12 (by omega) (by omega) (by omega), IsBool]
+  by_cases h11 : x = VestaFp.ofNat 11
+  · subst h11; simp [op1_ne 11 5 (by omega) (by omega) (by omega),
+      op1_ne 11 9 (by omega) (by omega) (by omega), op1_ne 11 10 (by omega) (by omega) (by omega),
+      op1_ne 11 12 (by omega) (by omega) (by omega), IsBool]
+  by_cases h12 : x = VestaFp.ofNat 12
+  · subst h12; simp [op1_ne 12 5 (by omega) (by omega) (by omega),
+      op1_ne 12 9 (by omega) (by omega) (by omega), op1_ne 12 10 (by omega) (by omega) (by omega),
+      op1_ne 12 11 (by omega) (by omega) (by omega), IsBool]
+  simp [h5, h9, h10, h11, h12, IsBool]
+
+private theorem isBool_weightedSum_op2 (h : VestaFp)
+    (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 : VestaFp)
+    (hv0 : IsBool v0) (hv1 : IsBool v1) (hv2 : IsBool v2) (hv3 : IsBool v3) (hv4 : IsBool v4)
+    (hv5 : IsBool v5) (hv6 : IsBool v6) (hv7 : IsBool v7) (hv8 : IsBool v8) (hv9 : IsBool v9)
+    (hv10 : IsBool v10) (hv11 : IsBool v11) (hv12 : IsBool v12) :
+    IsBool (weightedSum [
+      (if h = VestaFp.ofNat 0 then 1 else 0, v0),
+      (if h = VestaFp.ofNat 1 then 1 else 0, v1),
+      (if h = VestaFp.ofNat 2 then 1 else 0, v2),
+      (if h = VestaFp.ofNat 3 then 1 else 0, v3),
+      (if h = VestaFp.ofNat 4 then 1 else 0, v4),
+      (if h = VestaFp.ofNat 5 then 1 else 0, v5),
+      (if h = VestaFp.ofNat 6 then 1 else 0, v6),
+      (if h = VestaFp.ofNat 7 then 1 else 0, v7),
+      (if h = VestaFp.ofNat 8 then 1 else 0, v8),
+      (if h = VestaFp.ofNat 9 then 1 else 0, v9),
+      (if h = VestaFp.ofNat 10 then 1 else 0, v10),
+      (if h = VestaFp.ofNat 11 then 1 else 0, v11),
+      (if h = VestaFp.ofNat 12 then 1 else 0, v12)
+    ]) := by
+  by_cases h0 : h = VestaFp.ofNat 0
+  · subst h0; simp [weightedSum, op1_ne, hv0]
+  by_cases h1 : h = VestaFp.ofNat 1
+  · subst h1; simp [weightedSum, op1_ne, hv1]
+  by_cases h2 : h = VestaFp.ofNat 2
+  · subst h2; simp [weightedSum, op1_ne, hv2]
+  by_cases h3 : h = VestaFp.ofNat 3
+  · subst h3; simp [weightedSum, op1_ne, hv3]
+  by_cases h4 : h = VestaFp.ofNat 4
+  · subst h4; simp [weightedSum, op1_ne, hv4]
+  by_cases h5 : h = VestaFp.ofNat 5
+  · subst h5; simp [weightedSum, op1_ne, hv5]
+  by_cases h6 : h = VestaFp.ofNat 6
+  · subst h6; simp [weightedSum, op1_ne, hv6]
+  by_cases h7 : h = VestaFp.ofNat 7
+  · subst h7; simp [weightedSum, op1_ne, hv7]
+  by_cases h8 : h = VestaFp.ofNat 8
+  · subst h8; simp [weightedSum, op1_ne, hv8]
+  by_cases h9 : h = VestaFp.ofNat 9
+  · subst h9; simp [weightedSum, op1_ne, hv9]
+  by_cases h10 : h = VestaFp.ofNat 10
+  · subst h10; simp [weightedSum, op1_ne, hv10]
+  by_cases h11 : h = VestaFp.ofNat 11
+  · subst h11; simp [weightedSum, op1_ne, hv11]
+  by_cases h12 : h = VestaFp.ofNat 12
+  · subst h12; simp [weightedSum, op1_ne, hv12]
+  simp [weightedSum, h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, IsBool]
+
+private theorem eq_one_of_boolAnd_ite {a : VestaFp} {P Q : Prop} {d : Decidable (P ∧ Q)}
+    (h : a = @ite _ (P ∧ Q) d 1 0) (ha : a = 1) : P ∧ Q := by
+  rw [h] at ha; split_ifs at ha with hp; exact hp; exact absurd ha zero_ne_one
+
+private theorem eq_of_isEqual_ite {a : VestaFp} {P : Prop} {d : Decidable P}
+    (h : a = @ite _ P d 1 0) (ha : a = 1) : P := by
+  rw [h] at ha; split_ifs at ha with hp; exact hp; exact absurd ha zero_ne_one
+
+private theorem toNat_pos_of_ne_zero (x : VestaFp) (hx : x ≠ 0) : 0 < x.toNat := by
+  by_contra h
+  have h0 : x.toNat = 0 := by omega
+  apply hx
+  rw [← FieldModel.cast_toNat x, vestaFp_toNat_eq, h0]
+  rfl
+
+private theorem stepOp2Ptr_post_aux (active : VestaFp) (opPtr v1 v2 : Ptr VestaFp)
+    (isOpTag opValid opCons opHide opEq opNumEq opAdd opSub opMul opDiv opMod
+      opLt opLe opGt opGe
+      v1IsNum v2IsNum v1IsU64 v2IsU64 bothNum bothU64
+      tagsEq hashesEq ptrsEq v2HashIsZero numOrU64Tag
+      consH hideH u64AddSel activeU64Add u64AddVal addHash
+      isSubCmp subCmpU64 activeU64SubCmp subA subB u64SubVal noBorrow subHash
+      numMulVal u64MulSel activeU64Mul u64MulVal mulHash
+      bothNumNonZero bothU64NonZero numDivSel activeNumDiv numDivA numDivB numDivQ
+      u64DivModSel activeU64DivMod u64Q u64R divHash
+      okPerOp isOk : VestaFp)
+    (resVal : Ptr VestaFp)
+    (hisOpTag : isOpTag = if opPtr.tag = Tag.op then 1 else 0)
+    (hopValid : opValid = if active = 1 ∧ isOpTag = 1 then 1 else 0)
+    (hopCons : opCons = if opPtr.hash = VestaFp.ofNat 0 then 1 else 0)
+    (hopHide : opHide = if opPtr.hash = VestaFp.ofNat 1 then 1 else 0)
+    (hopEq : opEq = if opPtr.hash = VestaFp.ofNat 2 then 1 else 0)
+    (hopNumEq : opNumEq = if opPtr.hash = VestaFp.ofNat 3 then 1 else 0)
+    (hopAdd : opAdd = if opPtr.hash = VestaFp.ofNat 4 then 1 else 0)
+    (hopSub : opSub = if opPtr.hash = VestaFp.ofNat 5 then 1 else 0)
+    (hopMul : opMul = if opPtr.hash = VestaFp.ofNat 6 then 1 else 0)
+    (hopDiv : opDiv = if opPtr.hash = VestaFp.ofNat 7 then 1 else 0)
+    (hopMod : opMod = if opPtr.hash = VestaFp.ofNat 8 then 1 else 0)
+    (hopLt : opLt = if opPtr.hash = VestaFp.ofNat 9 then 1 else 0)
+    (hopLe : opLe = if opPtr.hash = VestaFp.ofNat 10 then 1 else 0)
+    (hopGt : opGt = if opPtr.hash = VestaFp.ofNat 11 then 1 else 0)
+    (hopGe : opGe = if opPtr.hash = VestaFp.ofNat 12 then 1 else 0)
+    (hv1IsNum : v1IsNum = if v1.tag = Tag.num then 1 else 0)
+    (hv2IsNum : v2IsNum = if v2.tag = Tag.num then 1 else 0)
+    (hv1IsU64 : v1IsU64 = if v1.tag = Tag.u64 then 1 else 0)
+    (hv2IsU64 : v2IsU64 = if v2.tag = Tag.u64 then 1 else 0)
+    (hbothNum : bothNum = if v1IsNum = 1 ∧ v2IsNum = 1 then 1 else 0)
+    (hbothU64 : bothU64 = if v1IsU64 = 1 ∧ v2IsU64 = 1 then 1 else 0)
+    (htagsEq : tagsEq = if v1.tag = v2.tag then 1 else 0)
+    (hhashesEq : hashesEq = if v1.hash = v2.hash then 1 else 0)
+    (hptrsEq : ptrsEq = if tagsEq = 1 ∧ hashesEq = 1 then 1 else 0)
+    (hv2HashIsZero : v2HashIsZero = if v2.hash = 0 then 1 else 0)
+    (hnumOrU64Tag : numOrU64Tag = if bothNum = 1 then Tag.num else Tag.u64)
+    (hconsH : consH = Lang.hashPair v1 v2)
+    (hhideH : hideH = Lang.poseidonCommHash v1.hash v2)
+    (hu64AddSel : u64AddSel = if opAdd = 1 ∧ bothU64 = 1 then 1 else 0)
+    (hactiveU64Add : activeU64Add = if opValid = 1 ∧ u64AddSel = 1 then 1 else 0)
+    (hu64AddVal : u64AddVal = if activeU64Add = 1 then VestaFp.ofNat ((v1.hash.toNat + v2.hash.toNat) % 2 ^ 64) else 0)
+    (haddHash : addHash = if bothNum = 1 then v1.hash + v2.hash else u64AddVal)
+    (hisSubCmp : isSubCmp = opSub + opLt + opLe + opGt + opGe)
+    (hsubCmpU64 : subCmpU64 = if isSubCmp = 1 ∧ bothU64 = 1 then 1 else 0)
+    (hactiveU64SubCmp : activeU64SubCmp = if opValid = 1 ∧ subCmpU64 = 1 then 1 else 0)
+    (hswap : (subA, subB) = if opLe + opGt = 1 then (v2.hash, v1.hash) else (v1.hash, v2.hash))
+    (hu64SubLt : activeU64SubCmp = 1 →
+      u64SubVal = VestaFp.ofNat ((subA.toNat + 2 ^ 64 - subB.toNat) % 2 ^ 64) ∧
+      noBorrow = if subB.toNat ≤ subA.toNat then 1 else 0)
+    (hsubHash : subHash = if bothNum = 1 then v1.hash - v2.hash else u64SubVal)
+    (hnumMulVal : numMulVal = v1.hash * v2.hash)
+    (hu64MulSel : u64MulSel = if opMul = 1 ∧ bothU64 = 1 then 1 else 0)
+    (hactiveU64Mul : activeU64Mul = if opValid = 1 ∧ u64MulSel = 1 then 1 else 0)
+    (hu64MulVal : u64MulVal = if activeU64Mul = 1 then VestaFp.ofNat ((v1.hash.toNat * v2.hash.toNat) % 2 ^ 64) else 0)
+    (hmulHash : mulHash = if bothNum = 1 then numMulVal else u64MulVal)
+    (hbothNumNonZero : bothNumNonZero = if bothNum = 1 ∧ 1 - v2HashIsZero = 1 then 1 else 0)
+    (hbothU64NonZero : bothU64NonZero = if bothU64 = 1 ∧ 1 - v2HashIsZero = 1 then 1 else 0)
+    (hnumDivSel : numDivSel = if opDiv = 1 ∧ bothNumNonZero = 1 then 1 else 0)
+    (hactiveNumDiv : activeNumDiv = if opValid = 1 ∧ numDivSel = 1 then 1 else 0)
+    (hnumDivA : numDivA = activeNumDiv * v1.hash)
+    (hnumDivB : numDivB = if activeNumDiv = 1 then v2.hash else 1)
+    (hnumDivQ : numDivQ = numDivA / numDivB)
+    (hu64DivModSel : u64DivModSel = if opDiv + opMod = 1 ∧ bothU64NonZero = 1 then 1 else 0)
+    (hactiveU64DivMod : activeU64DivMod = if opValid = 1 ∧ u64DivModSel = 1 then 1 else 0)
+    (hu64DivRem : activeU64DivMod = 1 →
+      u64Q = VestaFp.ofNat (v1.hash.toNat / v2.hash.toNat) ∧
+      u64R = VestaFp.ofNat (v1.hash.toNat % v2.hash.toNat))
+    (hdivHash : divHash = if bothNum = 1 then numDivQ else u64Q)
+    (hokPerOp : okPerOp = weightedSum [
+      (opCons, 1), (opHide, v1IsNum), (opEq, 1), (opNumEq, bothNum + bothU64),
+      (opAdd, bothNum + bothU64), (opSub, bothNum + bothU64), (opMul, bothNum + bothU64),
+      (opDiv, bothNumNonZero + bothU64NonZero), (opMod, bothU64NonZero),
+      (opLt, bothU64), (opLe, bothU64), (opGt, bothU64), (opGe, bothU64)])
+    (hisOk : isOk = if isOpTag = 1 ∧ okPerOp = 1 then 1 else 0)
+    (hresVal : resVal = weightedSumPtr [
+      (opCons, ⟨Tag.cons, consH⟩),
+      (opHide, ⟨Tag.comm, hideH⟩),
+      (opEq, if ptrsEq = 1 then tPtr else nilPtr),
+      (opNumEq, if hashesEq = 1 then tPtr else nilPtr),
+      (opAdd, ⟨numOrU64Tag, addHash⟩),
+      (opSub, ⟨numOrU64Tag, subHash⟩),
+      (opMul, ⟨numOrU64Tag, mulHash⟩),
+      (opDiv, ⟨numOrU64Tag, divHash⟩),
+      (opMod, ⟨Tag.u64, u64R⟩),
+      (opLt, if 1 - noBorrow = 1 then tPtr else nilPtr),
+      (opLe, if noBorrow = 1 then tPtr else nilPtr),
+      (opGt, if 1 - noBorrow = 1 then tPtr else nilPtr),
+      (opGe, if noBorrow = 1 then tPtr else nilPtr)])
+    (hisOkB : IsBool isOk) :
+    stepOp2PtrPost (active, opPtr, v1, v2) (resVal, 1 - isOk) := by
+  rcases opPtr with ⟨opTag, opHash⟩
+  dsimp only at hisOpTag hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe
+  unfold stepOp2PtrPost
+  dsimp only
+  refine ⟨isBool_one_sub hisOkB, fun hact1 => ?_⟩
+  by_cases htag : opTag ≠ Tag.op
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true htag)]
+    have h0 : isOpTag = 0 := by simp [hisOpTag, htag]
+    have hok0 : isOk = 0 := by simp [hisOk, h0]
+    simp [hok0]
+  · rw [ite_eq_right_of_eq_false _ _ (eq_false htag)]
+    push Not at htag
+    have hisOpTag1 : isOpTag = 1 := by simp [hisOpTag, htag]
+    have hopValid1 : opValid = 1 := by simp [hopValid, hact1, hisOpTag1]
+    have hbothNum_iff : bothNum = 1 ↔ (v1.tag = Tag.num ∧ v2.tag = Tag.num) := by
+      rw [hbothNum, hv1IsNum, hv2IsNum]
+      by_cases h1 : v1.tag = Tag.num <;> by_cases h2 : v2.tag = Tag.num <;> simp [h1, h2]
+    have hbothU64_iff : bothU64 = 1 ↔ (v1.tag = Tag.u64 ∧ v2.tag = Tag.u64) := by
+      rw [hbothU64, hv1IsU64, hv2IsU64]
+      by_cases h1 : v1.tag = Tag.u64 <;> by_cases h2 : v2.tag = Tag.u64 <;> simp [h1, h2]
+    have hbothNum_zero : bothNum = 0 ↔ ¬ (v1.tag = Tag.num ∧ v2.tag = Tag.num) := by
+      rw [hbothNum, hv1IsNum, hv2IsNum]
+      by_cases h1 : v1.tag = Tag.num <;> by_cases h2 : v2.tag = Tag.num <;> simp [h1, h2]
+    have hbothU64_zero : bothU64 = 0 ↔ ¬ (v1.tag = Tag.u64 ∧ v2.tag = Tag.u64) := by
+      rw [hbothU64, hv1IsU64, hv2IsU64]
+      by_cases h1 : v1.tag = Tag.u64 <;> by_cases h2 : v2.tag = Tag.u64 <;> simp [h1, h2]
+    have hdisjNU : ¬ (v1.tag = Tag.num ∧ v2.tag = Tag.num ∧ v1.tag = Tag.u64 ∧ v2.tag = Tag.u64) :=
+      fun h => tag_num_ne_u64 (h.1.symm.trans h.2.2.1)
+    by_cases h0 : opHash = VestaFp.ofNat 0
+    · subst h0
+      simp only [↓reduceIte, op1_ne 0 1 (by omega) (by omega) (by omega),
+        op1_ne 0 2 (by omega) (by omega) (by omega), op1_ne 0 3 (by omega) (by omega) (by omega),
+        op1_ne 0 4 (by omega) (by omega) (by omega), op1_ne 0 5 (by omega) (by omega) (by omega),
+        op1_ne 0 6 (by omega) (by omega) (by omega), op1_ne 0 7 (by omega) (by omega) (by omega),
+        op1_ne 0 8 (by omega) (by omega) (by omega), op1_ne 0 9 (by omega) (by omega) (by omega),
+        op1_ne 0 10 (by omega) (by omega) (by omega), op1_ne 0 11 (by omega) (by omega) (by omega),
+        op1_ne 0 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = 1 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      refine ⟨by simp [hisOk, hisOpTag1, hok], ?_⟩
+      rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+        hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe, hconsH]
+    simp only [h0, ↓reduceIte]
+    by_cases h1 : opHash = VestaFp.ofNat 1
+    · subst h1
+      simp only [↓reduceIte, op1_ne 1 0 (by omega) (by omega) (by omega),
+        op1_ne 1 2 (by omega) (by omega) (by omega), op1_ne 1 3 (by omega) (by omega) (by omega),
+        op1_ne 1 4 (by omega) (by omega) (by omega), op1_ne 1 5 (by omega) (by omega) (by omega),
+        op1_ne 1 6 (by omega) (by omega) (by omega), op1_ne 1 7 (by omega) (by omega) (by omega),
+        op1_ne 1 8 (by omega) (by omega) (by omega), op1_ne 1 9 (by omega) (by omega) (by omega),
+        op1_ne 1 10 (by omega) (by omega) (by omega), op1_ne 1 11 (by omega) (by omega) (by omega),
+        op1_ne 1 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = v1IsNum := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      by_cases hnum : v1.tag = Tag.num
+      · simp only [hnum, ↓reduceIte, hisOk, hisOpTag1, hok, hv1IsNum, and_self, sub_self, true_and]
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe, hhideH]
+      · simp [hnum, hisOk, hisOpTag1, hok, hv1IsNum]
+    simp only [h1, ↓reduceIte]
+    by_cases h2 : opHash = VestaFp.ofNat 2
+    · subst h2
+      simp only [↓reduceIte, op1_ne 2 0 (by omega) (by omega) (by omega),
+        op1_ne 2 1 (by omega) (by omega) (by omega), op1_ne 2 3 (by omega) (by omega) (by omega),
+        op1_ne 2 4 (by omega) (by omega) (by omega), op1_ne 2 5 (by omega) (by omega) (by omega),
+        op1_ne 2 6 (by omega) (by omega) (by omega), op1_ne 2 7 (by omega) (by omega) (by omega),
+        op1_ne 2 8 (by omega) (by omega) (by omega), op1_ne 2 9 (by omega) (by omega) (by omega),
+        op1_ne 2 10 (by omega) (by omega) (by omega), op1_ne 2 11 (by omega) (by omega) (by omega),
+        op1_ne 2 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = 1 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = if ptrsEq = 1 then tPtr else nilPtr := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      refine ⟨by simp [hisOk, hisOpTag1, hok], ?_⟩
+      rw [hres, hptrsEq, htagsEq, hhashesEq]
+      rcases v1 with ⟨t1, h1⟩; rcases v2 with ⟨t2, h2⟩
+      by_cases ht : t1 = t2 <;> by_cases hh : h1 = h2 <;> simp [ht, hh]
+    simp only [h2, ↓reduceIte]
+    by_cases h3 : opHash = VestaFp.ofNat 3
+    · subst h3
+      simp only [↓reduceIte, op1_ne 3 0 (by omega) (by omega) (by omega),
+        op1_ne 3 1 (by omega) (by omega) (by omega), op1_ne 3 2 (by omega) (by omega) (by omega),
+        op1_ne 3 4 (by omega) (by omega) (by omega), op1_ne 3 5 (by omega) (by omega) (by omega),
+        op1_ne 3 6 (by omega) (by omega) (by omega), op1_ne 3 7 (by omega) (by omega) (by omega),
+        op1_ne 3 8 (by omega) (by omega) (by omega), op1_ne 3 9 (by omega) (by omega) (by omega),
+        op1_ne 3 10 (by omega) (by omega) (by omega), op1_ne 3 11 (by omega) (by omega) (by omega),
+        op1_ne 3 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothNum + bothU64 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = if hashesEq = 1 then tPtr else nilPtr := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hty : (v1.tag = Tag.num ∧ v2.tag = Tag.num) ∨ (v1.tag = Tag.u64 ∧ v2.tag = Tag.u64)
+      · have hok1 : bothNum + bothU64 = 1 := by
+          rcases hty with hn | hu
+          · rw [hbothNum_iff.mpr hn, hbothU64_zero.mpr (fun h => hdisjNU ⟨hn.1, hn.2, h.1, h.2⟩), add_zero]
+          · rw [hbothNum_zero.mpr (fun h => hdisjNU ⟨h.1, h.2, hu.1, hu.2⟩), hbothU64_iff.mpr hu, zero_add]
+        simp only [hty, ↓reduceIte, hisOk, hisOpTag1, hok, hok1, and_self, sub_self, true_and]
+        rw [hres, hhashesEq]
+        by_cases hh : v1.hash = v2.hash <;> simp [hh]
+      · push Not at hty
+        have hok0 : bothNum + bothU64 = 0 := by
+          rw [hbothNum_zero.mpr (fun h => hty.1 h.1 h.2), hbothU64_zero.mpr (fun h => hty.2 h.1 h.2), add_zero]
+        have hnot : ¬ ((v1.tag = Tag.num ∧ v2.tag = Tag.num) ∨ (v1.tag = Tag.u64 ∧ v2.tag = Tag.u64)) := by
+          rintro (⟨a, b⟩ | ⟨a, b⟩); exact hty.1 a b; exact hty.2 a b
+        simp [hnot, hisOk, hisOpTag1, hok, hok0]
+    simp only [h3, ↓reduceIte]
+    by_cases h4 : opHash = VestaFp.ofNat 4
+    · subst h4
+      simp only [↓reduceIte, op1_ne 4 0 (by omega) (by omega) (by omega),
+        op1_ne 4 1 (by omega) (by omega) (by omega), op1_ne 4 2 (by omega) (by omega) (by omega),
+        op1_ne 4 3 (by omega) (by omega) (by omega), op1_ne 4 5 (by omega) (by omega) (by omega),
+        op1_ne 4 6 (by omega) (by omega) (by omega), op1_ne 4 7 (by omega) (by omega) (by omega),
+        op1_ne 4 8 (by omega) (by omega) (by omega), op1_ne 4 9 (by omega) (by omega) (by omega),
+        op1_ne 4 10 (by omega) (by omega) (by omega), op1_ne 4 11 (by omega) (by omega) (by omega),
+        op1_ne 4 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothNum + bothU64 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = ⟨numOrU64Tag, addHash⟩ := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hnum : v1.tag = Tag.num ∧ v2.tag = Tag.num
+      · have hbn1 := hbothNum_iff.mpr hnum
+        have hbu0 := hbothU64_zero.mpr (fun h => hdisjNU ⟨hnum.1, hnum.2, h.1, h.2⟩)
+        simp only [hnum, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbn1, hbu0, add_zero, sub_self, true_and]
+        simp [hres, hnumOrU64Tag, haddHash, hbn1]
+      · simp only [hnum, ↓reduceIte]
+        have hbn0 := hbothNum_zero.mpr hnum
+        by_cases hu64 : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64
+        · have hbu1 := hbothU64_iff.mpr hu64
+          have hactAdd : activeU64Add = 1 := by
+            simp [hactiveU64Add, hopValid1, hu64AddSel, hopAdd, hbu1]
+          simp only [hu64, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbn0, hbu1, zero_add, sub_self, true_and]
+          simp [hres, hnumOrU64Tag, haddHash, hbn0, hu64AddVal, hactAdd]
+        · have hbu0 := hbothU64_zero.mpr hu64
+          simp [hu64, hisOk, hisOpTag1, hok, hbn0, hbu0]
+    simp only [h4, ↓reduceIte]
+    by_cases h5 : opHash = VestaFp.ofNat 5
+    · subst h5
+      simp only [↓reduceIte, op1_ne 5 0 (by omega) (by omega) (by omega),
+        op1_ne 5 1 (by omega) (by omega) (by omega), op1_ne 5 2 (by omega) (by omega) (by omega),
+        op1_ne 5 3 (by omega) (by omega) (by omega), op1_ne 5 4 (by omega) (by omega) (by omega),
+        op1_ne 5 6 (by omega) (by omega) (by omega), op1_ne 5 7 (by omega) (by omega) (by omega),
+        op1_ne 5 8 (by omega) (by omega) (by omega), op1_ne 5 9 (by omega) (by omega) (by omega),
+        op1_ne 5 10 (by omega) (by omega) (by omega), op1_ne 5 11 (by omega) (by omega) (by omega),
+        op1_ne 5 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothNum + bothU64 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = ⟨numOrU64Tag, subHash⟩ := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hnum : v1.tag = Tag.num ∧ v2.tag = Tag.num
+      · have hbn1 := hbothNum_iff.mpr hnum
+        have hbu0 := hbothU64_zero.mpr (fun h => hdisjNU ⟨hnum.1, hnum.2, h.1, h.2⟩)
+        simp only [hnum, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbn1, hbu0, add_zero, sub_self, true_and]
+        simp [hres, hnumOrU64Tag, hsubHash, hbn1]
+      · simp only [hnum, ↓reduceIte]
+        have hbn0 := hbothNum_zero.mpr hnum
+        by_cases hu64 : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64
+        · have hbu1 := hbothU64_iff.mpr hu64
+          have hactSub : activeU64SubCmp = 1 := by
+            simp [hactiveU64SubCmp, hopValid1, hsubCmpU64, hisSubCmp, hopSub, hopLt, hopLe, hopGt,
+              hopGe, hbu1]
+          have hsw : subA = v1.hash ∧ subB = v2.hash := by
+            simp [hopLe, hopGt] at hswap; exact hswap
+          have ⟨hsubV, _⟩ := hu64SubLt hactSub
+          simp only [hu64, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbn0, hbu1, zero_add, sub_self, true_and]
+          simp [hres, hnumOrU64Tag, hsubHash, hbn0, hsubV, hsw.1, hsw.2]
+        · have hbu0 := hbothU64_zero.mpr hu64
+          simp [hu64, hisOk, hisOpTag1, hok, hbn0, hbu0]
+    simp only [h5, ↓reduceIte]
+    by_cases h6 : opHash = VestaFp.ofNat 6
+    · subst h6
+      simp only [↓reduceIte, op1_ne 6 0 (by omega) (by omega) (by omega),
+        op1_ne 6 1 (by omega) (by omega) (by omega), op1_ne 6 2 (by omega) (by omega) (by omega),
+        op1_ne 6 3 (by omega) (by omega) (by omega), op1_ne 6 4 (by omega) (by omega) (by omega),
+        op1_ne 6 5 (by omega) (by omega) (by omega), op1_ne 6 7 (by omega) (by omega) (by omega),
+        op1_ne 6 8 (by omega) (by omega) (by omega), op1_ne 6 9 (by omega) (by omega) (by omega),
+        op1_ne 6 10 (by omega) (by omega) (by omega), op1_ne 6 11 (by omega) (by omega) (by omega),
+        op1_ne 6 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothNum + bothU64 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = ⟨numOrU64Tag, mulHash⟩ := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hnum : v1.tag = Tag.num ∧ v2.tag = Tag.num
+      · have hbn1 := hbothNum_iff.mpr hnum
+        have hbu0 := hbothU64_zero.mpr (fun h => hdisjNU ⟨hnum.1, hnum.2, h.1, h.2⟩)
+        simp only [hnum, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbn1, hbu0, add_zero, sub_self, true_and]
+        simp [hres, hnumOrU64Tag, hmulHash, hbn1, hnumMulVal]
+      · simp only [hnum, ↓reduceIte]
+        have hbn0 := hbothNum_zero.mpr hnum
+        by_cases hu64 : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64
+        · have hbu1 := hbothU64_iff.mpr hu64
+          have hactMul : activeU64Mul = 1 := by
+            simp [hactiveU64Mul, hopValid1, hu64MulSel, hopMul, hbu1]
+          simp only [hu64, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbn0, hbu1, zero_add, sub_self, true_and]
+          simp [hres, hnumOrU64Tag, hmulHash, hbn0, hu64MulVal, hactMul]
+        · have hbu0 := hbothU64_zero.mpr hu64
+          simp [hu64, hisOk, hisOpTag1, hok, hbn0, hbu0]
+    simp only [h6, ↓reduceIte]
+    by_cases h7 : opHash = VestaFp.ofNat 7
+    · subst h7
+      simp only [↓reduceIte, op1_ne 7 0 (by omega) (by omega) (by omega),
+        op1_ne 7 1 (by omega) (by omega) (by omega), op1_ne 7 2 (by omega) (by omega) (by omega),
+        op1_ne 7 3 (by omega) (by omega) (by omega), op1_ne 7 4 (by omega) (by omega) (by omega),
+        op1_ne 7 5 (by omega) (by omega) (by omega), op1_ne 7 6 (by omega) (by omega) (by omega),
+        op1_ne 7 8 (by omega) (by omega) (by omega), op1_ne 7 9 (by omega) (by omega) (by omega),
+        op1_ne 7 10 (by omega) (by omega) (by omega), op1_ne 7 11 (by omega) (by omega) (by omega),
+        op1_ne 7 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothNumNonZero + bothU64NonZero := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = ⟨numOrU64Tag, divHash⟩ := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hnum : v1.tag = Tag.num ∧ v2.tag = Tag.num ∧ v2.hash ≠ 0
+      · have hbn1 := hbothNum_iff.mpr ⟨hnum.1, hnum.2.1⟩
+        have hbu0 := hbothU64_zero.mpr (fun h => hdisjNU ⟨hnum.1, hnum.2.1, h.1, h.2⟩)
+        have hz0 : v2HashIsZero = 0 := by simp [hv2HashIsZero, hnum.2.2]
+        have hbnnz1 : bothNumNonZero = 1 := by simp [hbothNumNonZero, hbn1, hz0]
+        have hbunz0 : bothU64NonZero = 0 := by simp [hbothU64NonZero, hbu0]
+        have hactDiv : activeNumDiv = 1 := by
+          simp [hactiveNumDiv, hopValid1, hnumDivSel, hopDiv, hbnnz1]
+        simp only [hnum.1, hnum.2.1, hnum.2.2, ne_eq, not_false_eq_true, and_self, ↓reduceIte,
+          hisOk, hisOpTag1, hok, hbnnz1, hbunz0, add_zero, sub_self, true_and]
+        simp [hres, hnumOrU64Tag, hdivHash, hbn1, hnumDivQ, hnumDivA, hnumDivB, hactDiv]
+      · simp only [hnum, ↓reduceIte]
+        have hbnnz0 : bothNumNonZero = 0 := by
+          rw [hbothNumNonZero, hv2HashIsZero]
+          by_cases h1' : v1.tag = Tag.num ∧ v2.tag = Tag.num
+          · have hhz : v2.hash = 0 := by
+              by_contra hne; exact hnum ⟨h1'.1, h1'.2, hne⟩
+            simp [hhz]
+          · simp [hbothNum_zero.mpr h1']
+        by_cases hu64 : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 ∧ v2.hash ≠ 0
+        · have hbn0 := hbothNum_zero.mpr (fun h => hdisjNU ⟨h.1, h.2, hu64.1, hu64.2.1⟩)
+          have hbu1 := hbothU64_iff.mpr ⟨hu64.1, hu64.2.1⟩
+          have hz0 : v2HashIsZero = 0 := by simp [hv2HashIsZero, hu64.2.2]
+          have hbunz1 : bothU64NonZero = 1 := by simp [hbothU64NonZero, hbu1, hz0]
+          have hactDM : activeU64DivMod = 1 := by
+            simp [hactiveU64DivMod, hopValid1, hu64DivModSel, hopDiv, hopMod, hbunz1]
+          have ⟨hq, _⟩ := hu64DivRem hactDM
+          simp only [hu64.1, hu64.2.1, hu64.2.2, ne_eq, not_false_eq_true, and_self, ↓reduceIte,
+            hisOk, hisOpTag1, hok, hbnnz0, hbunz1, zero_add, sub_self, true_and]
+          simp [hres, hnumOrU64Tag, hdivHash, hbn0, hq]
+        · have hbunz0 : bothU64NonZero = 0 := by
+            rw [hbothU64NonZero, hv2HashIsZero]
+            by_cases h1' : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64
+            · have hhz : v2.hash = 0 := by
+                by_contra hne; exact hu64 ⟨h1'.1, h1'.2, hne⟩
+              simp [hhz]
+            · simp [hbothU64_zero.mpr h1']
+          simp [hu64, hisOk, hisOpTag1, hok, hbnnz0, hbunz0]
+    simp only [h7, ↓reduceIte]
+    by_cases h8 : opHash = VestaFp.ofNat 8
+    · subst h8
+      simp only [↓reduceIte, op1_ne 8 0 (by omega) (by omega) (by omega),
+        op1_ne 8 1 (by omega) (by omega) (by omega), op1_ne 8 2 (by omega) (by omega) (by omega),
+        op1_ne 8 3 (by omega) (by omega) (by omega), op1_ne 8 4 (by omega) (by omega) (by omega),
+        op1_ne 8 5 (by omega) (by omega) (by omega), op1_ne 8 6 (by omega) (by omega) (by omega),
+        op1_ne 8 7 (by omega) (by omega) (by omega), op1_ne 8 9 (by omega) (by omega) (by omega),
+        op1_ne 8 10 (by omega) (by omega) (by omega), op1_ne 8 11 (by omega) (by omega) (by omega),
+        op1_ne 8 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothU64NonZero := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = ⟨Tag.u64, u64R⟩ := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hu64 : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64 ∧ v2.hash ≠ 0
+      · have hbu1 := hbothU64_iff.mpr ⟨hu64.1, hu64.2.1⟩
+        have hz0 : v2HashIsZero = 0 := by simp [hv2HashIsZero, hu64.2.2]
+        have hbunz1 : bothU64NonZero = 1 := by simp [hbothU64NonZero, hbu1, hz0]
+        have hactDM : activeU64DivMod = 1 := by
+          simp [hactiveU64DivMod, hopValid1, hu64DivModSel, hopDiv, hopMod, hbunz1]
+        have ⟨_, hr⟩ := hu64DivRem hactDM
+        simp only [hu64.1, hu64.2.1, hu64.2.2, ne_eq, not_false_eq_true, and_self, ↓reduceIte,
+          hisOk, hisOpTag1, hok, hbunz1, sub_self, true_and]
+        simp [hres, hr]
+      · have hbunz0 : bothU64NonZero = 0 := by
+          rw [hbothU64NonZero, hv2HashIsZero]
+          by_cases h1' : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64
+          · have hhz : v2.hash = 0 := by
+              by_contra hne; exact hu64 ⟨h1'.1, h1'.2, hne⟩
+            simp [hhz]
+          · simp [hbothU64_zero.mpr h1']
+        simp [hu64, hisOk, hisOpTag1, hok, hbunz0]
+    simp only [h8, ↓reduceIte]
+    by_cases h9 : opHash = VestaFp.ofNat 9
+    · subst h9
+      simp only [↓reduceIte, op1_ne 9 0 (by omega) (by omega) (by omega),
+        op1_ne 9 1 (by omega) (by omega) (by omega), op1_ne 9 2 (by omega) (by omega) (by omega),
+        op1_ne 9 3 (by omega) (by omega) (by omega), op1_ne 9 4 (by omega) (by omega) (by omega),
+        op1_ne 9 5 (by omega) (by omega) (by omega), op1_ne 9 6 (by omega) (by omega) (by omega),
+        op1_ne 9 7 (by omega) (by omega) (by omega), op1_ne 9 8 (by omega) (by omega) (by omega),
+        op1_ne 9 10 (by omega) (by omega) (by omega), op1_ne 9 11 (by omega) (by omega) (by omega),
+        op1_ne 9 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothU64 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = if 1 - noBorrow = 1 then tPtr else nilPtr := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hu64 : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64
+      · have hbu1 := hbothU64_iff.mpr hu64
+        have hactSub : activeU64SubCmp = 1 := by
+          simp [hactiveU64SubCmp, hopValid1, hsubCmpU64, hisSubCmp, hopSub, hopLt, hopLe, hopGt,
+            hopGe, hbu1]
+        have hsw : subA = v1.hash ∧ subB = v2.hash := by simp [hopLe, hopGt] at hswap; exact hswap
+        have ⟨_, hnb⟩ := hu64SubLt hactSub
+        simp only [hu64, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbu1, sub_self, true_and]
+        rw [hres, hnb, hsw.1, hsw.2]
+        by_cases hlt : v1.hash.toNat < v2.hash.toNat
+        · have hnot : ¬ v2.hash.toNat ≤ v1.hash.toNat := by omega
+          simp [hlt, hnot]
+        · have hle : v2.hash.toNat ≤ v1.hash.toNat := by omega
+          simp [hlt, hle]
+      · simp [hu64, hisOk, hisOpTag1, hok, hbothU64_zero.mpr hu64]
+    simp only [h9, ↓reduceIte]
+    by_cases h10 : opHash = VestaFp.ofNat 10
+    · subst h10
+      simp only [↓reduceIte, op1_ne 10 0 (by omega) (by omega) (by omega),
+        op1_ne 10 1 (by omega) (by omega) (by omega), op1_ne 10 2 (by omega) (by omega) (by omega),
+        op1_ne 10 3 (by omega) (by omega) (by omega), op1_ne 10 4 (by omega) (by omega) (by omega),
+        op1_ne 10 5 (by omega) (by omega) (by omega), op1_ne 10 6 (by omega) (by omega) (by omega),
+        op1_ne 10 7 (by omega) (by omega) (by omega), op1_ne 10 8 (by omega) (by omega) (by omega),
+        op1_ne 10 9 (by omega) (by omega) (by omega), op1_ne 10 11 (by omega) (by omega) (by omega),
+        op1_ne 10 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothU64 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = if noBorrow = 1 then tPtr else nilPtr := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hu64 : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64
+      · have hbu1 := hbothU64_iff.mpr hu64
+        have hactSub : activeU64SubCmp = 1 := by
+          simp [hactiveU64SubCmp, hopValid1, hsubCmpU64, hisSubCmp, hopSub, hopLt, hopLe, hopGt,
+            hopGe, hbu1]
+        have hsw : subA = v2.hash ∧ subB = v1.hash := by simp [hopLe, hopGt] at hswap; exact hswap
+        have ⟨_, hnb⟩ := hu64SubLt hactSub
+        simp only [hu64, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbu1, sub_self, true_and]
+        rw [hres, hnb, hsw.1, hsw.2]
+        by_cases hle : v1.hash.toNat ≤ v2.hash.toNat <;> simp [hle]
+      · simp [hu64, hisOk, hisOpTag1, hok, hbothU64_zero.mpr hu64]
+    simp only [h10, ↓reduceIte]
+    by_cases h11 : opHash = VestaFp.ofNat 11
+    · subst h11
+      simp only [↓reduceIte, op1_ne 11 0 (by omega) (by omega) (by omega),
+        op1_ne 11 1 (by omega) (by omega) (by omega), op1_ne 11 2 (by omega) (by omega) (by omega),
+        op1_ne 11 3 (by omega) (by omega) (by omega), op1_ne 11 4 (by omega) (by omega) (by omega),
+        op1_ne 11 5 (by omega) (by omega) (by omega), op1_ne 11 6 (by omega) (by omega) (by omega),
+        op1_ne 11 7 (by omega) (by omega) (by omega), op1_ne 11 8 (by omega) (by omega) (by omega),
+        op1_ne 11 9 (by omega) (by omega) (by omega), op1_ne 11 10 (by omega) (by omega) (by omega),
+        op1_ne 11 12 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothU64 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = if 1 - noBorrow = 1 then tPtr else nilPtr := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hu64 : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64
+      · have hbu1 := hbothU64_iff.mpr hu64
+        have hactSub : activeU64SubCmp = 1 := by
+          simp [hactiveU64SubCmp, hopValid1, hsubCmpU64, hisSubCmp, hopSub, hopLt, hopLe, hopGt,
+            hopGe, hbu1]
+        have hsw : subA = v2.hash ∧ subB = v1.hash := by simp [hopLe, hopGt] at hswap; exact hswap
+        have ⟨_, hnb⟩ := hu64SubLt hactSub
+        simp only [hu64, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbu1, sub_self, true_and]
+        rw [hres, hnb, hsw.1, hsw.2]
+        by_cases hgt : v2.hash.toNat < v1.hash.toNat
+        · have hnot : ¬ v1.hash.toNat ≤ v2.hash.toNat := by omega
+          simp [hgt, hnot]
+        · have hle : v1.hash.toNat ≤ v2.hash.toNat := by omega
+          simp [hgt, hle]
+      · simp [hu64, hisOk, hisOpTag1, hok, hbothU64_zero.mpr hu64]
+    simp only [h11, ↓reduceIte]
+    by_cases h12 : opHash = VestaFp.ofNat 12
+    · subst h12
+      simp only [↓reduceIte, op1_ne 12 0 (by omega) (by omega) (by omega),
+        op1_ne 12 1 (by omega) (by omega) (by omega), op1_ne 12 2 (by omega) (by omega) (by omega),
+        op1_ne 12 3 (by omega) (by omega) (by omega), op1_ne 12 4 (by omega) (by omega) (by omega),
+        op1_ne 12 5 (by omega) (by omega) (by omega), op1_ne 12 6 (by omega) (by omega) (by omega),
+        op1_ne 12 7 (by omega) (by omega) (by omega), op1_ne 12 8 (by omega) (by omega) (by omega),
+        op1_ne 12 9 (by omega) (by omega) (by omega), op1_ne 12 10 (by omega) (by omega) (by omega),
+        op1_ne 12 11 (by omega) (by omega) (by omega)] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe ⊢
+      have hok : okPerOp = bothU64 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, weightedSum]
+      have hres : resVal = if noBorrow = 1 then tPtr else nilPtr := by
+        rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCons, hopHide, hopEq, hopNumEq, hopAdd,
+          hopSub, hopMul, hopDiv, hopMod, hopLt, hopLe, hopGt, hopGe]
+      by_cases hu64 : v1.tag = Tag.u64 ∧ v2.tag = Tag.u64
+      · have hbu1 := hbothU64_iff.mpr hu64
+        have hactSub : activeU64SubCmp = 1 := by
+          simp [hactiveU64SubCmp, hopValid1, hsubCmpU64, hisSubCmp, hopSub, hopLt, hopLe, hopGt,
+            hopGe, hbu1]
+        have hsw : subA = v1.hash ∧ subB = v2.hash := by simp [hopLe, hopGt] at hswap; exact hswap
+        have ⟨_, hnb⟩ := hu64SubLt hactSub
+        simp only [hu64, and_self, ↓reduceIte, hisOk, hisOpTag1, hok, hbu1, sub_self, true_and]
+        rw [hres, hnb, hsw.1, hsw.2]
+        by_cases hge : v2.hash.toNat ≤ v1.hash.toNat <;> simp [hge]
+      · simp [hu64, hisOk, hisOpTag1, hok, hbothU64_zero.mpr hu64]
+    · simp only [h12, ↓reduceIte]
+      have hok0 : okPerOp = 0 := by
+        simp [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+          hopLt, hopLe, hopGt, hopGe, h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12,
+          weightedSum]
+      simp [hisOk, hisOpTag1, hok0]
+
+theorem stepOp2Ptr_sound :
+    (stepOp2PtrSpec (H := H)).Sound
+      (fun inp => stepOp2 (H := H) inp.1 inp.2.1 inp.2.2.1 inp.2.2.2) := by
+  intro n env ⟨active, opPtr, v1, v2⟩ hpre hc
+  simp only [stepOp2PtrSpec, stepOp2PtrPre, evalShape_both, evalShape_single, evalShape_ptr] at hpre ⊢
+  dsimp only [stepOp2] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  let P : Ptr (Lin VestaFp) × Lin VestaFp → Prop := fun out =>
+    stepOp2PtrPost (active.eval env, ⟨opPtr.tag.eval env, opPtr.hash.eval env⟩,
+      ⟨v1.tag.eval env, v1.hash.eval env⟩, ⟨v2.tag.eval env, v2.hash.eval env⟩)
+      (⟨out.1.tag.eval env, out.1.hash.eval env⟩, out.2.eval env)
+  have hisEq := (isEqual_verified (F := VestaFp) (H := H)).sound
+  have hAnd := boolAnd_sound (F := VestaFp) (H := H)
+  refine bind_sound_step (P := P) (x := (opPtr.tag, .const Tag.op)) hisEq hc trivial
+    fun isOpTag _ hisOpTag hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisOpTag
+  have hisOpTagB : IsBool (isOpTag.eval env) := by rw [hisOpTag]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (active, isOpTag)) hAnd hc ⟨hpre.1, hisOpTagB⟩
+    fun opValid _ hopValid hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hopValid
+  have hopValidB : IsBool (opValid.eval env) := by rw [hopValid]; split_ifs <;> simp [IsBool]
+  -- 13 op selectors
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 0))) hisEq hc trivial fun opCons _ hopCons hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 1))) hisEq hc trivial fun opHide _ hopHide hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 2))) hisEq hc trivial fun opEq _ hopEq hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 3))) hisEq hc trivial fun opNumEq _ hopNumEq hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 4))) hisEq hc trivial fun opAdd _ hopAdd hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 5))) hisEq hc trivial fun opSub _ hopSub hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 6))) hisEq hc trivial fun opMul _ hopMul hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 7))) hisEq hc trivial fun opDiv _ hopDiv hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 8))) hisEq hc trivial fun opMod _ hopMod hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 9))) hisEq hc trivial fun opLt _ hopLt hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 10))) hisEq hc trivial fun opLe _ hopLe hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 11))) hisEq hc trivial fun opGt _ hopGt hc => ?_
+  refine bind_sound_step (P := P) (x := (opPtr.hash, .const (VestaFp.ofNat 12))) hisEq hc trivial fun opGe _ hopGe hc => ?_
+  -- operand tags and equalities
+  refine bind_sound_step (P := P) (x := (v1.tag, .const Tag.num)) hisEq hc trivial fun v1IsNum _ hv1IsNum hc => ?_
+  refine bind_sound_step (P := P) (x := (v2.tag, .const Tag.num)) hisEq hc trivial fun v2IsNum _ hv2IsNum hc => ?_
+  refine bind_sound_step (P := P) (x := (v1.tag, .const Tag.u64)) hisEq hc trivial fun v1IsU64 _ hv1IsU64 hc => ?_
+  refine bind_sound_step (P := P) (x := (v2.tag, .const Tag.u64)) hisEq hc trivial fun v2IsU64 _ hv2IsU64 hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe hv1IsNum hv2IsNum hv1IsU64 hv2IsU64
+  have hv1IsNumB : IsBool (v1IsNum.eval env) := by rw [hv1IsNum]; split_ifs <;> simp [IsBool]
+  have hv2IsNumB : IsBool (v2IsNum.eval env) := by rw [hv2IsNum]; split_ifs <;> simp [IsBool]
+  have hv1IsU64B : IsBool (v1IsU64.eval env) := by rw [hv1IsU64]; split_ifs <;> simp [IsBool]
+  have hv2IsU64B : IsBool (v2IsU64.eval env) := by rw [hv2IsU64]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (v1IsNum, v2IsNum)) hAnd hc ⟨hv1IsNumB, hv2IsNumB⟩
+    fun bothNum _ hbothNum hc => ?_
+  refine bind_sound_step (P := P) (x := (v1IsU64, v2IsU64)) hAnd hc ⟨hv1IsU64B, hv2IsU64B⟩
+    fun bothU64 _ hbothU64 hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hbothNum hbothU64
+  have hbothNumB : IsBool (bothNum.eval env) := by rw [hbothNum]; split_ifs <;> simp [IsBool]
+  have hbothU64B : IsBool (bothU64.eval env) := by rw [hbothU64]; split_ifs <;> simp [IsBool]
+  have hbothDisj : ¬ (bothNum.eval env = 1 ∧ bothU64.eval env = 1) := by
+    rintro ⟨hn, hu⟩
+    have hv1n : v1.tag.eval env = Tag.num := by
+      rw [hbothNum] at hn; split_ifs at hn with h'
+      · have h1' := h'.1; rw [hv1IsNum] at h1'; split_ifs at h1' with ht; exact ht; exact absurd h1' zero_ne_one
+      · exact absurd hn zero_ne_one
+    have hv1u : v1.tag.eval env = Tag.u64 := by
+      rw [hbothU64] at hu; split_ifs at hu with h'
+      · have h1' := h'.1; rw [hv1IsU64] at h1'; split_ifs at h1' with ht; exact ht; exact absurd h1' zero_ne_one
+      · exact absurd hu zero_ne_one
+    exact tag_num_ne_u64 (hv1n.symm.trans hv1u)
+  refine bind_sound_step (P := P) (x := (v1.tag, v2.tag)) hisEq hc trivial fun tagsEq _ htagsEq hc => ?_
+  refine bind_sound_step (P := P) (x := (v1.hash, v2.hash)) hisEq hc trivial fun hashesEq _ hhashesEq hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single] at htagsEq hhashesEq
+  have htagsEqB : IsBool (tagsEq.eval env) := by rw [htagsEq]; split_ifs <;> simp [IsBool]
+  have hhashesEqB : IsBool (hashesEq.eval env) := by rw [hhashesEq]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (tagsEq, hashesEq)) hAnd hc ⟨htagsEqB, hhashesEqB⟩
+    fun ptrsEq _ hptrsEq hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hptrsEq
+  have hptrsEqB : IsBool (ptrsEq.eval env) := by rw [hptrsEq]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := v2.hash) (isZero_sound (F := VestaFp) (H := H)) hc trivial
+    fun v2HashIsZero _ hv2HashIsZero hc => ?_
+  simp only [isZeroSpec, evalShape_single] at hv2HashIsZero
+  have hv2HashIsZeroB : IsBool (v2HashIsZero.eval env) := by rw [hv2HashIsZero]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (bothNum, .const Tag.num, .const Tag.u64))
+    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun numOrU64Tag _ hnumOrU64Tag hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_const] at hnumOrU64Tag
+  -- cons, hide
+  refine bind_sound_step (P := P) (x := (v1, v2))
+    (poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
+    fun consH _ hconsH hc => ?_
+  simp only [poseidonHashPtrsCompactSpec, evalShape_both, evalShape_ptr, evalShape_single,
+    poseidonHashPtrs_eq_lang] at hconsH
+  refine bind_sound_step (P := P) (x := (v1.hash, v2))
+    (poseidonCommHashCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params) hc trivial
+    fun hideH _ hhideH hc => ?_
+  simp only [poseidonCommHashCompactSpec, evalShape_both, evalShape_single, evalShape_ptr,
+    poseidonCommHash_eq_lang] at hhideH
+  -- add
+  have hopAddB : IsBool (opAdd.eval env) := by rw [hopAdd]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opAdd, bothU64)) hAnd hc ⟨hopAddB, hbothU64B⟩
+    fun u64AddSel _ hu64AddSel hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64AddSel
+  have hu64AddSelB : IsBool (u64AddSel.eval env) := by rw [hu64AddSel]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opValid, u64AddSel)) hAnd hc ⟨hopValidB, hu64AddSelB⟩
+    fun activeU64Add _ hactiveU64Add hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64Add
+  have hu64_bounds_of_active : ∀ (sel : VestaFp),
+      (sel = 1 → active.eval env = 1 ∧ bothU64.eval env = 1) →
+      sel = 1 → FieldModel.toNat (v1.hash.eval env) < 2 ^ 64 ∧ FieldModel.toNat (v2.hash.eval env) < 2 ^ 64 := by
+    intro sel himp hs
+    have ⟨ha1, hbu1⟩ := himp hs
+    have ⟨h1u, h2u⟩ := eq_one_of_boolAnd_ite hbothU64 hbu1
+    exact ⟨(hpre.2 ha1).1 (eq_of_isEqual_ite hv1IsU64 h1u),
+      (hpre.2 ha1).2 (eq_of_isEqual_ite hv2IsU64 h2u)⟩
+  have hactU64Add_pre : (u64AddSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Triple Single Single Single) env (activeU64Add, v1.hash, v2.hash)) := by
+    simp only [u64AddSpec, evalShape_both, evalShape_single]
+    refine ⟨by rw [hactiveU64Add]; split_ifs <;> simp [IsBool], hu64_bounds_of_active _ ?_⟩
+    intro h1'
+    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Add h1'
+    exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64AddSel hs).2⟩
+  refine bind_sound_step (P := P) (x := (activeU64Add, v1.hash, v2.hash))
+    (u64Add_sound (F := VestaFp) (H := H) vestaFp_mod_ge_65) hc hactU64Add_pre
+    fun u64AddVal _ hu64AddVal hc => ?_
+  simp only [u64AddSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at hu64AddVal
+  refine bind_sound_step (P := P) (x := (bothNum, v1.hash + v2.hash, u64AddVal))
+    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun addHash _ haddHash hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_add] at haddHash
+  -- sub & comparisons
+  refine bind_sound_step (P := P) (x := opSub + opLt + opLe + opGt + opGe)
+    (materialize_sound (F := VestaFp) (H := H) "isSubCmp") hc trivial
+    fun isSubCmp _ hisSubCmp hc => ?_
+  simp only [materializeSpec, evalShape_single, Lin.eval_add] at hisSubCmp
+  have hisSubCmpB : IsBool (isSubCmp.eval env) := by
+    rw [hisSubCmp, hopSub, hopLt, hopLe, hopGt, hopGe]; exact isBool_opSum5 _
+  refine bind_sound_step (P := P) (x := (isSubCmp, bothU64)) hAnd hc ⟨hisSubCmpB, hbothU64B⟩
+    fun subCmpU64 _ hsubCmpU64 hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hsubCmpU64
+  have hsubCmpU64B : IsBool (subCmpU64.eval env) := by rw [hsubCmpU64]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opValid, subCmpU64)) hAnd hc ⟨hopValidB, hsubCmpU64B⟩
+    fun activeU64SubCmp _ hactiveU64SubCmp hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64SubCmp
+  have hswapB : IsBool ((opLe + opGt).eval env) := by
+    rw [Lin.eval_add, hopLe, hopGt]; exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  refine bind_sound_step (P := P) (x := (opLe + opGt, v1.hash, v2.hash))
+    (condSwap_sound (F := VestaFp) (H := H)) hc hswapB fun subAB _ hsubAB hc => ?_
+  simp only [condSwapSpec, evalShape_both, evalShape_single, Lin.eval_add] at hsubAB
+  have hactU64Sub_pre : (u64SubLtSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Triple Single Single Single) env (activeU64SubCmp, subAB.1, subAB.2)) := by
+    simp only [u64SubLtSpec, evalShape_both, evalShape_single]
+    refine ⟨by rw [hactiveU64SubCmp]; split_ifs <;> simp [IsBool], fun h1' => ?_⟩
+    have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64SubCmp.eval env) (fun h' => by
+      have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64SubCmp h'
+      exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hsubCmpU64 hs).2⟩) h1'
+    split_ifs at hsubAB with hsw
+    · have ha : subAB.1.eval env = v2.hash.eval env := congrArg Prod.fst hsubAB
+      have hb : subAB.2.eval env = v1.hash.eval env := congrArg Prod.snd hsubAB
+      rw [ha, hb]; exact ⟨hv2, hv1⟩
+    · have ha : subAB.1.eval env = v1.hash.eval env := congrArg Prod.fst hsubAB
+      have hb : subAB.2.eval env = v2.hash.eval env := congrArg Prod.snd hsubAB
+      rw [ha, hb]; exact ⟨hv1, hv2⟩
+  refine bind_sound_step (P := P) (x := (activeU64SubCmp, subAB.1, subAB.2))
+    (u64SubLt_sound (F := VestaFp) (H := H) vestaFp_mod_ge_65) hc hactU64Sub_pre
+    fun subRes _ hsubRes hc => ?_
+  simp only [u64SubLtSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at hsubRes
+  have hnoBorrowB : IsBool (subRes.2.eval env) := by
+    by_cases h1' : activeU64SubCmp.eval env = 1
+    · simp only [h1', ↓reduceIte] at hsubRes
+      rw [hsubRes.2]; split_ifs <;> simp [IsBool]
+    · simp only [h1', ↓reduceIte] at hsubRes
+      have hnb : subRes.2.eval env = 1 := congrArg Prod.snd hsubRes
+      rw [hnb]; exact IsBool.one
+  refine bind_sound_step (P := P) (x := (bothNum, v1.hash - v2.hash, subRes.1))
+    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun subHash _ hsubHash hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_sub] at hsubHash
+  -- mul
+  refine bind_sound_step (P := P) (x := (v1.hash, v2.hash))
+    (mul_sound (F := VestaFp) (H := H)) hc trivial fun numMulVal _ hnumMulVal hc => ?_
+  simp only [mulSpec, evalShape_both, evalShape_single] at hnumMulVal
+  have hopMulB : IsBool (opMul.eval env) := by rw [hopMul]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opMul, bothU64)) hAnd hc ⟨hopMulB, hbothU64B⟩
+    fun u64MulSel _ hu64MulSel hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64MulSel
+  have hu64MulSelB : IsBool (u64MulSel.eval env) := by rw [hu64MulSel]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opValid, u64MulSel)) hAnd hc ⟨hopValidB, hu64MulSelB⟩
+    fun activeU64Mul _ hactiveU64Mul hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64Mul
+  have hactU64Mul_pre : (u64MulSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Triple Single Single Single) env (activeU64Mul, v1.hash, v2.hash)) := by
+    simp only [u64MulSpec, evalShape_both, evalShape_single]
+    refine ⟨by rw [hactiveU64Mul]; split_ifs <;> simp [IsBool], hu64_bounds_of_active _ ?_⟩
+    intro h1'
+    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Mul h1'
+    exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64MulSel hs).2⟩
+  refine bind_sound_step (P := P) (x := (activeU64Mul, v1.hash, v2.hash))
+    (u64Mul_sound (F := VestaFp) (H := H) vestaFp_mod_ge_128) hc hactU64Mul_pre
+    fun u64MulVal _ hu64MulVal hc => ?_
+  simp only [u64MulSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at hu64MulVal
+  refine bind_sound_step (P := P) (x := (bothNum, numMulVal, u64MulVal))
+    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun mulHash _ hmulHash hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single] at hmulHash
+  -- div / mod
+  have hv2NZ_B : IsBool ((1 - v2HashIsZero).eval env) := by
+    simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hv2HashIsZeroB
+  refine bind_sound_step (P := P) (x := (bothNum, 1 - v2HashIsZero)) hAnd hc ⟨hbothNumB, hv2NZ_B⟩
+    fun bothNumNonZero _ hbothNumNonZero hc => ?_
+  refine bind_sound_step (P := P) (x := (bothU64, 1 - v2HashIsZero)) hAnd hc ⟨hbothU64B, hv2NZ_B⟩
+    fun bothU64NonZero _ hbothU64NonZero hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_one]
+    at hbothNumNonZero hbothU64NonZero
+  have hbothNumNZ_B : IsBool (bothNumNonZero.eval env) := by
+    rw [hbothNumNonZero]; split_ifs <;> simp [IsBool]
+  have hbothU64NZ_B : IsBool (bothU64NonZero.eval env) := by
+    rw [hbothU64NonZero]; split_ifs <;> simp [IsBool]
+  have hopDivB : IsBool (opDiv.eval env) := by rw [hopDiv]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opDiv, bothNumNonZero)) hAnd hc ⟨hopDivB, hbothNumNZ_B⟩
+    fun numDivSel _ hnumDivSel hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hnumDivSel
+  have hnumDivSelB : IsBool (numDivSel.eval env) := by rw [hnumDivSel]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opValid, numDivSel)) hAnd hc ⟨hopValidB, hnumDivSelB⟩
+    fun activeNumDiv _ hactiveNumDiv hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveNumDiv
+  have hactiveNumDivB : IsBool (activeNumDiv.eval env) := by
+    rw [hactiveNumDiv]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (activeNumDiv, v1.hash))
+    (mul_sound (F := VestaFp) (H := H)) hc trivial fun numDivA _ hnumDivA hc => ?_
+  simp only [mulSpec, evalShape_both, evalShape_single] at hnumDivA
+  refine bind_sound_step (P := P) (x := (activeNumDiv, v2.hash, (1 : Lin VestaFp)))
+    (select_sound (F := VestaFp) (H := H)) hc hactiveNumDivB fun numDivB _ hnumDivB hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_one] at hnumDivB
+  have hnumDivB_ne : numDivB.eval env ≠ 0 := by
+    rw [hnumDivB]
+    split_ifs with h1'
+    · have hs := (eq_one_of_boolAnd_ite hactiveNumDiv h1').2
+      have hnz := (eq_one_of_boolAnd_ite hnumDivSel hs).2
+      have hz1 := (eq_one_of_boolAnd_ite hbothNumNonZero hnz).2
+      intro hz
+      have hiz : v2HashIsZero.eval env = 1 := by rw [hv2HashIsZero]; simp [hz]
+      rw [hiz, sub_self] at hz1
+      exact zero_ne_one hz1
+    · exact one_ne_zero
+  refine bind_sound_step (P := P) (x := (numDivA, numDivB))
+    (divUnchecked_sound (F := VestaFp) (H := H)) hc hnumDivB_ne fun numDivQ _ hnumDivQ hc => ?_
+  simp only [divUncheckedSpec, evalShape_both, evalShape_single] at hnumDivQ
+  have hopDivModB : IsBool ((opDiv + opMod).eval env) := by
+    rw [Lin.eval_add, hopDiv, hopMod]; exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  refine bind_sound_step (P := P) (x := (opDiv + opMod, bothU64NonZero)) hAnd hc
+    ⟨hopDivModB, hbothU64NZ_B⟩ fun u64DivModSel _ hu64DivModSel hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_add] at hu64DivModSel
+  have hu64DivModSelB : IsBool (u64DivModSel.eval env) := by
+    rw [hu64DivModSel]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (opValid, u64DivModSel)) hAnd hc ⟨hopValidB, hu64DivModSelB⟩
+    fun activeU64DivMod _ hactiveU64DivMod hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64DivMod
+  have hactU64DM_pre : (u64DivRemSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Triple Single Single Single) env (activeU64DivMod, v1.hash, v2.hash)) := by
+    simp only [u64DivRemSpec, evalShape_both, evalShape_single]
+    refine ⟨by rw [hactiveU64DivMod]; split_ifs <;> simp [IsBool], fun h1' => ?_⟩
+    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64DivMod h1'
+    have hnz := (eq_one_of_boolAnd_ite hu64DivModSel hs).2
+    have ⟨hbu1, hz1⟩ := eq_one_of_boolAnd_ite hbothU64NonZero hnz
+    have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64DivMod.eval env)
+      (fun _ => ⟨(eq_one_of_boolAnd_ite hopValid hv).1, hbu1⟩) h1'
+    have hv2ne : v2.hash.eval env ≠ 0 := by
+      intro hz
+      have hiz : v2HashIsZero.eval env = 1 := by rw [hv2HashIsZero]; simp [hz]
+      rw [hiz, sub_self] at hz1
+      exact zero_ne_one hz1
+    exact ⟨hv1, toNat_pos_of_ne_zero _ hv2ne, hv2⟩
+  refine bind_sound_step (P := P) (x := (activeU64DivMod, v1.hash, v2.hash))
+    (u64DivRem_sound (F := VestaFp) (H := H)) hc hactU64DM_pre fun u64QR _ hu64QR hc => ?_
+  simp only [u64DivRemSpec, evalShape_both, evalShape_single, vestaFp_toNat_eq] at hu64QR
+  refine bind_sound_step (P := P) (x := (bothNum, numDivQ, u64QR.1))
+    (select_sound (F := VestaFp) (H := H)) hc hbothNumB fun divHash _ hdivHash hc => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single] at hdivHash
+  -- okPerOp, isOk, resVal
+  refine bind_sound_step (P := P)
+    (caseSelect_implements (F := VestaFp) (H := H)).sound hc trivial fun okPerOp _ hokPerOp hc => ?_
+  simp only [caseSelectSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_add, Lin.eval_one] at hokPerOp
+  have hbothNU_B : IsBool (bothNum.eval env + bothU64.eval env) :=
+    isBool_add_of_disjoint hbothNumB hbothU64B hbothDisj
+  have hdivOk_B : IsBool (bothNumNonZero.eval env + bothU64NonZero.eval env) := by
+    refine isBool_add_of_disjoint hbothNumNZ_B hbothU64NZ_B ?_
+    rintro ⟨h1', h2'⟩
+    exact hbothDisj ⟨(eq_one_of_boolAnd_ite hbothNumNonZero h1').1,
+      (eq_one_of_boolAnd_ite hbothU64NonZero h2').1⟩
+  have hokPerOpB : IsBool (okPerOp.eval env) := by
+    rw [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+      hopLt, hopLe, hopGt, hopGe]
+    exact isBool_weightedSum_op2 _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      IsBool.one hv1IsNumB IsBool.one hbothNU_B hbothNU_B hbothNU_B hbothNU_B
+      hdivOk_B hbothU64NZ_B hbothU64B hbothU64B hbothU64B hbothU64B
+  refine bind_sound_step (P := P) (x := (isOpTag, okPerOp)) hAnd hc ⟨hisOpTagB, hokPerOpB⟩
+    fun isOk _ hisOk hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hisOk
+  have hisOkB : IsBool (isOk.eval env) := by rw [hisOk]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (caseSelectPtr_sound (H := H)) hc trivial
+    fun resVal _ hresVal _ => ?_
+  simp only [caseSelectPtrSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_const] at hresVal
+  simp only [P, Circuit.output_pure, Lin.eval_sub, Lin.eval_one]
+  exact stepOp2Ptr_post_aux (active.eval env) ⟨opPtr.tag.eval env, opPtr.hash.eval env⟩
+    ⟨v1.tag.eval env, v1.hash.eval env⟩ ⟨v2.tag.eval env, v2.hash.eval env⟩
+    (isOpTag.eval env) (opValid.eval env)
+    (opCons.eval env) (opHide.eval env) (opEq.eval env) (opNumEq.eval env) (opAdd.eval env)
+    (opSub.eval env) (opMul.eval env) (opDiv.eval env) (opMod.eval env)
+    (opLt.eval env) (opLe.eval env) (opGt.eval env) (opGe.eval env)
+    (v1IsNum.eval env) (v2IsNum.eval env) (v1IsU64.eval env) (v2IsU64.eval env)
+    (bothNum.eval env) (bothU64.eval env)
+    (tagsEq.eval env) (hashesEq.eval env) (ptrsEq.eval env) (v2HashIsZero.eval env)
+    (numOrU64Tag.eval env) (consH.eval env) (hideH.eval env)
+    (u64AddSel.eval env) (activeU64Add.eval env) (u64AddVal.eval env) (addHash.eval env)
+    (isSubCmp.eval env) (subCmpU64.eval env) (activeU64SubCmp.eval env)
+    (subAB.1.eval env) (subAB.2.eval env) (subRes.1.eval env) (subRes.2.eval env) (subHash.eval env)
+    (numMulVal.eval env) (u64MulSel.eval env) (activeU64Mul.eval env) (u64MulVal.eval env) (mulHash.eval env)
+    (bothNumNonZero.eval env) (bothU64NonZero.eval env) (numDivSel.eval env) (activeNumDiv.eval env)
+    (numDivA.eval env) (numDivB.eval env) (numDivQ.eval env)
+    (u64DivModSel.eval env) (activeU64DivMod.eval env) (u64QR.1.eval env) (u64QR.2.eval env) (divHash.eval env)
+    (okPerOp.eval env) (isOk.eval env) ⟨resVal.tag.eval env, resVal.hash.eval env⟩
+    (eq_ite_of_eq_ite hisOpTag) (eq_ite_of_eq_ite hopValid)
+    (eq_ite_of_eq_ite hopCons) (eq_ite_of_eq_ite hopHide) (eq_ite_of_eq_ite hopEq)
+    (eq_ite_of_eq_ite hopNumEq) (eq_ite_of_eq_ite hopAdd) (eq_ite_of_eq_ite hopSub)
+    (eq_ite_of_eq_ite hopMul) (eq_ite_of_eq_ite hopDiv) (eq_ite_of_eq_ite hopMod)
+    (eq_ite_of_eq_ite hopLt) (eq_ite_of_eq_ite hopLe) (eq_ite_of_eq_ite hopGt) (eq_ite_of_eq_ite hopGe)
+    (eq_ite_of_eq_ite hv1IsNum) (eq_ite_of_eq_ite hv2IsNum)
+    (eq_ite_of_eq_ite hv1IsU64) (eq_ite_of_eq_ite hv2IsU64)
+    (eq_ite_of_eq_ite hbothNum) (eq_ite_of_eq_ite hbothU64)
+    (eq_ite_of_eq_ite htagsEq) (eq_ite_of_eq_ite hhashesEq) (eq_ite_of_eq_ite hptrsEq)
+    (eq_ite_of_eq_ite hv2HashIsZero) (eq_ite_of_eq_ite hnumOrU64Tag)
+    hconsH hhideH
+    (eq_ite_of_eq_ite hu64AddSel) (eq_ite_of_eq_ite hactiveU64Add)
+    (eq_ite_of_eq_ite hu64AddVal) (eq_ite_of_eq_ite haddHash)
+    hisSubCmp (eq_ite_of_eq_ite hsubCmpU64) (eq_ite_of_eq_ite hactiveU64SubCmp)
+    (eq_ite_of_eq_ite hsubAB)
+    (fun h1' => by
+      simp only [h1', ↓reduceIte] at hsubRes
+      exact ⟨hsubRes.1, eq_ite_of_eq_ite hsubRes.2⟩)
+    (eq_ite_of_eq_ite hsubHash)
+    hnumMulVal (eq_ite_of_eq_ite hu64MulSel) (eq_ite_of_eq_ite hactiveU64Mul)
+    (eq_ite_of_eq_ite hu64MulVal) (eq_ite_of_eq_ite hmulHash)
+    (eq_ite_of_eq_ite hbothNumNonZero) (eq_ite_of_eq_ite hbothU64NonZero)
+    (eq_ite_of_eq_ite hnumDivSel) (eq_ite_of_eq_ite hactiveNumDiv)
+    hnumDivA (eq_ite_of_eq_ite hnumDivB) hnumDivQ
+    (eq_ite_of_eq_ite hu64DivModSel) (eq_ite_of_eq_ite hactiveU64DivMod)
+    (fun h1' => by simp only [h1', ↓reduceIte] at hu64QR; exact hu64QR)
+    (eq_ite_of_eq_ite hdivHash)
+    hokPerOp (eq_ite_of_eq_ite hisOk)
+    (by
+      have hbp1 := evalShape_boolPtrLin env ptrsEq hptrsEqB
+      have hbp2 := evalShape_boolPtrLin env hashesEq hhashesEqB
+      have hbp3 := evalShape_boolPtrLin env (1 - subRes.2) (by
+        simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hnoBorrowB)
+      have hbp4 := evalShape_boolPtrLin env subRes.2 hnoBorrowB
+      simp only [evalShape_ptr, Lin.eval_sub, Lin.eval_one] at hbp1 hbp2 hbp3 hbp4
+      rw [hbp1, hbp2, hbp3, hbp4] at hresVal
+      exact hresVal)
+    hisOkB
+
+theorem stepOp2Ptr_complete :
+    (stepOp2PtrSpec (H := H)).Complete
+      (fun inp => stepOp2 (H := H) inp.1 inp.2.1 inp.2.2.1 inp.2.2.2) := by
+  intro n h env ⟨active, opPtr, v1, v2⟩ hpre _ hh
+  simp only [stepOp2PtrSpec, stepOp2PtrPre, evalShape_both, evalShape_single, evalShape_ptr] at hpre
+  dsimp only [stepOp2] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  have hisEq := (isEqual_verified (F := VestaFp) (H := H)).implements
+  have hAnd := boolAnd_implements (F := VestaFp) (H := H)
+  refine bind_complete_step (x := (opPtr.tag, .const Tag.op)) hisEq hh trivial trivial
+    fun isOpTag _ hisOpTag hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisOpTag
+  have hisOpTagB : IsBool (isOpTag.eval env) := by rw [hisOpTag]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (active, isOpTag)) hAnd hh ⟨hpre.1, hisOpTagB⟩ trivial
+    fun opValid _ hopValid hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hopValid
+  have hopValidB : IsBool (opValid.eval env) := by rw [hopValid]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 0))) hisEq hh trivial trivial fun opCons _ hopCons hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 1))) hisEq hh trivial trivial fun opHide _ hopHide hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 2))) hisEq hh trivial trivial fun opEq _ hopEq hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 3))) hisEq hh trivial trivial fun opNumEq _ hopNumEq hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 4))) hisEq hh trivial trivial fun opAdd _ hopAdd hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 5))) hisEq hh trivial trivial fun opSub _ hopSub hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 6))) hisEq hh trivial trivial fun opMul _ hopMul hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 7))) hisEq hh trivial trivial fun opDiv _ hopDiv hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 8))) hisEq hh trivial trivial fun opMod _ hopMod hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 9))) hisEq hh trivial trivial fun opLt _ hopLt hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 10))) hisEq hh trivial trivial fun opLe _ hopLe hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 11))) hisEq hh trivial trivial fun opGt _ hopGt hh => ?_
+  refine bind_complete_step (x := (opPtr.hash, .const (VestaFp.ofNat 12))) hisEq hh trivial trivial fun opGe _ hopGe hh => ?_
+  refine bind_complete_step (x := (v1.tag, .const Tag.num)) hisEq hh trivial trivial fun v1IsNum _ hv1IsNum hh => ?_
+  refine bind_complete_step (x := (v2.tag, .const Tag.num)) hisEq hh trivial trivial fun v2IsNum _ hv2IsNum hh => ?_
+  refine bind_complete_step (x := (v1.tag, .const Tag.u64)) hisEq hh trivial trivial fun v1IsU64 _ hv1IsU64 hh => ?_
+  refine bind_complete_step (x := (v2.tag, .const Tag.u64)) hisEq hh trivial trivial fun v2IsU64 _ hv2IsU64 hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hopCons hopHide hopEq hopNumEq hopAdd hopSub hopMul hopDiv hopMod hopLt hopLe hopGt hopGe hv1IsNum hv2IsNum hv1IsU64 hv2IsU64
+  have hv1IsNumB : IsBool (v1IsNum.eval env) := by rw [hv1IsNum]; split_ifs <;> simp [IsBool]
+  have hv2IsNumB : IsBool (v2IsNum.eval env) := by rw [hv2IsNum]; split_ifs <;> simp [IsBool]
+  have hv1IsU64B : IsBool (v1IsU64.eval env) := by rw [hv1IsU64]; split_ifs <;> simp [IsBool]
+  have hv2IsU64B : IsBool (v2IsU64.eval env) := by rw [hv2IsU64]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (v1IsNum, v2IsNum)) hAnd hh ⟨hv1IsNumB, hv2IsNumB⟩ trivial
+    fun bothNum _ hbothNum hh => ?_
+  refine bind_complete_step (x := (v1IsU64, v2IsU64)) hAnd hh ⟨hv1IsU64B, hv2IsU64B⟩ trivial
+    fun bothU64 _ hbothU64 hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hbothNum hbothU64
+  have hbothNumB : IsBool (bothNum.eval env) := by rw [hbothNum]; split_ifs <;> simp [IsBool]
+  have hbothU64B : IsBool (bothU64.eval env) := by rw [hbothU64]; split_ifs <;> simp [IsBool]
+  have hbothDisj : ¬ (bothNum.eval env = 1 ∧ bothU64.eval env = 1) := by
+    rintro ⟨hn, hu⟩
+    have hv1n : v1.tag.eval env = Tag.num := by
+      rw [hbothNum] at hn; split_ifs at hn with h'
+      · have h1' := h'.1; rw [hv1IsNum] at h1'; split_ifs at h1' with ht; exact ht; exact absurd h1' zero_ne_one
+      · exact absurd hn zero_ne_one
+    have hv1u : v1.tag.eval env = Tag.u64 := by
+      rw [hbothU64] at hu; split_ifs at hu with h'
+      · have h1' := h'.1; rw [hv1IsU64] at h1'; split_ifs at h1' with ht; exact ht; exact absurd h1' zero_ne_one
+      · exact absurd hu zero_ne_one
+    exact tag_num_ne_u64 (hv1n.symm.trans hv1u)
+  refine bind_complete_step (x := (v1.tag, v2.tag)) hisEq hh trivial trivial fun tagsEq _ htagsEq hh => ?_
+  refine bind_complete_step (x := (v1.hash, v2.hash)) hisEq hh trivial trivial fun hashesEq _ hhashesEq hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single] at htagsEq hhashesEq
+  have htagsEqB : IsBool (tagsEq.eval env) := by rw [htagsEq]; split_ifs <;> simp [IsBool]
+  have hhashesEqB : IsBool (hashesEq.eval env) := by rw [hhashesEq]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (tagsEq, hashesEq)) hAnd hh ⟨htagsEqB, hhashesEqB⟩ trivial
+    fun _ _ _ hh => ?_
+  refine bind_complete_step (x := v2.hash) (isZero_implements (F := VestaFp) (H := H)) hh trivial
+    trivial fun v2HashIsZero _ hv2HashIsZero hh => ?_
+  simp only [isZeroSpec, evalShape_single] at hv2HashIsZero
+  have hv2HashIsZeroB : IsBool (v2HashIsZero.eval env) := by rw [hv2HashIsZero]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (bothNum, .const Tag.num, .const Tag.u64))
+    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (v1, v2))
+    (poseidonHashPtrsCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh trivial
+    trivial fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (v1.hash, v2))
+    (poseidonCommHashCompact_implements (F := VestaFp) (H := H) Lang.poseidonT5Params) hh trivial
+    trivial fun _ _ _ hh => ?_
+  have hu64_bounds_of_active : ∀ (sel : VestaFp),
+      (sel = 1 → active.eval env = 1 ∧ bothU64.eval env = 1) →
+      sel = 1 → FieldModel.toNat (v1.hash.eval env) < 2 ^ 64 ∧ FieldModel.toNat (v2.hash.eval env) < 2 ^ 64 := by
+    intro sel himp hs
+    have ⟨ha1, hbu1⟩ := himp hs
+    have ⟨h1u, h2u⟩ := eq_one_of_boolAnd_ite hbothU64 hbu1
+    exact ⟨(hpre.2 ha1).1 (eq_of_isEqual_ite hv1IsU64 h1u),
+      (hpre.2 ha1).2 (eq_of_isEqual_ite hv2IsU64 h2u)⟩
+  -- add
+  have hopAddB : IsBool (opAdd.eval env) := by rw [hopAdd]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opAdd, bothU64)) hAnd hh ⟨hopAddB, hbothU64B⟩ trivial
+    fun u64AddSel _ hu64AddSel hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64AddSel
+  have hu64AddSelB : IsBool (u64AddSel.eval env) := by rw [hu64AddSel]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opValid, u64AddSel)) hAnd hh ⟨hopValidB, hu64AddSelB⟩ trivial
+    fun activeU64Add _ hactiveU64Add hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64Add
+  have hactU64Add_pre : (u64AddSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Triple Single Single Single) env (activeU64Add, v1.hash, v2.hash)) := by
+    simp only [u64AddSpec, evalShape_both, evalShape_single]
+    refine ⟨by rw [hactiveU64Add]; split_ifs <;> simp [IsBool], hu64_bounds_of_active _ ?_⟩
+    intro h1'
+    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Add h1'
+    exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64AddSel hs).2⟩
+  refine bind_complete_step (x := (activeU64Add, v1.hash, v2.hash))
+    (u64Add_implements (F := VestaFp) (H := H) vestaFp_mod_ge_65) hh hactU64Add_pre trivial
+    fun u64AddVal _ _ hh => ?_
+  refine bind_complete_step (x := (bothNum, v1.hash + v2.hash, u64AddVal))
+    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
+  -- sub & comparisons
+  refine bind_complete_step (x := opSub + opLt + opLe + opGt + opGe)
+    (materialize_implements (F := VestaFp) (H := H) "isSubCmp") hh trivial trivial
+    fun isSubCmp _ hisSubCmp hh => ?_
+  simp only [materializeSpec, evalShape_single, Lin.eval_add] at hisSubCmp
+  have hisSubCmpB : IsBool (isSubCmp.eval env) := by
+    rw [hisSubCmp, hopSub, hopLt, hopLe, hopGt, hopGe]; exact isBool_opSum5 _
+  refine bind_complete_step (x := (isSubCmp, bothU64)) hAnd hh ⟨hisSubCmpB, hbothU64B⟩ trivial
+    fun subCmpU64 _ hsubCmpU64 hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hsubCmpU64
+  have hsubCmpU64B : IsBool (subCmpU64.eval env) := by rw [hsubCmpU64]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opValid, subCmpU64)) hAnd hh ⟨hopValidB, hsubCmpU64B⟩ trivial
+    fun activeU64SubCmp _ hactiveU64SubCmp hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64SubCmp
+  have hswapB : IsBool ((opLe + opGt).eval env) := by
+    rw [Lin.eval_add, hopLe, hopGt]; exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  refine bind_complete_step (x := (opLe + opGt, v1.hash, v2.hash))
+    (condSwap_implements (F := VestaFp) (H := H)) hh hswapB trivial fun subAB _ hsubAB hh => ?_
+  simp only [condSwapSpec, evalShape_both, evalShape_single, Lin.eval_add] at hsubAB
+  have hactU64Sub_pre : (u64SubLtSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Triple Single Single Single) env (activeU64SubCmp, subAB.1, subAB.2)) := by
+    simp only [u64SubLtSpec, evalShape_both, evalShape_single]
+    refine ⟨by rw [hactiveU64SubCmp]; split_ifs <;> simp [IsBool], fun h1' => ?_⟩
+    have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64SubCmp.eval env) (fun h' => by
+      have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64SubCmp h'
+      exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hsubCmpU64 hs).2⟩) h1'
+    split_ifs at hsubAB with hsw
+    · have ha : subAB.1.eval env = v2.hash.eval env := congrArg Prod.fst hsubAB
+      have hb : subAB.2.eval env = v1.hash.eval env := congrArg Prod.snd hsubAB
+      rw [ha, hb]; exact ⟨hv2, hv1⟩
+    · have ha : subAB.1.eval env = v1.hash.eval env := congrArg Prod.fst hsubAB
+      have hb : subAB.2.eval env = v2.hash.eval env := congrArg Prod.snd hsubAB
+      rw [ha, hb]; exact ⟨hv1, hv2⟩
+  refine bind_complete_step (x := (activeU64SubCmp, subAB.1, subAB.2))
+    (u64SubLt_implements (F := VestaFp) (H := H) vestaFp_mod_ge_65) hh hactU64Sub_pre trivial
+    fun subRes _ _ hh => ?_
+  refine bind_complete_step (x := (bothNum, v1.hash - v2.hash, subRes.1))
+    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
+  -- mul
+  refine bind_complete_step (x := (v1.hash, v2.hash))
+    (mul_implements (F := VestaFp) (H := H)) hh trivial trivial fun numMulVal _ _ hh => ?_
+  have hopMulB : IsBool (opMul.eval env) := by rw [hopMul]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opMul, bothU64)) hAnd hh ⟨hopMulB, hbothU64B⟩ trivial
+    fun u64MulSel _ hu64MulSel hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64MulSel
+  have hu64MulSelB : IsBool (u64MulSel.eval env) := by rw [hu64MulSel]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opValid, u64MulSel)) hAnd hh ⟨hopValidB, hu64MulSelB⟩ trivial
+    fun activeU64Mul _ hactiveU64Mul hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64Mul
+  have hactU64Mul_pre : (u64MulSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Triple Single Single Single) env (activeU64Mul, v1.hash, v2.hash)) := by
+    simp only [u64MulSpec, evalShape_both, evalShape_single]
+    refine ⟨by rw [hactiveU64Mul]; split_ifs <;> simp [IsBool], hu64_bounds_of_active _ ?_⟩
+    intro h1'
+    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64Mul h1'
+    exact ⟨(eq_one_of_boolAnd_ite hopValid hv).1, (eq_one_of_boolAnd_ite hu64MulSel hs).2⟩
+  refine bind_complete_step (x := (activeU64Mul, v1.hash, v2.hash))
+    (u64Mul_implements (F := VestaFp) (H := H) vestaFp_mod_ge_128) hh hactU64Mul_pre trivial
+    fun u64MulVal _ _ hh => ?_
+  refine bind_complete_step (x := (bothNum, numMulVal, u64MulVal))
+    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
+  -- div / mod
+  have hv2NZ_B : IsBool ((1 - v2HashIsZero).eval env) := by
+    simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hv2HashIsZeroB
+  refine bind_complete_step (x := (bothNum, 1 - v2HashIsZero)) hAnd hh ⟨hbothNumB, hv2NZ_B⟩ trivial
+    fun bothNumNonZero _ hbothNumNonZero hh => ?_
+  refine bind_complete_step (x := (bothU64, 1 - v2HashIsZero)) hAnd hh ⟨hbothU64B, hv2NZ_B⟩ trivial
+    fun bothU64NonZero _ hbothU64NonZero hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_one]
+    at hbothNumNonZero hbothU64NonZero
+  have hbothNumNZ_B : IsBool (bothNumNonZero.eval env) := by
+    rw [hbothNumNonZero]; split_ifs <;> simp [IsBool]
+  have hbothU64NZ_B : IsBool (bothU64NonZero.eval env) := by
+    rw [hbothU64NonZero]; split_ifs <;> simp [IsBool]
+  have hopDivB : IsBool (opDiv.eval env) := by rw [hopDiv]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opDiv, bothNumNonZero)) hAnd hh ⟨hopDivB, hbothNumNZ_B⟩ trivial
+    fun numDivSel _ hnumDivSel hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hnumDivSel
+  have hnumDivSelB : IsBool (numDivSel.eval env) := by rw [hnumDivSel]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opValid, numDivSel)) hAnd hh ⟨hopValidB, hnumDivSelB⟩ trivial
+    fun activeNumDiv _ hactiveNumDiv hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveNumDiv
+  have hactiveNumDivB : IsBool (activeNumDiv.eval env) := by
+    rw [hactiveNumDiv]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (activeNumDiv, v1.hash))
+    (mul_implements (F := VestaFp) (H := H)) hh trivial trivial fun numDivA _ _ hh => ?_
+  refine bind_complete_step (x := (activeNumDiv, v2.hash, (1 : Lin VestaFp)))
+    (select_implements (F := VestaFp) (H := H)) hh hactiveNumDivB trivial fun numDivB _ hnumDivB hh => ?_
+  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_one] at hnumDivB
+  have hnumDivB_ne : numDivB.eval env ≠ 0 := by
+    rw [hnumDivB]
+    split_ifs with h1'
+    · have hs := (eq_one_of_boolAnd_ite hactiveNumDiv h1').2
+      have hnz := (eq_one_of_boolAnd_ite hnumDivSel hs).2
+      have hz1 := (eq_one_of_boolAnd_ite hbothNumNonZero hnz).2
+      intro hz
+      have hiz : v2HashIsZero.eval env = 1 := by rw [hv2HashIsZero]; simp [hz]
+      rw [hiz, sub_self] at hz1
+      exact zero_ne_one hz1
+    · exact one_ne_zero
+  refine bind_complete_step (x := (numDivA, numDivB))
+    (divUnchecked_implements (F := VestaFp) (H := H)) hh hnumDivB_ne trivial fun numDivQ _ _ hh => ?_
+  have hopDivModB : IsBool ((opDiv + opMod).eval env) := by
+    rw [Lin.eval_add, hopDiv, hopMod]; exact isBool_opSum2 _ (by omega) (by omega) (by omega)
+  refine bind_complete_step (x := (opDiv + opMod, bothU64NonZero)) hAnd hh
+    ⟨hopDivModB, hbothU64NZ_B⟩ trivial fun u64DivModSel _ hu64DivModSel hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_add] at hu64DivModSel
+  have hu64DivModSelB : IsBool (u64DivModSel.eval env) := by
+    rw [hu64DivModSel]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (opValid, u64DivModSel)) hAnd hh ⟨hopValidB, hu64DivModSelB⟩
+    trivial fun activeU64DivMod _ hactiveU64DivMod hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64DivMod
+  have hactU64DM_pre : (u64DivRemSpec (F := VestaFp) (H := H)).pre
+      (evalShape (In := Triple Single Single Single) env (activeU64DivMod, v1.hash, v2.hash)) := by
+    simp only [u64DivRemSpec, evalShape_both, evalShape_single]
+    refine ⟨by rw [hactiveU64DivMod]; split_ifs <;> simp [IsBool], fun h1' => ?_⟩
+    have ⟨hv, hs⟩ := eq_one_of_boolAnd_ite hactiveU64DivMod h1'
+    have hnz := (eq_one_of_boolAnd_ite hu64DivModSel hs).2
+    have ⟨hbu1, hz1⟩ := eq_one_of_boolAnd_ite hbothU64NonZero hnz
+    have ⟨hv1, hv2⟩ := hu64_bounds_of_active (activeU64DivMod.eval env)
+      (fun _ => ⟨(eq_one_of_boolAnd_ite hopValid hv).1, hbu1⟩) h1'
+    have hv2ne : v2.hash.eval env ≠ 0 := by
+      intro hz
+      have hiz : v2HashIsZero.eval env = 1 := by rw [hv2HashIsZero]; simp [hz]
+      rw [hiz, sub_self] at hz1
+      exact zero_ne_one hz1
+    exact ⟨hv1, toNat_pos_of_ne_zero _ hv2ne, hv2⟩
+  refine bind_complete_step (x := (activeU64DivMod, v1.hash, v2.hash))
+    (u64DivRem_implements (F := VestaFp) (H := H) vestaFp_mod_ge_129) hh hactU64DM_pre trivial
+    fun u64QR _ _ hh => ?_
+  refine bind_complete_step (x := (bothNum, numDivQ, u64QR.1))
+    (select_implements (F := VestaFp) (H := H)) hh hbothNumB trivial fun _ _ _ hh => ?_
+  -- okPerOp, isOk, resVal
+  refine bind_complete_step
+    (caseSelect_implements (F := VestaFp) (H := H)) hh trivial trivial fun okPerOp _ hokPerOp hh => ?_
+  simp only [caseSelectSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_add, Lin.eval_one] at hokPerOp
+  have hbothNU_B : IsBool (bothNum.eval env + bothU64.eval env) :=
+    isBool_add_of_disjoint hbothNumB hbothU64B hbothDisj
+  have hdivOk_B : IsBool (bothNumNonZero.eval env + bothU64NonZero.eval env) := by
+    refine isBool_add_of_disjoint hbothNumNZ_B hbothU64NZ_B ?_
+    rintro ⟨h1', h2'⟩
+    exact hbothDisj ⟨(eq_one_of_boolAnd_ite hbothNumNonZero h1').1,
+      (eq_one_of_boolAnd_ite hbothU64NonZero h2').1⟩
+  have hokPerOpB : IsBool (okPerOp.eval env) := by
+    rw [hokPerOp, hopCons, hopHide, hopEq, hopNumEq, hopAdd, hopSub, hopMul, hopDiv, hopMod,
+      hopLt, hopLe, hopGt, hopGe]
+    exact isBool_weightedSum_op2 _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      IsBool.one hv1IsNumB IsBool.one hbothNU_B hbothNU_B hbothNU_B hbothNU_B
+      hdivOk_B hbothU64NZ_B hbothU64B hbothU64B hbothU64B hbothU64B
+  refine bind_complete_step (x := (isOpTag, okPerOp)) hAnd hh ⟨hisOpTagB, hokPerOpB⟩ trivial
+    fun _ _ _ hh => ?_
+  refine bind_complete_step (caseSelectPtr_implements (H := H)) hh trivial trivial fun _ _ _ _ => ?_
+  simp
+
+theorem stepOp2Ptr_implements :
+    (stepOp2PtrSpec (H := H)).Implements
+      (fun inp => stepOp2 (H := H) inp.1 inp.2.1 inp.2.2.1 inp.2.2.2) :=
+  ⟨stepOp2Ptr_sound, stepOp2Ptr_complete⟩
+
+theorem stepOp2_causal :
+    GadgetCausal (F := VestaFp) (H := H) (In := Quad Single Ptr Ptr Ptr) (Out := Both Ptr Single)
+      (fun inp => stepOp2 (H := H) inp.1 inp.2.1 inp.2.2.1 inp.2.2.2) := by
+  intro n ⟨active, opPtr, v1, v2⟩ hinp
+  simp only [stepOp2, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hinp ⊢
+  obtain ⟨hact, ⟨hopT, hopH⟩, ⟨hv1T, hv1H⟩, ⟨hv2T, hv2H⟩⟩ := hinp
+  let Q : Nat → Ptr (Lin VestaFp) × Lin VestaFp → Prop := fun m out =>
+    (out.1.tag.auxBelow m ∧ out.1.hash.auxBelow m) ∧ out.2.auxBelow m
+  have hisEq := isEqual_causal (F := VestaFp) (H := H)
+  have hAnd := boolAnd_causal (F := VestaFp) (H := H)
+  refine causal_bind_lin (Q := Q) (hisEq n (opPtr.tag, .const Tag.op) ⟨hopT, trivial⟩)
+    fun m0 isOpTag h0 hisOpTag => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m0 (active, isOpTag) ⟨hact.mono h0, hisOpTag⟩)
+    fun m1 opValid h1 hopValid => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m1 (opPtr.hash, .const (VestaFp.ofNat 0)) ⟨hopH.mono (by omega), trivial⟩) fun m2 opCons h2 hopCons => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m2 (opPtr.hash, .const (VestaFp.ofNat 1)) ⟨hopH.mono (by omega), trivial⟩) fun m3 opHide h3 hopHide => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m3 (opPtr.hash, .const (VestaFp.ofNat 2)) ⟨hopH.mono (by omega), trivial⟩) fun m4 opEq h4 hopEq => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m4 (opPtr.hash, .const (VestaFp.ofNat 3)) ⟨hopH.mono (by omega), trivial⟩) fun m5 opNumEq h5 hopNumEq => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m5 (opPtr.hash, .const (VestaFp.ofNat 4)) ⟨hopH.mono (by omega), trivial⟩) fun m6 opAdd h6 hopAdd => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m6 (opPtr.hash, .const (VestaFp.ofNat 5)) ⟨hopH.mono (by omega), trivial⟩) fun m7 opSub h7 hopSub => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m7 (opPtr.hash, .const (VestaFp.ofNat 6)) ⟨hopH.mono (by omega), trivial⟩) fun m8 opMul h8 hopMul => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m8 (opPtr.hash, .const (VestaFp.ofNat 7)) ⟨hopH.mono (by omega), trivial⟩) fun m9 opDiv h9 hopDiv => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m9 (opPtr.hash, .const (VestaFp.ofNat 8)) ⟨hopH.mono (by omega), trivial⟩) fun m10 opMod h10 hopMod => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m10 (opPtr.hash, .const (VestaFp.ofNat 9)) ⟨hopH.mono (by omega), trivial⟩) fun m11 opLt h11 hopLt => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m11 (opPtr.hash, .const (VestaFp.ofNat 10)) ⟨hopH.mono (by omega), trivial⟩) fun m12 opLe h12 hopLe => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m12 (opPtr.hash, .const (VestaFp.ofNat 11)) ⟨hopH.mono (by omega), trivial⟩) fun m13 opGt h13 hopGt => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m13 (opPtr.hash, .const (VestaFp.ofNat 12)) ⟨hopH.mono (by omega), trivial⟩) fun m14 opGe h14 hopGe => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m14 (v1.tag, .const Tag.num) ⟨hv1T.mono (by omega), trivial⟩) fun m15 v1IsNum h15 hv1IsNum => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m15 (v2.tag, .const Tag.num) ⟨hv2T.mono (by omega), trivial⟩) fun m16 v2IsNum h16 hv2IsNum => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m16 (v1.tag, .const Tag.u64) ⟨hv1T.mono (by omega), trivial⟩) fun m17 v1IsU64 h17 hv1IsU64 => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m17 (v2.tag, .const Tag.u64) ⟨hv2T.mono (by omega), trivial⟩) fun m18 v2IsU64 h18 hv2IsU64 => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m18 (v1IsNum, v2IsNum) ⟨hv1IsNum.mono (by omega), hv2IsNum.mono (by omega)⟩) fun m19 bothNum h19 hbothNum => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m19 (v1IsU64, v2IsU64) ⟨hv1IsU64.mono (by omega), hv2IsU64.mono (by omega)⟩) fun m20 bothU64 h20 hbothU64 => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m20 (v1.tag, v2.tag) ⟨hv1T.mono (by omega), hv2T.mono (by omega)⟩) fun m21 tagsEq h21 htagsEq => ?_
+  refine causal_bind_lin (Q := Q) (hisEq m21 (v1.hash, v2.hash) ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩) fun m22 hashesEq h22 hhashesEq => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m22 (tagsEq, hashesEq) ⟨htagsEq.mono (by omega), hhashesEq⟩) fun m23 ptrsEq h23 hptrsEq => ?_
+  refine causal_bind_lin (Q := Q) (isZero_causal (F := VestaFp) (H := H) m23 v2.hash (hv2H.mono (by omega))) fun m24 v2HashIsZero h24 hv2HashIsZero => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m24 (bothNum, .const Tag.num, .const Tag.u64) ⟨hbothNum.mono (by omega), trivial, trivial⟩) fun m25 numOrU64Tag h25 hnumOrU64Tag => ?_
+  refine causal_bind_lin (Q := Q) (poseidonHashPtrsCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m25 (v1, v2) ⟨⟨hv1T.mono (by omega), hv1H.mono (by omega)⟩, ⟨hv2T.mono (by omega), hv2H.mono (by omega)⟩⟩) fun m26 consH h26 hconsH => ?_
+  refine causal_bind_lin (Q := Q) (poseidonCommHashCompact_causal (F := VestaFp) (H := H) Lang.poseidonT5Params m26 (v1.hash, v2) ⟨hv1H.mono (by omega), hv2T.mono (by omega), hv2H.mono (by omega)⟩) fun m27 hideH h27 hhideH => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m27 (opAdd, bothU64) ⟨hopAdd.mono (by omega), hbothU64.mono (by omega)⟩) fun m28 u64AddSel h28 hu64AddSel => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m28 (opValid, u64AddSel) ⟨hopValid.mono (by omega), hu64AddSel⟩) fun m29 activeU64Add h29 hactiveU64Add => ?_
+  refine causal_bind_lin (Q := Q) (u64Add_causal (F := VestaFp) (H := H) m29 (activeU64Add, v1.hash, v2.hash) ⟨hactiveU64Add, hv1H.mono (by omega), hv2H.mono (by omega)⟩) fun m30 u64AddVal h30 hu64AddVal => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m30 (bothNum, v1.hash + v2.hash, u64AddVal) ⟨hbothNum.mono (by omega), ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩, hu64AddVal⟩) fun m31 addHash h31 haddHash => ?_
+  refine causal_bind_lin (Q := Q) (materialize_causal (F := VestaFp) (H := H) "isSubCmp" m31 (opSub + opLt + opLe + opGt + opGe) ⟨⟨⟨⟨hopSub.mono (by omega), hopLt.mono (by omega)⟩, hopLe.mono (by omega)⟩, hopGt.mono (by omega)⟩, hopGe.mono (by omega)⟩) fun m32 isSubCmp h32 hisSubCmp => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m32 (isSubCmp, bothU64) ⟨hisSubCmp, hbothU64.mono (by omega)⟩) fun m33 subCmpU64 h33 hsubCmpU64 => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m33 (opValid, subCmpU64) ⟨hopValid.mono (by omega), hsubCmpU64⟩) fun m34 activeU64SubCmp h34 hactiveU64SubCmp => ?_
+  refine causal_bind (P := fun m (p : Lin VestaFp × Lin VestaFp) => p.1.auxBelow m ∧ p.2.auxBelow m) (Q := Q)
+    (condSwap_causal (F := VestaFp) (H := H) m34 (opLe + opGt, v1.hash, v2.hash) ⟨⟨hopLe.mono (by omega), hopGt.mono (by omega)⟩, hv1H.mono (by omega), hv2H.mono (by omega)⟩)
+    fun m35 subAB h35 hsubAB => ?_
+  refine causal_bind (P := fun m (p : Lin VestaFp × Lin VestaFp) => p.1.auxBelow m ∧ p.2.auxBelow m) (Q := Q)
+    (u64SubLt_causal (F := VestaFp) (H := H) m35 (activeU64SubCmp, subAB.1, subAB.2) ⟨hactiveU64SubCmp.mono (by omega), hsubAB.1, hsubAB.2⟩)
+    fun m36 subRes h36 hsubRes => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m36 (bothNum, v1.hash - v2.hash, subRes.1) ⟨hbothNum.mono (by omega), ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩, hsubRes.1⟩) fun m37 subHash h37 hsubHash => ?_
+  refine causal_bind_lin (Q := Q) (mul_causal (F := VestaFp) (H := H) m37 (v1.hash, v2.hash) ⟨hv1H.mono (by omega), hv2H.mono (by omega)⟩) fun m38 numMulVal h38 hnumMulVal => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m38 (opMul, bothU64) ⟨hopMul.mono (by omega), hbothU64.mono (by omega)⟩) fun m39 u64MulSel h39 hu64MulSel => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m39 (opValid, u64MulSel) ⟨hopValid.mono (by omega), hu64MulSel⟩) fun m40 activeU64Mul h40 hactiveU64Mul => ?_
+  refine causal_bind_lin (Q := Q) (u64Mul_causal (F := VestaFp) (H := H) m40 (activeU64Mul, v1.hash, v2.hash) ⟨hactiveU64Mul, hv1H.mono (by omega), hv2H.mono (by omega)⟩) fun m41 u64MulVal h41 hu64MulVal => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m41 (bothNum, numMulVal, u64MulVal) ⟨hbothNum.mono (by omega), hnumMulVal.mono (by omega), hu64MulVal⟩) fun m42 mulHash h42 hmulHash => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m42 (bothNum, 1 - v2HashIsZero) ⟨hbothNum.mono (by omega), by simpa using hv2HashIsZero.mono (by omega)⟩) fun m43 bothNumNonZero h43 hbothNumNonZero => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m43 (bothU64, 1 - v2HashIsZero) ⟨hbothU64.mono (by omega), by simpa using hv2HashIsZero.mono (by omega)⟩) fun m44 bothU64NonZero h44 hbothU64NonZero => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m44 (opDiv, bothNumNonZero) ⟨hopDiv.mono (by omega), hbothNumNonZero.mono (by omega)⟩) fun m45 numDivSel h45 hnumDivSel => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m45 (opValid, numDivSel) ⟨hopValid.mono (by omega), hnumDivSel⟩) fun m46 activeNumDiv h46 hactiveNumDiv => ?_
+  refine causal_bind_lin (Q := Q) (mul_causal (F := VestaFp) (H := H) m46 (activeNumDiv, v1.hash) ⟨hactiveNumDiv, hv1H.mono (by omega)⟩) fun m47 numDivA h47 hnumDivA => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m47 (activeNumDiv, v2.hash, 1) ⟨hactiveNumDiv.mono (by omega), hv2H.mono (by omega), trivial⟩) fun m48 numDivB h48 hnumDivB => ?_
+  refine causal_bind_lin (Q := Q) (divUnchecked_causal (F := VestaFp) (H := H) m48 (numDivA, numDivB) ⟨hnumDivA.mono (by omega), hnumDivB⟩) fun m49 numDivQ h49 hnumDivQ => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m49 (opDiv + opMod, bothU64NonZero) ⟨⟨hopDiv.mono (by omega), hopMod.mono (by omega)⟩, hbothU64NonZero.mono (by omega)⟩) fun m50 u64DivModSel h50 hu64DivModSel => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m50 (opValid, u64DivModSel) ⟨hopValid.mono (by omega), hu64DivModSel⟩) fun m51 activeU64DivMod h51 hactiveU64DivMod => ?_
+  refine causal_bind (P := fun m (p : Lin VestaFp × Lin VestaFp) => p.1.auxBelow m ∧ p.2.auxBelow m) (Q := Q)
+    (u64DivRem_causal (F := VestaFp) (H := H) m51 (activeU64DivMod, v1.hash, v2.hash) ⟨hactiveU64DivMod, hv1H.mono (by omega), hv2H.mono (by omega)⟩)
+    fun m52 u64QR h52 hu64QR => ?_
+  refine causal_bind_lin (Q := Q) (select_causal (F := VestaFp) (H := H) m52 (bothNum, numDivQ, u64QR.1) ⟨hbothNum.mono (by omega), hnumDivQ.mono (by omega), hu64QR.1⟩) fun m53 divHash h53 hdivHash => ?_
+  refine causal_bind_lin (Q := Q) (caseSelect_causal (F := VestaFp) (H := H) m53 _ (by
+    intro p hp
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact ⟨hopCons.mono (by omega), trivial⟩
+    · exact ⟨hopHide.mono (by omega), hv1IsNum.mono (by omega)⟩
+    · exact ⟨hopEq.mono (by omega), trivial⟩
+    · exact ⟨hopNumEq.mono (by omega), hbothNum.mono (by omega), hbothU64.mono (by omega)⟩
+    · exact ⟨hopAdd.mono (by omega), hbothNum.mono (by omega), hbothU64.mono (by omega)⟩
+    · exact ⟨hopSub.mono (by omega), hbothNum.mono (by omega), hbothU64.mono (by omega)⟩
+    · exact ⟨hopMul.mono (by omega), hbothNum.mono (by omega), hbothU64.mono (by omega)⟩
+    · exact ⟨hopDiv.mono (by omega), hbothNumNonZero.mono (by omega), hbothU64NonZero.mono (by omega)⟩
+    · exact ⟨hopMod.mono (by omega), hbothU64NonZero.mono (by omega)⟩
+    · exact ⟨hopLt.mono (by omega), hbothU64.mono (by omega)⟩
+    · exact ⟨hopLe.mono (by omega), hbothU64.mono (by omega)⟩
+    · exact ⟨hopGt.mono (by omega), hbothU64.mono (by omega)⟩
+    · exact ⟨hopGe.mono (by omega), hbothU64.mono (by omega)⟩))
+    fun m54 okPerOp h54 hokPerOp => ?_
+  refine causal_bind_lin (Q := Q) (hAnd m54 (isOpTag, okPerOp) ⟨hisOpTag.mono (by omega), hokPerOp⟩)
+    fun m55 isOk h55 hisOk => ?_
+  refine causal_bind_ptr (Q := Q) (caseSelectPtr_causal (H := H) m55 _ (by
+    intro p hp
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact ⟨hopCons.mono (by omega), trivial, hconsH.mono (by omega)⟩
+    · exact ⟨hopHide.mono (by omega), trivial, hhideH.mono (by omega)⟩
+    · exact ⟨hopEq.mono (by omega), allWires_boolPtrLin (hptrsEq.mono (by omega))⟩
+    · exact ⟨hopNumEq.mono (by omega), allWires_boolPtrLin (hhashesEq.mono (by omega))⟩
+    · exact ⟨hopAdd.mono (by omega), hnumOrU64Tag.mono (by omega), haddHash.mono (by omega)⟩
+    · exact ⟨hopSub.mono (by omega), hnumOrU64Tag.mono (by omega), hsubHash.mono (by omega)⟩
+    · exact ⟨hopMul.mono (by omega), hnumOrU64Tag.mono (by omega), hmulHash.mono (by omega)⟩
+    · exact ⟨hopDiv.mono (by omega), hnumOrU64Tag.mono (by omega), hdivHash.mono (by omega)⟩
+    · exact ⟨hopMod.mono (by omega), trivial, hu64QR.2.mono (by omega)⟩
+    · exact ⟨hopLt.mono (by omega), allWires_boolPtrLin (by simpa using hsubRes.2.mono (by omega))⟩
+    · exact ⟨hopLe.mono (by omega), allWires_boolPtrLin (hsubRes.2.mono (by omega))⟩
+    · exact ⟨hopGt.mono (by omega), allWires_boolPtrLin (by simpa using hsubRes.2.mono (by omega))⟩
+    · exact ⟨hopGe.mono (by omega), allWires_boolPtrLin (hsubRes.2.mono (by omega))⟩))
+    fun m56 resVal h56 hresVal => ?_
+  exact ⟨by simp, by simpa [Q] using ⟨⟨hresVal.1, hresVal.2⟩, hisOk.mono h56⟩⟩
+
+theorem stepOp2Ptr_verified :
+    (stepOp2PtrSpec (H := H)).Verified
+      (fun inp => stepOp2 (H := H) inp.1 inp.2.1 inp.2.2.1 inp.2.2.2) :=
+  ⟨stepOp2Ptr_implements, stepOp2_causal⟩
+
+/-! ### Semantic `Lang.Val` Soundness & Completeness for `stepOp2` -/
+
+private theorem encodeVal_u64_bound (val : Val) :
+    (encodeVal val).tag = Tag.u64 → (encodeVal val).hash.toNat < 2 ^ 64 := by
+  intro htag
+  cases val with
+  | u64 u => exact vestaFp_ofNat_u64_lt u
+  | nil | cons _ _ | sym _ | num _ | comm _ | closure _ _ | recClosure _ _ =>
+    have := congrArg VestaFp.toNat htag
+    simp [encodeVal, nilPtr] at this
+
+private theorem encodeVal_tag_eq_num_iff (val : Val) :
+    (encodeVal val).tag = Tag.num ↔ ∃ a, val = .num a := by
+  cases val with
+  | num a => exact ⟨fun _ => ⟨a, rfl⟩, fun _ => rfl⟩
+  | nil | cons _ _ | sym _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
+    refine ⟨fun h => ?_, fun ⟨_, h⟩ => nomatch h⟩
+    have := congrArg VestaFp.toNat h; simp [encodeVal, nilPtr] at this
+
+private theorem encodeVal_tag_eq_u64_iff (val : Val) :
+    (encodeVal val).tag = Tag.u64 ↔ ∃ a, val = .u64 a := by
+  cases val with
+  | u64 a => exact ⟨fun _ => ⟨a, rfl⟩, fun _ => rfl⟩
+  | nil | cons _ _ | sym _ | num _ | comm _ | closure _ _ | recClosure _ _ =>
+    refine ⟨fun h => ?_, fun ⟨_, h⟩ => nomatch h⟩
+    have := congrArg VestaFp.toNat h; simp [encodeVal, nilPtr] at this
+
+private theorem evalOp2_num_or_u64_err (op : Op2) (val1 val2 : Val)
+    (h1 : ¬ ((encodeVal val1).tag = Tag.num ∧ (encodeVal val2).tag = Tag.num))
+    (h2 : ¬ ((encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64))
+    (hop : op = .numEq ∨ op = .add ∨ op = .sub ∨ op = .mul ∨ op = .div) :
+    evalOp2 op val1 val2 = .error := by
+  cases val1 with
+  | num _ =>
+    cases val2 with
+    | num _ => exact absurd ⟨rfl, rfl⟩ h1
+    | nil | cons _ _ | sym _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
+      rcases hop with rfl | rfl | rfl | rfl | rfl <;> rfl
+  | u64 _ =>
+    cases val2 with
+    | u64 _ => exact absurd ⟨rfl, rfl⟩ h2
+    | nil | cons _ _ | sym _ | num _ | comm _ | closure _ _ | recClosure _ _ =>
+      rcases hop with rfl | rfl | rfl | rfl | rfl <;> rfl
+  | nil | cons _ _ | sym _ | comm _ | closure _ _ | recClosure _ _ =>
+    rcases hop with rfl | rfl | rfl | rfl | rfl <;> rfl
+
+private theorem evalOp2_u64_only_err (op : Op2) (val1 val2 : Val)
+    (h2 : ¬ ((encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64))
+    (hop : op = .mod ∨ op = .lt ∨ op = .le ∨ op = .gt ∨ op = .ge) :
+    evalOp2 op val1 val2 = .error := by
+  cases val1 with
+  | u64 _ =>
+    cases val2 with
+    | u64 _ => exact absurd ⟨rfl, rfl⟩ h2
+    | nil | cons _ _ | sym _ | num _ | comm _ | closure _ _ | recClosure _ _ =>
+      rcases hop with rfl | rfl | rfl | rfl | rfl <;> rfl
+  | nil | cons _ _ | sym _ | num _ | comm _ | closure _ _ | recClosure _ _ =>
+    rcases hop with rfl | rfl | rfl | rfl | rfl <;> rfl
+
+private theorem stepOp2_sound_aux_div_ge (op : Op2) (val1 val2 : Val)
+    (res : Ptr VestaFp) (isErr : VestaFp)
+    (hpost : stepOp2PtrPost (1, VM.op2Ptr op, encodeVal val1, encodeVal val2) (res, isErr))
+    (hop : op = .div ∨ op = .mod ∨ op = .lt ∨ op = .le ∨ op = .gt ∨ op = .ge) :
+    match evalOp2 op val1 val2 with
+    | .ok v' => (isErr = 0 ∧ res = encodeVal v') ∨ PoseidonCollision
+    | .error => isErr = 1 := by
+  rcases hop with rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals
+    unfold stepOp2PtrPost at hpost
+    dsimp only at hpost
+    have h1 := hpost.2 rfl
+  · -- div
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 7 0 (by omega) (by omega) (by omega), op1_ne 7 1 (by omega) (by omega) (by omega),
+      op1_ne 7 2 (by omega) (by omega) (by omega), op1_ne 7 3 (by omega) (by omega) (by omega),
+      op1_ne 7 4 (by omega) (by omega) (by omega), op1_ne 7 5 (by omega) (by omega) (by omega),
+      op1_ne 7 6 (by omega) (by omega) (by omega)] at h1
+    by_cases hn : (encodeVal val1).tag = Tag.num ∧ (encodeVal val2).tag = Tag.num
+    · rcases (encodeVal_tag_eq_num_iff val1).mp hn.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_num_iff val2).mp hn.2 with ⟨b, rfl⟩
+      simp only [evalOp2]
+      by_cases hb : b = 0
+      · subst hb; simp [encodeVal, tag_num_ne_u64] at h1 ⊢; exact h1
+      · simp only [beq_iff_eq, hb, ↓reduceIte]
+        simp only [encodeVal, hb, not_false_eq_true, and_self, ↓reduceIte] at h1
+        rw [div_eq_mul_inv] at h1
+        exact Or.inl h1
+    · by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+      · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+        rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+        simp only [evalOp2]
+        by_cases hb : b = 0
+        · subst hb
+          simp [encodeVal, tag_num_ne_u64.symm] at h1 ⊢; exact h1
+        · have hne : VestaFp.ofNat b.toNat ≠ 0 :=
+            fun h => hb (u64_ofNat_inj (h.trans (rfl : (0 : VestaFp) = VestaFp.ofNat (0 : UInt64).toNat)))
+          simp only [beq_iff_eq, hb, ↓reduceIte]
+          simp only [encodeVal, tag_num_ne_u64.symm, hne, not_false_eq_true, and_self, ↓reduceIte] at h1
+          rw [vestaFp_ofNat_toNat_u64, vestaFp_ofNat_toNat_u64, ← u64_div_toNat] at h1
+          exact Or.inl h1
+      · rw [evalOp2_num_or_u64_err .div val1 val2 hn hu (Or.inr (Or.inr (Or.inr (Or.inr rfl))))]
+        have hn' : ¬ ((encodeVal val1).tag = Tag.num ∧ (encodeVal val2).tag = Tag.num ∧ (encodeVal val2).hash ≠ 0) :=
+          fun ⟨a, b, _⟩ => hn ⟨a, b⟩
+        have hu' : ¬ ((encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64 ∧ (encodeVal val2).hash ≠ 0) :=
+          fun ⟨a, b, _⟩ => hu ⟨a, b⟩
+        simp only [hn', hu', ↓reduceIte] at h1; exact h1
+  · -- mod
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 8 0 (by omega) (by omega) (by omega), op1_ne 8 1 (by omega) (by omega) (by omega),
+      op1_ne 8 2 (by omega) (by omega) (by omega), op1_ne 8 3 (by omega) (by omega) (by omega),
+      op1_ne 8 4 (by omega) (by omega) (by omega), op1_ne 8 5 (by omega) (by omega) (by omega),
+      op1_ne 8 6 (by omega) (by omega) (by omega), op1_ne 8 7 (by omega) (by omega) (by omega)] at h1
+    by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+    · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+      simp only [evalOp2]
+      by_cases hb : b = 0
+      · subst hb
+        simp [encodeVal] at h1 ⊢; exact h1
+      · have hne : VestaFp.ofNat b.toNat ≠ 0 :=
+          fun h => hb (u64_ofNat_inj (h.trans (rfl : (0 : VestaFp) = VestaFp.ofNat (0 : UInt64).toNat)))
+        simp only [beq_iff_eq, hb, ↓reduceIte]
+        simp only [encodeVal, hne, not_false_eq_true, and_self, ↓reduceIte] at h1
+        rw [vestaFp_ofNat_toNat_u64, vestaFp_ofNat_toNat_u64, ← u64_mod_toNat] at h1
+        exact Or.inl h1
+    · rw [evalOp2_u64_only_err .mod val1 val2 hu (Or.inl rfl)]
+      have hu' : ¬ ((encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64 ∧ (encodeVal val2).hash ≠ 0) :=
+        fun ⟨a, b, _⟩ => hu ⟨a, b⟩
+      simp only [hu', ↓reduceIte] at h1; exact h1
+  · -- lt
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 9 0 (by omega) (by omega) (by omega), op1_ne 9 1 (by omega) (by omega) (by omega),
+      op1_ne 9 2 (by omega) (by omega) (by omega), op1_ne 9 3 (by omega) (by omega) (by omega),
+      op1_ne 9 4 (by omega) (by omega) (by omega), op1_ne 9 5 (by omega) (by omega) (by omega),
+      op1_ne 9 6 (by omega) (by omega) (by omega), op1_ne 9 7 (by omega) (by omega) (by omega),
+      op1_ne 9 8 (by omega) (by omega) (by omega)] at h1
+    by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+    · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+      simp only [encodeVal, and_self, ↓reduceIte, vestaFp_ofNat_toNat_u64] at h1
+      simp only [evalOp2, encodeVal_ofBool, boolPtr]
+      by_cases hlt : a.toNat < b.toNat <;> simp [UInt64.lt_iff_toNat_lt, hlt] at h1 ⊢ <;> exact Or.inl h1
+    · rw [evalOp2_u64_only_err .lt val1 val2 hu (Or.inr (Or.inl rfl))]
+      simp only [hu, ↓reduceIte] at h1; exact h1
+  · -- le
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 10 0 (by omega) (by omega) (by omega), op1_ne 10 1 (by omega) (by omega) (by omega),
+      op1_ne 10 2 (by omega) (by omega) (by omega), op1_ne 10 3 (by omega) (by omega) (by omega),
+      op1_ne 10 4 (by omega) (by omega) (by omega), op1_ne 10 5 (by omega) (by omega) (by omega),
+      op1_ne 10 6 (by omega) (by omega) (by omega), op1_ne 10 7 (by omega) (by omega) (by omega),
+      op1_ne 10 8 (by omega) (by omega) (by omega), op1_ne 10 9 (by omega) (by omega) (by omega)] at h1
+    by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+    · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+      simp only [encodeVal, and_self, ↓reduceIte, vestaFp_ofNat_toNat_u64] at h1
+      simp only [evalOp2, encodeVal_ofBool, boolPtr]
+      by_cases hle : a.toNat ≤ b.toNat <;> simp [UInt64.le_iff_toNat_le, hle] at h1 ⊢ <;> exact Or.inl h1
+    · rw [evalOp2_u64_only_err .le val1 val2 hu (Or.inr (Or.inr (Or.inl rfl)))]
+      simp only [hu, ↓reduceIte] at h1; exact h1
+  · -- gt
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 11 0 (by omega) (by omega) (by omega), op1_ne 11 1 (by omega) (by omega) (by omega),
+      op1_ne 11 2 (by omega) (by omega) (by omega), op1_ne 11 3 (by omega) (by omega) (by omega),
+      op1_ne 11 4 (by omega) (by omega) (by omega), op1_ne 11 5 (by omega) (by omega) (by omega),
+      op1_ne 11 6 (by omega) (by omega) (by omega), op1_ne 11 7 (by omega) (by omega) (by omega),
+      op1_ne 11 8 (by omega) (by omega) (by omega), op1_ne 11 9 (by omega) (by omega) (by omega),
+      op1_ne 11 10 (by omega) (by omega) (by omega)] at h1
+    by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+    · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+      simp only [encodeVal, and_self, ↓reduceIte, vestaFp_ofNat_toNat_u64] at h1
+      simp only [evalOp2, encodeVal_ofBool, boolPtr]
+      by_cases hgt : b.toNat < a.toNat <;> simp [UInt64.lt_iff_toNat_lt, hgt] at h1 ⊢ <;> exact Or.inl h1
+    · rw [evalOp2_u64_only_err .gt val1 val2 hu (Or.inr (Or.inr (Or.inr (Or.inl rfl))))]
+      simp only [hu, ↓reduceIte] at h1; exact h1
+  · -- ge
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 12 0 (by omega) (by omega) (by omega), op1_ne 12 1 (by omega) (by omega) (by omega),
+      op1_ne 12 2 (by omega) (by omega) (by omega), op1_ne 12 3 (by omega) (by omega) (by omega),
+      op1_ne 12 4 (by omega) (by omega) (by omega), op1_ne 12 5 (by omega) (by omega) (by omega),
+      op1_ne 12 6 (by omega) (by omega) (by omega), op1_ne 12 7 (by omega) (by omega) (by omega),
+      op1_ne 12 8 (by omega) (by omega) (by omega), op1_ne 12 9 (by omega) (by omega) (by omega),
+      op1_ne 12 10 (by omega) (by omega) (by omega), op1_ne 12 11 (by omega) (by omega) (by omega)] at h1
+    by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+    · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+      simp only [encodeVal, and_self, ↓reduceIte, vestaFp_ofNat_toNat_u64] at h1
+      simp only [evalOp2, encodeVal_ofBool, boolPtr]
+      by_cases hge : b.toNat ≤ a.toNat <;> simp [UInt64.le_iff_toNat_le, hge] at h1 ⊢ <;> exact Or.inl h1
+    · rw [evalOp2_u64_only_err .ge val1 val2 hu (Or.inr (Or.inr (Or.inr (Or.inr rfl))))]
+      simp only [hu, ↓reduceIte] at h1; exact h1
+
+private theorem stepOp2_sound_aux (op : Op2) (val1 val2 : Val)
+    (hw1 : Val.WellFormed val1) (hw2 : Val.WellFormed val2)
+    (hs1 : Val.ShortSyms val1) (hs2 : Val.ShortSyms val2)
+    (out : Ptr VestaFp × VestaFp)
+    (hpost : stepOp2PtrPost (1, VM.op2Ptr op, encodeVal val1, encodeVal val2) out) :
+    match evalOp2 op val1 val2 with
+    | .ok v' => (out.2 = 0 ∧ out.1 = encodeVal v') ∨ PoseidonCollision
+    | .error => out.2 = 1 := by
+  rcases out with ⟨res, isErr⟩
+  cases op with
+  | div => exact stepOp2_sound_aux_div_ge .div val1 val2 res isErr hpost (Or.inl rfl)
+  | mod => exact stepOp2_sound_aux_div_ge .mod val1 val2 res isErr hpost (Or.inr (Or.inl rfl))
+  | lt => exact stepOp2_sound_aux_div_ge .lt val1 val2 res isErr hpost (Or.inr (Or.inr (Or.inl rfl)))
+  | le => exact stepOp2_sound_aux_div_ge .le val1 val2 res isErr hpost (Or.inr (Or.inr (Or.inr (Or.inl rfl))))
+  | gt => exact stepOp2_sound_aux_div_ge .gt val1 val2 res isErr hpost (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl)))))
+  | ge => exact stepOp2_sound_aux_div_ge .ge val1 val2 res isErr hpost (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr rfl)))))
+  | cons =>
+    unfold stepOp2PtrPost at hpost; dsimp only at hpost; have h1 := hpost.2 rfl
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte] at h1
+    exact Or.inl h1
+  | hide =>
+    unfold stepOp2PtrPost at hpost; dsimp only at hpost; have h1 := hpost.2 rfl
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 1 0 (by omega) (by omega) (by omega)] at h1
+    by_cases hn : (encodeVal val1).tag = Tag.num
+    · rcases (encodeVal_tag_eq_num_iff val1).mp hn with ⟨sec, rfl⟩
+      simp only [encodeVal, ↓reduceIte] at h1
+      exact Or.inl h1
+    · simp only [hn, ↓reduceIte] at h1
+      cases val1 with
+      | num _ => exact absurd rfl hn
+      | nil | cons _ _ | sym _ | u64 _ | comm _ | closure _ _ | recClosure _ _ => exact h1
+  | eq =>
+    unfold stepOp2PtrPost at hpost; dsimp only at hpost; have h1 := hpost.2 rfl
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 2 0 (by omega) (by omega) (by omega),
+      op1_ne 2 1 (by omega) (by omega) (by omega)] at h1
+    simp only [evalOp2, encodeVal_ofBool, boolPtr]
+    by_cases heq : val1 = val2
+    · subst heq
+      simp only [beq_self_eq_true, ↓reduceIte] at h1 ⊢
+      exact Or.inl h1
+    · simp only [beq_iff_eq, heq, ↓reduceIte]
+      by_cases henc : encodeVal val1 = encodeVal val2
+      · rcases encodeVal_eq_imp_eq_or_collision hw1 hw2 hs1 hs2 henc with rfl | hcol
+        · exact absurd rfl heq
+        · exact Or.inr hcol
+      · simp only [henc, ↓reduceIte] at h1
+        exact Or.inl h1
+  | numEq =>
+    unfold stepOp2PtrPost at hpost; dsimp only at hpost; have h1 := hpost.2 rfl
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 3 0 (by omega) (by omega) (by omega), op1_ne 3 1 (by omega) (by omega) (by omega),
+      op1_ne 3 2 (by omega) (by omega) (by omega)] at h1
+    by_cases hn : (encodeVal val1).tag = Tag.num ∧ (encodeVal val2).tag = Tag.num
+    · rcases (encodeVal_tag_eq_num_iff val1).mp hn.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_num_iff val2).mp hn.2 with ⟨b, rfl⟩
+      simp only [encodeVal, true_and, true_or, ↓reduceIte] at h1
+      simp only [evalOp2, encodeVal_ofBool, boolPtr]
+      by_cases heq : a = b <;> simp [heq] at h1 ⊢ <;> exact Or.inl h1
+    · by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+      · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+        rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+        simp only [encodeVal, true_and, or_true, ↓reduceIte] at h1
+        simp only [evalOp2, encodeVal_ofBool, boolPtr]
+        by_cases heq : a = b
+        · subst heq; simp at h1 ⊢; exact Or.inl h1
+        · have hne : VestaFp.ofNat a.toNat ≠ VestaFp.ofNat b.toNat := fun h => heq (u64_ofNat_inj h)
+          simp [heq, hne] at h1 ⊢; exact Or.inl h1
+      · rw [evalOp2_num_or_u64_err .numEq val1 val2 hn hu (Or.inl rfl)]
+        simp only [hn, hu, or_self, ↓reduceIte] at h1; exact h1
+  | add =>
+    unfold stepOp2PtrPost at hpost; dsimp only at hpost; have h1 := hpost.2 rfl
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 4 0 (by omega) (by omega) (by omega), op1_ne 4 1 (by omega) (by omega) (by omega),
+      op1_ne 4 2 (by omega) (by omega) (by omega), op1_ne 4 3 (by omega) (by omega) (by omega)] at h1
+    by_cases hn : (encodeVal val1).tag = Tag.num ∧ (encodeVal val2).tag = Tag.num
+    · rcases (encodeVal_tag_eq_num_iff val1).mp hn.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_num_iff val2).mp hn.2 with ⟨b, rfl⟩
+      simp only [encodeVal, and_self, ↓reduceIte] at h1; exact Or.inl h1
+    · by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+      · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+        rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+        simp only [encodeVal, tag_num_ne_u64.symm, and_self, ↓reduceIte] at h1
+        rw [vestaFp_ofNat_toNat_u64, vestaFp_ofNat_toNat_u64, ← u64_add_toNat] at h1
+        exact Or.inl h1
+      · rw [evalOp2_num_or_u64_err .add val1 val2 hn hu (Or.inr (Or.inl rfl))]
+        simp only [hn, hu, ↓reduceIte] at h1; exact h1
+  | sub =>
+    unfold stepOp2PtrPost at hpost; dsimp only at hpost; have h1 := hpost.2 rfl
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 5 0 (by omega) (by omega) (by omega), op1_ne 5 1 (by omega) (by omega) (by omega),
+      op1_ne 5 2 (by omega) (by omega) (by omega), op1_ne 5 3 (by omega) (by omega) (by omega),
+      op1_ne 5 4 (by omega) (by omega) (by omega)] at h1
+    by_cases hn : (encodeVal val1).tag = Tag.num ∧ (encodeVal val2).tag = Tag.num
+    · rcases (encodeVal_tag_eq_num_iff val1).mp hn.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_num_iff val2).mp hn.2 with ⟨b, rfl⟩
+      simp only [encodeVal, and_self, ↓reduceIte] at h1; exact Or.inl h1
+    · by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+      · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+        rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+        simp only [encodeVal, tag_num_ne_u64.symm, and_self, ↓reduceIte] at h1
+        rw [vestaFp_ofNat_toNat_u64, vestaFp_ofNat_toNat_u64, ← u64_sub_toNat] at h1
+        exact Or.inl h1
+      · rw [evalOp2_num_or_u64_err .sub val1 val2 hn hu (Or.inr (Or.inr (Or.inl rfl)))]
+        simp only [hn, hu, ↓reduceIte] at h1; exact h1
+  | mul =>
+    unfold stepOp2PtrPost at hpost; dsimp only at hpost; have h1 := hpost.2 rfl
+    simp only [VM.op2Ptr, Op2.code, ne_eq, not_true_eq_false, ↓reduceIte,
+      op1_ne 6 0 (by omega) (by omega) (by omega), op1_ne 6 1 (by omega) (by omega) (by omega),
+      op1_ne 6 2 (by omega) (by omega) (by omega), op1_ne 6 3 (by omega) (by omega) (by omega),
+      op1_ne 6 4 (by omega) (by omega) (by omega), op1_ne 6 5 (by omega) (by omega) (by omega)] at h1
+    by_cases hn : (encodeVal val1).tag = Tag.num ∧ (encodeVal val2).tag = Tag.num
+    · rcases (encodeVal_tag_eq_num_iff val1).mp hn.1 with ⟨a, rfl⟩
+      rcases (encodeVal_tag_eq_num_iff val2).mp hn.2 with ⟨b, rfl⟩
+      simp only [encodeVal, and_self, ↓reduceIte] at h1; exact Or.inl h1
+    · by_cases hu : (encodeVal val1).tag = Tag.u64 ∧ (encodeVal val2).tag = Tag.u64
+      · rcases (encodeVal_tag_eq_u64_iff val1).mp hu.1 with ⟨a, rfl⟩
+        rcases (encodeVal_tag_eq_u64_iff val2).mp hu.2 with ⟨b, rfl⟩
+        simp only [encodeVal, tag_num_ne_u64.symm, and_self, ↓reduceIte] at h1
+        rw [vestaFp_ofNat_toNat_u64, vestaFp_ofNat_toNat_u64, ← u64_mul_toNat] at h1
+        exact Or.inl h1
+      · rw [evalOp2_num_or_u64_err .mul val1 val2 hn hu (Or.inr (Or.inr (Or.inr (Or.inl rfl))))]
+        simp only [hn, hu, ↓reduceIte] at h1; exact h1
+
+/-- Semantic soundness of `stepOp2`: when `active = 1`, `opPtr = VM.op2Ptr op`,
+`v1 = encodeVal val1`, and `v2 = encodeVal val2` (with `WellFormed` and `ShortSyms`),
+satisfied `stepOp2` constraints imply exact agreement with `evalOp2` (up to `PoseidonCollision`
+for `Op2.eq`). -/
+theorem stepOp2_sound (n : Nat) (env : Env VestaFp)
+    (active : Lin VestaFp) (opPtr v1 v2 : Ptr (Lin VestaFp))
+    (op : Op2) (val1 val2 : Val)
+    (hw1 : Val.WellFormed val1) (hw2 : Val.WellFormed val2)
+    (hs1 : Val.ShortSyms val1) (hs2 : Val.ShortSyms val2)
+    (hact : active.eval env = 1)
+    (hop : evalShape (In := Ptr) env opPtr = VM.op2Ptr op)
+    (hv1 : evalShape (In := Ptr) env v1 = encodeVal val1)
+    (hv2 : evalShape (In := Ptr) env v2 = encodeVal val2)
+    (hc : ConstraintsHold env ((stepOp2 (H := H) active opPtr v1 v2).ops n)) :
+    let out := evalShape (In := Both Ptr Single) env
+      ((stepOp2 (H := H) active opPtr v1 v2).output n)
+    match evalOp2 op val1 val2 with
+    | .ok v' => (out.2 = 0 ∧ out.1 = encodeVal v') ∨ PoseidonCollision
+    | .error => out.2 = 1 := by
+  have hpre : (stepOp2PtrSpec (H := H)).pre
+      (evalShape (In := Quad Single Ptr Ptr Ptr) env (active, opPtr, v1, v2)) := by
+    simp only [stepOp2PtrSpec, stepOp2PtrPre, evalShape_both, evalShape_single]
+    refine ⟨by rw [hact]; exact IsBool.one, fun _ => ?_⟩
+    rw [hv1, hv2]
+    exact ⟨encodeVal_u64_bound val1, encodeVal_u64_bound val2⟩
+  have hpost := stepOp2Ptr_sound n env (active, opPtr, v1, v2) hpre hc
+  have hpost' : stepOp2PtrPost (1, VM.op2Ptr op, encodeVal val1, encodeVal val2)
+      (evalShape (In := Both Ptr Single) env ((stepOp2 (H := H) active opPtr v1 v2).output n)) := by
+    rw [← hact, ← hop, ← hv1, ← hv2]
+    exact hpost
+  exact stepOp2_sound_aux op val1 val2 hw1 hw2 hs1 hs2 _ hpost'
+
+/-- Inactive completeness of `stepOp2`: when `active = 0`, `stepOp2` ALWAYS satisfies its
+constraints under an honest witness, for ANY `opPtr`, `v1`, `v2`. -/
+theorem stepOp2_complete_inactive (n : Nat) (h : H) (env : Env VestaFp)
+    (active : Lin VestaFp) (opPtr v1 v2 : Ptr (Lin VestaFp))
+    (hact : active.eval env = 0)
+    (hh : Honest h env n ((stepOp2 (H := H) active opPtr v1 v2).ops n)) :
+    ConstraintsHold env ((stepOp2 (H := H) active opPtr v1 v2).ops n) :=
+  stepOp2Ptr_complete n h env (active, opPtr, v1, v2)
+    (by simp [stepOp2PtrSpec, stepOp2PtrPre, hact, IsBool])
+    trivial hh
+
+/-- Active completeness of `stepOp2` on encoded `Lang.Val` inputs: ALWAYS satisfies constraints
+under an honest witness, and its output agrees with `evalOp2` (up to `PoseidonCollision` for
+`Op2.eq`). -/
+theorem stepOp2_complete (n : Nat) (h : H) (env : Env VestaFp)
+    (active : Lin VestaFp) (opPtr v1 v2 : Ptr (Lin VestaFp))
+    (op : Op2) (val1 val2 : Val)
+    (hw1 : Val.WellFormed val1) (hw2 : Val.WellFormed val2)
+    (hs1 : Val.ShortSyms val1) (hs2 : Val.ShortSyms val2)
+    (hact : active.eval env = 1)
+    (hop : evalShape (In := Ptr) env opPtr = VM.op2Ptr op)
+    (hv1 : evalShape (In := Ptr) env v1 = encodeVal val1)
+    (hv2 : evalShape (In := Ptr) env v2 = encodeVal val2)
+    (hh : Honest h env n ((stepOp2 (H := H) active opPtr v1 v2).ops n)) :
+    ConstraintsHold env ((stepOp2 (H := H) active opPtr v1 v2).ops n) ∧
+    (let out := evalShape (In := Both Ptr Single) env
+        ((stepOp2 (H := H) active opPtr v1 v2).output n)
+      match evalOp2 op val1 val2 with
+      | .ok v' => (out.2 = 0 ∧ out.1 = encodeVal v') ∨ PoseidonCollision
+      | .error => out.2 = 1) := by
+  have hpre : (stepOp2PtrSpec (H := H)).pre
+      (evalShape (In := Quad Single Ptr Ptr Ptr) env (active, opPtr, v1, v2)) := by
+    simp only [stepOp2PtrSpec, stepOp2PtrPre, evalShape_both, evalShape_single]
+    refine ⟨by rw [hact]; exact IsBool.one, fun _ => ?_⟩
+    rw [hv1, hv2]
+    exact ⟨encodeVal_u64_bound val1, encodeVal_u64_bound val2⟩
+  have hc := stepOp2Ptr_complete n h env (active, opPtr, v1, v2) hpre trivial hh
+  exact ⟨hc, stepOp2_sound n env active opPtr v1 v2 op val1 val2 hw1 hw2 hs1 hs2 hact hop hv1 hv2 hc⟩
+
+end StepOp2
+
+end LurkProofs.VM

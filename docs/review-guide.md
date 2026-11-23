@@ -29,6 +29,25 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-100] Prove end-to-end lurkStepCircuit R1CS soundness, completeness, and BigStep bridge (E5f part 3) (2026-11-23)
+
+- **Sub-gadget formal verification** (`proofs/LurkProofs/VM/StepOps.lean`,
+  `proofs/LurkProofs/VM/StepRules.lean`): Verify `Spec.Implements`, `GadgetCausal`, and
+  `Spec.Verified` for pointer/mux helpers, `stepOp1`, `stepOp2`, `stepVarLookup`, and
+  `stepCompoundExpr` (zero `sorry`s, standard Lean axioms only).
+- **Top-level step circuit soundness, completeness, & `BigStep` corollary**
+  (`proofs/LurkProofs/VM/StepSoundness.lean`): Verify:
+  - `Store.Consistent`, `Store.toCommOracle`, `CommOracle.WellFormed`, and `CommOracleCoversStep`
+    (preconditions governing commitment opening soundness).
+  - `lurkStepBody_verified` (`Spec.Verified` bundle for `lurkStepBody`).
+  - `lurkStep_compile_sound` (compiled `R1CS.isSat` soundness with deterministic `PoseidonCollision`
+    extraction, D60) and `lurkStep_compile_complete` (compiled `R1CS.isSat` completeness via
+    `Compiled.witgen`, R10).
+  - `lurkStep_multistep_bigStep_val` and `lurkStep_multistep_bigStep_err` (chaining `N` satisfied
+    compiled R1CS steps from `State.init e` to terminal/error state yields `PoseidonCollision` or
+    `BigStep co [] e (.val v)` / `.err`, standard Lean axioms `[propext, Classical.choice, Quot.sound]`
+    only).
+
 ## [RG-99] Prove PoseidonCollision tree-encoding injectivity (E5f part 2) (2026-11-23)
 
 - **Unified collision extraction & tree-encoding injectivity** (`proofs/LurkProofs/VM/Collision.lean`):

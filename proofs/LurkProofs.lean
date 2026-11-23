@@ -43,3 +43,6 @@ public import LurkProofs.Lang.BigStep
 public import LurkProofs.VM.CircuitGadgets
 public import LurkProofs.Causality.VMGadgets
 public import LurkProofs.VM.Collision
+public import LurkProofs.VM.StepOps
+public import LurkProofs.VM.StepRules
+public import LurkProofs.VM.StepSoundness
