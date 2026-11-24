@@ -41,9 +41,17 @@ theorem initPatternGadget_causal {rate : Nat} (pat : DomainTag.IOPattern)
     GadgetCausal (F := F) (H := H) (In := UnitShape) (Out := TranscriptState rate)
       (fun _ => initPatternGadget pat domainSep) := by
   intro n _ _
-  simp only [initPatternGadget, opsCausal_pure, Circuit.output_pure, Circuit.size_pure,
-    Nat.add_zero, true_and]
+  simp only [initPatternGadget, opsCausal_bind_guard, output_bind_guard, size_bind_guard,
+    opsCausal_pure, Circuit.output_pure, Circuit.size_pure, Nat.add_zero, true_and]
   exact initPatternLin_auxBelow n pat domainSep
+
+omit [PrimeField F] in
+theorem finishGadget_causal {rate : Nat} :
+    GadgetCausal (F := F) (H := H) (In := TranscriptState rate) (Out := UnitShape)
+      (finishGadget (F := F) (H := H) (rate := rate)) := by
+  intro n st _
+  simp only [finishGadget, opsCausal_scope, output_scope, size_scope]
+  cases st.remaining.isEmpty <;> simp
 
 omit [PrimeField F] in
 theorem addLaneLin_auxBelow {rate n : Nat} {v : Vector (Lin F) (rate + 1)} {idx : Nat}
@@ -65,7 +73,7 @@ theorem absorbFieldGadgetWith_causal {rate : Nat} (hr : 0 < rate)
   simp only [allWires_both, allWires_transcriptState, allWires_single] at hstx
   by_cases hcond : (st.squeezing || decide (rate ≤ st.pos)) = true
   · simp only [absorbFieldGadgetWith, hcond, ↓reduceIte, opsCausal_scope,
-      output_scope, size_scope]
+      output_scope, size_scope, opsCausal_bind_guard, output_bind_guard, size_bind_guard]
     have hp := hperm n st.state hstx.1
     let Qst : Nat → TranscriptState rate (Lin F) → Prop :=
       fun m out => ∀ (i : Nat) (hi : i < rate + 1), out.state[i].auxBelow m
@@ -76,8 +84,9 @@ theorem absorbFieldGadgetWith_causal {rate : Nat} (hr : 0 < rate)
   · have hcondF : (st.squeezing || decide (rate ≤ st.pos)) = false :=
       Bool.eq_false_iff.mpr hcond
     simp only [absorbFieldGadgetWith, hcondF, Bool.false_eq_true, ↓reduceIte,
-      opsCausal_scope, output_scope, size_scope, opsCausal_pure, Circuit.output_pure,
-      Circuit.size_pure, Nat.add_zero, true_and, allWires_transcriptState]
+      opsCausal_scope, output_scope, size_scope, opsCausal_bind_guard, output_bind_guard,
+      size_bind_guard, opsCausal_pure, Circuit.output_pure, Circuit.size_pure, Nat.add_zero,
+      true_and, allWires_transcriptState]
     exact addLaneLin_auxBelow hstx.1 hstx.2
 
 omit [PrimeField F] in
@@ -173,7 +182,7 @@ theorem squeezeFieldGadgetWith_causal {rate : Nat} (hr : 0 < rate)
   simp only [allWires_transcriptState] at hst
   by_cases hcond : (!st.squeezing || decide (rate ≤ st.pos)) = true
   · simp only [squeezeFieldGadgetWith, hcond, ↓reduceDIte, opsCausal_scope,
-      output_scope, size_scope]
+      output_scope, size_scope, opsCausal_bind_guard, output_bind_guard, size_bind_guard]
     have hp := hperm n st.state hst
     let Qout : Nat → Lin F × TranscriptState rate (Lin F) → Prop :=
       fun m out => out.1.auxBelow m ∧ AllWires.all (Lin.auxBelow m) out.2
@@ -188,8 +197,9 @@ theorem squeezeFieldGadgetWith_causal {rate : Nat} (hr : 0 < rate)
         Nat.not_le] at hcondF
       omega
     simp only [squeezeFieldGadgetWith, hcondF, Bool.false_eq_true, ↓reduceDIte,
-      opsCausal_scope, output_scope, size_scope, opsCausal_pure, Circuit.output_pure,
-      Circuit.size_pure, Nat.add_zero, true_and]
+      opsCausal_scope, output_scope, size_scope, opsCausal_bind_guard, output_bind_guard,
+      size_bind_guard, opsCausal_pure, Circuit.output_pure, Circuit.size_pure, Nat.add_zero,
+      true_and]
     exact ⟨hst (st.pos + 1) hlt, hst⟩
 
 omit [PrimeField F] in
@@ -290,10 +300,15 @@ section Verified
 variable {F H : Type} [FieldModel F]
 
 theorem initPatternGadget_verified {rate : Nat} (pat : DomainTag.IOPattern)
-    (domainSep : UInt32 := 0) :
+    (hpat : pat.valid = true) (domainSep : UInt32 := 0) :
     (initPatternSpec (F := F) (H := H) rate pat domainSep).Verified
       (fun _ => initPatternGadget (F := F) (H := H) pat domainSep) :=
-  ⟨initPatternGadget_implements pat domainSep, initPatternGadget_causal pat domainSep⟩
+  ⟨initPatternGadget_implements pat hpat domainSep, initPatternGadget_causal pat domainSep⟩
+
+theorem finishGadget_verified {rate : Nat} :
+    (finishSpec (F := F) (H := H) (rate := rate)).Verified
+      (finishGadget (F := F) (H := H) (rate := rate)) :=
+  ⟨finishGadget_implements, finishGadget_causal⟩
 
 theorem absorbFieldGadgetWith_verified {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}

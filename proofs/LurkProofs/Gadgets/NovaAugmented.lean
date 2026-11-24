@@ -800,25 +800,108 @@ theorem ivcStateHashFullGadgetWith_complete {stateArity ioArity k rate : Nat} (h
   set absorbed := ivcStateHashAbsorbCount stateArity ioArity k
   set st0 := Transcript.initPatternLin (F := F) (rate := rate)
     (DomainTag.novaIVCStateIOPattern absorbed) DomainTag.novaIVCStateDomainSep
-  refine bind_complete_step (x := (st0, inp.ppDigest)) hiFld hh trivial trivial
-    fun st1 _ _ hh => ?_
-  refine bind_complete_step (x := (st1, inp.i)) hiFld hh trivial trivial
-    fun st2 _ _ hh => ?_
-  refine bind_complete_step (x := (st2, inp.z0.toList)) hiFlds hh trivial trivial
-    fun st3 _ _ hh => ?_
-  refine bind_complete_step (x := (st3, inp.zi.toList)) hiFlds hh trivial trivial
-    fun st4 _ _ hh => ?_
-  refine bind_complete_step (x := (st4, inp.U.commW)) hiPt hh trivial trivial
-    fun st5 _ _ hh => ?_
-  refine bind_complete_step (x := (st5, inp.U.commE)) hiPt hh trivial trivial
-    fun st6 _ _ hh => ?_
-  refine bind_complete_step (x := (st6, inp.U.u)) hiFld hh trivial trivial
-    fun st7 _ _ hh => ?_
-  refine bind_complete_step (x := (st7, limbsVecFlat inp.U.x)) hiFlds hh trivial trivial
-    fun st8 _ _ hh => ?_
-  refine bind_complete_step (x := (st8, inp.r)) hiFld hh trivial trivial
-    fun st9 _ _ hh => ?_
-  refine bind_complete_step (x := st9) hiSq hh trivial trivial fun _ _ _ _ => ?_
+  have hlenX : (limbsVecFlat inp.U.x).length = ioArity * k := by
+    simp [limbsVecFlat]
+  have hr0 : st0.remaining =
+      DomainTag.IOPattern.mkAbsorb (10 + 2 * stateArity + ioArity * k) [.squeeze 1] := by
+    change DomainTag.IOPattern.normalize [.absorb (10 + 2 * stateArity + ioArity * k), .squeeze 1] =
+      DomainTag.IOPattern.mkAbsorb (10 + 2 * stateArity + ioArity * k) [.squeeze 1]
+    rw [DomainTag.IOPattern.normalize_absorb_squeeze (by omega) (by omega)]
+    simp [DomainTag.IOPattern.mkAbsorb]
+  refine bind_complete_step (x := (st0, inp.ppDigest)) hiFld hh trivial
+    (by simp [Transcript.absorbFieldSpec, hr0]; rw [DomainTag.IOPattern.stepAbsorb_mkAbsorb (by omega)]; rfl)
+    fun st1 _ h1 hh => ?_
+  have hr1 : st1.remaining =
+      DomainTag.IOPattern.mkAbsorb (9 + 2 * stateArity + ioArity * k) [.squeeze 1] := by
+    have h1r := congrArg TranscriptState.remaining h1
+    simp only [evalShape_both, evalShape_transcriptState, Transcript.absorbFieldWith_remaining,
+      hr0] at h1r
+    rw [DomainTag.IOPattern.stepAbsorb_mkAbsorb (by omega), Option.getD_some] at h1r
+    simpa [show 10 + 2 * stateArity + ioArity * k - 1 = 9 + 2 * stateArity + ioArity * k by omega]
+      using h1r
+  refine bind_complete_step (x := (st1, inp.i)) hiFld hh trivial
+    (by simp [Transcript.absorbFieldSpec, hr1]; rw [DomainTag.IOPattern.stepAbsorb_mkAbsorb (by omega)]; rfl)
+    fun st2 _ h2 hh => ?_
+  have hr2 : st2.remaining =
+      DomainTag.IOPattern.mkAbsorb (8 + 2 * stateArity + ioArity * k) [.squeeze 1] := by
+    have h2r := congrArg TranscriptState.remaining h2
+    simp only [evalShape_both, evalShape_transcriptState, Transcript.absorbFieldWith_remaining,
+      hr1] at h2r
+    rw [DomainTag.IOPattern.stepAbsorb_mkAbsorb (by omega), Option.getD_some] at h2r
+    simpa [show 9 + 2 * stateArity + ioArity * k - 1 = 8 + 2 * stateArity + ioArity * k by omega]
+      using h2r
+  refine bind_complete_step (x := (st2, inp.z0.toList)) hiFlds hh trivial
+    (by simp [Transcript.absorbFieldsSpec, evalShape_listOfSingle, hr2]; rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega)]; rfl)
+    fun st3 _ h3 hh => ?_
+  have hr3 : st3.remaining =
+      DomainTag.IOPattern.mkAbsorb (8 + stateArity + ioArity * k) [.squeeze 1] := by
+    have h3r := congrArg TranscriptState.remaining h3
+    simp only [evalShape_both, evalShape_listOfSingle, evalShape_transcriptState,
+      Transcript.absorbFieldsWith_remaining, hr2, List.length_map, Vector.length_toList] at h3r
+    rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega), Option.getD_some] at h3r
+    simpa [show 8 + 2 * stateArity + ioArity * k - stateArity = 8 + stateArity + ioArity * k by omega]
+      using h3r
+  refine bind_complete_step (x := (st3, inp.zi.toList)) hiFlds hh trivial
+    (by simp [Transcript.absorbFieldsSpec, evalShape_listOfSingle, hr3]; rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega)]; rfl)
+    fun st4 _ h4 hh => ?_
+  have hr4 : st4.remaining =
+      DomainTag.IOPattern.mkAbsorb (8 + ioArity * k) [.squeeze 1] := by
+    have h4r := congrArg TranscriptState.remaining h4
+    simp only [evalShape_both, evalShape_listOfSingle, evalShape_transcriptState,
+      Transcript.absorbFieldsWith_remaining, hr3, List.length_map, Vector.length_toList] at h4r
+    rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega), Option.getD_some] at h4r
+    simpa [show 8 + stateArity + ioArity * k - stateArity = 8 + ioArity * k by omega] using h4r
+  refine bind_complete_step (x := (st4, inp.U.commW)) hiPt hh trivial
+    (by simp [Transcript.absorbPointSpec, hr4]; rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega)]; rfl)
+    fun st5 _ h5 hh => ?_
+  have hr5 : st5.remaining =
+      DomainTag.IOPattern.mkAbsorb (5 + ioArity * k) [.squeeze 1] := by
+    have h5r := congrArg TranscriptState.remaining h5
+    simp only [evalShape_both, evalShape_transcriptState, Transcript.absorbPointWith_remaining,
+      hr4] at h5r
+    rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega), Option.getD_some] at h5r
+    simpa [show 8 + ioArity * k - 3 = 5 + ioArity * k by omega] using h5r
+  refine bind_complete_step (x := (st5, inp.U.commE)) hiPt hh trivial
+    (by simp [Transcript.absorbPointSpec, hr5]; rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega)]; rfl)
+    fun st6 _ h6 hh => ?_
+  have hr6 : st6.remaining =
+      DomainTag.IOPattern.mkAbsorb (2 + ioArity * k) [.squeeze 1] := by
+    have h6r := congrArg TranscriptState.remaining h6
+    simp only [evalShape_both, evalShape_transcriptState, Transcript.absorbPointWith_remaining,
+      hr5] at h6r
+    rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega), Option.getD_some] at h6r
+    simpa [show 5 + ioArity * k - 3 = 2 + ioArity * k by omega] using h6r
+  refine bind_complete_step (x := (st6, inp.U.u)) hiFld hh trivial
+    (by simp [Transcript.absorbFieldSpec, hr6]; rw [DomainTag.IOPattern.stepAbsorb_mkAbsorb (by omega)]; rfl)
+    fun st7 _ h7 hh => ?_
+  have hr7 : st7.remaining =
+      DomainTag.IOPattern.mkAbsorb (1 + ioArity * k) [.squeeze 1] := by
+    have h7r := congrArg TranscriptState.remaining h7
+    simp only [evalShape_both, evalShape_transcriptState, Transcript.absorbFieldWith_remaining,
+      hr6] at h7r
+    rw [DomainTag.IOPattern.stepAbsorb_mkAbsorb (by omega), Option.getD_some] at h7r
+    simpa [show 2 + ioArity * k - 1 = 1 + ioArity * k by omega] using h7r
+  refine bind_complete_step (x := (st7, limbsVecFlat inp.U.x)) hiFlds hh trivial
+    (by simp [Transcript.absorbFieldsSpec, hr7, hlenX]; rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega)]; rfl)
+    fun st8 _ h8 hh => ?_
+  have hr8 : st8.remaining =
+      DomainTag.IOPattern.mkAbsorb 1 [.squeeze 1] := by
+    have h8r := congrArg TranscriptState.remaining h8
+    simp only [evalShape_both, evalShape_listOfSingle, evalShape_transcriptState,
+      Transcript.absorbFieldsWith_remaining, hr7, List.length_map, hlenX] at h8r
+    rw [DomainTag.IOPattern.stepAbsorbN_mkAbsorb (by omega), Option.getD_some] at h8r
+    simpa [show 1 + ioArity * k - ioArity * k = 1 by omega] using h8r
+  refine bind_complete_step (x := (st8, inp.r)) hiFld hh trivial
+    (by simp [Transcript.absorbFieldSpec, hr8]; rw [DomainTag.IOPattern.stepAbsorb_mkAbsorb (by omega)]; rfl)
+    fun st9 _ h9 hh => ?_
+  have hr9 : st9.remaining = [.squeeze 1] := by
+    have h9r := congrArg TranscriptState.remaining h9
+    simp only [evalShape_both, evalShape_transcriptState, Transcript.absorbFieldWith_remaining,
+      hr8] at h9r
+    rw [DomainTag.IOPattern.stepAbsorb_mkAbsorb (by omega), Option.getD_some] at h9r
+    simpa [DomainTag.IOPattern.mkAbsorb] using h9r
+  refine bind_complete_step (x := st9) hiSq hh trivial
+    (by simp [Transcript.squeezeFieldSpec, hr9]; rfl) fun _ _ _ _ => ?_
   circuit_simp
 
 theorem ivcStateHashFullGadgetWith_implements {stateArity ioArity k rate : Nat} (hr : 0 < rate)

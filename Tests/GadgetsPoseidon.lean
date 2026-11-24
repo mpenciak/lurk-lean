@@ -535,18 +535,19 @@ def runTests : IO Nat := do
   let st2N := Transcript.absorbPtr hr2 p3_small st1N ptrV
   let (chalsN, st3N) := Transcript.squeezeFields hr2 p3_small 3 st2N
   let st4N := Transcript.absorbField hr2 p3_small st3N (f 777)
-  let (finalChalN, _) := Transcript.squeezeField hr2 p3_small st4N
+  let (finalChalN, st5N) := Transcript.squeezeField hr2 p3_small st4N
 
   let trC ← compile! 10 (scope "novaTranscript" do
     let pt : CurvePoint (Lin F) := ⟨pubInput 0, pubInput 1, pubInput 2⟩
     let ptr : Ptr (Lin F) := ⟨pubInput 3, pubInput 4⟩
     let extra : Lin F := pubInput 5
-    let st0 := Transcript.initPatternLin (F := F) (rate := 2) testPat 42
+    let st0 ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2) testPat 42
     let st1 ← Transcript.absorbPointGadget (H := Unit) hr2 p3_small st0 pt
     let st2 ← Transcript.absorbPtrGadget (H := Unit) hr2 p3_small st1 ptr
     let (chals, st3) ← Transcript.squeezeFieldsGadget (H := Unit) hr2 p3_small 3 st2
     let st4 ← Transcript.absorbFieldGadget (H := Unit) hr2 p3_small st3 extra
-    let (finalChal, _) ← Transcript.squeezeFieldGadget (H := Unit) hr2 p3_small st4
+    let (finalChal, st5) ← Transcript.squeezeFieldGadget (H := Unit) hr2 p3_small st4
+    Transcript.finishGadget st5
     assertEq chals[0] (pubInput 6) "challenge 0"
     assertEq chals[1] (pubInput 7) "challenge 1"
     assertEq chals[2] (pubInput 8) "challenge 2"
@@ -554,8 +555,8 @@ def runTests : IO Nat := do
   let trPub : Array F :=
     #[ptV.x, ptV.y, ptV.isInf, ptrV.tag, ptrV.hash, f 777,
       chalsN[0], chalsN[1], chalsN[2], finalChalN]
-  expect "transcript: Nova absorbPoint + absorbPtr + multi-squeeze + duplex matches native"
-    (trC.check () trPub).isEmpty
+  expect "transcript: Nova absorbPoint + absorbPtr + multi-squeeze + duplex matches native & finishes"
+    (Transcript.isFinished st5N && (trC.check () trPub).isEmpty)
   expect "transcript: forged challenge rejected"
     (!(trC.check () (trPub.set! 6 (chalsN[0] + 1))).isEmpty)
   expect "transcript: forged duplex challenge rejected"
@@ -570,6 +571,120 @@ def runTests : IO Nat := do
   expect "transcript: point at infinity matches native"
     (trC.check () #[infV.x, infV.y, infV.isInf, ptrV.tag, ptrV.hash, f 777,
       infChals[0], infChals[1], infChals[2], infFinal]).isEmpty
+
+  -- 8b. AUD-36: IOPattern count-bound validation (< 2^31) and in-circuit remaining-pattern guards.
+  let maxOpCount : Nat := 2 ^ 31 - 1
+  let overflowOpCount : Nat := 2 ^ 31
+  expect "AUD-36 SpongeOp.valid & encode? enforce 0 < count < 2^31 boundary"
+    (!(DomainTag.SpongeOp.absorb 0).valid &&
+     !(DomainTag.SpongeOp.squeeze 0).valid &&
+     (DomainTag.SpongeOp.absorb 1).valid &&
+     (DomainTag.SpongeOp.absorb maxOpCount).valid &&
+     !(DomainTag.SpongeOp.absorb overflowOpCount).valid &&
+     (DomainTag.SpongeOp.squeeze maxOpCount).valid &&
+     !(DomainTag.SpongeOp.squeeze overflowOpCount).valid &&
+     (DomainTag.SpongeOp.absorb 0).encode?.isNone &&
+     (DomainTag.SpongeOp.absorb overflowOpCount).encode?.isNone &&
+     (DomainTag.SpongeOp.squeeze overflowOpCount).encode?.isNone &&
+     (DomainTag.SpongeOp.absorb maxOpCount).encode?.isSome &&
+     (DomainTag.SpongeOp.squeeze maxOpCount).encode?.isSome)
+
+  expect "AUD-36 IOPattern.valid / ioPatternTag? / initPattern? reject empty, 0-count, >=2^31, coalesced overflow"
+    (!DomainTag.IOPattern.valid [] &&
+     !DomainTag.IOPattern.valid [.absorb 0, .squeeze 1] &&
+     !DomainTag.IOPattern.valid [.absorb 1, .squeeze 0] &&
+     !DomainTag.IOPattern.valid [.absorb overflowOpCount, .squeeze 1] &&
+     !DomainTag.IOPattern.valid [.squeeze overflowOpCount] &&
+     !DomainTag.IOPattern.valid [.absorb (2 ^ 30), .absorb (2 ^ 30), .squeeze 1] &&
+     (DomainTag.ioPatternTag? [.absorb overflowOpCount, .squeeze 1] 0).isNone &&
+     (Transcript.initPattern? (F := F) (rate := 2) [.absorb overflowOpCount, .squeeze 1] 0).isNone &&
+     DomainTag.IOPattern.valid [.absorb maxOpCount, .squeeze 1] &&
+     (DomainTag.ioPatternTag? [.absorb maxOpCount, .squeeze 1] 0).isSome &&
+     (Transcript.initPattern? (F := F) (rate := 2) [.absorb maxOpCount, .squeeze 1] 0).isSome &&
+     DomainTag.IOPattern.valid DomainTag.novaNIFSIOPattern &&
+     DomainTag.IOPattern.valid (DomainTag.novaCycleNIFSIOPattern 14) &&
+     DomainTag.IOPattern.valid (DomainTag.novaCycleNIFSIOPattern 30) &&
+     DomainTag.IOPattern.valid (DomainTag.novaIVCStateIOPattern 17) &&
+     DomainTag.IOPattern.valid (DomainTag.novaIVCStateIOPattern 30))
+
+  let compileFails (numPub : Nat) (c : Circuit F Unit Unit) : Bool :=
+    match c.compile numPub with
+    | .error _ => true
+    | .ok _ => false
+
+  expect "AUD-36 initPatternGadget rejects count >= 2^31, coalesced 2^31, 0-count, and empty pattern"
+    (compileFails 0 (do
+        let _ ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+          [.absorb overflowOpCount, .squeeze 1] 0
+        pure ()) &&
+     compileFails 0 (do
+        let _ ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+          [.squeeze overflowOpCount] 0
+        pure ()) &&
+     compileFails 0 (do
+        let _ ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+          [.absorb (2 ^ 30), .absorb (2 ^ 30), .squeeze 1] 0
+        pure ()) &&
+     compileFails 0 (do
+        let _ ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2) [] 0
+        pure ()) &&
+     compileFails 0 (do
+        let _ ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+          [.absorb 0, .squeeze 1] 0
+        pure ()) &&
+     !compileFails 0 (do
+        let _ ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+          [.absorb maxOpCount, .squeeze 1] 0
+        pure ()))
+
+  expect "AUD-36 Transcript guards reject mismatched absorb/squeeze sequences and unfinished patterns"
+    (-- Absorbing more elements than declared ([.absorb 1, .squeeze 1], absorbing 2)
+     compileFails 2 (do
+        let st0 ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+          [.absorb 1, .squeeze 1] 0
+        let _ ← Transcript.absorbFieldsGadget hr2 p3_small st0 [pubInput 0, pubInput 1]
+        pure ()) &&
+     -- Squeezing before declared absorbs complete ([.absorb 2, .squeeze 1], absorbing 1 then squeezing)
+     compileFails 1 (do
+        let st0 ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+          [.absorb 2, .squeeze 1] 0
+        let st1 ← Transcript.absorbFieldGadget hr2 p3_small st0 (pubInput 0)
+        let _ ← Transcript.squeezeFieldGadget hr2 p3_small st1
+        pure ()) &&
+     -- Squeezing more elements than declared ([.absorb 1, .squeeze 1], absorbing 1 then squeezing 2)
+     compileFails 1 (do
+        let st0 ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+          [.absorb 1, .squeeze 1] 0
+        let st1 ← Transcript.absorbFieldGadget hr2 p3_small st0 (pubInput 0)
+        let _ ← Transcript.squeezeFieldsGadget hr2 p3_small 2 st1
+        pure ()) &&
+     -- Absorbing when pattern begins with squeeze ([.squeeze 1], absorbing 1)
+     compileFails 1 (do
+        let st0 ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2) [.squeeze 1] 0
+        let _ ← Transcript.absorbFieldGadget hr2 p3_small st0 (pubInput 0)
+        pure ()) &&
+     -- finishGadget rejects unconsumed operations ([.absorb 2, .squeeze 1], absorbing 2 without squeeze)
+     compileFails 2 (do
+        let st0 ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2)
+          [.absorb 2, .squeeze 1] 0
+        let st1 ← Transcript.absorbFieldsGadget hr2 p3_small st0 [pubInput 0, pubInput 1]
+        Transcript.finishGadget st1))
+
+  -- Coalesced valid pattern ([.absorb 1, .absorb 1, .squeeze 1, .squeeze 1]) matches [.absorb 2, .squeeze 2].
+  let coalPat : DomainTag.IOPattern := [.absorb 1, .absorb 1, .squeeze 1, .squeeze 1]
+  let coalN0 := Transcript.initPattern (F := F) (rate := 2) coalPat 7
+  let coalN1 := Transcript.absorbFields hr2 p3_small coalN0 [f 11, f 22]
+  let (coalChalsN, coalN2) := Transcript.squeezeFields hr2 p3_small 2 coalN1
+  let coalC ← compile! 4 (do
+    let st0 ← Transcript.initPatternGadget (H := Unit) (F := F) (rate := 2) coalPat 7
+    let st1 ← Transcript.absorbFieldsGadget hr2 p3_small st0 [pubInput 0, pubInput 1]
+    let (chals, st2) ← Transcript.squeezeFieldsGadget hr2 p3_small 2 st1
+    Transcript.finishGadget st2
+    assertEq chals[0] (pubInput 2) "coalesced chal 0"
+    assertEq chals[1] (pubInput 3) "coalesced chal 1")
+  expect "AUD-36 coalesced pattern [.absorb 1, .absorb 1, .squeeze 1, .squeeze 1] matches native & finishes"
+    (Transcript.isFinished coalN2 &&
+     (coalC.check () #[f 11, f 22, coalChalsN[0], coalChalsN[1]]).isEmpty)
 
   failed.get
 

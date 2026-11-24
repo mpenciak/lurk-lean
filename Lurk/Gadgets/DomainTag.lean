@@ -85,10 +85,178 @@ def SpongeOp.combine : SpongeOp → SpongeOp → SpongeOp
   | .squeeze a, .squeeze b => .squeeze (a + b)
   | a, _ => a
 
-/-- Encode a single `SpongeOp` as a 32-bit value: `Absorb n => n + 2^31`, `Squeeze n => n`. -/
+/-- Exclusive upper bound `2^31` on a single (coalesced) `SpongeOp` count so that
+`SpongeOp.encode` fits in 32 bits without colliding `.squeeze` with `.absorb` (AUD-36). -/
+def SpongeOp.countBound : Nat :=
+  2 ^ 31
+
+/-- Whether a single `SpongeOp` has a strictly positive count fitting in 31 bits
+(`0 < count < 2^31`, AUD-36). -/
+def SpongeOp.valid (op : SpongeOp) : Bool :=
+  decide (0 < op.count) && decide (op.count < SpongeOp.countBound)
+
+/-- Encode a single `SpongeOp` as a 32-bit value: `Absorb n => n + 2^31`, `Squeeze n => n`.
+Requires `op.valid` (`0 < count < 2^31`) for 32-bit range and injectivity; see `SpongeOp.encode?`. -/
 def SpongeOp.encode : SpongeOp → Nat
   | .absorb n => n + 2 ^ 31
   | .squeeze n => n
+
+/-- Checked 32-bit encoding of a `SpongeOp`: returns `none` if `count = 0` or `count ≥ 2^31`. -/
+def SpongeOp.encode? (op : SpongeOp) : Option Nat :=
+  if op.valid then some op.encode else none
+
+theorem SpongeOp.valid_iff {op : SpongeOp} :
+    op.valid = true ↔ 0 < op.count ∧ op.count < SpongeOp.countBound := by
+  constructor
+  · intro hv
+    simp only [SpongeOp.valid, Bool.and_eq_true] at hv
+    exact ⟨of_decide_eq_true hv.1, of_decide_eq_true hv.2⟩
+  · intro ⟨h1, h2⟩
+    simp only [SpongeOp.valid, Bool.and_eq_true]
+    exact ⟨decide_eq_true h1, decide_eq_true h2⟩
+
+theorem SpongeOp.encode_lt_u32 {op : SpongeOp} (hv : op.valid = true) :
+    op.encode < 2 ^ 32 := by
+  have ⟨_, hlt⟩ := SpongeOp.valid_iff.mp hv
+  simp only [SpongeOp.countBound] at hlt
+  cases op with
+  | absorb n => simp only [SpongeOp.count] at hlt; simp only [SpongeOp.encode]; omega
+  | squeeze n => simp only [SpongeOp.count] at hlt; simp only [SpongeOp.encode]; omega
+
+theorem SpongeOp.encode_inj {op₁ op₂ : SpongeOp} (h₁ : op₁.valid = true) (h₂ : op₂.valid = true)
+    (heq : op₁.encode = op₂.encode) : op₁ = op₂ := by
+  have ⟨h1a, h1b⟩ := SpongeOp.valid_iff.mp h₁
+  have ⟨h2a, h2b⟩ := SpongeOp.valid_iff.mp h₂
+  simp only [SpongeOp.countBound] at h1b h2b
+  cases op₁ <;> cases op₂ <;>
+    simp only [SpongeOp.count] at h1a h1b h2a h2b <;>
+    simp only [SpongeOp.encode] at heq
+  · congr 1; omega
+  · omega
+  · omega
+  · exact congrArg SpongeOp.squeeze heq
+
+/-- Coalesce consecutive same-direction operations and drop zero-count operations, matching
+the canonical operation sequence consumed by a SAFE sponge transcript. -/
+def IOPattern.normalize : IOPattern → IOPattern
+  | [] => []
+  | op :: rest =>
+      if op.count == 0 then normalize rest
+      else
+        match normalize rest with
+        | [] => [op]
+        | next :: tail =>
+            if op.matches next then op.combine next :: tail
+            else op :: next :: tail
+
+/-- Validate a SAFE `IOPattern` (AUD-36):
+- non-empty;
+- every raw operation satisfies `0 < count < 2^31`;
+- every coalesced operation in `IOPattern.normalize pat` also satisfies `0 < count < 2^31`
+  (preventing adjacent same-direction counts such as `[.absorb (2^30), .absorb (2^30)]` from
+  overflowing 31 bits after `SafeHasher` coalescing). -/
+def IOPattern.valid (pat : IOPattern) : Bool :=
+  !pat.isEmpty && pat.all SpongeOp.valid && (IOPattern.normalize pat).all SpongeOp.valid
+
+/-- Prepend `.absorb a` to `rest` when `a > 0`, or return `rest` unchanged when `a = 0`. -/
+def IOPattern.mkAbsorb (a : Nat) (rest : IOPattern) : IOPattern :=
+  if a = 0 then rest else .absorb a :: rest
+
+/-- Consume one `absorb` element from the front of a normalized remaining `IOPattern`.
+Returns `some rest'` when the head is `.absorb n` with `n ≥ 1`, and `none` otherwise. -/
+def IOPattern.stepAbsorb : IOPattern → Option IOPattern
+  | .absorb n :: rest =>
+      if n == 0 then none
+      else if n == 1 then some rest
+      else some (.absorb (n - 1) :: rest)
+  | _ => none
+
+/-- Consume one `squeeze` element from the front of a normalized remaining `IOPattern`.
+Returns `some rest'` when the head is `.squeeze n` with `n ≥ 1`, and `none` otherwise. -/
+def IOPattern.stepSqueeze : IOPattern → Option IOPattern
+  | .squeeze n :: rest =>
+      if n == 0 then none
+      else if n == 1 then some rest
+      else some (.squeeze (n - 1) :: rest)
+  | _ => none
+
+/-- Consume `m` consecutive `absorb` elements from a normalized remaining `IOPattern`.
+`m = 0` is a no-op returning `some pat`. -/
+def IOPattern.stepAbsorbN : Nat → IOPattern → Option IOPattern
+  | 0, pat => some pat
+  | m + 1, pat =>
+      match pat.stepAbsorb with
+      | some pat' => stepAbsorbN m pat'
+      | none => none
+
+/-- Consume `m` consecutive `squeeze` elements from a normalized remaining `IOPattern`.
+`m = 0` is a no-op returning `some pat`. -/
+def IOPattern.stepSqueezeN : Nat → IOPattern → Option IOPattern
+  | 0, pat => some pat
+  | m + 1, pat =>
+      match pat.stepSqueeze with
+      | some pat' => stepSqueezeN m pat'
+      | none => none
+
+@[simp] theorem IOPattern.stepAbsorbN_zero (pat : IOPattern) :
+    IOPattern.stepAbsorbN 0 pat = some pat := rfl
+
+@[simp] theorem IOPattern.stepSqueezeN_zero (pat : IOPattern) :
+    IOPattern.stepSqueezeN 0 pat = some pat := rfl
+
+@[simp] theorem IOPattern.stepAbsorbN_nil_getD (m : Nat) :
+    (IOPattern.stepAbsorbN m []).getD [] = [] := by
+  cases m <;> rfl
+
+@[simp] theorem IOPattern.stepSqueezeN_nil_getD (m : Nat) :
+    (IOPattern.stepSqueezeN m []).getD [] = [] := by
+  cases m <;> rfl
+
+theorem IOPattern.normalize_absorb_squeeze {n m : Nat} (hn : 0 < n) (hm : 0 < m) :
+    IOPattern.normalize [.absorb n, .squeeze m] = [.absorb n, .squeeze m] := by
+  have hn0 : (n == 0) = false := beq_false_of_ne (by omega)
+  have hm0 : (m == 0) = false := beq_false_of_ne (by omega)
+  simp [IOPattern.normalize, SpongeOp.count, SpongeOp.matches, hn0, hm0]
+
+theorem IOPattern.valid_absorb_squeeze {n m : Nat} (hn : 0 < n) (hnB : n < SpongeOp.countBound)
+    (hm : 0 < m) (hmB : m < SpongeOp.countBound) :
+    IOPattern.valid [.absorb n, .squeeze m] = true := by
+  rw [IOPattern.valid, IOPattern.normalize_absorb_squeeze hn hm]
+  simp [SpongeOp.valid, SpongeOp.count, hn, hnB, hm, hmB]
+
+theorem IOPattern.stepAbsorb_mkAbsorb {a : Nat} {rest : IOPattern} (ha : 0 < a) :
+    IOPattern.stepAbsorb (IOPattern.mkAbsorb a rest) =
+      some (IOPattern.mkAbsorb (a - 1) rest) := by
+  have ha0 : a ≠ 0 := by omega
+  have ha0b : (a == 0) = false := beq_false_of_ne ha0
+  simp only [IOPattern.mkAbsorb, ha0, ↓reduceIte, IOPattern.stepAbsorb, ha0b, Bool.false_eq_true]
+  by_cases ha1 : a = 1
+  · subst ha1; simp
+  · have ha1b : (a == 1) = false := beq_false_of_ne ha1
+    have hsub : a - 1 ≠ 0 := by omega
+    simp [ha1b, hsub]
+
+theorem IOPattern.stepAbsorbN_mkAbsorb {m a : Nat} {rest : IOPattern} (hle : m ≤ a) :
+    IOPattern.stepAbsorbN m (IOPattern.mkAbsorb a rest) =
+      some (IOPattern.mkAbsorb (a - m) rest) := by
+  induction m generalizing a with
+  | zero => simp
+  | succ m ih =>
+      have ha : 0 < a := by omega
+      simp only [IOPattern.stepAbsorbN, IOPattern.stepAbsorb_mkAbsorb ha]
+      have hsub := ih (a := a - 1) (by omega)
+      rw [hsub]
+      congr 2
+      omega
+
+theorem IOPattern.stepSqueeze_one (rest : IOPattern) :
+    IOPattern.stepSqueeze (.squeeze 1 :: rest) = some rest := rfl
+
+theorem IOPattern.stepSqueeze_ge_two {n : Nat} (hn : 2 ≤ n) (rest : IOPattern) :
+    IOPattern.stepSqueeze (.squeeze n :: rest) = some (.squeeze (n - 1) :: rest) := by
+  have h0 : (n == 0) = false := beq_false_of_ne (by omega)
+  have h1 : (n == 1) = false := beq_false_of_ne (by omega)
+  simp [IOPattern.stepSqueeze, h0, h1]
 
 /-- Internal polynomial hasher state matching Neptune's `sponge::api::Hasher`. -/
 structure SafeHasher where
@@ -119,10 +287,20 @@ def SafeHasher.updateOp (h : SafeHasher) (op : SpongeOp) : SafeHasher :=
 /-- Compute the 128-bit SAFE I/O-pattern tag matching `lurk-lab/neptune/src/sponge/api.rs`
 (`IOPattern::value`): coalesces consecutive same-kind operations, skips zero-count operations,
 encodes `Absorb n ↦ n + 2^31` and `Squeeze n ↦ n`, evaluates the polynomial hash at `HASHER_BASE`
-modulo `2^128`, and finalizes with `domainSep.toNat`. -/
+modulo `2^128`, and finalizes with `domainSep.toNat`.
+
+Note (AUD-36): preserves Neptune's wrapping `u128` arithmetic bit-for-bit (which is linear modulo
+`2^128` across adjacent multi-op shifts). Callers should validate patterns with `IOPattern.valid`
+(enforced by `Transcript.initPatternGadget` and `ioPatternTag?`); all production transcripts use
+`[.absorb n, .squeeze 1]`, for which the tag is injective in `n` for `0 < n < 2^31`. -/
 def ioPatternTag (pat : IOPattern) (domainSep : UInt32 := 0) : Nat :=
   let h := pat.foldl SafeHasher.updateOp SafeHasher.init
   (h.finishOp.update domainSep.toNat).state
+
+/-- Checked SAFE I/O-pattern tag: returns `some (ioPatternTag pat domainSep)` when
+`IOPattern.valid pat` holds, and `none` otherwise (AUD-36). -/
+def ioPatternTag? (pat : IOPattern) (domainSep : UInt32 := 0) : Option Nat :=
+  if pat.valid then some (ioPatternTag pat domainSep) else none
 
 /-! ## Named Protocol Domain Separators -/
 

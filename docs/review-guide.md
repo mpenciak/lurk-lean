@@ -29,6 +29,24 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-129] Enforce SAFE IOPattern count bounds and transcript pattern tracking (AUD-36) (2026-11-24)
+
+- **SAFE IOPattern validation (`Lurk/Gadgets/DomainTag.lean`, `SpongeOp.valid`, `IOPattern.normalize`, `IOPattern.valid`, `ioPatternTag?`)**:
+  Verify that `ioPatternTag` stays Neptune-compatible (`u128` wrapping) while `IOPattern.valid`
+  rejects empty patterns, zero-count ops, and raw or coalesced counts `≥ 2^31`, and check
+  `SpongeOp.encode_lt_u32` / `SpongeOp.encode_inj`.
+- **Static remaining-pattern tracking (`Lurk/Gadgets/Transcript.lean`, `TranscriptState.remaining`, `initPatternGadget`, `absorbFieldGadgetWith`, `squeezeFieldGadgetWith`, `finishGadget`)**:
+  Verify compile-time `guard` enforcement of `IOPattern.valid` on init, per-op pattern matching on
+  absorb/squeeze, and full consumption on `finishGadget` (noting `initPatternLin` remains pure for
+  low-level/existing callers while still seeding `remaining`).
+- **Updated transcript & Nova proofs (`proofs/LurkProofs/Gadgets/Transcript.lean`, `proofs/LurkProofs/Causality/Transcript.lean`, `proofs/LurkProofs/Gadgets/{NovaFold,NovaAugmented}.lean`)**:
+  Inspect `initPatternGadget_{sound,complete}`, `finishSpec` / `finishGadget_{implements,verified}`,
+  and the completeness-only `advice` fields on `absorb*Spec` / `squeeze*Spec` (soundness stays
+  unconditional; `NovaAugmented` threads the `RG-125` `inp.r` absorb step cleanly).
+- **Tests (`Tests/GadgetsPoseidon.lean`, section 8b)**: Confirm negative compile-guard coverage for
+  `2^31`, coalesced `2^31`, zero/empty patterns, mismatched absorb/squeeze sequences, and
+  unfinished `finishGadget`.
+
 ## [RG-128] Harden Pedersen GeneratorParams cache, R1CSShape size bounds, and sqrt/hashToCurve (AUD-28, AUD-30, AUD-31) (2026-11-24)
 
 - **Pedersen `GeneratorParams` cache helpers (`Lurk/Curve/Pedersen.lean`, `Pallas.GeneratorParams`, `Vesta.GeneratorParams`, AUD-28 Option A)**:
