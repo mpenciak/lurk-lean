@@ -189,6 +189,21 @@ def run : IO Nat := do
     (isError (RecursiveSNARK.verify ppCubic snarkB2 1 z0))
   expect "IVC (neg): rejects wrong numSteps (i + 1 = 3)"
     (isError (RecursiveSNARK.verify ppCubic snarkB2 3 z0))
+  -- AUD-20 (D39): exact 2^126 boundary (`numSteps * 2^128 < min(Pasta.p, Pasta.q)`)
+  let maxNoWrapSteps : Nat := 2 ^ 126
+  let overNoWrapSteps : Nat := maxNoWrapSteps + 1
+  expect "IVC (AUD-20): 2^126 is the exact max step count under D39 no-wrap bound"
+    (maxNoWrapSteps * (2 ^ nifsChallBits) < min Pasta.p Pasta.q &&
+     overNoWrapSteps * (2 ^ nifsChallBits) >= min Pasta.p Pasta.q &&
+     overNoWrapSteps < min Pasta.p Pasta.q)
+  expect "IVC (neg, AUD-20): verify rejects numSteps = 2^126 + 1 via D39 no-wrap guard"
+    (match RecursiveSNARK.verify ppCubic { snarkB2 with i := overNoWrapSteps } overNoWrapSteps z0 with
+     | .error msg => (msg.splitOn "no-wrap").length > 1
+     | .ok _ => false)
+  expect "IVC (neg, AUD-20): proveStep rejects stepping past 2^126 via D39 no-wrap guard"
+    (match RecursiveSNARK.step ppCubic { snarkB2 with i := maxNoWrapSteps } () {} with
+     | .error msg => (msg.splitOn "no-wrap").length > 1
+     | .ok _ => false)
   expect "IVC (neg): rejects wrong z0"
     (isError (RecursiveSNARK.verify ppCubic snarkB2 2 #v[z0[0] + 1]))
   expect "IVC (neg): rejects tampered zi"

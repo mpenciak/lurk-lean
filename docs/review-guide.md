@@ -29,6 +29,14 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-123] Enforce D39 cycle no-wrap step-count bound in RecursiveSNARK (AUD-20) (2026-11-24)
+
+- **Cycle no-wrap step-count guard (`Lurk/Nova/IVC.lean`, `RecursiveSNARK.verify`, `RecursiveSNARK.proveStep`)**:
+  Verify the D39 no-wrap bound `numSteps * (2 ^ Lurk.Nova.nifsChallBits) ≥ min Pasta.p Pasta.q` is
+  enforced on both verification and stepping (base + recursive), matching `cycleNovaFoldNoWrap`.
+- **Boundary tests (`Tests/NovaIVC.lean`)**: Verify the exact `2^126` vs. `2^126 + 1` boundary
+  assertions against `min Pasta.p Pasta.q`.
+
 ## [RG-122] Prove formal equivalence of native Pallas and Vesta curve operations (AUD-23/E7) (2026-11-24)
 
 - **Top-level curve equivalence specifications (`proofs/LurkProofs/Curve/Pasta.lean`)**: Verify

@@ -237,6 +237,8 @@ def proveStep {arity : Nat} {UserH : Type}
   match prev with
   | none =>
     -- Base case: i = 0 → 1
+    if 1 * (2 ^ nifsChallBits) >= min Pasta.p Pasta.q then
+      throw "RecursiveSNARK.proveStep: step count exceeds cycle no-wrap bound (D39)"
     let rU1 := Lurk.Nova.Pallas.RelaxedR1CSInstance.default 2
     let rW1 := RelaxedR1CSWitness.default (F := VestaFp) pp.shapePrimary
     let rU2 := Lurk.Nova.Vesta.RelaxedR1CSInstance.default 2
@@ -291,6 +293,8 @@ def proveStep {arity : Nat} {UserH : Type}
     -- Recursive case: i = s.i ≥ 1 → s.i + 1
     if s.i == 0 then
       throw "RecursiveSNARK.proveStep: previous RecursiveSNARK has invalid step count i = 0"
+    if (s.i + 1) * (2 ^ nifsChallBits) >= min Pasta.p Pasta.q then
+      throw "RecursiveSNARK.proveStep: step count exceeds cycle no-wrap bound (D39)"
     if s.z0 != z0 then
       throw "RecursiveSNARK.proveStep: z0 does not match previous RecursiveSNARK"
     -- Overlap evalStep (when zNext? not supplied) with Secondary NIFS cross-term + commitT
@@ -393,7 +397,8 @@ def step {arity : Nat} {UserH : Type}
 /-- Verify a Nova `RecursiveSNARK` claiming `numSteps` valid iterations starting from `z0`.
 
 Checks:
-1. `0 < numSteps < min(Pasta.p, Pasta.q)`, `snark.i == numSteps`, and `snark.z0 == z0`.
+1. `0 < numSteps` and `numSteps * 2 ^ nifsChallBits < min(Pasta.p, Pasta.q)` (D39 cycle no-wrap
+   bound), `snark.i == numSteps`, and `snark.z0 == z0`.
 2. Public-input arities of `rU1`, `rU2`, and `l_u2` all equal `2`, and `rU1.u.toNat < Pasta.p`
    (preventing cross-field `u` wraparound when encoding `rU1.toCycleInstance`).
 3. All five curve commitments (`rU1.commW`, `rU1.commE`, `rU2.commW`, `rU2.commE`, `l_u2.commW`)
@@ -410,8 +415,8 @@ def verify {arity : Nat} {UserH : Type}
     Except String (Vector VestaFp arity) := do
   if numSteps == 0 then
     throw "RecursiveSNARK.verify: numSteps must be > 0"
-  if numSteps >= min Pasta.p Pasta.q then
-    throw "RecursiveSNARK.verify: numSteps exceeds Pasta field modulus"
+  if numSteps * (2 ^ nifsChallBits) >= min Pasta.p Pasta.q then
+    throw "RecursiveSNARK.verify: numSteps exceeds cycle no-wrap bound (D39)"
   if snark.i != numSteps then
     throw s!"RecursiveSNARK.verify: step count mismatch (proof has {snark.i}, expected {numSteps})"
   if snark.z0 != z0 then
