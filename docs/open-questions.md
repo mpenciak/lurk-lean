@@ -53,6 +53,22 @@ None currently awaiting confirmation. Earlier proposals P1 to P8 were confirmed 
   Rules 3/4 resolve `idx ∈ {0..3}` in one step (advancing 4 `envCons` cells per step for `idx ≥ 4`)
   with zero-`toBits` index dispatch, preserving `D55`–`D58` and the `BigStep` relation while
   extending `VarLookupStoreReady` to cover the first 4 `envCons` cells (`668 → 535` steps, `-19.9%`).
+- **I36. `ExactHonestStep` honest-trace completeness contract for Lurk-in-Nova, in place of `StepDeterministic` (Implemented, not reviewed, 2026-11-24; implements AUD-31).**
+  The generic Nova completeness theorems in `proofs/LurkProofs/Nova/IVC.lean`
+  (`RecursiveSNARK.{init,step,proveSteps}_complete`) assume `StepDeterministic stepSpec`: the step
+  specification's postcondition admits at most one next state per input state. The agent that
+  wrote `proofs/LurkProofs/VM/NovaComposition.lean` judged this unprovable for `lurkStepCircuit` /
+  `lurkMultiStepCircuit rc`, because those circuits read hash preimages from advice and Poseidon is
+  many-to-one, so the postcondition does not determine the next state. The file instead defines
+  `ExactHonestStep step adv z zNext`, which says only that the *honest* witness for advice `adv` on
+  input `z` satisfies the step constraints and outputs `zNext`, and re-proves Nova completeness
+  from it (`exactNova_{init,step,proveSteps}_complete`). The Lurk instances
+  (`exactHonestStep_lurkStep`, `exactHonestStep_lurkMultiStep`) need a real CEK transition, ready
+  `Store` advice and no finite-query `eq` collision (`AUD-27`). The original agent recorded no
+  rejected alternatives; the obvious one, strengthening the Lurk postcondition until it is
+  deterministic, would need a global collision-freedom assumption of the kind `AUD-27` showed to
+  be refutable (this reading is the later agent's, not the author's). Cost: Section 4 of `NovaComposition.lean` duplicates about
+  1,000 lines of `Nova/IVC.lean`; see `TODO.md` for the refactor that would remove it.
 
 Earlier choices I1 to I18 were confirmed as D22 to D39, I19 to I21
 were confirmed as D46 to D48, and I22 to I27 were confirmed/resolved as D61 to D66 (see

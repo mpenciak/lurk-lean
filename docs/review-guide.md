@@ -29,6 +29,41 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-144] Complete end-to-end Lurk-in-Nova IVC composition proofs (AUD-31) (2026-11-24)
+
+- **Honest-step completeness contract (`proofs/LurkProofs/VM/NovaComposition.lean`, `ExactHonestStep`, `exactHonestStep_lurkStep`, `exactHonestStep_lurkMultiStep`; [I36](open-questions.md))**:
+  Verify that constraining only the honest witness trace at a concrete `(adv, z, zNext)` is the
+  right completeness contract for the Lurk step circuits in place of `StepDeterministic`, and that
+  the two Lurk instances assume only a well-formed short-symbol state, a real `CEK.step?` /
+  `CEK.Steps co rc` transition, `StepStoreReady` advice, and
+  `¬ HasLane1Collision (eqStepQueries st)` / `(cekEqTraceQueries co rc st)`.
+- **Claim soundness statements (`lurk{MultiStep,Step}_verifyClaim{,Checked}_sound`, `lurk{MultiStep,Step}_verifyErrorClaim{,Checked}_sound`, `NovaIVCHashCollision`, `Lurk{MultiStep,Step}WitnessCollision`)**:
+  Read the conclusion disjunction: a concrete Nova IVC hash collision, a finite-query lane-1
+  Poseidon collision at a reachable CEK state, a collision between the actual and the claimed
+  value, `BigStep co' [] expr (.val v)` for some well-formed extension `co'` of the caller's
+  oracle, or `StepOpensOpaqueCompound co' stK`. Confirm each non-`BigStep` branch is a non-vacuous
+  failure event (`AUD-27`) and that the last branch (an `open` / `secret` of a commitment whose
+  payload is not an encoded value) is the `AUD-26` gap stated explicitly. Assumptions are
+  `CompiledPublicParams`, an `NIFSExtractor pp`, and `CommOracle.WellFormed co`.
+- **Completeness statements (`exactNova_{init,step,proveSteps}_complete`, `lurk{MultiStep,Step}_nova_proveSteps_complete`, `lurk{MultiStep,Step}_verifyClaim_complete`, `lurk{MultiStep,Step}_verifyErrorClaim_complete`)**:
+  Verify the hypotheses: `PedersenHomomorphic` for both commitment keys is still assumed (can be
+  discharged via `mkPedersenHomomorphic` from `RG-141`), the caller supplies the `rc`-batched CEK
+  trajectory `st`, per-cycle `StepStoreReady` advice and collision-freedom, and
+  `(extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q`. The conclusions give
+  `proveSteps = .ok`, acceptance by `verify` and `verifyChecked`, and acceptance by
+  `verifyClaim{,Checked}` / `verifyErrorClaim{,Checked}`.
+- **Lawfulness and setup bridges (`lurkStepCircuit_lawful`, `lurkMultiStepCircuit_lawful`, `lurkStep_setup_compiled`, `lurkMultiStep_setupWithRC_compiled`)**:
+  Confirm `LawfulStepCircuit` holds against `lurkStepBodySpec id co` /
+  `lurkMultiStepBodySpec id co rc` assuming only `CommOracle.WellFormed co`, and that a successful
+  `Lurk.VM.setup` / `Lurk.VM.setupWithRC rc` gives `CompiledPublicParams` (and `0 < rc`) with no
+  further assumption.
+- **Root proofs export (`proofs/LurkProofs.lean`)**: `LurkProofs.VM.NovaComposition` is exported
+  cleanly alongside `PedersenBridge` and `ReifySoundness`; zero `sorry`, zero warnings, and
+  standard Lean axioms only (`[propext, Classical.choice, Quot.sound]`).
+- **Known duplication (follow-up)**: Section 4 re-proves about 1,000 lines of
+  `proofs/LurkProofs/Nova/IVC.lean` (`init_complete`, `step_complete`, private helpers) with
+  `ExactHonestStep` in place of `StepDeterministic`; tracked as a follow-up in `TODO.md`.
+
 ## [RG-143] Replace provable PoseidonCollision with finite-query collision extraction (AUD-27) (2026-11-24)
 
 - **Finite-query collision predicate (`proofs/LurkProofs/VM/Collision.lean`, `HasLane1Collision`)**:

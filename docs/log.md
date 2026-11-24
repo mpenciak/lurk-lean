@@ -171,3 +171,8 @@ Chronological log of sessions that changed the design.
   and `CommitHashInjective` refutable, revisiting `D60`; `AUD-28`: `packedBases` not bound by
   `ppDigest`; `AUD-29`: no claim-level verifier, partial runs print `VERIFIED`). `AUD-18`, `AUD-20`–
   `AUD-23` remain open. No code was changed.
+- 2026-11-24. Completed the `AUD-31` step-circuit ↔ Nova composition proofs (`RG-144`, `I36`):
+  `proofs/LurkProofs/VM/NovaComposition.lean` proves `LawfulStepCircuit` for `lurkStepCircuit` and
+  `lurkMultiStepCircuit rc` and connects `verifyClaim*` / `verifyErrorClaim*` to `BigStep` in both
+  directions. Completeness uses the new honest-trace contract `ExactHonestStep` instead of
+  `StepDeterministic`. `PedersenHomomorphic` is still a hypothesis of the completeness theorems.

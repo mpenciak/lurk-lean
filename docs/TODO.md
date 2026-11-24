@@ -72,10 +72,17 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
     (`expr`, `v`), make `prove` fail or tag partial runs, and stop the CLI printing `VERIFIED` for a
     run that ended on fuel.
   - **`AUD-30`–`AUD-36` (Low)**: `ppDigest` `UInt64` truncation and `isWellFormed` column check;
-    proof-coverage gaps (step circuit ↔ Nova composition, concrete-parameter instantiation, `sqrt`
-    family, native VM); run-time enforcement of `ShortSyms` / `Expr.WellFormed`; splitting
+    proof-coverage gaps (concrete-parameter instantiation, `sqrt` family, native VM; the step
+    circuit ↔ Nova composition landed in `RG-144`); run-time enforcement of `ShortSyms` / `Expr.WellFormed`; splitting
     `LurkProof` into public proof and prover report; oracle tests for large MSM paths, Fast gadgets
     and `mulHi`; Fast-gadget guards and the `I32` wording; linear `ioPatternTag`.
+  - **`AUD-31` follow-ups (from `RG-144` / `I36`)**: factor
+    `RecursiveSNARK.{init,step}_complete` in `proofs/LurkProofs/Nova/IVC.lean` through a shared
+    "the primary augmented circuit is satisfiable" hypothesis so that the `StepDeterministic` and
+    `ExactHonestStep` variants are both short corollaries, removing the roughly 1,000 duplicated
+    lines in Section 4 of `proofs/LurkProofs/VM/NovaComposition.lean`; and discharge the
+    `PedersenHomomorphic` hypotheses of the Lurk completeness theorems with
+    `mkPedersenHomomorphic` (`RG-141`).
   - **`AUD-37` (Info)**: documentation drift (`D62` wording, constraint and test counts,
     `lurk-design.md` §5.3 / §7.3 / §8.2, `I34`, stale docstrings) and representation footguns.
 
