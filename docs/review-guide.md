@@ -29,6 +29,25 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-122] Prove formal equivalence of native Pallas and Vesta curve operations (AUD-23/E7) (2026-11-24)
+
+- **Top-level curve equivalence specifications (`proofs/LurkProofs/Curve/Pasta.lean`)**: Verify
+  the top-level specification statements for `Pallas` and `Vesta` — specifically
+  `Affine.isOnCurve_iff_isOnCurve_toCurvePoint` (confirming canonical infinity
+  `p.isInf = true → p = Affine.inf` matches D38),
+  `Affine.{ofWeierstrass_toWeierstrass,toWeierstrass_ofWeierstrass}` bijection with Mathlib's
+  `(shortWeierstrass b).toAffine.Point`, the Jacobian group-law homomorphisms
+  `Jacobian.toWeierstrass_{neg,double,addMixed,add,sub,scalarMulLimbs4,scalarMul,scalarMulNat}`,
+  `Affine.toWeierstrass_scalarMul{Limbs4,,Nat}`, `Jacobian.eq_iff_toWeierstrass`, and
+  `batchToAffine_eq_map` / `batchToAffine_toWeierstrass`.
+- **Scalar multiplication modulus note (`proofs/LurkProofs/Curve/Pasta.lean`)**: Verify that
+  `scalarMulNat n` proves `(n % Pasta.q) • P` on Pallas and `(n % Pasta.p) • P` on Vesta
+  (matching `VestaFp.ofNat n` / `PallasFp.ofNat n` without needing an unproven group-order axiom
+  `#E(𝔽_p) = q`).
+- **Root proofs export (`proofs/LurkProofs.lean`)**: Verify `LurkProofs.Curve.Pasta` is exported
+  cleanly in the root proofs module with zero warnings (`cd proofs && lake build --wfail`) and
+  standard axioms only (`[propext, Classical.choice, Quot.sound]`).
+
 ## [RG-121] Add security audit of circuits, specifications, and cryptographic code (AUD-26–AUD-37) (2026-11-24)
 
 Documentation only: no code or proofs changed. Everything here is a claim to check or a decision to
