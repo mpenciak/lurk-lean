@@ -515,6 +515,106 @@ def run : IO Nat := do
   expect "merkle(d=3, checked): rejects non-boolean isRight = 2"
     (!(merkleCmpC.check () #[l5, l4, n67, n03, f 2, 0, 1, treeRoot]).isEmpty)
 
+  -- AUD-34: Fast bit-comparison & canonical-decomposition gadgets (`lessThanConstFast`,
+  -- `assertLessThanConstFast`, `toBitsStrictFast`, `toBitsCanonicalFast`) — positive & forged tests
+  let ltcFast0 ← compile! (H := Unit) 9 (do
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput i.val
+    let r ← lessThanConstFast 8 0 bits
+    assertEq r (pubInput 8))
+  expect "AUD-34 lessThanConstFast(8, 0): 0 gadget constraints, 0 < 0 is 0"
+    (ltcFast0.shape.numConstraints == 1 && ltcFast0.shape.numAux == 0 &&
+     (ltcFast0.check () #[0, 0, 0, 0, 0, 0, 0, 0, 0]).isEmpty)
+
+  let ltcFast256 ← compile! (H := Unit) 9 (do
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput i.val
+    let r ← lessThanConstFast 8 256 bits
+    assertEq r (pubInput 8))
+  expect "AUD-34 lessThanConstFast(8, 256): 0 gadget constraints, 255 < 256 is 1"
+    (ltcFast256.shape.numConstraints == 1 && ltcFast256.shape.numAux == 0 &&
+     (ltcFast256.check () #[1, 1, 1, 1, 1, 1, 1, 1, 1]).isEmpty)
+
+  let ltcFast128 ← compile! (H := Unit) 9 (do
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput i.val
+    let r ← lessThanConstFast 8 128 bits
+    assertEq r (pubInput 8))
+  expect "AUD-34 lessThanConstFast(8, 128): 127 < 128 is 1, 128 < 128 is 0"
+    ((ltcFast128.check () ((bitsOf 8 127).push 1)).isEmpty &&
+     (ltcFast128.check () ((bitsOf 8 128).push 0)).isEmpty)
+
+  -- Run-length compression test bounds (long 0-run and long 1-run in 16 bits: 0x00FF and 0xFF00)
+  let ltcFastLoOnes ← compile! (H := Unit) 17 (do
+    let bits : Vector (Lin F) 16 := Vector.ofFn fun i : Fin 16 => pubInput i.val
+    let r ← lessThanConstFast 16 0x00FF bits
+    assertEq r (pubInput 16))
+  let ltcFastHiOnes ← compile! (H := Unit) 17 (do
+    let bits : Vector (Lin F) 16 := Vector.ofFn fun i : Fin 16 => pubInput i.val
+    let r ← lessThanConstFast 16 0xFF00 bits
+    assertEq r (pubInput 16))
+  expect "AUD-34 lessThanConstFast(16, 0x00FF / 0xFF00): run-length boundaries exact"
+    ([(0, 1), (0x00FE, 1), (0x00FF, 0), (0x0100, 0), (0xFFFF, 0)].all (fun (v, e) =>
+       (ltcFastLoOnes.check () ((bitsOf 16 v).push (f e))).isEmpty) &&
+     [(0, 1), (0xFEFF, 1), (0xFF00, 0), (0xFF01, 0), (0xFFFF, 0)].all (fun (v, e) =>
+       (ltcFastHiOnes.check () ((bitsOf 16 v).push (f e))).isEmpty))
+
+  let ltcFast173 ← compile! (H := Unit) 9 (do
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput i.val
+    let r ← lessThanConstFast 8 173 bits
+    assertEq r (pubInput 8))
+  expect "AUD-34 lessThanConstFast(8, 173): agrees with lessThanConst on {0,172,173,174,255}"
+    ([(0, 1), (172, 1), (173, 0), (174, 0), (255, 0)].all fun (v, expected) =>
+      (ltcFast173.check () ((bitsOf 8 v).push (f expected))).isEmpty)
+  let ltcFast173Wit := ltcFast173.witgen () ((bitsOf 8 173).push 0)
+  expect "AUD-34 lessThanConstFast(8, 173): forged 173 < 173 (tampered output aux wire) rejected"
+    (!ltcFast173.shape.isSat
+      (R1CS.assemble (ltcFast173Wit.set! (ltcFast173Wit.size - 1) 1) ((bitsOf 8 173).push 1)))
+
+  -- Full 255-bit toBitsStrictFast / toBitsCanonicalFast + forged 1 + q overflow alias attack
+  let strictFast255C ← compile! (H := Unit) 1 (toBitsStrictFast 255 Pasta.q (pubInput 0))
+  let canonFast255C ← compile! (H := Unit) 1 (toBitsCanonicalFast 255 (pubInput 0))
+  expect "AUD-34 toBitsCanonicalFast(255, q): strictly fewer constraints than baseline & zero blowupWarnings"
+    (canonFast255C.shape.numConstraints < canon255C.shape.numConstraints &&
+     strictFast255C.shape.numConstraints == canonFast255C.shape.numConstraints &&
+     canonFast255C.blowupWarnings.isEmpty)
+  expect "AUD-34 toBitsCanonicalFast(255, q): accepts 0, 1, 0xDEADBEEF, q - 1"
+    ([0, 1, f 0xDEADBEEF, -(1 : F)].all fun x => (canonFast255C.check () #[x]).isEmpty)
+  let strictFastForgedCheck ← compile! (H := Unit) 255 (do
+    let bits : Vector (Lin F) 255 := Vector.ofFn fun i : Fin 255 => pubInput i.val
+    assertLessThanConstFast 255 Pasta.q bits)
+  expect "AUD-34 assertLessThanConstFast(255, q): rejects forged 1 + q"
+    ((strictFastForgedCheck.check () forgedOverflowBits).size == 1)
+  let fastForgedSuffix := strictFastForgedCheck.witgen () forgedOverflowBits
+  let fastForgedAux := forgedOverflowBits ++ fastForgedSuffix
+  let fastForgedAuxTampered := fastForgedAux.set! (fastForgedAux.size - 1) 1
+  expect "AUD-34 toBitsCanonicalFast(255, q): rejects forged 1 + q alias witness (honest & tampered suffix)"
+    (!canonFast255C.shape.isSat (R1CS.assemble fastForgedAux #[1]) &&
+     !canonFast255C.shape.isSat (R1CS.assemble fastForgedAuxTampered #[1]) &&
+     !strictFast255C.shape.isSat (R1CS.assemble fastForgedAux #[1]) &&
+     !strictFast255C.shape.isSat (R1CS.assemble fastForgedAuxTampered #[1]))
+  expect "AUD-34 toBitsCanonicalFast / toBitsStrictFast: compile-time parameter guards"
+    (isCompileError ((toBitsCanonicalFast (F := F) (H := Unit) 254 (pubInput 0)).compile 1) &&
+     isCompileError ((toBitsStrictFast (F := F) (H := Unit) 255 (Pasta.q + 1) (pubInput 0)).compile 1))
+
+  -- Also verify toBitsCanonicalFast(255, p) over VestaScalar (Pasta.p) + forged 1 + p rejection
+  let vestaCanonFastC ← match (toBitsCanonicalFast (F := Pasta.VestaScalar) (H := Unit) 255
+      (pubInput 0)).compile 1 with
+    | .ok c => pure c
+    | .error e => throw (IO.userError s!"compilation failed: {e}")
+  let vestaAssertFastC ← match (do
+      let bits : Vector (Lin Pasta.VestaScalar) 255 := Vector.ofFn fun i : Fin 255 => pubInput i.val
+      assertLessThanConstFast (H := Unit) 255 Pasta.p bits).compile 255 with
+    | .ok c => pure c
+    | .error e => throw (IO.userError s!"compilation failed: {e}")
+  let forgedOverflowP : Array Pasta.VestaScalar :=
+    (Array.range 255).map fun i => if (1 + Pasta.p).testBit i then 1 else 0
+  let vestaForgedAux := forgedOverflowP ++ vestaAssertFastC.witgen () forgedOverflowP
+  expect "AUD-34 toBitsCanonicalFast(255, p / VestaScalar): accepts 0, p-1 & rejects forged 1 + p"
+    ((vestaCanonFastC.check () #[0]).isEmpty &&
+     (vestaCanonFastC.check () #[-(1 : Pasta.VestaScalar)]).isEmpty &&
+     vestaCanonFastC.blowupWarnings.isEmpty &&
+     !vestaCanonFastC.shape.isSat (R1CS.assemble vestaForgedAux #[1]) &&
+     !vestaCanonFastC.shape.isSat
+       (R1CS.assemble (vestaForgedAux.set! (vestaForgedAux.size - 1) 1) #[1]))
+
   failed.get
 
 end Tests.GadgetsBits

@@ -118,6 +118,41 @@ private def forgedMulModCanonGen {F H : Type} [PrimeField F] (w cw : Nat) {k : N
     assertLimbsEq abProd rhs.sum
     pure ⟨q, r⟩
 
+/-- Forged witness generator matching `limbsMulAddModGrouped`'s exact allocation order, allowing
+explicit `(qLoVal, qHiVal, remVal)` overrides for AUD-2 / AUD-34 forged-witness regression tests
+(e.g. non-canonical `rem ≥ m` via `(q - 1, rem + m)` or non-boolean `qHi`). -/
+private def forgedMulAddModGroupedGen {F H : Type} [PrimeField F] (w cw : Nat) {k : Nat}
+    (mLimbs : Limbs k F) (x₁ r x₂ : Limbs k (Lin F))
+    (forgedQLo forgedQHi forgedRem : Nat) : Circuit F H (Limbs k (Lin F)) :=
+  scope "limbsMulAddModGrouped" do
+    guard (1 ≤ k && 1 ≤ w && k * 2 ^ w ≤ 2 ^ cw &&
+        2 ^ (2 * w + cw + 3) ≤ PrimeField.modulus F &&
+        limbsBoundedBool w mLimbs && limbsToNat w mLimbs != 0)
+      s!"limbsMulAddModGrouped: invalid parameters (k={k}, w={w}, cw={cw}, modulus={PrimeField.modulus F}) or invalid modulus limbs"
+    let qLoVec ← allocN k fun _ _ => (natToLimbs (F := F) k w forgedQLo).limbs
+    let qHi ← alloc fun _ _ => (forgedQHi : F)
+    let remVec ← allocN k fun _ _ => (natToLimbs (F := F) k w forgedRem).limbs
+    let qLo : Limbs k (Lin F) := ⟨qLoVec⟩
+    let rem : Limbs k (Lin F) := ⟨remVec⟩
+    assertLimbsRange w qLo
+    assertBool qHi "mulAddMod qHi is boolean"
+    assertLimbsCanonicalFast w mLimbs rem
+    let cPrev ← mulAddSuperColCarryAux w cw mLimbs x₁ r x₂ qLo qHi rem (k - 1)
+    let pos0 ← mulAddPosColGadget x₁ r x₂ (2 * (k - 1))
+    let pos1 ← mulAddPosColGadget x₁ r x₂ (2 * (k - 1) + 1)
+    let baseNat : Nat := 2 ^ w
+    let baseF : F := (baseNat : F)
+    let b2Nat : Nat := 2 ^ (2 * w)
+    let oNat : Nat := 2 ^ (cw + 1)
+    let ob2F : F := ((oNat * b2Nat : Nat) : F)
+    let oPlusOb2F : F := ((oNat + oNat * b2Nat : Nat) : F)
+    let pSup := Lin.compact (pos0 + .scale baseF pos1)
+    let nSup := Lin.compact (mulAddNegColLin mLimbs qLo qHi rem (2 * (k - 1)) +
+      .scale baseF (mulAddNegColLin mLimbs qLo qHi rem (2 * (k - 1) + 1)))
+    assertEq (pSup + cPrev + .const ob2F) (nSup + .const oPlusOb2F)
+      "mulAddMod final super-column"
+    pure rem
+
 /-- Run all non-native gadget tests; returns the number of failed checks. -/
 def run : IO Nat := do
   let failed ← IO.mkRef 0
@@ -508,6 +543,168 @@ def run : IO Nat := do
   expect "AUD-35 guard: limbsMulAddModGrouped rejects out-of-range modulus limb"
     (isCompileError ((limbsMulAddModGrouped (F := Pasta.PallasScalar) (H := Unit) (k := 2)
       4 6 ⟨#v[((16 : Nat) : Pasta.PallasScalar), 0]⟩ (pubLimbs 2 0) (pubLimbs 2 2) (pubLimbs 2 4)).compile 6))
+
+  -- AUD-34: `assertLimbsCanonicalFast` positive, boundary, out-of-range limb, and forged-witness tests
+  let canonFast7C ← compile! (F := Pasta.PallasScalar) (H := Unit) 2
+    (assertLimbsCanonicalFast 4 m7 (pubLimbs 2 0))
+  expect "AUD-34 assertLimbsCanonicalFast(k=2, w=4, m=7): accepts {0,1,6} and rejects {7,8,9,16,255} + out-of-range limb"
+    ([0, 1, 6].all (fun v => (canonFast7C.check () (natToLimbs (F := Pasta.PallasScalar) 2 4 v).limbs.toArray).isEmpty) &&
+     [7, 8, 9, 16, 255].all (fun v => !(canonFast7C.check () (natToLimbs (F := Pasta.PallasScalar) 2 4 v).limbs.toArray).isEmpty) &&
+     !(canonFast7C.check () #[((16 : Nat) : Pasta.PallasScalar), 0]).isEmpty)
+  let canonFast7Wit := canonFast7C.witgen () (natToLimbs (F := Pasta.PallasScalar) 2 4 7).limbs.toArray
+  expect "AUD-34 assertLimbsCanonicalFast(m=7): forged witness for x = 7 (tampered cmp wire) rejected"
+    (!canonFast7C.shape.isSat (R1CS.assemble canonFast7Wit (natToLimbs (F := Pasta.PallasScalar) 2 4 7).limbs.toArray) &&
+     !canonFast7C.shape.isSat
+       (R1CS.assemble (canonFast7Wit.set! (canonFast7Wit.size - 1) 1)
+         (natToLimbs (F := Pasta.PallasScalar) 2 4 7).limbs.toArray))
+
+  let canonFast16C ← compile! (F := Pasta.PallasScalar) (H := Unit) 2
+    (assertLimbsCanonicalFast 4 m16 (pubLimbs 2 0))
+  let canonFast0C ← compile! (F := Pasta.PallasScalar) (H := Unit) 2
+    (assertLimbsCanonicalFast 4 m0 (pubLimbs 2 0))
+  expect "AUD-34 assertLimbsCanonicalFast(m=16 / m=0): edge bounds exact"
+    ([0, 15].all (fun v => (canonFast16C.check () (natToLimbs (F := Pasta.PallasScalar) 2 4 v).limbs.toArray).isEmpty) &&
+     [16, 17, 255].all (fun v => !(canonFast16C.check () (natToLimbs (F := Pasta.PallasScalar) 2 4 v).limbs.toArray).isEmpty) &&
+     !(canonFast0C.check () (natToLimbs (F := Pasta.PallasScalar) 2 4 0).limbs.toArray).isEmpty)
+
+  let canonFastQC ← compile! (F := Pasta.VestaScalar) (H := Unit) 4
+    (assertLimbsCanonicalFast 64 qLimbs (pubLimbs 4 0))
+  let canonBaseQC ← compile! (F := Pasta.VestaScalar) (H := Unit) 4 (do
+    assertLimbsRange 64 (pubLimbs 4 0)
+    assertLimbsLessThanConst 64 qLimbs (pubLimbs 4 0))
+  expect "AUD-34 assertLimbsCanonicalFast(Pasta.q): fewer constraints than baseline, zero blowupWarnings, accepts 0/q-1, rejects q/q+1/limb>=2^64"
+    (canonFastQC.shape.numConstraints < canonBaseQC.shape.numConstraints &&
+     canonFastQC.blowupWarnings.isEmpty &&
+     (canonFastQC.check () (natToLimbs (F := Pasta.VestaScalar) 4 64 0).limbs.toArray).isEmpty &&
+     (canonFastQC.check () (natToLimbs (F := Pasta.VestaScalar) 4 64 (Pasta.q - 1)).limbs.toArray).isEmpty &&
+     !(canonFastQC.check () (natToLimbs (F := Pasta.VestaScalar) 4 64 Pasta.q).limbs.toArray).isEmpty &&
+     !(canonFastQC.check () (natToLimbs (F := Pasta.VestaScalar) 4 64 (Pasta.q + 1)).limbs.toArray).isEmpty &&
+     !(canonFastQC.check () #[((2 ^ 64 : Nat) : Pasta.VestaScalar), 0, 0, 0]).isEmpty)
+
+  let canonFastPC ← compile! (F := Pasta.PallasScalar) (H := Unit) 4
+    (assertLimbsCanonicalFast 64 pLimbs (pubLimbs 4 0))
+  expect "AUD-34 assertLimbsCanonicalFast(Pasta.p): zero blowupWarnings, accepts p-1, rejects p & limb>=2^64"
+    (canonFastPC.blowupWarnings.isEmpty &&
+     (canonFastPC.check () (natToLimbs (F := Pasta.PallasScalar) 4 64 (Pasta.p - 1)).limbs.toArray).isEmpty &&
+     !(canonFastPC.check () (natToLimbs (F := Pasta.PallasScalar) 4 64 Pasta.p).limbs.toArray).isEmpty &&
+     !(canonFastPC.check () #[((2 ^ 64 : Nat) : Pasta.PallasScalar), 0, 0, 0]).isEmpty)
+
+  expect "AUD-34 assertLimbsCanonicalFast: compile-time guards"
+    (isCompileError ((assertLimbsCanonicalFast (F := Fp 13) (H := Unit) 4
+      ⟨#v[1, 0]⟩ (pubLimbs 2 0)).compile 2) &&
+     isCompileError ((assertLimbsCanonicalFast (F := Fp 101) (H := Unit) 2
+      ⟨#v[((4 : Nat) : Fp 101), 0]⟩ (pubLimbs 2 0)).compile 2))
+
+  -- AUD-34: `limbsMulAddModFast` positive tests (Pasta grouped path + small-field fallback)
+  let mulAddFastPallasC ← compile! (F := Pasta.PallasScalar) (H := Unit) 16 (do
+    let out ← limbsMulAddModFast 64 66 pLimbs (pubLimbs 4 0) (pubLimbs 4 4) (pubLimbs 4 8)
+    assertLimbsEq out (pubLimbs 4 12))
+  checkStats failed "AUD-34 limbsMulAddModFast(k=4, w=64, cw=66, mod p / PallasScalar)" mulAddFastPallasC
+  expect "AUD-34 limbsMulAddModFast(PallasScalar): saves >3000c vs baseline limbsMulAddMod"
+    (mulAddFastPallasC.shape.numConstraints + 3000 < mulAddPallasC.shape.numConstraints)
+  for (x1, r, x2) in pallasCases do
+    let x1L : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 x1
+    let rL  : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 r
+    let x2L : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 x2
+    let expL : Limbs 4 Pasta.PallasScalar := natToLimbs 4 64 ((x1 + r * x2) % Pasta.p)
+    let pub := x1L.limbs.toArray ++ rL.limbs.toArray ++ x2L.limbs.toArray ++ expL.limbs.toArray
+    expect s!"AUD-34 limbsMulAddModFast(PallasScalar, mod p): ({x1 % 1000} + {r % 1000} * {x2 % 1000}) % p"
+      (mulAddFastPallasC.check () pub).isEmpty
+  -- Quotient >= 2 * B^k overflow cannot pass in grouped fast path either:
+  expect "AUD-34 limbsMulAddModFast(PallasScalar, mod p): quotient overflow >= 2 * B^k rejected"
+    (!(mulAddFastPallasC.check ()
+      ((natToLimbs (F := Pasta.PallasScalar) 4 64 (Pasta.p / 3)).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 4 64 (2 ^ 256 - 1)).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 4 64 (2 ^ 256 - 1)).limbs.toArray ++
+       (natToLimbs (F := Pasta.PallasScalar) 4 64
+         (((Pasta.p / 3) + (2 ^ 256 - 1) * (2 ^ 256 - 1)) % Pasta.p)).limbs.toArray)).isEmpty)
+
+  let mulAddFastVestaC ← compile! (F := Pasta.VestaScalar) (H := Unit) 16 (do
+    let out ← limbsMulAddModFast 64 66 qLimbs (pubLimbs 4 0) (pubLimbs 4 4) (pubLimbs 4 8)
+    assertLimbsEq out (pubLimbs 4 12))
+  checkStats failed "AUD-34 limbsMulAddModFast(k=4, w=64, cw=66, mod q / VestaScalar)" mulAddFastVestaC
+  for (x1, r, x2) in vestaCases do
+    let x1L : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 x1
+    let rL  : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 r
+    let x2L : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 x2
+    let expL : Limbs 4 Pasta.VestaScalar := natToLimbs 4 64 ((x1 + r * x2) % Pasta.q)
+    let pub := x1L.limbs.toArray ++ rL.limbs.toArray ++ x2L.limbs.toArray ++ expL.limbs.toArray
+    expect s!"AUD-34 limbsMulAddModFast(VestaScalar, mod q): ({x1 % 1000} + {r % 1000} * {x2 % 1000}) % q"
+      (mulAddFastVestaC.check () pub).isEmpty
+
+  -- Small-field fallback path of limbsMulAddModFast (Fp 1009, k=2, w=2, cw=3: 2^(w+cw)=32 <= 1009 < 1024=2^(2w+cw+3))
+  let mSmall1009 : Limbs 2 (Fp 1009) := natToLimbs 2 2 11
+  let mulAddFastFallbackC ← compile! (F := Fp 1009) (H := Unit) 8 (do
+    let out ← limbsMulAddModFast 2 3 mSmall1009 (pubLimbs 2 0) (pubLimbs 2 2) (pubLimbs 2 4)
+    assertLimbsEq out (pubLimbs 2 6))
+  expect "AUD-34 limbsMulAddModFast(Fp 1009 fallback): accepts (3 + 5 * 6) % 11 = 0 and rejects wrong rem = 1"
+    ((mulAddFastFallbackC.check ()
+        ((natToLimbs (F := Fp 1009) 2 2 3).limbs.toArray ++
+         (natToLimbs (F := Fp 1009) 2 2 5).limbs.toArray ++
+         (natToLimbs (F := Fp 1009) 2 2 6).limbs.toArray ++
+         (natToLimbs (F := Fp 1009) 2 2 0).limbs.toArray)).isEmpty &&
+     !(mulAddFastFallbackC.check ()
+        ((natToLimbs (F := Fp 1009) 2 2 3).limbs.toArray ++
+         (natToLimbs (F := Fp 1009) 2 2 5).limbs.toArray ++
+         (natToLimbs (F := Fp 1009) 2 2 6).limbs.toArray ++
+         (natToLimbs (F := Fp 1009) 2 2 1).limbs.toArray)).isEmpty)
+
+  -- AUD-34 / AUD-2-style forged-witness regressions on `limbsMulAddModFast` (grouped path):
+  -- w = 4, cw = 6, k = 2, m = 7 over Pasta.PallasScalar (2^(2*4+6+3) = 2^17 <= Pasta.q, so grouped path runs!)
+  -- Input: x1 = 3, r = 5, x2 = 6 => x1 + r * x2 = 33 = 4 * 7 + 5 (honest qLo=4, qHi=0, rem=5).
+  -- Forgery 1 (non-canonical rem >= m): qLo = 3, qHi = 0, rem = 12 (3*7 + 12 = 33, algebraically exact!).
+  -- Forgery 2 (wrong rem / arithmetic mismatch): qLo = 4, qHi = 0, rem = 6.
+  -- Forgery 3 (non-boolean qHi = 2 alias): qLo = 4, qHi = 2, rem = 5.
+  let maFastSmallC ← compile! (F := Pasta.PallasScalar) (H := Unit) 8 (do
+    let out ← limbsMulAddModFast 4 6 m7 (pubLimbs 2 0) (pubLimbs 2 2) (pubLimbs 2 4)
+    assertLimbsEq out (pubLimbs 2 6))
+  let x1_3 : Limbs 2 Pasta.PallasScalar := natToLimbs 2 4 3
+  let r_5  : Limbs 2 Pasta.PallasScalar := natToLimbs 2 4 5
+  let x2_6 : Limbs 2 Pasta.PallasScalar := natToLimbs 2 4 6
+  let remHon5 : Limbs 2 Pasta.PallasScalar := natToLimbs 2 4 5
+  let remNonCanon12 : Limbs 2 Pasta.PallasScalar := natToLimbs 2 4 12
+  let remWrong6 : Limbs 2 Pasta.PallasScalar := natToLimbs 2 4 6
+  let pubMaHon := x1_3.limbs.toArray ++ r_5.limbs.toArray ++ x2_6.limbs.toArray ++ remHon5.limbs.toArray
+  let pubMaNonCanon := x1_3.limbs.toArray ++ r_5.limbs.toArray ++ x2_6.limbs.toArray ++ remNonCanon12.limbs.toArray
+  let pubMaWrong := x1_3.limbs.toArray ++ r_5.limbs.toArray ++ x2_6.limbs.toArray ++ remWrong6.limbs.toArray
+  expect "AUD-34 limbsMulAddModFast(k=2,w=4,m=7): accepts honest (3 + 5*6) % 7 = 5"
+    (maFastSmallC.check () pubMaHon).isEmpty
+
+  let forgedNonCanonGenC ← compile! (F := Pasta.PallasScalar) (H := Unit) 8 (do
+    let out ← forgedMulAddModGroupedGen 4 6 m7 (pubLimbs 2 0) (pubLimbs 2 2) (pubLimbs 2 4) 3 0 12
+    assertLimbsEq out (pubLimbs 2 6))
+  expect "AUD-34 limbsMulAddModFast: forged generator shape matches limbsMulAddModFast"
+    (maFastSmallC.shape.numConstraints == forgedNonCanonGenC.shape.numConstraints &&
+     maFastSmallC.shape.numAux == forgedNonCanonGenC.shape.numAux)
+  let forgedNonCanonFails := forgedNonCanonGenC.check () pubMaNonCanon
+  let forgedNonCanonWit := forgedNonCanonGenC.witgen () pubMaNonCanon
+  -- Locate the final aux wire of `assertLimbsCanonicalFast` right inside the grouped circuit prefix
+  let canonPrefixC ← compile! (F := Pasta.PallasScalar) (H := Unit) 6 (do
+    let qLo : Limbs 2 (Lin Pasta.PallasScalar) := ⟨← allocN 2 fun _ _ => #v[0, 0]⟩
+    let qHi ← alloc fun _ _ => (0 : Pasta.PallasScalar)
+    let rem : Limbs 2 (Lin Pasta.PallasScalar) := ⟨← allocN 2 fun _ _ => #v[0, 0]⟩
+    assertLimbsRange 4 qLo
+    assertBool qHi "mulAddMod qHi is boolean"
+    assertLimbsCanonicalFast 4 m7 rem)
+  let forgedNonCanonWitTampered := forgedNonCanonWit.set! (canonPrefixC.shape.numAux - 1) 1
+  expect "AUD-34 limbsMulAddModFast (AUD-2 forgery): forged (q=3, rem=12 >= m) fails ONLY < bound & is rejected by R1CS.isSat (even if cmp wire tampered)"
+    (forgedNonCanonFails.size == 1 &&
+     !maFastSmallC.shape.isSat (R1CS.assemble forgedNonCanonWit pubMaNonCanon) &&
+     !maFastSmallC.shape.isSat (R1CS.assemble forgedNonCanonWitTampered pubMaNonCanon))
+
+  let forgedWrongGenC ← compile! (F := Pasta.PallasScalar) (H := Unit) 8 (do
+    let out ← forgedMulAddModGroupedGen 4 6 m7 (pubLimbs 2 0) (pubLimbs 2 2) (pubLimbs 2 4) 4 0 6
+    assertLimbsEq out (pubLimbs 2 6))
+  let forgedWrongWit := forgedWrongGenC.witgen () pubMaWrong
+  expect "AUD-34 limbsMulAddModFast: forged wrong remainder (q=4, rem=6) rejected by R1CS.isSat"
+    (!maFastSmallC.shape.isSat (R1CS.assemble forgedWrongWit pubMaWrong))
+
+  let forgedQHiGenC ← compile! (F := Pasta.PallasScalar) (H := Unit) 8 (do
+    let out ← forgedMulAddModGroupedGen 4 6 m7 (pubLimbs 2 0) (pubLimbs 2 2) (pubLimbs 2 4) 4 2 5
+    assertLimbsEq out (pubLimbs 2 6))
+  let forgedQHiWit := forgedQHiGenC.witgen () pubMaHon
+  expect "AUD-34 limbsMulAddModFast: forged non-boolean qHi = 2 alias rejected by R1CS.isSat"
+    (!maFastSmallC.shape.isSat (R1CS.assemble forgedQHiWit pubMaHon))
 
   failed.get
 

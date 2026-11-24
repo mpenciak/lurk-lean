@@ -390,6 +390,128 @@ def run : IO Nat := do
     isErr (Vesta.commitChecked vParams16Unpacked vScalars17)
   expect "AUD-21: Vesta  checked MSM & Pedersen APIs accept ≤ bases and reject > bases / unaligned packedBases" vAud21Ok
 
+  -- 9. AUD-34: Production-path MSM & prepacked/commit oracle tests at c ∈ {10, 12, 13},
+  --    parallel packer threshold (n ≥ 2048), and 3-split path (n ≥ 32768).
+  --    Uses a known-discrete-log basis P_i = [e_i] · G (with injected ∞ and -P_j entries) so the
+  --    independent ground-truth oracle is [∑ s_i * e_i] · G (O(n) field ops + 1 scalarMul), plus
+  --    direct `msmNaive` checks at n = 600 (c = 10) including Poseidon `commit`.
+  let mkKnownDlogPallas (n : Nat) (seed : UInt64) :
+      Array Pallas.Affine × Array VestaFp × Pallas.Jacobian := Id.run do
+    let mut basesJ : Array Pallas.Jacobian := Array.mkEmpty n
+    let mut scalars : Array VestaFp := Array.mkEmpty n
+    let mut cur := Pallas.Jacobian.generator
+    let mut e : VestaFp := VestaFp.one
+    let mut accScalar : VestaFp := VestaFp.zero
+    let mut s := seed
+    for i in [:n] do
+      let (s1, w) := nextNat256 s
+      s := s1
+      let sc : VestaFp :=
+        if i == 0 then VestaFp.zero
+        else if i == 1 then VestaFp.one
+        else if i == 2 then VestaFp.neg VestaFp.one
+        else VestaFp.ofNat w
+      scalars := scalars.push sc
+      if i == 7 || i == n / 2 || i == n - 3 then
+        basesJ := basesJ.push Pallas.Jacobian.inf
+      else if i == 13 || i == n / 3 then
+        basesJ := basesJ.push cur.neg
+        accScalar := accScalar - sc * e
+      else
+        basesJ := basesJ.push cur
+        accScalar := accScalar + sc * e
+      if i % 16 == 0 then
+        cur := cur.double
+        e := e + e
+      else
+        cur := cur.add Pallas.Jacobian.generator
+        e := e + VestaFp.one
+    let bases := Pallas.batchToAffine basesJ
+    let expected := Pallas.Affine.generator.scalarMul accScalar
+    return (bases, scalars, expected)
+
+  let mkKnownDlogVesta (n : Nat) (seed : UInt64) :
+      Array Vesta.Affine × Array PallasFp × Vesta.Jacobian := Id.run do
+    let mut basesJ : Array Vesta.Jacobian := Array.mkEmpty n
+    let mut scalars : Array PallasFp := Array.mkEmpty n
+    let mut cur := Vesta.Jacobian.generator
+    let mut e : PallasFp := PallasFp.one
+    let mut accScalar : PallasFp := PallasFp.zero
+    let mut s := seed
+    for i in [:n] do
+      let (s1, w) := nextNat256 s
+      s := s1
+      let sc : PallasFp :=
+        if i == 0 then PallasFp.zero
+        else if i == 1 then PallasFp.one
+        else if i == 2 then PallasFp.neg PallasFp.one
+        else PallasFp.ofNat w
+      scalars := scalars.push sc
+      if i == 7 || i == n / 2 || i == n - 3 then
+        basesJ := basesJ.push Vesta.Jacobian.inf
+      else if i == 13 || i == n / 3 then
+        basesJ := basesJ.push cur.neg
+        accScalar := accScalar - sc * e
+      else
+        basesJ := basesJ.push cur
+        accScalar := accScalar + sc * e
+      if i % 16 == 0 then
+        cur := cur.double
+        e := e + e
+      else
+        cur := cur.add Vesta.Jacobian.generator
+        e := e + PallasFp.one
+    let bases := Vesta.batchToAffine basesJ
+    let expected := Vesta.Affine.generator.scalarMul accScalar
+    return (bases, scalars, expected)
+
+  -- Verify window thresholds match the tested sizes
+  expect "AUD-34: optimalWindowBits thresholds (600 -> 10, 2100 -> 12, 32768 -> 13)"
+    (MSM.optimalWindowBits 600 == 10 &&
+     MSM.optimalWindowBits 2100 == 12 &&
+     MSM.optimalWindowBits 32768 == 13)
+
+  -- n = 600 (c = 10): check msm, msmPrepacked, msmNaive, and Poseidon GeneratorParams.commit
+  let (pB600, pS600, pExp600) := mkKnownDlogPallas 600 0x4155443334500600
+  let pCk600 := Pallas.GeneratorParams.generate 600
+  let pCommit600Ok := (Pallas.commit pCk600 pS600).eq (Pallas.msmNaive pCk600.gens pS600)
+  expect "AUD-34 Pallas MSM (n=600, c=10): msm, msmPrepacked, commit match msmNaive & exact dlog oracle"
+    ((Pallas.msm pB600 pS600).eq pExp600 &&
+     (Pallas.msmPrepacked (Pallas.packBases pB600) pS600).eq pExp600 &&
+     (Pallas.msmNaive pB600 pS600).eq pExp600 &&
+     pCommit600Ok)
+
+  let (vB600, vS600, vExp600) := mkKnownDlogVesta 600 0x4155443334560600
+  let vCk600 := Vesta.GeneratorParams.generate 600
+  let vCommit600Ok := (Vesta.commit vCk600 vS600).eq (Vesta.msmNaive vCk600.gens vS600)
+  expect "AUD-34 Vesta  MSM (n=600, c=10): msm, msmPrepacked, commit match msmNaive & exact dlog oracle"
+    ((Vesta.msm vB600 vS600).eq vExp600 &&
+     (Vesta.msmPrepacked (Vesta.packBases vB600) vS600).eq vExp600 &&
+     (Vesta.msmNaive vB600 vS600).eq vExp600 &&
+     vCommit600Ok)
+
+  -- n = 2100 (c = 12, parallel packer threshold n ≥ 2048)
+  let (pB2100, pS2100, pExp2100) := mkKnownDlogPallas 2100 0x4155443334502100
+  expect "AUD-34 Pallas MSM (n=2100, c=12, parallel packer): msm & msmPrepacked match exact dlog oracle"
+    ((Pallas.msm pB2100 pS2100).eq pExp2100 &&
+     (Pallas.msmPrepacked (Pallas.packBases pB2100) pS2100).eq pExp2100)
+
+  let (vB2100, vS2100, vExp2100) := mkKnownDlogVesta 2100 0x4155443334562100
+  expect "AUD-34 Vesta  MSM (n=2100, c=12, parallel packer): msm & msmPrepacked match exact dlog oracle"
+    ((Vesta.msm vB2100 vS2100).eq vExp2100 &&
+     (Vesta.msmPrepacked (Vesta.packBases vB2100) vS2100).eq vExp2100)
+
+  -- n = 32768 (c = 13, 3-split path n ≥ 32768)
+  let (pB32k, pS32k, pExp32k) := mkKnownDlogPallas 32768 0x4155443334508000
+  expect "AUD-34 Pallas MSM (n=32768, c=13, 3-split): msm & msmPrepacked match exact dlog oracle"
+    ((Pallas.msm pB32k pS32k).eq pExp32k &&
+     (Pallas.msmPrepacked (Pallas.packBases pB32k) pS32k).eq pExp32k)
+
+  let (vB32k, vS32k, vExp32k) := mkKnownDlogVesta 32768 0x4155443334568000
+  expect "AUD-34 Vesta  MSM (n=32768, c=13, 3-split): msm & msmPrepacked match exact dlog oracle"
+    ((Vesta.msm vB32k vS32k).eq vExp32k &&
+     (Vesta.msmPrepacked (Vesta.packBases vB32k) vS32k).eq vExp32k)
+
   failed.get
 
 end Tests.CurveMSM

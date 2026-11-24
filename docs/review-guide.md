@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-127] Add oracle and forged-witness tests for production MSM paths, mulHi, and Fast gadgets (AUD-34) (2026-11-24)
+
+- **`Limbs4.mulHi` oracle (`Tests/FieldPasta.lean`)**: Verify the direct `Limbs4.mulHi` oracle
+  check against pure `Nat` `(a.toNat * b.toNat) >>> 64` and the 128-bit split identity across edge
+  limb patterns and 4,096 random pairs.
+- **Production MSM paths (`Tests/CurveMSM.lean`)**: Verify the MSM tests exercise `c ∈ {10, 12, 13}`,
+  the parallel packer (`n = 2100 ≥ 2048`), and the 3-split path (`n = 32768`) on both Pallas and
+  Vesta against an independent known-dlog scalar-sum oracle (plus `msmNaive` + Poseidon `commit` at
+  `n = 600`).
+- **Fast-gadget positive & forged-witness coverage (`Tests/GadgetsBits.lean`, `Tests/GadgetsNonNative.lean`, `Tests/GadgetsNova.lean`)**:
+  Verify positive and forged-witness regression coverage for all Fast gadgets (`lessThanConstFast`,
+  `toBitsCanonicalFast`, `assertLimbsCanonicalFast`, `limbsMulAddModFast` including AUD-2
+  `(q-1, rem+m)` & `qHi = 2` forgeries, `pointDoubleCanonGadget`, `scalarMulBitsFast`).
+
 ## [RG-126] Enforce parameter guards in limbsMulAddModGrouped and document scalarMulBitsFast precondition (AUD-35) (2026-11-24)
 
 - **Build-time parameter guards (`Lurk/Gadgets/NonNative.lean`, `limbsMulAddModGrouped`)**: Verify

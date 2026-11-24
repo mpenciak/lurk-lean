@@ -109,6 +109,34 @@ def run : IO Nat := do
   expect "VestaFp: 0.toNat == 0 and 1.toNat == 1"
     ((0 : VestaFp).toNat == 0 && (1 : VestaFp).toNat == 1 && (0 : VestaFp)⁻¹ == 0)
 
+  -- 1b. AUD-34: direct oracle test for the single @[extern] primitive `Limbs4.mulHi`
+  let mulHiEdges : Array UInt64 := #[
+    0, 1, 2, 3, 7,
+    0x7fffffff, 0x80000000, 0xffffffff, 0x100000000,
+    0x7fffffffffffffff, 0x8000000000000000, 0x8000000000000001,
+    0xfffffffffffffffe, 0xffffffffffffffff,
+    0x5555555555555555, 0xaaaaaaaaaaaaaaaa,
+    Pasta.pLimbs.l0, Pasta.pNegInv, Pasta.qLimbs.l0, Pasta.qNegInv
+  ]
+  let checkMulHi (a b : UInt64) : Bool :=
+    let hi := Limbs4.mulHi a b
+    let expected := UInt64.ofNat ((a.toNat * b.toNat) >>> 64)
+    let lo := a * b
+    hi == expected && a.toNat * b.toNat == lo.toNat + hi.toNat * (1 <<< 64)
+  let mut mulHiEdgeOk := true
+  for a in mulHiEdges do
+    for b in mulHiEdges do
+      if !checkMulHi a b then mulHiEdgeOk := false
+  let mut stMulHi : UInt64 := 0x6d756c48694f7261
+  let mut mulHiRandOk := true
+  for _ in [:4096] do
+    let (s1, a) := splitmix64 stMulHi
+    let (s2, b) := splitmix64 s1
+    stMulHi := s2
+    if !checkMulHi a b then mulHiRandOk := false
+  expect s!"AUD-34: Limbs4.mulHi matches pure Nat oracle on {mulHiEdges.size}×{mulHiEdges.size} edge matrix + 4096 random pairs"
+    (mulHiEdgeOk && mulHiRandOk)
+
   -- 2. Edge-case differential tests (all pairs + inverses)
   let pEdges := edgeCases Pasta.p
   let mut pEdgeOk := true

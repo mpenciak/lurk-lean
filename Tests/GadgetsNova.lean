@@ -702,6 +702,104 @@ private def runCurveFieldTests {F : Type} [PrimeField F] (fieldName : String)
     (isOnCurve b gA5 &&
      (mul8C.check () (pointArr g ++ bitsA5.toArray ++ pointArr gA5)).isEmpty)
 
+  -- AUD-34: `pointDoubleCanonGadget` positive & forged-witness regression tests
+  let dblCanonC ← compile! (F := F) (H := Unit) 6 (do
+    let r ← pointDoubleCanonGadget (pubPoint 0)
+    assertPointEq r (pubPoint 3))
+  expect s!"AUD-34 {fieldName}: pointDoubleCanon shape (8 gadget + 3 eq = 11c, 8a)"
+    (dblCanonC.shape.numConstraints == 11 && dblCanonC.shape.numAux == 8)
+  expect s!"AUD-34 {fieldName}: pointDoubleCanon(G)=2G, (2G)=4G, (O)=O, (2-torsion)=O"
+    ((dblCanonC.check () (pointArr g ++ pointArr g2)).isEmpty &&
+     (dblCanonC.check () (pointArr g2 ++ pointArr g4)).isEmpty &&
+     (dblCanonC.check () (pointArr inf ++ pointArr inf)).isEmpty &&
+     (dblCanonC.check () (pointArr twoTorsion ++ pointArr inf)).isEmpty)
+  let dblCanonWitG := dblCanonC.witgen () (pointArr g ++ pointArr g2)
+  let dblCanonWitO := dblCanonC.witgen () (pointArr inf ++ pointArr inf)
+  expect s!"AUD-34 {fieldName}: pointDoubleCanon rejects wrong output & tampered twoYZero/isInf witness"
+    (!(dblCanonC.check () (pointArr g ++ pointArr g3)).isEmpty &&
+     !dblCanonC.shape.isSat (R1CS.assemble (dblCanonWitG.set! 0 1) (pointArr g ++ pointArr inf)) &&
+     !dblCanonC.shape.isSat (R1CS.assemble (dblCanonWitG.set! 1 1) (pointArr g ++ pointArr inf)) &&
+     !dblCanonC.shape.isSat (R1CS.assemble (dblCanonWitO.set! 0 0) (pointArr inf ++ pointArr g)) &&
+     !dblCanonC.shape.isSat (R1CS.assemble (dblCanonWitO.set! 1 0) (pointArr inf ++ pointArr g)))
+
+  -- AUD-34 / AUD-35: `scalarMulBitsFast` positive & forged-witness regression tests across
+  -- k = 3 (fallback < 4), k = 4 (rem = 0), k = 5 (rem = 1), k = 6 (rem = 2, all 64 scalars), k = 8
+  let mulFast3C ← compile! (F := F) (H := Unit) 9 (do
+    let p := pubPoint 0
+    let bits : Vector (Lin F) 3 := Vector.ofFn fun i : Fin 3 => pubInput (3 + i.val)
+    let r ← scalarMulBitsFast ⟨p, bits⟩
+    assertPointEq r (pubPoint 6))
+  let mulFast4C ← compile! (F := F) (H := Unit) 10 (do
+    let p := pubPoint 0
+    let bits : Vector (Lin F) 4 := Vector.ofFn fun i : Fin 4 => pubInput (3 + i.val)
+    let r ← scalarMulBitsFast ⟨p, bits⟩
+    assertPointEq r (pubPoint 7))
+  let mulFast5C ← compile! (F := F) (H := Unit) 11 (do
+    let p := pubPoint 0
+    let bits : Vector (Lin F) 5 := Vector.ofFn fun i : Fin 5 => pubInput (3 + i.val)
+    let r ← scalarMulBitsFast ⟨p, bits⟩
+    assertPointEq r (pubPoint 8))
+  let mulFast6C ← compile! (F := F) (H := Unit) 12 (do
+    let p := pubPoint 0
+    let bits : Vector (Lin F) 6 := Vector.ofFn fun i : Fin 6 => pubInput (3 + i.val)
+    let r ← scalarMulBitsFast ⟨p, bits⟩
+    assertPointEq r (pubPoint 9))
+  let mulFast8C ← compile! (F := F) (H := Unit) 14 (do
+    let p := pubPoint 0
+    let bits : Vector (Lin F) 8 := Vector.ofFn fun i : Fin 8 => pubInput (3 + i.val)
+    let r ← scalarMulBitsFast ⟨p, bits⟩
+    assertPointEq r (pubPoint 11))
+
+  expect s!"AUD-34 {fieldName}: scalarMulBitsFast(k=3,4,5) matches scalarMulBits on G and canonical O"
+    ([0, 1, 5, 7].all (fun s =>
+       let bits := natToBits (F := F) 3 s
+       (mulFast3C.check () (pointArr g ++ bits.toArray ++ pointArr (scalarMulBits g bits))).isEmpty &&
+       (mulFast3C.check () (pointArr inf ++ bits.toArray ++ pointArr inf)).isEmpty) &&
+     [0, 1, 2, 7, 13, 15].all (fun s =>
+       let bits := natToBits (F := F) 4 s
+       (mulFast4C.check () (pointArr g ++ bits.toArray ++ pointArr (scalarMulBits g bits))).isEmpty &&
+       (mulFast4C.check () (pointArr inf ++ bits.toArray ++ pointArr inf)).isEmpty) &&
+     [0, 1, 13, 21, 31].all (fun s =>
+       let bits := natToBits (F := F) 5 s
+       (mulFast5C.check () (pointArr g ++ bits.toArray ++ pointArr (scalarMulBits g bits))).isEmpty &&
+       (mulFast5C.check () (pointArr inf ++ bits.toArray ++ pointArr inf)).isEmpty))
+
+  let mut fast6AllOk := true
+  for s in [:64] do
+    let bits := natToBits (F := F) 6 s
+    let expG := scalarMulBits g bits
+    if !(mulFast6C.check () (pointArr g ++ bits.toArray ++ pointArr expG)).isEmpty then
+      fast6AllOk := false
+  for s in [0, 1, 42, 63] do
+    let bits := natToBits (F := F) 6 s
+    if !(mulFast6C.check () (pointArr inf ++ bits.toArray ++ pointArr inf)).isEmpty then
+      fast6AllOk := false
+  expect s!"AUD-34 {fieldName}: scalarMulBitsFast(k=6) matches scalarMulBits on all 64 scalars (G) & canonical O"
+    fast6AllOk
+
+  expect s!"AUD-34 {fieldName}: scalarMulBitsFast(k=8) matches scalarMulBits on 0, 1, 0xA5, 0xFF (and 2G)"
+    ([0, 1, 0xA5, 0xFF].all fun s =>
+      let bits := natToBits (F := F) 8 s
+      (mulFast8C.check () (pointArr g ++ bits.toArray ++ pointArr (scalarMulBits g bits))).isEmpty &&
+      (mulFast8C.check () (pointArr g2 ++ bits.toArray ++ pointArr (scalarMulBits g2 bits))).isEmpty)
+
+  -- Forged-witness tests on scalarMulBitsFast(k=6): wrong output, tampered internal witness wires,
+  -- and AUD-35 precondition check (non-canonical infinity `(-1, 2, 1)` rejected by `assertOnCurve`)
+  let bits42 := natToBits (F := F) 6 42
+  let g42 := scalarMulBits g bits42
+  let g43 := pointAdd g42 g
+  let pub42 := pointArr g ++ bits42.toArray ++ pointArr g42
+  let pub42Wrong := pointArr g ++ bits42.toArray ++ pointArr g43
+  let wit42 := mulFast6C.witgen () pub42
+  let nonCanonInfG : CurvePoint F := ⟨g.x, g.y, 1⟩
+  expect s!"AUD-34 {fieldName}: scalarMulBitsFast(k=6) rejects wrong output & tampered internal wires"
+    (!(mulFast6C.check () pub42Wrong).isEmpty &&
+     !mulFast6C.shape.isSat (R1CS.assemble wit42 pub42Wrong) &&
+     !mulFast6C.shape.isSat (R1CS.assemble (wit42.set! 0 (wit42[0]! + 1)) pub42) &&
+     !mulFast6C.shape.isSat (R1CS.assemble (wit42.set! (wit42.size - 1) (wit42[wit42.size - 1]! + 1)) pub42))
+  expect s!"AUD-35 {fieldName}: non-canonical infinity (-1, 2, 1) violates onCurve & is rejected by assertOnCurve"
+    (!isOnCurve b nonCanonInfG && !(onCurveC.check () (pointArr nonCanonInfG)).isEmpty)
+
 /-- Run all Nova verifier gadget tests; returns the number of failed checks. -/
 def run : IO Nat := do
   let failed ← IO.mkRef 0
@@ -844,6 +942,20 @@ def run : IO Nat := do
   -- Verify linear scaling (no exponential Lin tree blow-up): linNodes / nnz < 3.
   expect "scalarMulBits(255): no Lin blow-up (linNodes < 3 * nnz)"
     (totalStats.linNodes < 3 * totalNnz)
+
+  -- AUD-34: 128-bit scalarMulBitsFast scaling & constraint-count regression check
+  let mulFast128C ← compile! (F := Pasta.VestaScalar) (H := Unit) 131 (do
+    let p := pubPoint 0
+    let bits : Vector (Lin Pasta.VestaScalar) 128 :=
+      Vector.ofFn fun i : Fin 128 => pubInput (3 + i.val)
+    let _ ← scalarMulBitsFast ⟨p, bits⟩
+    pure ())
+  let mulFastStats := mulFast128C.scopes.total
+  let mulFastNnz := mulFastStats.nnzA + mulFastStats.nnzB + mulFastStats.nnzC
+  expect "AUD-34 scalarMulBitsFast(128): 2400 constraints (vs 3968 baseline), zero blowupWarnings, linear linNodes"
+    (mulFast128C.shape.numConstraints == 2400 &&
+     mulFast128C.blowupWarnings.isEmpty &&
+     mulFastStats.linNodes < 3 * mulFastNnz)
 
   failed.get
 
