@@ -67,6 +67,8 @@ private def blindingForStep (k : Nat) : BlindingSchedule where
   rT1 := VestaFp.ofNat (0x20003 + k * 131)
   rW2 := PallasFp.ofNat (0x30007 + k * 193)
   rT2 := PallasFp.ofNat (0x40009 + k * 257)
+  rNext1 := VestaFp.ofNat (0x5000b + k * 311)
+  rNext2 := PallasFp.ofNat (0x6000d + k * 373)
 
 /-- Run Nova `RecursiveSNARK` end-to-end benchmarks. -/
 def main : IO Unit := do

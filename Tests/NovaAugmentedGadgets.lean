@@ -74,7 +74,7 @@ private def cycleRelaxedArr {F : Type} {arity k : Nat}
 
 private def ivcInputArr {F : Type} {stateArity ioArity k : Nat}
     (inp : IVCStateHashInput stateArity ioArity k F) : Array F :=
-  #[inp.ppDigest, inp.i] ++ inp.z0.toArray ++ inp.zi.toArray ++ cycleRelaxedArr inp.U
+  #[inp.ppDigest, inp.i] ++ inp.z0.toArray ++ inp.zi.toArray ++ cycleRelaxedArr inp.U ++ #[inp.r]
 
 private def ivcHashOutArr {F : Type} {k : Nat} (out : IVCHashOut k F) : Array F :=
   #[out.hNative] ++ limbsArr out.hLimbs
@@ -86,6 +86,7 @@ private def pubIVCInput {F : Type} [PrimeField F] (stateArity ioArity k offset :
   z0 := pubVec stateArity (offset + 2)
   zi := pubVec stateArity (offset + 2 + stateArity)
   U := pubCycleRelaxed ioArity k (offset + 2 + 2 * stateArity)
+  r := pubInput (offset + 9 + 2 * stateArity + ioArity * k)
 
 private def runFieldSuite {F : Type} [PrimeField F] (fieldName : String)
     (failed : IO.Ref Nat) : IO Unit := do
@@ -254,81 +255,90 @@ private def runFieldSuite {F : Type} [PrimeField F] (fieldName : String)
   let hr2 : 0 < 2 := by omega
   let poseidonT3 : PoseidonParams F 3 := PoseidonParams.mkNeptuneParams 3 4 55
 
-  -- Primary: absorbed = 9 + 2*2 + 2*4 = 21 elements, pub inputs = 21 + 5 (hNative + 4 limbs) = 26.
-  expect s!"{fieldName}: ivcStateHashAbsorbCount Primary(2,2,4)=21 & Secondary(0,2,4)=17"
-    (ivcStateHashAbsorbCount 2 2 4 == 21 && ivcStateHashAbsorbCount 0 2 4 == 17)
+  -- Primary: absorbed = 10 + 2*2 + 2*4 = 22 elements (incl. r_i, D62),
+  -- pub inputs = 22 + 5 (hNative + 4 limbs) = 27.
+  expect s!"{fieldName}: ivcStateHashAbsorbCount Primary(2,2,4)=22 & Secondary(0,2,4)=18"
+    (ivcStateHashAbsorbCount 2 2 4 == 22 && ivcStateHashAbsorbCount 0 2 4 == 18)
 
   let primInp : IVCStateHashInput 2 2 4 F :=
-    ⟨f 0xdeadbeef, f 3, #v[f 10, f 20], #v[f 30, f 40], instA⟩
+    ⟨f 0xdeadbeef, f 3, #v[f 10, f 20], #v[f 30, f 40], instA, f 0x99887766⟩
   let primOut := ivcStateHash hr2 poseidonT3 primInp
   expect s!"{fieldName}: native Primary ivcStateHash fits in 250 bits & limbs match"
     (PrimeField.toNat primOut.hNative < 2 ^ novaHashBits &&
      limbsBoundedBool 64 primOut.hLimbs &&
      limbsToNat 64 primOut.hLimbs == PrimeField.toNat primOut.hNative)
 
-  let primHashC ← compile! (F := F) (H := Unit) 26 (do
+  let primHashC ← compile! (F := F) (H := Unit) 27 (do
     let inp := pubIVCInput 2 2 4 0
     let out ← ivcStateHashCompact hr2 poseidonT3 inp
-    assertEq out.hNative (pubInput 21) "primary hNative"
-    assertLimbsEq out.hLimbs (pubLimbs 4 22))
-  -- Exact constraint breakdown (rate=2, 21 absorbs => 11 permutations * 237c = 2607c,
+    assertEq out.hNative (pubInput 22) "primary hNative"
+    assertLimbsEq out.hLimbs (pubLimbs 4 23))
+  -- Exact constraint breakdown (rate=2, 22 absorbs => 11 permutations * 237c = 2607c,
   -- toBitsCanonical 255 = 256c + lessThanConst(255, modulus), materialize = 1c, plus 5 output eqs).
   let primPub := ivcInputArr primInp ++ ivcHashOutArr primOut
   expect s!"{fieldName}: Primary ivcStateHashCompact 0 blowupWarnings"
     primHashC.blowupWarnings.isEmpty
   expect s!"{fieldName}: Primary ivcStateHashCompact matches native (hNative & hLimbs)"
     (primHashC.check () primPub).isEmpty
-  expect s!"{fieldName}: Primary ivcStateHashCompact rejects tampered hNative / hLimbs / ppDigest / i"
-    (!(primHashC.check () (primPub.set! 21 (primOut.hNative + 1))).isEmpty &&
-     !(primHashC.check () (primPub.set! 22 (primOut.hLimbs.limbs[0] + 1))).isEmpty &&
-     !(primHashC.check () (primPub.set! 25 (primOut.hLimbs.limbs[3] + 1))).isEmpty &&
+  expect s!"{fieldName}: Primary ivcStateHashCompact rejects tampered hNative / hLimbs / ppDigest / i / r"
+    (!(primHashC.check () (primPub.set! 22 (primOut.hNative + 1))).isEmpty &&
+     !(primHashC.check () (primPub.set! 23 (primOut.hLimbs.limbs[0] + 1))).isEmpty &&
+     !(primHashC.check () (primPub.set! 26 (primOut.hLimbs.limbs[3] + 1))).isEmpty &&
      !(primHashC.check () (primPub.set! 0 (primInp.ppDigest + 1))).isEmpty &&
-     !(primHashC.check () (primPub.set! 1 (primInp.i + 1))).isEmpty)
+     !(primHashC.check () (primPub.set! 1 (primInp.i + 1))).isEmpty &&
+     !(primHashC.check () (primPub.set! 21 (primInp.r + 1))).isEmpty)
 
-  -- Base-case Primary input (`i = 0`, `z_i = z_0`, `U = default`).
+  -- Base-case Primary input (`i = 0`, `z_i = z_0`, `U = default`, `r = 0`).
   let primBaseInp : IVCStateHashInput 2 2 4 F :=
-    ⟨f 0xdeadbeef, 0, #v[f 10, f 20], #v[f 10, f 20], instDefault⟩
+    ⟨f 0xdeadbeef, 0, #v[f 10, f 20], #v[f 10, f 20], instDefault, 0⟩
   let primBaseOut := ivcStateHash hr2 poseidonT3 primBaseInp
   expect s!"{fieldName}: Primary ivcStateHashCompact base case (i=0, U=default) satisfied"
     (primHashC.check () (ivcInputArr primBaseInp ++ ivcHashOutArr primBaseOut)).isEmpty
 
-  -- Secondary: stateArity = 0, ioArity = 2, k = 4 => absorbed = 17, pub inputs = 17 + 5 = 22.
+  -- Secondary: stateArity = 0, ioArity = 2, k = 4 => absorbed = 18, pub inputs = 18 + 5 = 23.
   let secInp : IVCStateHashInput 0 2 4 F :=
-    ⟨f 0xdeadbeef, f 3, #v[], #v[], instB⟩
+    ⟨f 0xdeadbeef, f 3, #v[], #v[], instB, f 0x11223344⟩
   let secOut := ivcStateHash hr2 poseidonT3 secInp
   expect s!"{fieldName}: native Secondary ivcStateHash fits in 250 bits & limbs match"
     (PrimeField.toNat secOut.hNative < 2 ^ novaHashBits &&
      limbsBoundedBool 64 secOut.hLimbs &&
      limbsToNat 64 secOut.hLimbs == PrimeField.toNat secOut.hNative)
 
-  let secHashC ← compile! (F := F) (H := Unit) 22 (do
+  let secHashC ← compile! (F := F) (H := Unit) 23 (do
     let inp := pubIVCInput 0 2 4 0
     let out ← ivcStateHashCompact hr2 poseidonT3 inp
-    assertEq out.hNative (pubInput 17) "secondary hNative"
-    assertLimbsEq out.hLimbs (pubLimbs 4 18))
+    assertEq out.hNative (pubInput 18) "secondary hNative"
+    assertLimbsEq out.hLimbs (pubLimbs 4 19))
   let secPub := ivcInputArr secInp ++ ivcHashOutArr secOut
   expect s!"{fieldName}: Secondary ivcStateHashCompact 0 blowupWarnings"
     secHashC.blowupWarnings.isEmpty
-  -- Secondary has 17 absorbs => 9 perms vs Primary's 21 absorbs => 11 perms (2 fewer perms = 474c less).
+  -- Secondary has 18 absorbs => 9 perms vs Primary's 22 absorbs => 11 perms (2 fewer perms = 474c less).
   expect s!"{fieldName}: Secondary ivcStateHashCompact saves 2 Poseidon perms (474c) vs Primary"
     (primHashC.shape.numConstraints == secHashC.shape.numConstraints + 474)
   expect s!"{fieldName}: Secondary ivcStateHashCompact matches native & rejects tampering"
     ((secHashC.check () secPub).isEmpty &&
-     !(secHashC.check () (secPub.set! 17 (secOut.hNative + 1))).isEmpty &&
-     !(secHashC.check () (secPub.set! 18 (secOut.hLimbs.limbs[0] + 1))).isEmpty)
+     !(secHashC.check () (secPub.set! 18 (secOut.hNative + 1))).isEmpty &&
+     !(secHashC.check () (secPub.set! 19 (secOut.hLimbs.limbs[0] + 1))).isEmpty &&
+     !(secHashC.check () (secPub.set! 17 (secInp.r + 1))).isEmpty)
 
   -- Domain/pattern separation between Primary (zero state) and Secondary (empty state) on same U.
-  let primZeroState : IVCStateHashInput 2 2 4 F := ⟨f 1, 0, #v[0, 0], #v[0, 0], instDefault⟩
-  let secEmptyState : IVCStateHashInput 0 2 4 F := ⟨f 1, 0, #v[], #v[], instDefault⟩
+  let primZeroState : IVCStateHashInput 2 2 4 F := ⟨f 1, 0, #v[0, 0], #v[0, 0], instDefault, 0⟩
+  let secEmptyState : IVCStateHashInput 0 2 4 F := ⟨f 1, 0, #v[], #v[], instDefault, 0⟩
   expect s!"{fieldName}: SAFE pattern separates Primary(zero state) from Secondary(empty state)"
     ((ivcStateHash hr2 poseidonT3 primZeroState).hNative !=
      (ivcStateHash hr2 poseidonT3 secEmptyState).hNative)
+
+  -- Blinding salt sensitivity (D62 / AUD-18): distinct salts yield distinct state hashes.
+  let primSalted : IVCStateHashInput 2 2 4 F := { primZeroState with r := f 42 }
+  expect s!"{fieldName}: distinct blinding salt r changes ivcStateHash output (D62)"
+    ((ivcStateHash hr2 poseidonT3 primZeroState).hNative !=
+     (ivcStateHash hr2 poseidonT3 primSalted).hNative)
 
   -- Compile-time guard rejection for `ivcStateHashGadgetWith` (`hashBits = 256` exceeds modulus).
   let badHashRes :=
     (ivcStateHashGadgetWith (F := F) (H := Unit) hr2 64 256 256 (by decide)
       (poseidonPermCompactGadget poseidonT3) (toBitsCanonical 256) (limbsOfBits 4 64)
-      (pubIVCInput 0 2 4 0)).compile 17
+      (pubIVCInput 0 2 4 0)).compile 18
   expect s!"{fieldName}: ivcStateHashGadgetWith rejects hashBits=256 (2^256 > modulus)"
     (isCompileError badHashRes)
 

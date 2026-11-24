@@ -768,16 +768,18 @@ theorem ivcStateHashFullGadgetWith_sound {stateArity ioArity k rate : Nat} (hr :
     fun st7 _ h7 hc => ?_
   refine bind_sound_step (P := P) (x := (st7, limbsVecFlat inp.U.x)) hsFlds hc trivial
     fun st8 _ h8 hc => ?_
-  refine bind_sound_step (P := P) (x := st8) hsSq hc trivial fun sqOut _ hSq _ => ?_
+  refine bind_sound_step (P := P) (x := (st8, inp.r)) hsFld hc trivial
+    fun st9 _ h9 hc => ?_
+  refine bind_sound_step (P := P) (x := st9) hsSq hc trivial fun sqOut _ hSq _ => ?_
   simp only [Transcript.absorbPointSpec, Transcript.absorbFieldSpec, Transcript.absorbFieldsSpec,
     Transcript.squeezeFieldSpec, evalShape_both, evalShape_single, evalShape_listOfSingle,
-    eval_limbsVecFlat] at h1 h2 h3 h4 h5 h6 h7 h8 hSq
+    eval_limbsVecFlat] at h1 h2 h3 h4 h5 h6 h7 h8 h9 hSq
   have h1Sq : sqOut.1.eval env =
-      (Transcript.squeezeFieldWith hr nativePerm (evalShape env st8)).1 :=
+      (Transcript.squeezeFieldWith hr nativePerm (evalShape env st9)).1 :=
     congrArg Prod.fst hSq
   simp only [P, ivcStateHashFullWith, evalShape_ivcStateHashInput, evalShape_cycleRelaxedR1CS,
     Circuit.output_pure, Vector.toList_map]
-  rw [h1Sq, h8, h7, h6, h5, h4, h3, h2, h1]
+  rw [h1Sq, h9, h8, h7, h6, h5, h4, h3, h2, h1]
   simp only [st0, absorbed, Transcript.eval_initPatternLin]
 
 theorem ivcStateHashFullGadgetWith_complete {stateArity ioArity k rate : Nat} (hr : 0 < rate)
@@ -814,7 +816,9 @@ theorem ivcStateHashFullGadgetWith_complete {stateArity ioArity k rate : Nat} (h
     fun st7 _ _ hh => ?_
   refine bind_complete_step (x := (st7, limbsVecFlat inp.U.x)) hiFlds hh trivial trivial
     fun st8 _ _ hh => ?_
-  refine bind_complete_step (x := st8) hiSq hh trivial trivial fun _ _ _ _ => ?_
+  refine bind_complete_step (x := (st8, inp.r)) hiFld hh trivial trivial
+    fun st9 _ _ hh => ?_
+  refine bind_complete_step (x := st9) hiSq hh trivial trivial fun _ _ _ _ => ?_
   circuit_simp
 
 theorem ivcStateHashFullGadgetWith_implements {stateArity ioArity k rate : Nat} (hr : 0 < rate)

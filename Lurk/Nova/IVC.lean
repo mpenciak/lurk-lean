@@ -176,9 +176,10 @@ def evalStep {arity : Nat} {UserH : Type} (pp : PublicParams arity UserH)
 
 end PublicParams
 
-/-! ## Blinding Schedule (D50) -/
+/-! ## Blinding Schedule (D50, D62) -/
 
-/-- Per-step Pedersen blinding scalars for Nova IVC proving (D50).
+/-- Per-step Pedersen blinding scalars and IVC state-hash blinding salts for Nova IVC proving
+(D50, D62 / AUD-18).
 Defaults to all zeros for deterministic tests; supply fresh random scalars for hiding proofs. -/
 structure BlindingSchedule where
   /-- Blinding scalar for the fresh Primary witness commitment `u1.commW` (`VestaFp`). -/
@@ -190,7 +191,16 @@ structure BlindingSchedule where
   /-- Blinding scalar for the Secondary NIFS cross-term commitment `commT2` (`PallasFp`,
   used during recursive steps `i ≥ 1`). -/
   rT2 : PallasFp := 0
+  /-- Per-step blinding salt `r_next` absorbed into Primary's outgoing IVC state hash
+  `H_P(ppDigest, i + 1, z_0, z_{i+1}, U_2', r_next)` (`VestaFp`, D62 / AUD-18). -/
+  rNext1 : VestaFp := 0
+  /-- Per-step blinding salt `r_next` absorbed into Secondary's outgoing IVC state hash
+  `H_S(ppDigest, i + 1, U_1', r_next)` (`PallasFp`, D62 / AUD-18). -/
+  rNext2 : PallasFp := 0
   deriving DecidableEq, Inhabited
+
+/-- All-zero `BlindingSchedule` for deterministic testing. -/
+def BlindingSchedule.zero : BlindingSchedule := {}
 
 /-! ## RecursiveSNARK -/
 
@@ -215,6 +225,10 @@ structure RecursiveSNARK (arity : Nat) where
   zi : Vector VestaFp arity
   /-- Number of steps proved so far (`i ≥ 1`). -/
   i : Nat
+  /-- Blinding salt `r_i` absorbed into the latest Primary IVC state hash (`VestaFp`, D62 / AUD-18). -/
+  ri1 : VestaFp := 0
+  /-- Blinding salt `r_i` absorbed into the latest Secondary IVC state hash (`PallasFp`, D62 / AUD-18). -/
+  ri2 : PallasFp := 0
 
 namespace RecursiveSNARK
 
@@ -248,9 +262,10 @@ def proveStep {arity : Nat} {UserH : Type}
     let zNext := match zNext? with
       | some z => z
       | none => pp.evalStep userAdvice z0
-    let h1Out := ivcHashPrimary pp.digest.primary 1 z0 zNext rU2.toCycleInstance
+    let h1Out := ivcHashPrimary pp.digest.primary 1 z0 zNext rU2.toCycleInstance blinding.rNext1
     let pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, VestaFp.zero]
-    let adv1 : PrimaryAdvice arity UserH := PrimaryAdvice.mkBase userAdvice pp.digest.primary z0
+    let adv1 : PrimaryAdvice arity UserH :=
+      PrimaryAdvice.mkBase userAdvice pp.digest.primary z0 blinding.rNext1
     let W1 := pp.compiledPrimary.witgen adv1 pub1
     let w1 : R1CSWitness VestaFp := ⟨W1, blinding.rW1⟩
     -- Overlap Primary sat check with Pallas witness commitment
@@ -267,11 +282,12 @@ def proveStep {arity : Nat} {UserH : Type}
     -- Fold Primary witness asynchronously while Secondary runs
     let rW1Task : Task (RelaxedR1CSWitness VestaFp) :=
       Task.spawn fun _ => RelaxedR1CSWitness.fold rW1 w1 T1 blinding.rT1 r1
-    let h2Out := ivcHashSecondary pp.digest.secondary 1 rU1'.toCycleInstance
+    let h2Out := ivcHashSecondary pp.digest.secondary 1 rU1'.toCycleInstance blinding.rNext2
     let pub2 : Array PallasFp :=
       PubShape.encodePub (T := Vec 2) #v[PallasFp.ofNat h1Out.toNat, h2Out]
     let adv2 : SecondaryAdvice :=
       SecondaryAdvice.mkBase pp.digest.secondary u1.toCycleInstance commT1.toCurvePoint
+        blinding.rNext2
     let W2 := pp.compiledSecondary.witgen adv2 pub2
     let l_w2 : R1CSWitness PallasFp := ⟨W2, blinding.rW2⟩
     -- Overlap Secondary sat check with Vesta witness commitment
@@ -290,6 +306,8 @@ def proveStep {arity : Nat} {UserH : Type}
       z0
       zi := zNext
       i := 1
+      ri1 := blinding.rNext1
+      ri2 := blinding.rNext2
     }
   | some s =>
     -- Recursive case: i = s.i ≥ 1 → s.i + 1
@@ -316,7 +334,8 @@ def proveStep {arity : Nat} {UserH : Type}
       | none => match zNextTask? with
         | some t => t.get
         | none => pp.evalStep userAdvice s.zi
-    let h1Out := ivcHashPrimary pp.digest.primary (s.i + 1) s.z0 zNext rU2'.toCycleInstance
+    let h1Out := ivcHashPrimary pp.digest.primary (s.i + 1) s.z0 zNext
+      rU2'.toCycleInstance blinding.rNext1
     let secFwd : VestaFp := VestaFp.ofNat (s.l_u2.x.getD 1 PallasFp.zero).toNat
     let pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, secFwd]
     let adv1 : PrimaryAdvice arity UserH := {
@@ -328,6 +347,8 @@ def proveStep {arity : Nat} {UserH : Type}
       U2 := s.rU2.toCycleInstance
       u2 := s.l_u2.toCycleInstance
       commT2 := commT2.toCurvePoint
+      ri := s.ri1
+      rNext := blinding.rNext1
     }
     let W1 := pp.compiledPrimary.witgen adv1 pub1
     if !pp.shapePrimary.isWellFormed ||
@@ -350,7 +371,8 @@ def proveStep {arity : Nat} {UserH : Type}
     -- Fold Primary witness asynchronously while Secondary runs
     let rW1Task : Task (RelaxedR1CSWitness VestaFp) :=
       Task.spawn fun _ => RelaxedR1CSWitness.fold s.rW1 w1 T1 blinding.rT1 r1
-    let h2Out := ivcHashSecondary pp.digest.secondary (s.i + 1) rU1'.toCycleInstance
+    let h2Out := ivcHashSecondary pp.digest.secondary (s.i + 1)
+      rU1'.toCycleInstance blinding.rNext2
     let pub2 : Array PallasFp :=
       PubShape.encodePub (T := Vec 2) #v[PallasFp.ofNat h1Out.toNat, h2Out]
     let adv2 : SecondaryAdvice := {
@@ -359,6 +381,8 @@ def proveStep {arity : Nat} {UserH : Type}
       U1 := s.rU1.toCycleInstance
       u1 := u1.toCycleInstance
       commT1 := commT1.toCurvePoint
+      ri := s.ri2
+      rNext := blinding.rNext2
     }
     let W2 := pp.compiledSecondary.witgen adv2 pub2
     let l_w2 : R1CSWitness PallasFp := ⟨W2, blinding.rW2⟩
@@ -378,6 +402,8 @@ def proveStep {arity : Nat} {UserH : Type}
       z0 := s.z0
       zi := zNext
       i := s.i + 1
+      ri1 := blinding.rNext1
+      ri2 := blinding.rNext2
     }
 
 /-- Prove the base IVC step (`i = 0 → 1`) starting from `z0`. -/
@@ -405,8 +431,8 @@ Checks:
    (preventing cross-field `u` wraparound when encoding `rU1.toCycleInstance`).
 3. All five curve commitments (`rU1.commW`, `rU1.commE`, `rU2.commW`, `rU2.commE`, `l_u2.commW`)
    lie on their respective Pasta curves with canonical infinity encoding.
-4. `l_u2.x[0]` matches `ivcHashPrimary pp.digest.primary numSteps z0 snark.zi snark.rU2` and
-   `l_u2.x[1]` matches `ivcHashSecondary pp.digest.secondary numSteps snark.rU1`.
+4. `l_u2.x[0]` matches `ivcHashPrimary pp.digest.primary numSteps z0 snark.zi snark.rU2 snark.ri1`
+   and `l_u2.x[1]` matches `ivcHashSecondary pp.digest.secondary numSteps snark.rU1 snark.ri2`.
 5. Direct satisfiability of the final folded relaxed instances `(rU1, rW1)` on Pallas and
    `(rU2, rW2)` on Vesta, plus the latest fresh Secondary pair `(l_u2, l_w2)` on Vesta.
 
@@ -439,8 +465,10 @@ def verify {arity : Nat} {UserH : Type}
     throw "RecursiveSNARK.verify: rU2.commE is not a valid Vesta curve point"
   if !snark.l_u2.commW.isOnCurve then
     throw "RecursiveSNARK.verify: l_u2.commW is not a valid Vesta curve point"
-  let expectedH1 := ivcHashPrimary pp.digest.primary numSteps z0 snark.zi snark.rU2.toCycleInstance
-  let expectedH2 := ivcHashSecondary pp.digest.secondary numSteps snark.rU1.toCycleInstance
+  let expectedH1 := ivcHashPrimary pp.digest.primary numSteps z0 snark.zi
+    snark.rU2.toCycleInstance snark.ri1
+  let expectedH2 := ivcHashSecondary pp.digest.secondary numSteps
+    snark.rU1.toCycleInstance snark.ri2
   if snark.l_u2.x[0]!.toNat != expectedH1.toNat then
     throw "RecursiveSNARK.verify: Primary IVC state hash mismatch"
   if snark.l_u2.x[1]! != expectedH2 then

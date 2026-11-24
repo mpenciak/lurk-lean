@@ -40,7 +40,8 @@ instance {stateArity ioArity k : Nat} : AllWires (IVCStateHashInput stateArity i
     P inp.i ∧
     (∀ (j : Nat) (hj : j < stateArity), P inp.z0[j]) ∧
     (∀ (j : Nat) (hj : j < stateArity), P inp.zi[j]) ∧
-    AllWires.all P inp.U
+    AllWires.all P inp.U ∧
+    P inp.r
 
 @[simp] theorem allWires_ivcStateHashInput {stateArity ioArity k : Nat} {α : Type}
     (P : α → Prop) (inp : IVCStateHashInput stateArity ioArity k α) :
@@ -49,7 +50,8 @@ instance {stateArity ioArity k : Nat} : AllWires (IVCStateHashInput stateArity i
       P inp.i ∧
       (∀ (j : Nat) (hj : j < stateArity), P inp.z0[j]) ∧
       (∀ (j : Nat) (hj : j < stateArity), P inp.zi[j]) ∧
-      AllWires.all P inp.U := Iff.rfl
+      AllWires.all P inp.U ∧
+      P inp.r := Iff.rfl
 
 /-- `AllWires` instance for `IVCHashOut`. -/
 instance {k : Nat} : AllWires (IVCHashOut k) where
@@ -411,7 +413,7 @@ theorem ivcStateHashFullGadgetWith_causal {stateArity ioArity k rate : Nat} (hr 
   intro n inp hinp
   simp only [ivcStateHashFullGadgetWith, allWires_ivcStateHashInput, allWires_cycleRelaxedR1CS,
     allWires_single, opsCausal_scope, output_scope, size_scope] at hinp ⊢
-  obtain ⟨hpp, hi, hz0, hzi, ⟨hW, hE, hu, hx⟩⟩ := hinp
+  obtain ⟨hpp, hi, hz0, hzi, ⟨hW, hE, hu, hx⟩, hrSalt⟩ := hinp
   let Qst : Nat → TranscriptState rate (Lin F) → Prop :=
     fun m st => AllWires.all (Lin.auxBelow m) st
   let Qout : Nat → Lin F → Prop := fun m w => w.auxBelow m
@@ -456,11 +458,16 @@ theorem ivcStateHashFullGadgetWith_causal {stateArity ioArity k rate : Nat} (hr 
   refine causal_bind (P := Qst) (Q := Qout)
     (Transcript.absorbFieldsGadgetWith_causal hr hperm m7 (st7, limbsVecFlat inp.U.x)
       ⟨hst7, limbsVecFlat_auxBelow fun j hj => limbs_mono (hx j hj) hm07⟩)
-    fun m8 st8 _ hst8 => ?_
+    fun m8 st8 hm78 hst8 => ?_
+  have hm08 : n ≤ m8 := Nat.le_trans hm07 hm78
+  refine causal_bind (P := Qst) (Q := Qout)
+    (Transcript.absorbFieldGadgetWith_causal hr hperm m8 (st8, inp.r)
+      ⟨hst8, hrSalt.mono hm08⟩)
+    fun m9 st9 _ hst9 => ?_
   refine causal_bind (P := fun m p => p.1.auxBelow m ∧ AllWires.all (Lin.auxBelow m) p.2)
     (Q := Qout)
-    (Transcript.squeezeFieldGadgetWith_causal hr hperm m8 st8 hst8)
-    fun m9 sqOut _ hsq => ?_
+    (Transcript.squeezeFieldGadgetWith_causal hr hperm m9 st9 hst9)
+    fun m10 sqOut _ hsq => ?_
   simpa [Qout] using hsq.1
 
 theorem ivcStateHashGadgetWith_causal {stateArity ioArity k rate : Nat} (hr : 0 < rate)

@@ -201,7 +201,8 @@ end Selectors
 /-! ## 250-bit Cross-Field IVC State Hash and Limbs Bridge -/
 
 /-- Input shape for Nova's IVC state hash: public-parameter digest `ppDigest`, step counter `i`,
-initial state `z0`, current state `zi`, and running relaxed R1CS instance `U`.
+initial state `z0`, current state `zi`, running relaxed R1CS instance `U`, and per-step blinding
+salt `r` (D62 / AUD-18, matching `microsoft/Nova`'s `(vk, i, z_0, z_i, U, r_i)`).
 
 Unifies both Nova circuits:
 - Primary circuit: `stateArity = stepArity`, `ioArity = 2`, `k = 4`.
@@ -213,11 +214,12 @@ structure IVCStateHashInput (stateArity ioArity k : Nat) (α : Type) where
   z0 : Vector α stateArity
   zi : Vector α stateArity
   U : CycleRelaxedR1CSInstance ioArity k α
+  r : α
   deriving DecidableEq, Repr
 
 instance {stateArity ioArity k : Nat} : Shape (IVCStateHashInput stateArity ioArity k) where
   map f inp :=
-    ⟨f inp.ppDigest, f inp.i, inp.z0.map f, inp.zi.map f, Shape.map f inp.U⟩
+    ⟨f inp.ppDigest, f inp.i, inp.z0.map f, inp.zi.map f, Shape.map f inp.U, f inp.r⟩
 
 @[simp] theorem evalShape_ivcStateHashInput {F : Type} [PrimeField F]
     {stateArity ioArity k : Nat} (env : Env F)
@@ -227,7 +229,8 @@ instance {stateArity ioArity k : Nat} : Shape (IVCStateHashInput stateArity ioAr
        inp.i.eval env,
        inp.z0.map (Lin.eval env),
        inp.zi.map (Lin.eval env),
-       evalShape (In := CycleRelaxedR1CSInstance ioArity k) env inp.U⟩ := rfl
+       evalShape (In := CycleRelaxedR1CSInstance ioArity k) env inp.U,
+       inp.r.eval env⟩ := rfl
 
 /-- Output shape of the truncated cross-field IVC state hash: both the native field element
 `hNative` (`< 2 ^ hashBits`) and the exact same integer encoded as `k` little-endian `w`-bit
@@ -248,16 +251,17 @@ instance {k : Nat} : Shape (IVCHashOut k) where
 
 /-- Total number of field elements absorbed by the IVC state hash transcript:
 `ppDigest` (1) + `i` (1) + `z0` (`stateArity`) + `zi` (`stateArity`) + `U.commW` (3) +
-`U.commE` (3) + `U.u` (1) + `limbsVecFlat U.x` (`ioArity * k`) = `9 + 2 * stateArity + ioArity * k`. -/
+`U.commE` (3) + `U.u` (1) + `limbsVecFlat U.x` (`ioArity * k`) + `r` (1)
+= `10 + 2 * stateArity + ioArity * k` (D62 / AUD-18). -/
 def ivcStateHashAbsorbCount (stateArity ioArity k : Nat) : Nat :=
-  9 + 2 * stateArity + ioArity * k
+  10 + 2 * stateArity + ioArity * k
 
 section NativeIVCHash
 
 variable {F : Type} [PrimeField F]
 
 /-- Absorb an `IVCStateHashInput` (`ppDigest`, `i`, `z0`, `zi`, `U.commW`, `U.commE`, `U.u`,
-`limbsVecFlat U.x`) into a fresh SAFE pattern-bound duplex transcript
+`limbsVecFlat U.x`, `r`) into a fresh SAFE pattern-bound duplex transcript
 (`DomainTag.novaIVCStateIOPattern`, `DomainTag.novaIVCStateDomainSep`) and squeeze the full-field
 digest `hFull`. -/
 def ivcStateHashFullWith {stateArity ioArity k rate : Nat} (hr : 0 < rate)
@@ -274,7 +278,8 @@ def ivcStateHashFullWith {stateArity ioArity k rate : Nat} (hr : 0 < rate)
   let st6 := Transcript.absorbPointWith hr perm st5 inp.U.commE
   let st7 := Transcript.absorbFieldWith hr perm st6 inp.U.u
   let st8 := Transcript.absorbFieldsWith hr perm st7 (limbsVecFlat inp.U.x)
-  (Transcript.squeezeFieldWith hr perm st8).1
+  let st9 := Transcript.absorbFieldWith hr perm st8 inp.r
+  (Transcript.squeezeFieldWith hr perm st9).1
 
 /-- Concrete Poseidon-backed full-field IVC state hash. -/
 def ivcStateHashFull {stateArity ioArity k rate : Nat} (hr : 0 < rate)
@@ -306,9 +311,9 @@ section IVCHashGadgets
 variable {F H : Type} [PrimeField F]
 
 /-- In-circuit full-field IVC state hash: absorbs `ppDigest`, `i`, `z0`, `zi`, `U.commW`, `U.commE`,
-`U.u`, and `limbsVecFlat U.x` into a SAFE pattern-bound duplex `Transcript`
-(`DomainTag.novaIVCStateIOPattern`, `DomainTag.novaIVCStateDomainSep`) parameterized by `perm'`,
-and squeezes `hFull`. -/
+`U.u`, `limbsVecFlat U.x`, and blinding salt `r` (D62 / AUD-18) into a SAFE pattern-bound duplex
+`Transcript` (`DomainTag.novaIVCStateIOPattern`, `DomainTag.novaIVCStateDomainSep`) parameterized
+by `perm'`, and squeezes `hFull`. -/
 @[specialize] def ivcStateHashFullGadgetWith {stateArity ioArity k rate : Nat} (hr : 0 < rate)
     (perm' : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1)))
     (inp : IVCStateHashInput stateArity ioArity k (Lin F)) : Circuit F H (Lin F) :=
@@ -324,7 +329,8 @@ and squeezes `hFull`. -/
     let st6 ← Transcript.absorbPointGadgetWith hr perm' st5 inp.U.commE
     let st7 ← Transcript.absorbFieldGadgetWith hr perm' st6 inp.U.u
     let st8 ← Transcript.absorbFieldsGadgetWith hr perm' st7 (limbsVecFlat inp.U.x)
-    let (hFull, _) ← Transcript.squeezeFieldGadgetWith hr perm' st8
+    let st9 ← Transcript.absorbFieldGadgetWith hr perm' st8 inp.r
+    let (hFull, _) ← Transcript.squeezeFieldGadgetWith hr perm' st9
     pure hFull
 
 /-- End-to-end truncated cross-field IVC state hash gadget, compositionally parameterized over

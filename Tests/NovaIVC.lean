@@ -118,6 +118,8 @@ private def nonZeroBlinding (stepIdx : Nat) : BlindingSchedule where
   rT1 := VestaFp.ofNat (0x20003 + stepIdx * 131)
   rW2 := PallasFp.ofNat (0x30007 + stepIdx * 193)
   rT2 := PallasFp.ofNat (0x40009 + stepIdx * 257)
+  rNext1 := VestaFp.ofNat (0x5000b + stepIdx * 311)
+  rNext2 := PallasFp.ofNat (0x6000d + stepIdx * 373)
 
 private def shiftPallas (p : Lurk.Pallas.Affine) : Lurk.Pallas.Affine :=
   (p.toJacobian.add Lurk.Pallas.Jacobian.generator).toAffine
@@ -174,14 +176,30 @@ def run : IO Nat := do
      | .ok zi => zi == #v[cubicIter 5 z0[0]]
      | .error _ => false)
 
-  -- 3. Cubic step circuit (arity = 1): 1-step, 2-step, 5-step with NON-ZERO blinding (D50)
+  -- 3. Cubic step circuit (arity = 1): 1-step, 2-step, 5-step with NON-ZERO blinding (D50, D62)
+  let snarkZero1 ← unwrap! "cubic BlindingSchedule.zero step 1"
+    (RecursiveSNARK.init ppCubic z0 () BlindingSchedule.zero)
   let snarkB1 ← unwrap! "cubic blinded step 1"
     (RecursiveSNARK.init ppCubic z0 () (nonZeroBlinding 1))
-  expect "IVC cubic (blinded): 1-step verifies & preserves non-zero rW1/rE1/l_w2.rW"
+  let snarkB1AltSalt ← unwrap! "cubic blinded step 1 (alt salt)"
+    (RecursiveSNARK.init ppCubic z0 ()
+      { nonZeroBlinding 1 with
+        rNext1 := (nonZeroBlinding 1).rNext1 + 1
+        rNext2 := (nonZeroBlinding 1).rNext2 + 1 })
+  expect "IVC cubic (blinded): 1-step verifies & preserves non-zero rW1/rE1/l_w2.rW/ri1/ri2"
     (snarkB1.rW1.rW != 0 && snarkB1.rW1.rE != 0 && snarkB1.l_w2.rW != 0 &&
+     snarkB1.ri1 != 0 && snarkB1.ri2 != 0 &&
      match RecursiveSNARK.verify ppCubic snarkB1 1 z0 with
      | .ok zi => zi == #v[cubicIter 1 z0[0]]
      | .error _ => false)
+  -- AUD-18 / D62: random rNext1/rNext2 randomize h1Out & h2Out at i = 0 → 1 (even with identical Pedersen blindings)
+  expect "IVC (AUD-18 / D62): rNext1/rNext2 randomize h1Out & h2Out at i = 0 → 1 and still verify"
+    (snarkB1.l_u2.x[0]! != snarkZero1.l_u2.x[0]! &&
+     snarkB1.l_u2.x[1]! != snarkZero1.l_u2.x[1]! &&
+     snarkB1.l_u2.x[0]! != snarkB1AltSalt.l_u2.x[0]! &&
+     snarkB1.l_u2.x[1]! != snarkB1AltSalt.l_u2.x[1]! &&
+     !isError (RecursiveSNARK.verify ppCubic snarkZero1 1 z0) &&
+     !isError (RecursiveSNARK.verify ppCubic snarkB1AltSalt 1 z0))
 
   let snarkB2 ← unwrap! "cubic blinded step 2"
     (RecursiveSNARK.step ppCubic snarkB1 () (nonZeroBlinding 2))
@@ -190,6 +208,14 @@ def run : IO Nat := do
      match RecursiveSNARK.verify ppCubic snarkB2 2 z0 with
      | .ok zi => zi == #v[cubicIter 2 z0[0]]
      | .error _ => false)
+  -- AUD-18 / D62: rU2.x[0] / rU2.u at step 2 no longer leaks unblinded H_P(pp, 1, z0, z1, default, 0)
+  let unblindedH1Step1 := ivcHashPrimary ppCubic.digest.primary 1 z0
+    #v[cubicIter 1 z0[0]] (Lurk.Nova.Vesta.RelaxedR1CSInstance.default 2).toCycleInstance 0
+  let recoveredH1 := snarkB2.rU2.x[0]! * snarkB2.rU2.u.inv
+  expect "IVC (AUD-18 / D62): 2-step rU2.x[0]/rU2.u is blinded and does not match unblinded H_P(z1)"
+    (snarkB2.rU2.u != 0 &&
+     recoveredH1.toNat != unblindedH1Step1.toNat &&
+     recoveredH1.toNat == snarkB1.l_u2.x[0]!.toNat)
 
   let mut snarkB5 := snarkB2
   for k in [3:6] do
@@ -285,13 +311,17 @@ def run : IO Nat := do
     (isError (RecursiveSNARK.verify ppCubic
       { snarkB2 with l_w2 := { snarkB2.l_w2 with rW := snarkB2.l_w2.rW + 1 } } 2 z0))
 
-  -- 4d. Tampered public I/O hashes l_u2.x[0], l_u2.x[1]
+  -- 4d. Tampered public I/O hashes l_u2.x[0], l_u2.x[1] and blinding salts ri1, ri2 (D62 / AUD-18)
   expect "IVC (neg): rejects tampered l_u2.x[0]"
     (isError (RecursiveSNARK.verify ppCubic
       { snarkB2 with l_u2 := { snarkB2.l_u2 with x := bumpArray snarkB2.l_u2.x 0 } } 2 z0))
   expect "IVC (neg): rejects tampered l_u2.x[1]"
     (isError (RecursiveSNARK.verify ppCubic
       { snarkB2 with l_u2 := { snarkB2.l_u2 with x := bumpArray snarkB2.l_u2.x 1 } } 2 z0))
+  expect "IVC (neg, AUD-18): rejects tampered snark.ri1"
+    (isError (RecursiveSNARK.verify ppCubic { snarkB2 with ri1 := snarkB2.ri1 + 1 } 2 z0))
+  expect "IVC (neg, AUD-18): rejects tampered snark.ri2"
+    (isError (RecursiveSNARK.verify ppCubic { snarkB2 with ri2 := snarkB2.ri2 + 1 } 2 z0))
 
   -- 4e. PublicParams encapsulation, digest-tampering rejection, CK binding & cross-circuit ppDigest (D63 / AUD-19)
   expect "IVC: honest PublicParams passes isValid and has matching cross-field digest"

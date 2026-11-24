@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-125] Add per-step blinding salt r_i / r_next to IVC state hashes (AUD-18 / D62) (2026-11-24)
+
+- **State hash salt absorption (`Lurk/Nova/AugmentedGadgets.lean`, `IVCStateHashInput.r`, `ivcStateHashAbsorbCount`, `ivcStateHashFullWith`, `ivcStateHashFullGadgetWith`)**:
+  Verify `r` placement in the SAFE `"IVCS"` sponge and updated IOPattern absorb count
+  (`10 + 2*stateArity + ioArity*k`, fitting in the existing rate-2 spare lane with 0 extra
+  Poseidon permutations/constraints).
+- **Augmented circuit & IVC salt threading (`Lurk/Nova/Augmented.lean`, `Lurk/Nova/IVC.lean`)**:
+  Verify base-case vs. recursive-step `r_i`/`r_next` threading in `PrimaryAdvice`,
+  `SecondaryAdvice`, `primaryAugmentedBody`, `secondaryAugmentedBody`, `BlindingSchedule`
+  (`rNext1`/`rNext2`, `BlindingSchedule.zero`), and `RecursiveSNARK.{proveStep,verify}` (`rNext`
+  blinded into `hOut` at `i = 0` and `i ≥ 1`; `ri` verified in `hIn` on `i ≥ 1` and checked in
+  `RecursiveSNARK.verify` against `l_u2.x[0]`/`l_u2.x[1]`), plus the 2-step `rU2.x[0]/rU2.u`
+  non-leakage and tamper-rejection tests in `Tests/NovaIVC.lean`.
+- **Updated formal proofs (`proofs/LurkProofs/Gadgets/NovaAugmented.lean`, `proofs/LurkProofs/Causality/NovaAugmented.lean`)**:
+  Verify updated `Spec`/`GadgetCausal`/`Verified` statements for `IVCStateHashInput.r` with
+  standard Lean axioms only.
+
 ## [RG-124] Enforce StepCircuit no-raw-pubInput contract and define LawfulStepCircuit (AUD-22) (2026-11-24)
 
 - **Dual-synthesis contract & build-time `.pub`-free validation (`Lurk/Nova/Augmented.lean`, `Lurk/Nova/IVC.lean`)**:
