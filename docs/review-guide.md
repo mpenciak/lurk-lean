@@ -29,6 +29,29 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-130] Verify Nova primary and secondary augmented step circuits (2026-11-24)
+
+- **Concrete Pasta parameter instantiations (`proofs/LurkProofs/Nova/Augmented.lean`, AUD-31)**:
+  Verify `vesta_cycleNovaNIFSVerifyCheckedCompact_verified`,
+  `pallas_cycleNovaNIFSVerifyCheckedCompact_verified`, `vesta_ivcStateHashCompact_verified`,
+  `pallas_ivcStateHashCompact_verified`, and `pallas_assertNativeMatchesLimbs_verified` match the
+  concrete Pasta parameters `(64, 66, 4, 255, 128, 250)` and moduli `pLimbsVesta` / `qLimbsPallas`
+  in `Lurk/Nova/Augmented.lean` exactly.
+- **Secondary augmented circuit (`proofs/LurkProofs/Nova/Augmented.lean`, `secondaryAugmentedProp`, `secondaryAugmentedAdvice`, `compileSecondaryAugmented_{sound,sound_raw,complete}`)**:
+  Verify the soundness boundary — base case (`i = 0`), recursive D62 salt binding (`ri` / `rNext`),
+  unconditional `onCurve` / canonical `u1.x < Pasta.q` prover checks, `assertNativeMatchesLimbs 64 250`
+  on `pubIO[0]`, and NIFS fold + `CycleRunningValid` preservation conditional on
+  `CycleRunningValid Pallas.b 64 U1` (unconditional in base case, inductively discharged in
+  `IVC.lean`).
+- **Primary augmented circuit (`proofs/LurkProofs/Nova/Augmented.lean`, `primaryAugmentedProp`, `primaryAugmentedAdvice`, `compilePrimaryAugmented_{sound,sound_raw,complete}`)**:
+  Verify composition over `LawfulStepCircuit step stepSpec` (`StepContract.lean`), base-case reset
+  (`U2Next = default`, `zi = z0`, `pubIO[1] = 0`), recursive D62 salt binding (`ri` / `rNext`),
+  injective cross-field forwarding `pubIO[1].toNat = limbsToNat 64 u2.x[1]` via `Pasta.p < Pasta.q`,
+  and the universal completeness condition `∀ zNext, stepSpec.post h.zi zNext → pubIO[0] = ...` in
+  `primaryAugmentedAdvice`.
+- **Root proofs export (`proofs/LurkProofs.lean`)**: Verify `LurkProofs.Nova.Augmented` is exported
+  cleanly with zero warnings and standard Lean axioms only (`[propext, Classical.choice, Quot.sound]`).
+
 ## [RG-129] Enforce SAFE IOPattern count bounds and transcript pattern tracking (AUD-36) (2026-11-24)
 
 - **SAFE IOPattern validation (`Lurk/Gadgets/DomainTag.lean`, `SpongeOp.valid`, `IOPattern.normalize`, `IOPattern.valid`, `ioPatternTag?`)**:
