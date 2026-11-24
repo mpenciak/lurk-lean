@@ -29,6 +29,27 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-136] Verify signed-bucket Pippenger MSM and Pedersen commitments (AUD-23 / E7) (2026-11-24)
+
+- **Signed-digit recoding & XYZZ algebra (`proofs/LurkProofs/Curve/MSM.lean`, `MSM.signedDigitInt_sum_eq`, `xyzz{Double,AddMixed,Add,ToJac}_spec`, `{Pallas,Vesta}.FlatXYZZ.{Valid,toJacobian_ofFp,toWeierstrass_double,toWeierstrass_addMixed,toWeierstrass_add}`)**:
+  Verify the signed-digit telescoping identity holds for all scalars `< 2^255` and `c ∈ [2, 63]`
+  with zero final carry, and that `toJacobian_ofFp` establishes the AUD-37 fallback branch in
+  `FlatXYZZ.toJacobian` is unreachable under canonical limbs.
+- **Pippenger MSM & pre-packed equivalence (`proofs/LurkProofs/Curve/MSM.lean`, `{Pallas,Vesta}.{msm_toWeierstrass,msmWithWindowSplits_toWeierstrass,msmPrepacked_toWeierstrass,msmPrepacked_eq_msm,msm_eq_msmNaive}`)**:
+  Verify the minimal `min bases.size scalars.size * 64 < USize.size` precondition (required by the
+  `USize` overflow guard in `accumChunk*` / `accumPrepackedChunk*`) and that
+  `msmPrepacked (packBases bases) scalars` agrees with `msm` on `toWeierstrass`, `toAffine`, and
+  `Jacobian.eq` across all sizes (including `n = 1` and `n ≥ 32768` 3-way sub-window split).
+- **Pedersen evaluation & homomorphism (`proofs/LurkProofs/Curve/MSM.lean`, `{Pallas,Vesta}.{GeneratorParams.Valid,commitBlindedAffine_toWeierstrass,commitBlindedAffine_homomorphic,commitBlindedAffine_homomorphic_affine}`)**:
+  Verify `GeneratorParams.Valid` (`packedBases.size = gens.size * 64 → packedBases = packBases gens`,
+  implied by `isValidPackedBases`), note that linear Pedersen evaluation `commitBlindedAffine_toWeierstrass`
+  is unconditional, while modular additive homomorphism `commitBlindedAffine_homomorphic` carries
+  explicit generator curve-order hypotheses (`Pasta.q • G_i = 0, Pasta.q • H = 0` on Pallas;
+  `Pasta.p • ... = 0` on Vesta) since `#E(𝔽_p) = q` / `#E(𝔽_q) = p` is not yet formalized in
+  Mathlib.
+- **Root proofs export (`proofs/LurkProofs.lean`)**: Verify `LurkProofs.Curve.MSM` is exported
+  cleanly with zero warnings and standard Lean axioms only (`[propext, Classical.choice, Quot.sound]`).
+
 ## [RG-135] Enforce ShortSyms and Expr.WellFormed at runtime (AUD-32) (2026-11-24)
 
 - **Runtime well-formedness & short-symbol checkers (`Lurk/Lang/AST.lean`, `Lurk/Lang/Parser.lean`, `Lurk/Lang/Elaborate.lean`, `Lurk/VM/StepCircuit.lean`, AUD-32)**:
