@@ -540,6 +540,81 @@ def run : IO Nat := do
      !(Expr.val (.cons (.num 1) (.sym sym94))).hasShortSyms &&
      !(Expr.val (.closure (.val (.sym sym94)) [])).hasShortSyms)
 
+  -- =========================================================================
+  -- 16. AUD-33: Verified `Store.reifyVal` re-hashes symbols and pairs
+  -- =========================================================================
+  let yesHash := hashSym "yes"
+  let yesPtr : Ptr VestaFp := ⟨Tag.sym, yesHash⟩
+  let stTamperedSym : Store := { Store.empty with syms := ({} : Std.HashMap VestaFp String).insert yesHash "no" }
+  expect failed "aud33/reifyVal-rejects-tampered-sym"
+    (stTamperedSym.reifyVal 64 yesPtr == none)
+
+  let stTamperedT : Store := { Store.empty with syms := ({} : Std.HashMap VestaFp String).insert tSymHash "false" }
+  expect failed "aud33/reifyVal-rejects-tampered-t-sym"
+    (stTamperedT.reifyVal 64 tPtr == none)
+  expect failed "aud33/reifyVal-accepts-default-t-sym"
+    (Store.empty.reifyVal 64 tPtr == some (.sym "t"))
+
+  let nilSymPtr : Ptr VestaFp := ⟨Tag.sym, hashSym "nil"⟩
+  let stNilSym : Store := { Store.empty with syms := ({} : Std.HashMap VestaFp String).insert nilSymPtr.hash "nil" }
+  expect failed "aud33/reifyVal-rejects-unnormalized-sym-nil"
+    (stNilSym.reifyVal 64 nilSymPtr == none)
+
+  let (pLongSym, stLongSym) := Store.empty.internSym sym94
+  expect failed "aud33/reifyVal-rejects-overlong-sym"
+    (stLongSym.reifyVal 64 pLongSym == none)
+
+  expect failed "aud33/reifyVal-rejects-non-canonical-nil-and-u64"
+    (Store.empty.reifyVal 64 ⟨Tag.nil, 1⟩ == none &&
+     Store.empty.reifyVal 64 ⟨Tag.u64, VestaFp.ofNat (2 ^ 64)⟩ == none)
+
+  let (pCons, stCons) := Store.empty.internVal (.cons (numV 1) (numV 2))
+  let stTamperedCons : Store :=
+    { stCons with pairs := stCons.pairs.insert pCons.hash (⟨Tag.num, VestaFp.ofNat 99⟩, ⟨Tag.num, VestaFp.ofNat 100⟩) }
+  expect failed "aud33/reifyVal-rejects-tampered-cons-preimage"
+    (stCons.reifyVal 64 pCons == some (.cons (numV 1) (numV 2)) &&
+     stTamperedCons.reifyVal 64 pCons == none)
+
+  let sampleBody : Expr :=
+    .if_ (.var 0) (.binop .add (.var 0) (.val (numV 1))) (.val (.sym "yes"))
+  let sampleClos : Val := .closure sampleBody [numV 7]
+  let (pClos, stClos) := Store.empty.internVal sampleClos
+  expect failed "aud33/reifyVal-roundtrips-honest-closure"
+    (stClos.reifyVal 64 pClos == some sampleClos)
+
+  let stTamperedClos : Store :=
+    { stClos with pairs := stClos.pairs.insert pClos.hash (⟨Tag.var, 0⟩, envEmptyPtr) }
+  expect failed "aud33/reifyVal-rejects-tampered-closure-pair"
+    (stTamperedClos.reifyVal 64 pClos == none)
+
+  let (pRecClos, stRecClos) := Store.empty.internVal (.recClosure (.var 0) [numV 9])
+  let stTamperedRecClos : Store :=
+    { stRecClos with pairs := stRecClos.pairs.insert pRecClos.hash (⟨Tag.var, 1⟩, envEmptyPtr) }
+  expect failed "aud33/reifyVal-rejects-tampered-recClosure-pair"
+    (stRecClos.reifyVal 64 pRecClos == some (.recClosure (.var 0) [numV 9]) &&
+     stTamperedRecClos.reifyVal 64 pRecClos == none)
+
+  -- Tamper inner envCons pair inside closure
+  let pEnv := encodeEnv [numV 7]
+  let stTamperedEnv : Store :=
+    { stClos with pairs := stClos.pairs.insert pEnv.hash (⟨Tag.num, VestaFp.ofNat 999⟩, envEmptyPtr) }
+  expect failed "aud33/reifyVal-rejects-tampered-env-pair"
+    (stTamperedEnv.reifyVal 64 pClos == none)
+
+  -- Tamper inner ifExpr Tag.pair branches node inside closure
+  let pBranches := mkPair (encodeExpr (.binop .add (.var 0) (.val (numV 1)))) (encodeExpr (.val (.sym "yes")))
+  let stTamperedIfBranches : Store :=
+    { stClos with pairs := stClos.pairs.insert pBranches.hash (nilPtr, nilPtr) }
+  expect failed "aud33/reifyVal-rejects-tampered-if-branches-pair"
+    (stTamperedIfBranches.reifyVal 64 pClos == none)
+
+  -- Tamper inner binopExpr Tag.pair args node inside closure
+  let pBinArgs := mkPair (encodeExpr (.var 0)) (encodeExpr (.val (numV 1)))
+  let stTamperedBinArgs : Store :=
+    { stClos with pairs := stClos.pairs.insert pBinArgs.hash (⟨Tag.num, 0⟩, ⟨Tag.num, 0⟩) }
+  expect failed "aud33/reifyVal-rejects-tampered-binop-args-pair"
+    (stTamperedBinArgs.reifyVal 64 pClos == none)
+
   let numFailed ← failed.get
   IO.println s!"Tests.LurkVM: {if numFailed == 0 then "ALL PASSED" else s!"{numFailed} FAILED"}"
   return numFailed

@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-139] Split public LurkProof from prover report and verify reifyVal (AUD-33) (2026-11-24)
+
+- **Verified reification (`Lurk/VM/Store.lean`, `lookupVerifiedPair`, `reifyVal`, `reifyExpr`, `reifyEnv`)**:
+  Verify every `pairs` / `syms` lookup re-hashes its preimage and enforces canonical `nil` (`hash = 0`),
+  `u64` (`hash < 2^64`), non-`"nil"`, and `≤ 93`-byte symbol invariants so any returned `Val`
+  satisfies `encodeVal v = p`.
+- **Public proof vs. prover report split (`Lurk/VM/StepCircuit.lean`, `LurkProof`, `LurkProveReport`, `proveWithRC`, `prove`)**:
+  Verify `LurkProof` carries only public proof fields (`snark`, `z0`, `zOut`, `numCycles` — no
+  `store`, `numSteps`, or `rc`), cleanly separated from `LurkProveReport`, and confirm the `E8`
+  zero-knowledge caveat for `hide` is accurately stated.
+- **Tampered-store tests (`Tests/LurkVM.lean`, section 16)**: Verify tampered
+  `syms[hashSym "yes"] := "no"`, tampered `tSymHash`, unnormalized `"nil"`, `>93`-byte sym,
+  non-canonical `nil`/`u64`, and tampered `cons`/`closure`/`recClosure`/`env`/`ifExpr`/`binopExpr`
+  pair preimages all return `none`.
+
 ## [RG-138] Verify native Nova RecursiveSNARK IVC completeness and soundness (AUD-23) (2026-11-24)
 
 - **Multi-step IVC completeness (`proofs/LurkProofs/Nova/IVC.lean`, `CompiledPublicParams`, `IVCVerifyProp`, `IVCInvariant`, `RecursiveSNARK.{proveSteps_complete,verify_eq_ok_iff,verifyChecked_eq_ok_iff}`)**:

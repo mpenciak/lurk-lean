@@ -209,6 +209,9 @@ def evalSExprWithState (state : ReplState) (s : SExpr) : Except String EvalResul
 structure ProveReport where
   pp           : Nova.PublicParams 6 Store
   proof        : LurkProof
+  numSteps     : Nat
+  rc           : Nat := 1
+  completed    : Bool := true
   verified     : Bool
   setupMs      : Nat
   proveMs      : Nat
@@ -233,18 +236,21 @@ def proveAndVerifyExpr (ppCache : Option (Nova.PublicParams 6 Store))
   let setupMs := t1 - t0
   match Lurk.VM.prove pp expr fuel initComms with
   | .error err => return .error s!"Nova prove failed: {err}"
-  | .ok proof =>
+  | .ok proveRep =>
     let t2 ← IO.monoMsNow
     let proveMs := t2 - t1
+    let proof := proveRep.proof
     let verified := proof.verify pp
     let t3 ← IO.monoMsNow
     let verifyMs := t3 - t2
     let isErrorState := proof.zOut[4] == Tag.error
     let finalVal? :=
       if isErrorState then none
-      else proof.store.reifyVal 1024 ⟨proof.zOut[0], proof.zOut[1]⟩
+      else proveRep.store.reifyVal 1024 ⟨proof.zOut[0], proof.zOut[1]⟩
     return .ok {
-      pp, proof, verified, setupMs, proveMs, verifyMs, finalVal?, isErrorState
+      pp, proof, numSteps := proveRep.numSteps, rc := proveRep.rc,
+      completed := proveRep.completed, verified, setupMs, proveMs, verifyMs,
+      finalVal?, isErrorState
     }
 
 /-- Format a `ProveReport` into a concise human-readable summary. -/
@@ -260,7 +266,7 @@ def formatProveReport (r : ProveReport) (reusedPP : Bool) : String :=
   let secondaryCons := r.pp.shapeSecondary.numCons
   let stepCons := r.pp.compiledStep.shape.numConstraints
   String.intercalate "\n" [
-    s!"[{r.proof.numSteps} iterations] => {valStr}",
+    s!"[{r.numSteps} iterations] => {valStr}",
     s!"Constraints : step={stepCons}, primary={primaryCons}, secondary={secondaryCons}",
     s!"Timing      : setup={setupStr}, prove={r.proveMs} ms, verify={r.verifyMs} ms",
     s!"Proof       : {status}"
@@ -540,7 +546,7 @@ partial def evalMetaCmd (state : ReplState) (cmd : String) (args : List SExpr) :
         return .ok (state', {
           output := some (formatProveReport report reusedPP)
           val? := report.finalVal?
-          steps? := some report.proof.numSteps
+          steps? := some report.numSteps
         })
   | "prove", _ =>
     return .error "usage: !(prove <expr>)"

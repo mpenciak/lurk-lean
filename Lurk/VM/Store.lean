@@ -237,21 +237,38 @@ def op2OfPtr? (p : Ptr VestaFp) : Option Lang.Op2 :=
     | 12 => some .ge
     | _ => none
 
+/-- Look up a pair preimage in `s.pairs` and re-hash it to confirm `Lang.hashPair a b == h`
+(`AUD-33`). Prevents a tampered or adversarial `Store` from substituting forged pair children
+during reification. -/
+def lookupVerifiedPair (s : Store) (h : VestaFp) : Option (Ptr VestaFp × Ptr VestaFp) := do
+  let (a, b) ← s.pairs[h]?
+  if Lang.hashPair a b == h then some (a, b) else none
+
 mutual
-  /-- Reify a value pointer back to `Lang.Val` using `s.pairs` and `s.syms` (bounded by `fuel`). -/
+  /-- Reify a value pointer back to `Lang.Val` using `s.pairs` and `s.syms` (bounded by `fuel`),
+  re-hashing every pair and symbol preimage and enforcing canonical `nil`, `u64`, non-`"nil"`
+  symbol, and `maxSymUtf8Bytes` invariants (`AUD-33`).
+
+  Any value returned as `some v` satisfies `v.isWellFormed = true`, `v.hasShortSyms = true`, and
+  `Lang.encodeVal v = p`. -/
   def reifyVal (s : Store) : Nat → Ptr VestaFp → Option Lang.Val
     | 0, _ => none
     | fuel + 1, p =>
       if p.tag == Tag.nil then
         if p.hash == 0 then some .nil else none
       else if p.tag == Tag.cons then do
-        let (pCar, pCdr) ← s.pairs[p.hash]?
+        let (pCar, pCdr) ← s.lookupVerifiedPair p.hash
         let car ← reifyVal s fuel pCar
         let cdr ← reifyVal s fuel pCdr
         some (.cons car cdr)
       else if p.tag == Tag.sym then
         match s.syms[p.hash]? with
-        | some name => some (.sym name)
+        | some name =>
+          if name != "nil" && name.utf8ByteSize <= Lang.maxSymUtf8Bytes &&
+              Lang.hashSym name == p.hash then
+            some (.sym name)
+          else
+            none
         | none => if p.hash == tSymHash then some (.sym "t") else none
       else if p.tag == Tag.num then
         some (.num p.hash)
@@ -261,62 +278,63 @@ mutual
       else if p.tag == Tag.comm then
         some (.comm p.hash)
       else if p.tag == Tag.closure then do
-        let (pBody, pEnv) ← s.pairs[p.hash]?
+        let (pBody, pEnv) ← s.lookupVerifiedPair p.hash
         let body ← reifyExpr s fuel pBody
         let env ← reifyEnv s fuel pEnv
         some (.closure body env)
       else if p.tag == Tag.recClosure then do
-        let (pFnBody, pEnv) ← s.pairs[p.hash]?
+        let (pFnBody, pEnv) ← s.lookupVerifiedPair p.hash
         let fnBody ← reifyExpr s fuel pFnBody
         let env ← reifyEnv s fuel pEnv
         some (.recClosure fnBody env)
       else
         none
 
-  /-- Reify an expression pointer back to `Lang.Expr` using `s.pairs` and `s.syms`. -/
+  /-- Reify an expression pointer back to `Lang.Expr` using `s.pairs` and `s.syms`, re-hashing
+  every pair preimage (`AUD-33`). -/
   def reifyExpr (s : Store) : Nat → Ptr VestaFp → Option Lang.Expr
     | 0, _ => none
     | fuel + 1, p =>
       if p.tag == Tag.var then
         some (.var p.hash.toNat)
       else if p.tag == Tag.lam then do
-        let (pBody, pNil) ← s.pairs[p.hash]?
+        let (pBody, pNil) ← s.lookupVerifiedPair p.hash
         if pNil != nilPtr then none
         let body ← reifyExpr s fuel pBody
         some (.lam body)
       else if p.tag == Tag.app then do
-        let (pFn, pArg) ← s.pairs[p.hash]?
+        let (pFn, pArg) ← s.lookupVerifiedPair p.hash
         let fn ← reifyExpr s fuel pFn
         let arg ← reifyExpr s fuel pArg
         some (.app fn arg)
       else if p.tag == Tag.let_ then do
-        let (pRhs, pBody) ← s.pairs[p.hash]?
+        let (pRhs, pBody) ← s.lookupVerifiedPair p.hash
         let rhs ← reifyExpr s fuel pRhs
         let body ← reifyExpr s fuel pBody
         some (.let_ rhs body)
       else if p.tag == Tag.letrec then do
-        let (pFnBody, pBody) ← s.pairs[p.hash]?
+        let (pFnBody, pBody) ← s.lookupVerifiedPair p.hash
         let fnBody ← reifyExpr s fuel pFnBody
         let body ← reifyExpr s fuel pBody
         some (.letrec fnBody body)
       else if p.tag == Tag.ifExpr then do
-        let (pCond, pBranches) ← s.pairs[p.hash]?
+        let (pCond, pBranches) ← s.lookupVerifiedPair p.hash
         if pBranches.tag != Tag.pair then none
-        let (pT, pE) ← s.pairs[pBranches.hash]?
+        let (pT, pE) ← s.lookupVerifiedPair pBranches.hash
         let cond ← reifyExpr s fuel pCond
         let t ← reifyExpr s fuel pT
         let e ← reifyExpr s fuel pE
         some (.if_ cond t e)
       else if p.tag == Tag.unopExpr then do
-        let (pOp, pArg) ← s.pairs[p.hash]?
+        let (pOp, pArg) ← s.lookupVerifiedPair p.hash
         let op ← op1OfPtr? pOp
         let arg ← reifyExpr s fuel pArg
         some (.unop op arg)
       else if p.tag == Tag.binopExpr then do
-        let (pOp, pArgs) ← s.pairs[p.hash]?
+        let (pOp, pArgs) ← s.lookupVerifiedPair p.hash
         let op ← op2OfPtr? pOp
         if pArgs.tag != Tag.pair then none
-        let (pA1, pA2) ← s.pairs[pArgs.hash]?
+        let (pA1, pA2) ← s.lookupVerifiedPair pArgs.hash
         let a1 ← reifyExpr s fuel pA1
         let a2 ← reifyExpr s fuel pA2
         some (.binop op a1 a2)
@@ -324,14 +342,15 @@ mutual
         let v ← reifyVal s fuel p
         some (.val v)
 
-  /-- Reify an environment pointer back to `List Lang.Val` using `s.pairs` and `s.syms`. -/
+  /-- Reify an environment pointer back to `List Lang.Val` using `s.pairs` and `s.syms`,
+  re-hashing every pair preimage (`AUD-33`). -/
   def reifyEnv (s : Store) : Nat → Ptr VestaFp → Option (List Lang.Val)
     | 0, _ => none
     | fuel + 1, p =>
       if p.tag == Tag.envEmpty then
         if p.hash == 0 then some [] else none
       else if p.tag == Tag.envCons then do
-        let (pV, pRest) ← s.pairs[p.hash]?
+        let (pV, pRest) ← s.lookupVerifiedPair p.hash
         let v ← reifyVal s fuel pV
         let rest ← reifyEnv s fuel pRest
         some (v :: rest)

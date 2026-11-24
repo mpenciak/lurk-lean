@@ -644,15 +644,36 @@ def lurkStepCircuit : Nova.StepCircuitWithAdvice 6 Store where
 def lurkMultiStepCircuit (rc : Nat) : Nova.StepCircuitWithAdvice 6 Store where
   synthesize proj zIn := lurkMultiStepBody proj rc zIn
 
-/-- End-to-end Nova IVC proof bundle for a Lurk execution trace. -/
+/-- Public Nova IVC proof bundle for a Lurk execution trace (`AUD-33`).
+
+Contains only the public proof data (`snark`, `z0`, `zOut`, `numCycles`) and omits the prover's
+private `Store` (commitment secrets/payloads and heap preimages) as well as unauthenticated
+execution metadata (`numSteps`, `rc`). Note that `numCycles` is an upper bound on non-stutter
+cycles because `Tag.terminal` and `Tag.error` stutter (`s ↦ s`, `D56`).
+
+**Zero-knowledge caveat (`AUD-33`)**: `Nova.RecursiveSNARK` carries the folded witness vectors
+(`rW1`, `rW2`, `l_w2`) in the clear. Until milestone `E8` adds a zero-knowledge `CompressedSNARK`
+(Spartan + IPA), `hide` provides **no zero-knowledge privacy** against a holder of a `LurkProof`
+/ `RecursiveSNARK`: commitment secrets and private witnesses can be recovered directly from the
+folded witness. -/
 structure LurkProof where
   snark     : Nova.RecursiveSNARK 6
   z0        : Vector VestaFp 6
   zOut      : Vector VestaFp 6
-  numSteps  : Nat
+  numCycles : Nat
+
+/-- Prover-side output of `prove` / `proveWithRC` (`AUD-33`).
+
+Separates the public `proof : LurkProof` from the prover's private `store` (which retains
+commitment secrets/payloads and pair preimages needed to reify outputs locally) and unauthenticated
+execution metadata (`numSteps`, `rc`, `completed`). Do not treat `LurkProveReport` or `store` as a
+public proof artifact. -/
+structure LurkProveReport where
+  proof     : LurkProof
   store     : Store
+  numSteps  : Nat
   rc        : Nat := 1
-  numCycles : Nat := numSteps
+  completed : Bool := true
 
 /-- Compile `lurkStepCircuit` (`rc = 1`) and generate Pallas/Vesta Nova `PublicParams`. -/
 def setup : Except String (Nova.PublicParams 6 Store) :=
@@ -694,10 +715,16 @@ where
 
 /-- Execute `expr` via `ptrRunCheckpoints` with `rc ≥ 1` frames per Nova IVC cycle to collect the
 full content-addressed `Store`, step count `numSteps ≥ 1`, and per-cycle checkpoints `zNext?`,
-then prove all `numCycles = (numSteps + rc - 1) / rc` cycles using `Nova.RecursiveSNARK`. -/
+then prove all `numCycles = (numSteps + rc - 1) / rc` cycles using `Nova.RecursiveSNARK`.
+
+Returns a prover-side `LurkProveReport` separating the public `proof : LurkProof` from the private
+`store` and local execution metadata (`AUD-33`).
+
+**Zero-knowledge caveat (`AUD-33`)**: Until milestone `E8` (`CompressedSNARK`), `hide` provides no
+zero-knowledge privacy against any party holding the returned `RecursiveSNARK` / `LurkProof`. -/
 def proveWithRC (rc : Nat) (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel : Nat)
     (initComms : Lang.CommMap := {}) (blinding : Nova.BlindingSchedule := {}) :
-    Except String LurkProof := do
+    Except String LurkProveReport := do
   if rc == 0 then
     throw "Lurk.VM.proveWithRC: rc must be > 0"
   if fuel == 0 then
@@ -724,13 +751,17 @@ def proveWithRC (rc : Nat) (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (
   let zOut := pEnd.toVec
   if snark.zi != zOut then
     throw "Lurk.VM.proveWithRC: final Nova IVC state does not match pointer VM output"
-  pure { snark, z0, zOut, numSteps, store := fullStore, rc, numCycles }
+  let completed := pEnd.cont.tag == Tag.terminal || pEnd.cont.tag == Tag.error
+  pure { proof := { snark, z0, zOut, numCycles }, store := fullStore, numSteps, rc, completed }
 
 /-- Execute `expr` via `ptrRunCheckpoints 1` (`rc = 1`) and prove all `N` steps using
-`Nova.RecursiveSNARK` with `zNext?` pre-supplied from the native pointer VM. -/
+`Nova.RecursiveSNARK` with `zNext?` pre-supplied from the native pointer VM.
+
+**Zero-knowledge caveat (`AUD-33`)**: Until milestone `E8` (`CompressedSNARK`), `hide` provides no
+zero-knowledge privacy against any party holding the returned `RecursiveSNARK` / `LurkProof`. -/
 def prove (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel : Nat)
     (initComms : Lang.CommMap := {}) (blinding : Nova.BlindingSchedule := {}) :
-    Except String LurkProof :=
+    Except String LurkProveReport :=
   proveWithRC 1 pp expr fuel initComms blinding
 
 /-- Verify a Nova `RecursiveSNARK` against `(pp, numCycles, z0, zOut)`. -/
