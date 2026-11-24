@@ -198,6 +198,24 @@ def run : IO Nat := do
   checkNovaAdversarialFails "non-canonical-nil"
     (.if_ (.unop .open_ (.val (.comm cBadNilPtr.hash))) (.val (numV 1)) (.val (numV 2))) stBadNil 8
 
+  -- 7. AUD-32: `prove` / `proveWithRC` reject ill-formed expressions and >93-byte symbols
+  let sym94 := String.ofList (List.replicate 94 'a')
+  let sym200 := String.ofList (List.replicate 200 'a')
+  let checkProveRejected (name : String) (e : Expr) (initComms : CommMap := {}) : IO Unit := do
+    match Lurk.VM.prove pp e 10 initComms with
+    | .error _ => expect failed s!"LurkNovaIVC/aud32-{name}" true
+    | .ok _ =>
+      IO.println s!"  [aud32/{name}] unexpected prove success"
+      expect failed s!"LurkNovaIVC/aud32-{name}" false
+  checkProveRejected "var-pasta-q-rejected" (.var Pasta.q)
+  checkProveRejected "sym-nil-rejected" (.val (.sym "nil"))
+  checkProveRejected "sym-94-bytes-rejected" (.val (.sym sym94))
+  checkProveRejected "sym-200-bytes-rejected" (.val (.sym sym200))
+  let badCommsWF : CommMap := ({} : CommMap).insert 0 (0, .sym "nil")
+  let badCommsLong : CommMap := ({} : CommMap).insert 0 (0, .sym sym94)
+  checkProveRejected "initComms-ill-formed-rejected" (.val (numV 1)) badCommsWF
+  checkProveRejected "initComms-long-sym-rejected" (.val (numV 1)) badCommsLong
+
   let numFailed ← failed.get
   IO.println s!"Tests.LurkNovaIVC: {if numFailed == 0 then "ALL PASSED" else s!"{numFailed} FAILED"}"
   return numFailed

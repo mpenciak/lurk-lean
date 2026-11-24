@@ -702,6 +702,15 @@ def proveWithRC (rc : Nat) (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (
     throw "Lurk.VM.proveWithRC: rc must be > 0"
   if fuel == 0 then
     throw "Lurk.VM.proveWithRC: fuel must be > 0"
+  if !expr.isWellFormed then
+    throw "Lurk.VM.proveWithRC: expression fails Expr.isWellFormed (var index >= Pasta.q or unnormalized sym \"nil\")"
+  if !expr.hasShortSyms then
+    throw s!"Lurk.VM.proveWithRC: expression contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
+  for (_, (_, v)) in initComms.toList do
+    if !v.isWellFormed then
+      throw "Lurk.VM.proveWithRC: initComms value fails Val.isWellFormed"
+    if !v.hasShortSyms then
+      throw s!"Lurk.VM.proveWithRC: initComms value contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
   let baseStore := Store.empty.internCommMap initComms
   let (z0, store0) := baseStore.internState (Lang.State.init expr)
   let p0 := PtrState.ofVec z0

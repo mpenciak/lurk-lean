@@ -95,10 +95,15 @@ def hexNat1 : LurkParser Nat := do
 def unsignedMag : LurkParser Nat :=
   (token '0' *> token 'x' *> hexNat1) <|> decNat1
 
-/-- Parse a symbol token and normalize `"nil"` via `SExpr.mkSym`. -/
+/-- Parse a symbol token, rejecting symbols exceeding `maxSymUtf8Bytes` (93 UTF-8 bytes, `D65` /
+    `AUD-32`), and normalize `"nil"` via `SExpr.mkSym`. -/
 def symbol : LurkParser SExpr := do
   let (_, slice) ← captureSlice (tokenFilter isSymInitChar *> dropMany (tokenFilter isSymContChar))
-  return SExpr.mkSym slice.copy
+  let name := slice.copy
+  if name.utf8ByteSize > maxSymUtf8Bytes then
+    throwUnexpectedWithMessage none
+      s!"symbol exceeds maximum length of {maxSymUtf8Bytes} UTF-8 bytes (got {name.utf8ByteSize})"
+  return SExpr.mkSym name
 
 /-- Parse a `U64` literal (`[0-9]+u64` or `0x[0-9a-fA-F]+u64`) or unsigned `Num` literal. -/
 def unsignedNumOrU64 : LurkParser SExpr := do

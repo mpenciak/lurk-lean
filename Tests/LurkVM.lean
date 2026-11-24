@@ -516,6 +516,30 @@ def run : IO Nat := do
   checkAdversarialRejected "forged-closure-non-canonical-u64"
     (.app (.unop .open_ (.val (.comm cBadClosPtr.hash))) (.val (numV 0))) stBadClos
 
+  -- =========================================================================
+  -- 15. AUD-32: Executable `isWellFormed` and `hasShortSyms` checks
+  -- =========================================================================
+  let sym93 := String.ofList (List.replicate 93 'a')
+  let sym94 := String.ofList (List.replicate 94 'a')
+  let sym200 := String.ofList (List.replicate 200 'a')
+  expect failed "aud32/isWellFormed-accepts-valid"
+    ((Expr.val (.sym sym93)).isWellFormed &&
+     (Expr.var (Pasta.q - 1)).isWellFormed &&
+     (Expr.lam (.var 0)).isWellFormed)
+  expect failed "aud32/isWellFormed-rejects-var-ge-q"
+    (!(Expr.var Pasta.q).isWellFormed &&
+     !(Expr.lam (.var Pasta.q)).isWellFormed &&
+     !(Expr.val (.closure (.var Pasta.q) [])).isWellFormed)
+  expect failed "aud32/isWellFormed-rejects-unnormalized-sym-nil"
+    (!(Expr.val (.sym "nil")).isWellFormed &&
+     !(Expr.val (.cons (.num 1) (.sym "nil"))).isWellFormed)
+  expect failed "aud32/hasShortSyms-boundary"
+    ((Expr.val (.sym sym93)).hasShortSyms &&
+     !(Expr.val (.sym sym94)).hasShortSyms &&
+     !(Expr.val (.sym sym200)).hasShortSyms &&
+     !(Expr.val (.cons (.num 1) (.sym sym94))).hasShortSyms &&
+     !(Expr.val (.closure (.val (.sym sym94)) [])).hasShortSyms)
+
   let numFailed ← failed.get
   IO.println s!"Tests.LurkVM: {if numFailed == 0 then "ALL PASSED" else s!"{numFailed} FAILED"}"
   return numFailed

@@ -70,6 +70,7 @@ inductive ElabError where
   | improperList (form : String)
   | nonLambdaRecursiveBinding (name : String)
   | variableDepthExceeded (name : String) (idx : Nat)
+  | symbolTooLong (name : String) (byteSize : Nat)
   | invalidForm (msg : String)
   | quoteHole
   deriving Repr, DecidableEq
@@ -89,6 +90,8 @@ def toString : ElabError → String
       s!"recursive letrec binding '{name}' must have a lambda/fn right-hand side"
   | .variableDepthExceeded name idx =>
       s!"variable '{name}' exceeds maximum de Bruijn depth 2^32 (got {idx})"
+  | .symbolTooLong name byteSize =>
+      s!"symbol '{name}' exceeds maximum length of {maxSymUtf8Bytes} UTF-8 bytes (got {byteSize})"
   | .invalidForm msg => s!"invalid form: {msg}"
   | .quoteHole => "cannot splice a hole inside 'quote'"
 
@@ -96,10 +99,15 @@ instance : ToString ElabError := ⟨ElabError.toString⟩
 
 end ElabError
 
-/-- Convert a `SurfaceSExpr Hole` structurally into a runtime `Val`, rejecting any splice hole. -/
+/-- Convert a `SurfaceSExpr Hole` structurally into a runtime `Val`, rejecting splice holes and
+    symbols exceeding `maxSymUtf8Bytes` (93 UTF-8 bytes, `D65` / `AUD-32`). -/
 def SurfaceSExpr.toVal {Hole : Type} : SurfaceSExpr Hole → Except ElabError Val
   | .nil => .ok .nil
-  | .sym name => .ok (if name == "nil" then .nil else .sym name)
+  | .sym name =>
+      if name == "nil" then .ok .nil
+      else if name.utf8ByteSize > maxSymUtf8Bytes then
+        .error (.symbolTooLong name name.utf8ByteSize)
+      else .ok (.sym name)
   | .num v => .ok (.num v)
   | .u64 u => .ok (.u64 u)
   | .cons a d => do
@@ -158,11 +166,14 @@ where
 def isShadowed (ctx : List (Option String)) (name : String) : Bool :=
   (lookupCtx ctx name).isSome
 
-/-- Validate that a surface expression is a bindable symbol name (not a reserved keyword). -/
+/-- Validate that a surface expression is a bindable symbol name (not a reserved keyword and
+    within `maxSymUtf8Bytes` UTF-8 bytes, `D65` / `AUD-32`). -/
 def validateBindableName {Hole : Type} : SurfaceSExpr Hole → Except ElabError String
   | .nil => .error (.reservedKeyword "nil")
   | .sym name =>
       if isReservedKeyword name then .error (.reservedKeyword name)
+      else if name.utf8ByteSize > maxSymUtf8Bytes then
+        .error (.symbolTooLong name name.utf8ByteSize)
       else .ok name
   | .num _ => .error (.invalidParam "expected symbol, got number")
   | .u64 _ => .error (.invalidParam "expected symbol, got u64")
@@ -258,7 +269,10 @@ mutual
     | .sym "nil" => .ok (b.mkVal .nil)
     | .sym "t" => .ok (b.mkVal (.sym "t"))
     | .sym name =>
-        match lookupCtx ctx name with
+        if name.utf8ByteSize > maxSymUtf8Bytes then
+          .error (.symbolTooLong name name.utf8ByteSize)
+        else
+          match lookupCtx ctx name with
         | some idx =>
             if idx >= maxVarDepth then .error (.variableDepthExceeded name idx)
             else .ok (b.mkVar idx)

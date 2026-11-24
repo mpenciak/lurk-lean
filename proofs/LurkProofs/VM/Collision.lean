@@ -687,6 +687,114 @@ def Cont.ShortSyms : Cont → Prop
 def State.ShortSyms (s : State) : Prop :=
   Control.ShortSyms s.control ∧ EnvShortSyms s.env ∧ Cont.ShortSyms s.cont
 
+/-! ## Executable `isWellFormed` / `hasShortSyms` Bridge Theorems (`AUD-32`) -/
+
+mutual
+  /-- Exact equivalence between executable `Expr.isWellFormed` and `Expr.WellFormed` (`AUD-32`). -/
+  theorem expr_isWellFormed_eq_true_iff : ∀ (e : Expr),
+      e.isWellFormed = true ↔ Expr.WellFormed e
+    | .val v => val_isWellFormed_eq_true_iff v
+    | .var idx => by simp [Expr.isWellFormed, Expr.WellFormed]
+    | .lam body => expr_isWellFormed_eq_true_iff body
+    | .app fn arg => by
+        simp [Expr.isWellFormed, Expr.WellFormed,
+          expr_isWellFormed_eq_true_iff fn, expr_isWellFormed_eq_true_iff arg]
+    | .let_ rhs body => by
+        simp [Expr.isWellFormed, Expr.WellFormed,
+          expr_isWellFormed_eq_true_iff rhs, expr_isWellFormed_eq_true_iff body]
+    | .letrec fnBody body => by
+        simp [Expr.isWellFormed, Expr.WellFormed,
+          expr_isWellFormed_eq_true_iff fnBody, expr_isWellFormed_eq_true_iff body]
+    | .if_ c t e => by
+        simp [Expr.isWellFormed, Expr.WellFormed,
+          expr_isWellFormed_eq_true_iff c, expr_isWellFormed_eq_true_iff t,
+          expr_isWellFormed_eq_true_iff e, and_assoc]
+    | .unop _ arg => expr_isWellFormed_eq_true_iff arg
+    | .binop _ a1 a2 => by
+        simp [Expr.isWellFormed, Expr.WellFormed,
+          expr_isWellFormed_eq_true_iff a1, expr_isWellFormed_eq_true_iff a2]
+
+  /-- Exact equivalence between executable `Val.isWellFormed` and `Val.WellFormed` (`AUD-32`). -/
+  theorem val_isWellFormed_eq_true_iff : ∀ (v : Val),
+      v.isWellFormed = true ↔ Val.WellFormed v
+    | .nil => by simp [Val.isWellFormed, Val.WellFormed]
+    | .sym name => by simp [Val.isWellFormed, Val.WellFormed]
+    | .num _ => by simp [Val.isWellFormed, Val.WellFormed]
+    | .u64 _ => by simp [Val.isWellFormed, Val.WellFormed]
+    | .comm _ => by simp [Val.isWellFormed, Val.WellFormed]
+    | .cons a d => by
+        simp [Val.isWellFormed, Val.WellFormed,
+          val_isWellFormed_eq_true_iff a, val_isWellFormed_eq_true_iff d]
+    | .closure body env => by
+        simp [Val.isWellFormed, Val.WellFormed,
+          expr_isWellFormed_eq_true_iff body, env_isWellFormed_eq_true_iff env]
+    | .recClosure fnBody env => by
+        simp [Val.isWellFormed, Val.WellFormed,
+          expr_isWellFormed_eq_true_iff fnBody, env_isWellFormed_eq_true_iff env]
+
+  /-- Exact equivalence between executable `envIsWellFormed` and `EnvWellFormed` (`AUD-32`). -/
+  theorem env_isWellFormed_eq_true_iff : ∀ (env : List Val),
+      envIsWellFormed env = true ↔ EnvWellFormed env
+    | [] => by simp [envIsWellFormed, EnvWellFormed]
+    | v :: vs => by
+        simp [envIsWellFormed, EnvWellFormed,
+          val_isWellFormed_eq_true_iff v, env_isWellFormed_eq_true_iff vs]
+end
+
+mutual
+  /-- Exact equivalence between executable `Expr.hasShortSyms` and `Expr.ShortSyms` (`AUD-32`). -/
+  theorem expr_hasShortSyms_eq_true_iff : ∀ (e : Expr),
+      e.hasShortSyms = true ↔ Expr.ShortSyms e
+    | .val v => val_hasShortSyms_eq_true_iff v
+    | .var _ => by simp [Expr.hasShortSyms, Expr.ShortSyms]
+    | .lam body => expr_hasShortSyms_eq_true_iff body
+    | .app fn arg => by
+        simp [Expr.hasShortSyms, Expr.ShortSyms,
+          expr_hasShortSyms_eq_true_iff fn, expr_hasShortSyms_eq_true_iff arg]
+    | .let_ rhs body => by
+        simp [Expr.hasShortSyms, Expr.ShortSyms,
+          expr_hasShortSyms_eq_true_iff rhs, expr_hasShortSyms_eq_true_iff body]
+    | .letrec fnBody body => by
+        simp [Expr.hasShortSyms, Expr.ShortSyms,
+          expr_hasShortSyms_eq_true_iff fnBody, expr_hasShortSyms_eq_true_iff body]
+    | .if_ c t e => by
+        simp [Expr.hasShortSyms, Expr.ShortSyms,
+          expr_hasShortSyms_eq_true_iff c, expr_hasShortSyms_eq_true_iff t,
+          expr_hasShortSyms_eq_true_iff e, and_assoc]
+    | .unop _ arg => expr_hasShortSyms_eq_true_iff arg
+    | .binop _ a1 a2 => by
+        simp [Expr.hasShortSyms, Expr.ShortSyms,
+          expr_hasShortSyms_eq_true_iff a1, expr_hasShortSyms_eq_true_iff a2]
+
+  /-- Exact equivalence between executable `Val.hasShortSyms` and `Val.ShortSyms` (`AUD-32`). -/
+  theorem val_hasShortSyms_eq_true_iff : ∀ (v : Val),
+      v.hasShortSyms = true ↔ Val.ShortSyms v
+    | .nil => by simp [Val.hasShortSyms, Val.ShortSyms]
+    | .sym name => by
+        simp only [Val.hasShortSyms, Val.ShortSyms, maxSymUtf8Bytes]
+        exact decide_eq_true_iff
+    | .num _ => by simp [Val.hasShortSyms, Val.ShortSyms]
+    | .u64 _ => by simp [Val.hasShortSyms, Val.ShortSyms]
+    | .comm _ => by simp [Val.hasShortSyms, Val.ShortSyms]
+    | .cons a d => by
+        simp [Val.hasShortSyms, Val.ShortSyms,
+          val_hasShortSyms_eq_true_iff a, val_hasShortSyms_eq_true_iff d]
+    | .closure body env => by
+        simp [Val.hasShortSyms, Val.ShortSyms,
+          expr_hasShortSyms_eq_true_iff body, env_hasShortSyms_eq_true_iff env]
+    | .recClosure fnBody env => by
+        simp [Val.hasShortSyms, Val.ShortSyms,
+          expr_hasShortSyms_eq_true_iff fnBody, env_hasShortSyms_eq_true_iff env]
+
+  /-- Exact equivalence between executable `envHasShortSyms` and `EnvShortSyms` (`AUD-32`). -/
+  theorem env_hasShortSyms_eq_true_iff : ∀ (env : List Val),
+      envHasShortSyms env = true ↔ EnvShortSyms env
+    | [] => by simp [envHasShortSyms, EnvShortSyms]
+    | v :: vs => by
+        simp [envHasShortSyms, EnvShortSyms,
+          val_hasShortSyms_eq_true_iff v, env_hasShortSyms_eq_true_iff vs]
+end
+
 /-! ## Disjoint Tag Ranges and Tag-Inversion Lemmas -/
 
 theorem encodeVal_tag_le_7 (v : Val) : (encodeVal v).tag.toNat ≤ 7 := by

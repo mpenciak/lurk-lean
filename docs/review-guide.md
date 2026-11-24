@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-135] Enforce ShortSyms and Expr.WellFormed at runtime (AUD-32) (2026-11-24)
+
+- **Runtime well-formedness & short-symbol checkers (`Lurk/Lang/AST.lean`, `Lurk/Lang/Parser.lean`, `Lurk/Lang/Elaborate.lean`, `Lurk/VM/StepCircuit.lean`, AUD-32)**:
+  Verify `maxSymUtf8Bytes := 93` and mutual `isWellFormed` / `hasShortSyms` checkers in `AST.lean`,
+  enforcement in `Parser.lean` and all three `.sym` paths in `Elaborate.lean` (`ElabError.symbolTooLong`),
+  and `proveWithRC` / `prove` rejection of ill-formed expressions or `initComms` entries.
+- **Formal iff bridges (`proofs/LurkProofs/VM/Collision.lean`)**: Verify
+  `{expr,val,env}_isWellFormed_eq_true_iff` and `{expr,val,env}_hasShortSyms_eq_true_iff` match
+  `Expr.WellFormed` and `Expr.ShortSyms` exactly (standard Lean axioms only), and verify 93-byte
+  boundary and negative tests in `Tests/{LurkParserDSL,LurkVM,LurkNovaIVC}.lean`.
+
 ## [RG-134] Enforce in-circuit value well-formedness on advice pointers (AUD-26) (2026-11-24)
 
 - **In-circuit value well-formedness (`Lurk/VM/CircuitGadgets.lean`, `Lurk/VM/StepCircuit.lean`, AUD-26 Option 1)**:

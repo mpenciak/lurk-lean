@@ -312,6 +312,72 @@ mutual
     | v :: vs => Val.WellFormed v ∧ EnvWellFormed vs
 end
 
+/-- Maximum UTF-8 byte length of a symbol (`D65`: 3 Poseidon lanes × 31 bytes = 93 bytes). -/
+def maxSymUtf8Bytes : Nat := 93
+
+mutual
+  /-- Executable structural well-formedness check matching `Expr.WellFormed` (`AUD-32`):
+  - every `Val.sym name` satisfies `name ≠ "nil"`;
+  - every `Expr.var idx` satisfies `idx < Pasta.q`. -/
+  def Expr.isWellFormed : Expr → Bool
+    | .val v => Val.isWellFormed v
+    | .var idx => decide (idx < Pasta.q)
+    | .lam body => Expr.isWellFormed body
+    | .app fn arg => Expr.isWellFormed fn && Expr.isWellFormed arg
+    | .let_ rhs body => Expr.isWellFormed rhs && Expr.isWellFormed body
+    | .letrec fnBody body => Expr.isWellFormed fnBody && Expr.isWellFormed body
+    | .if_ c t e => Expr.isWellFormed c && Expr.isWellFormed t && Expr.isWellFormed e
+    | .unop _ arg => Expr.isWellFormed arg
+    | .binop _ a1 a2 => Expr.isWellFormed a1 && Expr.isWellFormed a2
+
+  /-- Executable structural well-formedness check matching `Val.WellFormed` (`AUD-32`). -/
+  def Val.isWellFormed : Val → Bool
+    | .nil => true
+    | .sym name => name != "nil"
+    | .num _ => true
+    | .u64 _ => true
+    | .comm _ => true
+    | .cons a d => Val.isWellFormed a && Val.isWellFormed d
+    | .closure body env => Expr.isWellFormed body && envIsWellFormed env
+    | .recClosure fnBody env => Expr.isWellFormed fnBody && envIsWellFormed env
+
+  /-- Executable structural well-formedness check matching `EnvWellFormed` (`AUD-32`). -/
+  def envIsWellFormed : List Val → Bool
+    | [] => true
+    | v :: vs => Val.isWellFormed v && envIsWellFormed vs
+end
+
+mutual
+  /-- Executable single-block symbol length check (`name.utf8ByteSize ≤ maxSymUtf8Bytes`,
+  matching `D65` `ShortSyms`; `AUD-32`). -/
+  def Expr.hasShortSyms : Expr → Bool
+    | .val v => Val.hasShortSyms v
+    | .var _ => true
+    | .lam body => Expr.hasShortSyms body
+    | .app fn arg => Expr.hasShortSyms fn && Expr.hasShortSyms arg
+    | .let_ rhs body => Expr.hasShortSyms rhs && Expr.hasShortSyms body
+    | .letrec fnBody body => Expr.hasShortSyms fnBody && Expr.hasShortSyms body
+    | .if_ c t e => Expr.hasShortSyms c && Expr.hasShortSyms t && Expr.hasShortSyms e
+    | .unop _ arg => Expr.hasShortSyms arg
+    | .binop _ a1 a2 => Expr.hasShortSyms a1 && Expr.hasShortSyms a2
+
+  /-- Executable single-block symbol length check for `Val` (`AUD-32`). -/
+  def Val.hasShortSyms : Val → Bool
+    | .nil => true
+    | .sym name => decide (name.utf8ByteSize ≤ maxSymUtf8Bytes)
+    | .num _ => true
+    | .u64 _ => true
+    | .comm _ => true
+    | .cons a d => Val.hasShortSyms a && Val.hasShortSyms d
+    | .closure body env => Expr.hasShortSyms body && envHasShortSyms env
+    | .recClosure fnBody env => Expr.hasShortSyms fnBody && envHasShortSyms env
+
+  /-- Executable single-block symbol length check for environments (`AUD-32`). -/
+  def envHasShortSyms : List Val → Bool
+    | [] => true
+    | v :: vs => Val.hasShortSyms v && envHasShortSyms vs
+end
+
 /-- `Expr.ClosedAt d e` holds when every free de Bruijn variable in `e` has `idx < d`. -/
 def Expr.ClosedAt (d : Nat) : Expr → Prop
   | .val _ => True

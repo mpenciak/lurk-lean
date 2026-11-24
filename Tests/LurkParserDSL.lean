@@ -372,6 +372,27 @@ def run : IO Nat := do
     (isElabErr (.nonLambdaRecursiveBinding "x") "(letrec ((x (+ x 1))) x)" &&
      isElabErr (.nonLambdaRecursiveBinding "a") "(letrec ((a (cons 1 a))) a)")
 
+  -- =========================================================================
+  -- 5. AUD-32: ShortSyms enforcement (<= 93 UTF-8 bytes) in parser & elaborator
+  -- =========================================================================
+  let sym93 := String.ofList (List.replicate 93 'a')
+  let sym94 := String.ofList (List.replicate 94 'a')
+  let sym200 := String.ofList (List.replicate 200 'a')
+  check "AUD-32 parseSExpr: accept 93-byte boundary symbol"
+    (parseSExpr sym93 == .ok (.sym sym93) &&
+     parseAndElaborate ("'" ++ sym93) == .ok (.val (.sym sym93)))
+  check "AUD-32 parseSExpr: reject 94-byte and 200-byte symbols"
+    (isErr (parseSExpr sym94) &&
+     isErr (parseSExpr sym200) &&
+     isErr (parseSExpr ("'" ++ sym94)) &&
+     isErr (parseAndElaborate ("'" ++ sym200)))
+  check "AUD-32 elaborate: reject >93-byte symbols on direct SExpr input"
+    (elaborate (SExpr.list [.sym "quote", .sym sym94]) == .error (.symbolTooLong sym94 94) &&
+     elaborate (SExpr.list [.sym "quote", .sym sym200]) == .error (.symbolTooLong sym200 200) &&
+     elaborate (.sym sym94) == .error (.symbolTooLong sym94 94) &&
+     elaborate (SExpr.list [.sym "let", SExpr.list [SExpr.list [.sym sym94, .num 1]], .sym sym94]) ==
+       .error (.symbolTooLong sym94 94))
+
   failed.get
 
 end Tests.LurkParserDSL
