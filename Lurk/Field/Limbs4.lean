@@ -23,7 +23,7 @@ namespace Lurk.Limbs4
 /-! ## Word-level 64-bit primitives -/
 
 /-- Upper 64 bits of the 128-bit unsigned product `a * b`. -/
-@[extern c inline "(uint64_t)(((__uint128_t)#1 * (__uint128_t)#2) >> 64)"]
+@[extern c inline "((uint64_t)(((__uint128_t)(#1) * (__uint128_t)(#2)) >> 64))"]
 def mulHi (a b : UInt64) : UInt64 :=
   UInt64.ofNat ((a.toNat * b.toNat) >>> 64)
 

@@ -69,9 +69,22 @@ variable {F H : Type}
 /-- Minimum number of Pedersen message generators required to commit to both `W` and `E`. -/
 @[inline] def minGenerators (s : R1CSShape F) : Nat := max s.numAux s.numCons
 
-/-- Check that `A`, `B`, and `C` have identical row counts. -/
-@[inline] def isWellFormed (s : R1CSShape F) : Bool :=
-  s.r1cs.a.size == s.r1cs.b.size && s.r1cs.a.size == s.r1cs.c.size
+/-- Check that every sparse matrix entry `(col, _)` references a valid variable column
+`col < numVars`. -/
+def rowsInBounds (rows : Array (Row F)) (numVars : Nat) : Bool := Id.run do
+  for row in rows do
+    for (col, _) in row do
+      if col >= numVars then return false
+  return true
+
+/-- Check that `A`, `B`, and `C` have identical row counts and every sparse matrix entry
+references a valid variable column `col < s.numVars` (AUD-25). -/
+def isWellFormed (s : R1CSShape F) : Bool :=
+  s.r1cs.a.size == s.r1cs.b.size &&
+  s.r1cs.a.size == s.r1cs.c.size &&
+  rowsInBounds s.r1cs.a s.numVars &&
+  rowsInBounds s.r1cs.b s.numVars &&
+  rowsInBounds s.r1cs.c s.numVars
 
 /-- Assemble the relaxed variable vector `z = (W, u, X)`. -/
 @[inline] def assembleRelaxed (W : Array F) (u : F) (X : Array F) : Array F :=

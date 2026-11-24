@@ -29,6 +29,25 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-119] Harden mulHi macro, extractWindow bounds, hashToCurve fallback, and R1CSShape.isWellFormed (AUD-25) (2026-11-24)
+
+- **Inline C macro hygiene (`Lurk/Field/Limbs4.lean`, `mulHi`)**: Verify `@[extern c inline]`
+  parenthesizes `(#1)`, `(#2)`, and the outer cast.
+- **Window extraction bounds (`Lurk/Curve/MSM.lean`, `extractWindowPre`/`extractWindow4`/`extractWindow`)**:
+  Verify docstrings are tightened and `extractWindow4`/`extractWindow` guard `1 ≤ c ≤ 63`
+  (returning `0` outside, avoiding `UInt64` mod-64 shift wrap at `c = 64`).
+- **Hash-to-curve error handling (`Lurk/Curve/Pedersen.lean`, Pallas & Vesta)**: Verify
+  `hashToCurveWithParams` now returns `Option Affine` (eliminating the silent `Affine.generator`
+  known-DLOG fallback), `deriveGenerator?`/`deriveBlindingGenerator?` and
+  `GeneratorParams.generateChecked : Nat → Except String GeneratorParams` expose explicit error
+  handling with zero `panic!`, and `GeneratorParams.generate` falls back to empty
+  `⟨#[], Affine.inf, ByteArray.empty⟩` (never `Affine.generator`).
+- **R1CS matrix column bounds (`Lurk/Nova/RelaxedR1CS.lean`, `R1CSShape.rowsInBounds`, `R1CSShape.isWellFormed`)**:
+  Verify every sparse entry `(col, _)` across `A`, `B`, `C` is checked against `col < s.numVars`.
+- **Tests (`Tests/CurveMSM.lean`, `Tests/NovaRelaxedR1CS.lean`)**: Verify unit tests for
+  `extractWindow` boundaries/OOB, 0-round non-residue `hashToCurveWithParams` returning `none`,
+  `generateChecked` parity, and OOB column rejection in `A`, `B`, `C`.
+
 ## [RG-118] Export DomainTag registry lists and wire distinctness test (AUD-24) (2026-11-24)
 
 - **Registry lists & kernel-checked distinctness (`Lurk/Gadgets/DomainTag.lean`)**: Verify

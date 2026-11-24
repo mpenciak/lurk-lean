@@ -84,7 +84,7 @@ zero `Nat` arithmetic (Clang `-O3` fuses the 8 `lean_byte_array_uget` loads into
   | _ => 0
 
 /-- Extract the `c`-bit unsigned window at precomputed `(limbIdx, bitOff, mask)` from 4 unboxed
-`UInt64` limbs. Requires `1 ≤ c ≤ 64`. -/
+`UInt64` limbs. Requires `1 ≤ c ≤ 63` (since `(1 : UInt64) <<< 64` wraps modulo 64). -/
 @[inline] def extractWindowPre (s0 s1 s2 s3 : UInt64)
     (limbIdx : Nat) (bitOff : UInt64) (spans : Bool) (hiShift : UInt64) (mask : UInt64) : UInt64 :=
   let lo := selectLimb4 s0 s1 s2 s3 limbIdx >>> bitOff
@@ -93,20 +93,24 @@ zero `Nat` arithmetic (Clang `-O3` fuses the 8 `lean_byte_array_uget` loads into
     let hi := selectLimb4 s0 s1 s2 s3 (limbIdx + 1) <<< hiShift
     (lo ||| hi) &&& mask
 
-/-- Extract the `c`-bit unsigned window `w` from 4 unboxed `UInt64` limbs. -/
+/-- Extract the `c`-bit unsigned window `w` from 4 unboxed `UInt64` limbs.
+Requires `1 ≤ c ≤ 63` (returns `0` if `c == 0` or `c > 63`, since `(1 : UInt64) <<< 64` wraps
+modulo 64). -/
 @[inline] def extractWindow4 (s0 s1 s2 s3 : UInt64) (c w : Nat) : UInt64 :=
-  let bitPos := w * c
-  let limbIdx := bitPos / 64
-  let bitOff := bitPos % 64
-  let mask : UInt64 := (1 <<< c.toUInt64) - 1
-  let lo := selectLimb4 s0 s1 s2 s3 limbIdx >>> bitOff.toUInt64
-  if bitOff + c <= 64 then lo &&& mask
+  if c == 0 || c > 63 then 0
   else
-    let hi := selectLimb4 s0 s1 s2 s3 (limbIdx + 1) <<< (64 - bitOff).toUInt64
-    (lo ||| hi) &&& mask
+    let bitPos := w * c
+    let limbIdx := bitPos / 64
+    let bitOff := bitPos % 64
+    let mask : UInt64 := (1 <<< c.toUInt64) - 1
+    let lo := selectLimb4 s0 s1 s2 s3 limbIdx >>> bitOff.toUInt64
+    if bitOff + c <= 64 then lo &&& mask
+    else
+      let hi := selectLimb4 s0 s1 s2 s3 (limbIdx + 1) <<< (64 - bitOff).toUInt64
+      (lo ||| hi) &&& mask
 
-/-- Incoming carry (`0` or `1`) into signed-digit window `w` of width `c` (`c ≥ 2`) from 4 unboxed
-`UInt64` limbs. Amortized O(1): only recurses when the previous window equals `2^(c - 1)`. -/
+/-- Incoming carry (`0` or `1`) into signed-digit window `w` of width `c` (`2 ≤ c ≤ 63`) from 4
+unboxed `UInt64` limbs. Amortized O(1): only recurses when the previous window equals `2^(c - 1)`. -/
 def carryIntoWindow4 (s0 s1 s2 s3 : UInt64) (c : Nat) (half : UInt64) : Nat → UInt64
   | 0 => 0
   | w + 1 =>
@@ -116,7 +120,8 @@ def carryIntoWindow4 (s0 s1 s2 s3 : UInt64) (c : Nat) (half : UInt64) : Nat → 
     else carryIntoWindow4 s0 s1 s2 s3 c half w
 
 /-- Extract the `c`-bit unsigned window `w` (bits `[w * c, (w + 1) * c)`) from `s : Limbs4`.
-Requires `1 ≤ c ≤ 64`. -/
+Requires `1 ≤ c ≤ 63` (returns `0` if `c == 0` or `c > 63`, since `(1 : UInt64) <<< 64` wraps
+modulo 64). -/
 @[inline] def extractWindow (s : Limbs4) (c w : Nat) : Nat :=
   (extractWindow4 s.l0 s.l1 s.l2 s.l3 c w).toNat
 

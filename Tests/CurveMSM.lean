@@ -248,6 +248,70 @@ def run : IO Nat := do
       (vParams16.h.scalarMul r1V)
   expect "Vesta  Pedersen: commit & commitBlinded satisfy additive homomorphism & zero/blinding laws" vPedOk
 
+  -- 7. AUD-25: extractWindow boundary guards (1 ≤ c ≤ 63) & hashToCurveWithParams no silent fallback
+  let sampleLimbs : Limbs4 :=
+    ⟨0xdeadbeefcafebabe, 0x0123456789abcdef, 0xfedcba9876543210, 0x1122334455667788⟩
+  let sampleNat := sampleLimbs.toNat
+  let extractOk :=
+    MSM.extractWindow sampleLimbs 1 0 == (sampleNat &&& 1) &&
+    MSM.extractWindow sampleLimbs 1 63 == ((sampleNat >>> 63) &&& 1) &&
+    MSM.extractWindow sampleLimbs 1 64 == ((sampleNat >>> 64) &&& 1) &&
+    MSM.extractWindow sampleLimbs 63 0 == (sampleNat % (1 <<< 63)) &&
+    MSM.extractWindow sampleLimbs 63 1 == ((sampleNat >>> 63) % (1 <<< 63)) &&
+    MSM.extractWindow sampleLimbs 63 2 == ((sampleNat >>> 126) % (1 <<< 63)) &&
+    MSM.extractWindow sampleLimbs 0 0 == 0 &&
+    MSM.extractWindow sampleLimbs 64 0 == 0 &&
+    MSM.extractWindow sampleLimbs 65 0 == 0
+  expect "AUD-25: MSM.extractWindow accurate for 1 ≤ c ≤ 63 and guarded (returns 0) outside" extractOk
+
+  let idMdsP : Vector (Vector PallasFp 3) 3 := #v[#v[1, 0, 0], #v[0, 1, 0], #v[0, 0, 1]]
+  let badPoseidonP : PoseidonParams PallasFp 3 :=
+    { sboxExp := .pow5, halfFullRounds := 0, partialRounds := 0,
+      roundConstants := #v[], mds := idMdsP }
+  let mut pNonResIdx? : Option Nat := none
+  for cand in [:64] do
+    let x := PallasFp.ofNat cand
+    if (x.sqr * x + Pallas.b).sqrtCanonical.isNone && pNonResIdx?.isNone then
+      pNonResIdx? := some cand
+  let pHashNoneOk := match pNonResIdx? with
+    | some nrIdx => (Pallas.hashToCurveWithParams badPoseidonP 0 nrIdx).isNone
+    | none => false
+  let pGenCheckedOk :=
+    (match Pallas.GeneratorParams.generateChecked 16 with
+     | .ok ck => ck == pParams16
+     | .error _ => false) &&
+    (match Pallas.GeneratorParams.generateChecked 70 with
+     | .ok ck => ck == pParams70
+     | .error _ => false) &&
+    Pallas.deriveGenerator? 0 == some pParams16.gens[0]! &&
+    Pallas.deriveBlindingGenerator? == some pParams16.h
+  expect "AUD-25: Pallas hashToCurveWithParams returns none on exhaustion (no Affine.generator fallback) & generateChecked works"
+    (pHashNoneOk && pGenCheckedOk)
+
+  let idMdsV : Vector (Vector VestaFp 3) 3 := #v[#v[1, 0, 0], #v[0, 1, 0], #v[0, 0, 1]]
+  let badPoseidonV : PoseidonParams VestaFp 3 :=
+    { sboxExp := .pow5, halfFullRounds := 0, partialRounds := 0,
+      roundConstants := #v[], mds := idMdsV }
+  let mut vNonResIdx? : Option Nat := none
+  for cand in [:64] do
+    let x := VestaFp.ofNat cand
+    if (x.sqr * x + Vesta.b).sqrtCanonical.isNone && vNonResIdx?.isNone then
+      vNonResIdx? := some cand
+  let vHashNoneOk := match vNonResIdx? with
+    | some nrIdx => (Vesta.hashToCurveWithParams badPoseidonV 0 nrIdx).isNone
+    | none => false
+  let vGenCheckedOk :=
+    (match Vesta.GeneratorParams.generateChecked 16 with
+     | .ok ck => ck == vParams16
+     | .error _ => false) &&
+    (match Vesta.GeneratorParams.generateChecked 70 with
+     | .ok ck => ck == vParams70
+     | .error _ => false) &&
+    Vesta.deriveGenerator? 0 == some vParams16.gens[0]! &&
+    Vesta.deriveBlindingGenerator? == some vParams16.h
+  expect "AUD-25: Vesta  hashToCurveWithParams returns none on exhaustion (no Affine.generator fallback) & generateChecked works"
+    (vHashNoneOk && vGenCheckedOk)
+
   failed.get
 
 end Tests.CurveMSM

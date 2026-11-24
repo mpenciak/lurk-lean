@@ -32,9 +32,11 @@ def poseidonT3Params : PoseidonParams PallasFp 3 :=
   PoseidonParams.mkNeptuneParams 3 4 55
 
 /-- Try-and-increment hash-to-curve on Pallas using Neptune Poseidon (`t = 3`):
-evaluates `x = poseidonPerm(tag, idx, attempt)[1]` for `attempt = 0, 1, ...` until
-`x³ + 5` is a quadratic residue in `PallasFp`, then selects its canonical even square root `y`. -/
-def hashToCurveWithParams (params : PoseidonParams PallasFp 3) (tag idx : Nat) : Affine :=
+evaluates `x = poseidonPerm(tag, idx, attempt)[1]` for `attempt = 0, ..., 1023` until
+`x³ + 5` is a quadratic residue in `PallasFp`, then selects its canonical even square root `y`.
+Returns `none` if all 1024 attempts fail (never silently falling back to `Affine.generator`,
+AUD-25). -/
+def hashToCurveWithParams (params : PoseidonParams PallasFp 3) (tag idx : Nat) : Option Affine :=
   Id.run do
     let tagF : PallasFp := PallasFp.ofNat tag
     let idxF : PallasFp := PallasFp.ofNat idx
@@ -42,17 +44,32 @@ def hashToCurveWithParams (params : PoseidonParams PallasFp 3) (tag idx : Nat) :
       let x := (poseidonPerm params #v[tagF, idxF, PallasFp.ofNat attempt])[1]
       let rhs := x.sqr * x + b
       match rhs.sqrtCanonical with
-      | some y => return ⟨x, y, false⟩
+      | some y => return some ⟨x, y, false⟩
       | none => pure ()
-    return Affine.generator
+    return none
 
-/-- Derive the `idx`-th Pallas Pedersen message generator `G_idx` (`DomainTag.pedersenGenPallasTag`). -/
-def deriveGenerator (idx : Nat) : Affine :=
+/-- Checked derivation of the `idx`-th Pallas Pedersen message generator `G_idx`
+(`DomainTag.pedersenGenPallasTag`). Returns `none` if try-and-increment exhausts 1024 attempts. -/
+def deriveGenerator? (idx : Nat) : Option Affine :=
   hashToCurveWithParams poseidonT3Params DomainTag.pedersenGenPallasTag idx
 
-/-- Derive the Pallas Pedersen blinding generator `H` (`DomainTag.pedersenGenPallasBlindingTag`). -/
-def deriveBlindingGenerator : Affine :=
+/-- Checked derivation of the Pallas Pedersen blinding generator `H`
+(`DomainTag.pedersenGenPallasBlindingTag`). Returns `none` if try-and-increment exhausts 1024
+attempts. -/
+def deriveBlindingGenerator? : Option Affine :=
   hashToCurveWithParams poseidonT3Params DomainTag.pedersenGenPallasBlindingTag 0
+
+/-- Derive the `idx`-th Pallas Pedersen message generator `G_idx` (`DomainTag.pedersenGenPallasTag`).
+Returns `Affine.inf` (never `Affine.generator`) if try-and-increment ever fails; prefer
+`deriveGenerator?` or `GeneratorParams.generateChecked` for explicit error handling. -/
+def deriveGenerator (idx : Nat) : Affine :=
+  (deriveGenerator? idx).getD Affine.inf
+
+/-- Derive the Pallas Pedersen blinding generator `H` (`DomainTag.pedersenGenPallasBlindingTag`).
+Returns `Affine.inf` (never `Affine.generator`) if try-and-increment ever fails; prefer
+`deriveBlindingGenerator?` or `GeneratorParams.generateChecked` for explicit error handling. -/
+def deriveBlindingGenerator : Affine :=
+  deriveBlindingGenerator?.getD Affine.inf
 
 /-- Pedersen commitment generator parameters `(G_0, ..., G_{n-1}, H)` on Pallas, with a pre-packed
 `64 * gens.size`-byte `ByteArray` cache (`packedBases`) so repeated MSM commitments avoid
@@ -68,38 +85,53 @@ structure GeneratorParams where
 
 namespace GeneratorParams
 
-/-- Deterministically generate `n` Pallas Pedersen message generators plus blinding generator `H`.
+/-- Deterministically generate `n` Pallas Pedersen message generators plus blinding generator `H`,
+returning `.error` if any try-and-increment derivation exhausts its 1024 attempts (AUD-25).
 Parallelizes across chunks with `Task.spawn` when `n ≥ 64`, packing `packedBases` in the same
 pass. -/
-def generate (n : Nat) : GeneratorParams := Id.run do
+def generateChecked (n : Nat) : Except String GeneratorParams := do
   let params := poseidonT3Params
-  let h := hashToCurveWithParams params DomainTag.pedersenGenPallasBlindingTag 0
+  let some h := hashToCurveWithParams params DomainTag.pedersenGenPallasBlindingTag 0
+    | throw "Pallas.GeneratorParams.generateChecked: failed to derive blinding generator H"
   if n == 0 then
     return ⟨#[], h, ByteArray.empty⟩
   if n < 64 then
     let mut gens : Array Affine := Array.mkEmpty n
     for i in [:n] do
-      gens := gens.push (hashToCurveWithParams params DomainTag.pedersenGenPallasTag i)
+      let some g := hashToCurveWithParams params DomainTag.pedersenGenPallasTag i
+        | throw s!"Pallas.GeneratorParams.generateChecked: failed to derive generator G_{i}"
+      gens := gens.push g
     return ⟨gens, h, packBases gens⟩
   let numChunks := min 16 ((n + 15) / 16)
   let chunkSize := (n + numChunks - 1) / numChunks
-  let mut tasks : Array (Task (Array Affine × ByteArray)) := Array.mkEmpty numChunks
+  let mut tasks : Array (Task (Except String (Array Affine × ByteArray))) := Array.mkEmpty numChunks
   for t in [:numChunks] do
     let lo := t * chunkSize
     let hi := min n (lo + chunkSize)
     if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => Id.run do
+      tasks := tasks.push (Task.spawn fun _ => do
         let mut chunk : Array Affine := Array.mkEmpty (hi - lo)
         for i in [lo:hi] do
-          chunk := chunk.push (hashToCurveWithParams params DomainTag.pedersenGenPallasTag i)
+          let some g := hashToCurveWithParams params DomainTag.pedersenGenPallasTag i
+            | throw s!"Pallas.GeneratorParams.generateChecked: failed to derive generator G_{i}"
+          chunk := chunk.push g
         return (chunk, packBases chunk))
   let mut gens : Array Affine := Array.mkEmpty n
   let mut packed : ByteArray := ByteArray.emptyWithCapacity (n * 64)
   for task in tasks do
-    let (ch, chBytes) := task.get
+    let (ch, chBytes) ← task.get
     gens := gens ++ ch
     packed := packed ++ chBytes
   return ⟨gens, h, packed⟩
+
+/-- Deterministically generate `n` Pallas Pedersen message generators plus blinding generator `H`.
+Delegates to `generateChecked`; if derivation ever failed (probability `2^-1024` per point under
+D44 Neptune Poseidon), returns an empty key with `h = Affine.inf` (never `Affine.generator`, and
+rejected by all size / validity checks). -/
+def generate (n : Nat) : GeneratorParams :=
+  match generateChecked n with
+  | .ok ck => ck
+  | .error _ => ⟨#[], Affine.inf, ByteArray.empty⟩
 
 end GeneratorParams
 
@@ -134,9 +166,11 @@ def poseidonT3Params : PoseidonParams VestaFp 3 :=
   PoseidonParams.mkNeptuneParams 3 4 55
 
 /-- Try-and-increment hash-to-curve on Vesta using Neptune Poseidon (`t = 3`):
-evaluates `x = poseidonPerm(tag, idx, attempt)[1]` for `attempt = 0, 1, ...` until
-`x³ + 5` is a quadratic residue in `VestaFp`, then selects its canonical even square root `y`. -/
-def hashToCurveWithParams (params : PoseidonParams VestaFp 3) (tag idx : Nat) : Affine :=
+evaluates `x = poseidonPerm(tag, idx, attempt)[1]` for `attempt = 0, ..., 1023` until
+`x³ + 5` is a quadratic residue in `VestaFp`, then selects its canonical even square root `y`.
+Returns `none` if all 1024 attempts fail (never silently falling back to `Affine.generator`,
+AUD-25). -/
+def hashToCurveWithParams (params : PoseidonParams VestaFp 3) (tag idx : Nat) : Option Affine :=
   Id.run do
     let tagF : VestaFp := VestaFp.ofNat tag
     let idxF : VestaFp := VestaFp.ofNat idx
@@ -144,17 +178,32 @@ def hashToCurveWithParams (params : PoseidonParams VestaFp 3) (tag idx : Nat) : 
       let x := (poseidonPerm params #v[tagF, idxF, VestaFp.ofNat attempt])[1]
       let rhs := x.sqr * x + b
       match rhs.sqrtCanonical with
-      | some y => return ⟨x, y, false⟩
+      | some y => return some ⟨x, y, false⟩
       | none => pure ()
-    return Affine.generator
+    return none
 
-/-- Derive the `idx`-th Vesta Pedersen message generator `G_idx` (`DomainTag.pedersenGenVestaTag`). -/
-def deriveGenerator (idx : Nat) : Affine :=
+/-- Checked derivation of the `idx`-th Vesta Pedersen message generator `G_idx`
+(`DomainTag.pedersenGenVestaTag`). Returns `none` if try-and-increment exhausts 1024 attempts. -/
+def deriveGenerator? (idx : Nat) : Option Affine :=
   hashToCurveWithParams poseidonT3Params DomainTag.pedersenGenVestaTag idx
 
-/-- Derive the Vesta Pedersen blinding generator `H` (`DomainTag.pedersenGenVestaBlindingTag`). -/
-def deriveBlindingGenerator : Affine :=
+/-- Checked derivation of the Vesta Pedersen blinding generator `H`
+(`DomainTag.pedersenGenVestaBlindingTag`). Returns `none` if try-and-increment exhausts 1024
+attempts. -/
+def deriveBlindingGenerator? : Option Affine :=
   hashToCurveWithParams poseidonT3Params DomainTag.pedersenGenVestaBlindingTag 0
+
+/-- Derive the `idx`-th Vesta Pedersen message generator `G_idx` (`DomainTag.pedersenGenVestaTag`).
+Returns `Affine.inf` (never `Affine.generator`) if try-and-increment ever fails; prefer
+`deriveGenerator?` or `GeneratorParams.generateChecked` for explicit error handling. -/
+def deriveGenerator (idx : Nat) : Affine :=
+  (deriveGenerator? idx).getD Affine.inf
+
+/-- Derive the Vesta Pedersen blinding generator `H` (`DomainTag.pedersenGenVestaBlindingTag`).
+Returns `Affine.inf` (never `Affine.generator`) if try-and-increment ever fails; prefer
+`deriveBlindingGenerator?` or `GeneratorParams.generateChecked` for explicit error handling. -/
+def deriveBlindingGenerator : Affine :=
+  deriveBlindingGenerator?.getD Affine.inf
 
 /-- Pedersen commitment generator parameters `(G_0, ..., G_{n-1}, H)` on Vesta, with a pre-packed
 `64 * gens.size`-byte `ByteArray` cache (`packedBases`) so repeated MSM commitments avoid
@@ -170,38 +219,53 @@ structure GeneratorParams where
 
 namespace GeneratorParams
 
-/-- Deterministically generate `n` Vesta Pedersen message generators plus blinding generator `H`.
+/-- Deterministically generate `n` Vesta Pedersen message generators plus blinding generator `H`,
+returning `.error` if any try-and-increment derivation exhausts its 1024 attempts (AUD-25).
 Parallelizes across chunks with `Task.spawn` when `n ≥ 64`, packing `packedBases` in the same
 pass. -/
-def generate (n : Nat) : GeneratorParams := Id.run do
+def generateChecked (n : Nat) : Except String GeneratorParams := do
   let params := poseidonT3Params
-  let h := hashToCurveWithParams params DomainTag.pedersenGenVestaBlindingTag 0
+  let some h := hashToCurveWithParams params DomainTag.pedersenGenVestaBlindingTag 0
+    | throw "Vesta.GeneratorParams.generateChecked: failed to derive blinding generator H"
   if n == 0 then
     return ⟨#[], h, ByteArray.empty⟩
   if n < 64 then
     let mut gens : Array Affine := Array.mkEmpty n
     for i in [:n] do
-      gens := gens.push (hashToCurveWithParams params DomainTag.pedersenGenVestaTag i)
+      let some g := hashToCurveWithParams params DomainTag.pedersenGenVestaTag i
+        | throw s!"Vesta.GeneratorParams.generateChecked: failed to derive generator G_{i}"
+      gens := gens.push g
     return ⟨gens, h, packBases gens⟩
   let numChunks := min 16 ((n + 15) / 16)
   let chunkSize := (n + numChunks - 1) / numChunks
-  let mut tasks : Array (Task (Array Affine × ByteArray)) := Array.mkEmpty numChunks
+  let mut tasks : Array (Task (Except String (Array Affine × ByteArray))) := Array.mkEmpty numChunks
   for t in [:numChunks] do
     let lo := t * chunkSize
     let hi := min n (lo + chunkSize)
     if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => Id.run do
+      tasks := tasks.push (Task.spawn fun _ => do
         let mut chunk : Array Affine := Array.mkEmpty (hi - lo)
         for i in [lo:hi] do
-          chunk := chunk.push (hashToCurveWithParams params DomainTag.pedersenGenVestaTag i)
+          let some g := hashToCurveWithParams params DomainTag.pedersenGenVestaTag i
+            | throw s!"Vesta.GeneratorParams.generateChecked: failed to derive generator G_{i}"
+          chunk := chunk.push g
         return (chunk, packBases chunk))
   let mut gens : Array Affine := Array.mkEmpty n
   let mut packed : ByteArray := ByteArray.emptyWithCapacity (n * 64)
   for task in tasks do
-    let (ch, chBytes) := task.get
+    let (ch, chBytes) ← task.get
     gens := gens ++ ch
     packed := packed ++ chBytes
   return ⟨gens, h, packed⟩
+
+/-- Deterministically generate `n` Vesta Pedersen message generators plus blinding generator `H`.
+Delegates to `generateChecked`; if derivation ever failed (probability `2^-1024` per point under
+D44 Neptune Poseidon), returns an empty key with `h = Affine.inf` (never `Affine.generator`, and
+rejected by all size / validity checks). -/
+def generate (n : Nat) : GeneratorParams :=
+  match generateChecked n with
+  | .ok ck => ck
+  | .error _ => ⟨#[], Affine.inf, ByteArray.empty⟩
 
 end GeneratorParams
 

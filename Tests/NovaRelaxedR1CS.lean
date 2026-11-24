@@ -244,6 +244,13 @@ private def runPallasTests (expect : String → Bool → IO Unit) : IO Unit := d
   let badShape : R1CSShape VestaFp := ⟨{ shape.r1cs with b := shape.r1cs.b.pop }⟩
   expect "Pallas neg: isSatRelaxed rejects malformed shape"
     (!Nova.Pallas.isSatRelaxed badShape ck curU curW)
+  let oobRowP : Row VestaFp := #[(shape.numVars, VestaFp.one)]
+  let badColA : R1CSShape VestaFp := ⟨{ shape.r1cs with a := shape.r1cs.a.set! 0 oobRowP }⟩
+  let badColB : R1CSShape VestaFp := ⟨{ shape.r1cs with b := shape.r1cs.b.set! 0 oobRowP }⟩
+  let badColC : R1CSShape VestaFp := ⟨{ shape.r1cs with c := shape.r1cs.c.set! 0 oobRowP }⟩
+  expect "AUD-25 Pallas: isWellFormed rejects out-of-range column indices in A, B, and C"
+    (!badColA.isWellFormed && !badColB.isWellFormed && !badColC.isWellFormed &&
+     !Nova.Pallas.isSat badColA ck u2 w2 && !Nova.Pallas.isSatRelaxed badColC ck curU curW)
 
 /-! ## Vesta Side Tests (`PallasFp` circuits, `Lurk.Vesta` commitments, `VestaFp` verifier) -/
 
@@ -421,6 +428,13 @@ private def runVestaTests (expect : String → Bool → IO Unit) : IO Unit := do
   let badShape : R1CSShape PallasFp := ⟨{ shape.r1cs with b := shape.r1cs.b.pop }⟩
   expect "Vesta neg: isSatRelaxed rejects malformed shape"
     (!Nova.Vesta.isSatRelaxed badShape ck curU curW)
+  let oobRowV : Row PallasFp := #[(shape.numVars, PallasFp.one)]
+  let badColA : R1CSShape PallasFp := ⟨{ shape.r1cs with a := shape.r1cs.a.set! 0 oobRowV }⟩
+  let badColB : R1CSShape PallasFp := ⟨{ shape.r1cs with b := shape.r1cs.b.set! 0 oobRowV }⟩
+  let badColC : R1CSShape PallasFp := ⟨{ shape.r1cs with c := shape.r1cs.c.set! 0 oobRowV }⟩
+  expect "AUD-25 Vesta: isWellFormed rejects out-of-range column indices in A, B, and C"
+    (!badColA.isWellFormed && !badColB.isWellFormed && !badColC.isWellFormed &&
+     !Nova.Vesta.isSat badColA ck u2 w2 && !Nova.Vesta.isSatRelaxed badColC ck curU curW)
 
 private def perturbMatrixCoeff {F : Type} [PrimeField F] (m : Array (Row F)) : Array (Row F) := Id.run do
   for i in [:m.size] do
