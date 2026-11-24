@@ -884,3 +884,70 @@ circuit-construction time with zero constraint overhead and full Neptune compati
 Alternatives rejected:
 - Replacing `ioPatternTag`'s wrapping `u128` encoding with a prime-modulus reduction or hash
   (breaks Neptune SAFE compatibility).
+
+### D70. SHA-256 parallel tree-hash layout and 250-bit LE truncation for `computePPDigest` (Decided, 2026-11-24; was I28, implements D63 / F6 / AUD-19 / AUD-24)
+
+`Lurk/Nova/Digest.lean` implements pure-Lean FIPS 180-4 SHA-256 with fixed 24-byte ASCII domain
+tags (`"lurk2/nova/{shape_mat,mat_chunk,r1csShape,ck_pallas,ck__vesta,pp_digest}/v01"`),
+deterministic `4096`-row parallel matrix chunking (`ppDigestMatrixChunkRows = 4096`), canonical
+non-Montgomery `toLimbs4` little-endian encoding of field elements, and little-endian 250-bit
+truncation (`bytesToTrunc250`) embedded identically in both `VestaFp` and `PallasFp`.
+
+### D71. Compile-time `PublicParams` encapsulation via `private mk` + validated constructors (Decided, 2026-11-24; was I29, implements D63 / AUD-19)
+
+`Lurk/Nova/IVC.lean` encapsulates `PublicParams` with `private mk` and exposes validated
+`fromComponents`, `fromPrecomputed`, and `isValid`, preventing mismatched `(shape, ck, digest)`
+substitution without re-hashing ~48 MB inside `RecursiveSNARK.verify`.
+
+### D72. Modular per-block Poseidon & `U64` slot pooling in `lurkStepCircuit` (Decided, 2026-11-24; was I30, implements F2 / R4)
+
+`Lurk/VM/StepCircuit.lean` pools 52 dedicated `neptuneVestaT5` permutations down to 14 (5 in
+`stepCompoundExpr`, 5 in `stepValCont`, 1 in `stepOp1`, 1 in `stepOp2`, 2 in `stepVarLookup`)
+and 7 `U64` `toBits` calls down to 3 (`u64ArithPool`), preserving the modular boundaries of all 5
+step sub-gadgets so `StepOps`/`StepRules`/`StepSoundness` proofs stay decoupled.
+
+### D73. Recursive `lurkMultiStepBody` (`rc > 1`) with `D56` stutter padding and `ptrRunCheckpoints` `zNext?` wiring (Decided, 2026-11-24; was I31, implements F4 / R4)
+
+`Lurk/VM/StepCircuit.lean` chains `rc` sequential `scope s!"frame_{k}" (lurkStepBody proj)` calls
+with zero extra in-circuit padding muxes (relying on `D56` `Tag.terminal`/`Tag.error` stuttering),
+and wires per-cycle checkpoints `zNext?` from `ptrRunCheckpoints` into `RecursiveSNARK.{init,step}`.
+
+### D74. `D12`-additive `*Fast` Nova folding gadget variants (Decided, 2026-11-24; was I32, implements F1 / C4 / AUD-17, AUD-35)
+
+Optimized gadget implementations (`toBitsCanonicalFast`, `assertLimbsCanonicalFast`,
+`limbsMulAddModFast`, `pointDoubleCanonGadget`, `scalarMulBitsFast`) sit alongside the baseline
+gadgets and are wired into `cycleNovaNIFSVerify{,Checked}Compact` and `ivcStateHashCompact`,
+keeping baseline gadgets and existing count tests intact. Four variants satisfy the exact baseline
+`D12` specs, while `scalarMulBitsFast` implements `scalarMulBitsOnCurveSpec b` (requiring
+`onCurve b inp.point`, discharged at all Nova call sites by `assertOnCurve` / `RunningValid`).
+
+### D75. Branchless 64-bit masked `Limbs4` reduction & non-exposed `PallasFp.inv`/`VestaFp.inv` (Decided, 2026-11-24; was I33, implements E6)
+
+`Lurk/Field/Limbs4.lean` uses branchless `0 - borrow` 64-bit masks (`condSub`, `subMod`,
+`negMod`) to eliminate intermediate heap allocations, and `Lurk/Field/Pasta.lean` places the
+4-bit sliding-window addition-chain `inv` in a non-exposed `public section` with `inv_zero`/
+`inv_of_ne_zero` equational lemmas so downstream proof kernels never zeta-reduce the 27-step DAG.
+
+### D76. Flat 12-`UInt64` `Jacobian` + parallel-chunked `ByteArray` / `FlatXYZZ` MSM buckets (Decided, 2026-11-24; was I34, implements E6, verified in E7)
+
+`Lurk/Curve/Pasta.lean` uses a scalar-only 12-`UInt64` `Jacobian` struct, and `Lurk/Curve/MSM.lean`
+packs bases/scalars in parallel into flat `ByteArray`s (read via `USize` `ByteArray.uget` with
+zero atomic RC traffic), mutates 16-`UInt64` `FlatXYZZ` buckets in-place via `Array.modify`, and
+uses L2-resident windows (`c = 12` for `2048 ≤ n < 32768`, `c = 13` with 3 sub-window splits at
+`n ≥ 32768`).
+
+### D77. 4-hop variable lookup in `CEK.step?` / `ptrStep` / `stepVarLookup` with `VarLookupStoreReady` (Decided, 2026-11-24; was I35, implements F5a)
+
+Rules 3/4 resolve `idx ∈ {0..3}` in one step (advancing 4 `envCons` cells per step for `idx ≥ 4`)
+with zero-`toBits` index dispatch, preserving `D55`–`D58` and the `BigStep` relation while
+extending `VarLookupStoreReady` to cover the first 4 `envCons` cells (`668 → 535` steps, `-19.9%`).
+
+### D78. `ExactHonestStep` honest-trace completeness contract for Lurk-in-Nova (Decided, 2026-11-24; was I36, implements AUD-31)
+
+Because `lurkStepCircuit` / `lurkMultiStepCircuit rc` read Poseidon hash preimages from advice and
+Poseidon is many-to-one (making global collision-freedom refutable per `AUD-27`), Lurk-in-Nova
+completeness in `proofs/LurkProofs/VM/NovaComposition.lean` uses `ExactHonestStep step adv z zNext`
+(the honest witness for concrete `(adv, z)` satisfies the step constraints and outputs `zNext`,
+discharged from a real CEK transition, ready `Store` advice, and no finite-query `eq` collision)
+rather than `StepDeterministic`. Refactoring `Nova/IVC.lean` to eliminate the ~1,000-line
+completeness duplication in `NovaComposition.lean` Section 4 is tracked in `TODO.md` (`C8`).

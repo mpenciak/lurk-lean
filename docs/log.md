@@ -191,3 +191,5 @@ Chronological log of sessions that changed the design.
   Lurk-in-Nova composition (`RG-122`, `RG-130`, `RG-132`–`RG-133`, `RG-136`–`RG-138`, `RG-141`,
   `RG-144`), and final `AUD-37` runtime/doc sync (`RG-142`, `RG-145`; 1,618/1,618 `lake test`
   checks, 4,377 proof jobs, zero `sorry`, standard Lean axioms only).
+- 2026-11-24. Matej confirmed all 9 pending implementation choices `I28`–`I36` as settled decisions
+  `D70`–`D78` (`RG-146`), clearing `docs/open-questions.md`.

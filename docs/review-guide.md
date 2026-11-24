@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-146] Confirm implementation choices I28–I36 as settled decisions D70–D78 (2026-11-24)
+
+- **Promoted decisions & cleared unreviewed choices** (`docs/decisions.md` `D70`–`D78`,
+  `docs/open-questions.md`): Verify `I28`–`I36` are accurately promoted to `D70`–`D78` (covering
+  SHA-256 tree-hashed `ppDigest`, `PublicParams` encapsulation, per-block VM slot pooling,
+  `rc > 1` stutter batching, `*Fast` Nova gadgets, branchless `Limbs4`/non-exposed `inv`, flat
+  `Jacobian`/`FlatXYZZ` MSM, 4-hop lookup, and `ExactHonestStep` completeness) and cleared from
+  `docs/open-questions.md`.
+- **Cross-references & log** (`docs/TODO.md`, `docs/README.md`, `docs/log.md`): Verify `I28`–`I36`
+  references are updated to `D70`–`D78` and `docs/log.md` records the confirmation.
+
 ## [RG-145] Close 2026-11-23 and 2026-11-24 audits and sync docs (AUD-37) (2026-11-24)
 
 Documentation only (no code or proof changes).

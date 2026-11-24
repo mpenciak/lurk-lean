@@ -35,14 +35,14 @@ Lean axioms only, Lean `module` system enabled across both packages). Both secur
   `Pasta.lean`: `PallasFp` for `Pasta.p` and `VestaFp` for `Pasta.q`) with a single `@[extern]`
   `mulHi` primitive (D2, D40, audited in `RG-119`/`RG-127`), zero runtime dependencies (D4),
   verified Tonelli-Shanks `sqrt` / `sqrtCanonical` / `isSquare` (D46, `RG-128`, `RG-133`),
-  branchless masked reduction + 4-bit sliding-window `inv` (`I33`), and differential testing
+  branchless masked reduction + 4-bit sliding-window `inv` (`D75`), and differential testing
   (`Tests/FieldPasta.lean`, `Tests/FieldBench.lean`, [benchmarks.md](benchmarks.md)).
 - **Native Pasta curves, parallel Pippenger MSM & Pedersen commitments (`Lurk/Curve/`)**:
   `Pasta.lean` (native Pallas & Vesta affine and flat 12-`UInt64` Jacobian `a = 0` arithmetic:
   `dbl-2009-l`, `madd-2007-bl`, `add-2007-bl`, Montgomery `batchToAffine`, zero-GMP `scalarMul`,
-  and lossless `CurvePoint` conversions; D42, I34), `MSM.lean` (signed-bucket Pippenger MSM with
+  and lossless `CurvePoint` conversions; D42, D76), `MSM.lean` (signed-bucket Pippenger MSM with
   O(1)-amortized `carryIntoWindow`, `FlatXYZZ` buckets, `Task.spawn` window parallelism, pre-packed
-  bases, and `*Checked` entrypoints: ~26.7 ms for `2^16` points [1.01× Rust]; D43, D48, I34,
+  bases, and `*Checked` entrypoints: ~26.7 ms for `2^16` points [1.01× Rust]; D43, D48, D76,
   `RG-115`, `RG-120`), and `Pedersen.lean` (pure-Lean Neptune Poseidon try-and-increment generator
   derivation with `Option`/`Except` error handling, encapsulated `private mk` `GeneratorParams`
   binding `packedBases` to `gens`, and `*Checked` commitment entrypoints; D44, D47, `RG-119`–`RG-120`,
@@ -63,7 +63,7 @@ Lean axioms only, Lean `module` system enabled across both packages). Both secur
   and `*Checked` folding/commit APIs; D50, `RG-119`–`RG-120`, `RG-128`), cycle-aware native NIFS
   (`NIFS.lean`, bit-for-bit aligned with `cycleNovaNIFSVerifyCheckedCompact` + `proveChecked`),
   parallel pure-Lean SHA-256 tree-hashed `ppDigest` binding `arity`, shapes, and full commitment
-  keys (`Digest.lean`, D63, I28, `RG-106`), reusable verified augmented-circuit helpers
+  keys (`Digest.lean`, D63, D70, `RG-106`), reusable verified augmented-circuit helpers
   (`AugmentedGadgets.lean`: conditional/unconditional structural assertions, base-case muxes,
   250-bit cross-field `ivcStateHashCompact` with D62 per-step blinding salt `r_i`/`r_next`, and
   `assertNativeMatchesLimbs`; D62, `RG-125`), Primary (`VestaFp`/Pallas, 16,532c for `cubicStep`)
@@ -71,7 +71,7 @@ Lean axioms only, Lean `module` system enabled across both packages). Both secur
   `validateNoPub` per `AUD-22` / `RG-124`), and encapsulated `PublicParams` /
   `RecursiveSNARK.{proveStep,verify,verifyChecked}` (`IVC.lean`, enforcing D39 `numSteps * 2^128 <
   min(p, q)`, `isValidPackedBases`, `arity < 2^64`, and checked keygen/commit/fold wiring; D64,
-  I29, `RG-123`, `RG-125`, `RG-131`), tested across `Tests/Nova*.lean` and benchmarked in
+  D71, `RG-123`, `RG-125`, `RG-131`), tested across `Tests/Nova*.lean` and benchmarked in
   `Tests/NovaBench.lean` ([benchmarks.md](benchmarks.md), [poc-results.md](poc-results.md)).
 - **Gadget library (`Lurk/Gadgets/`)**: `Basic`, `Bool` (boolean ops, `assertNotZero`, `condSwap`,
   `divUnchecked`, `divChecked`), `Bits` (`fromBits`, `toBits`, `lessThanConst{,Fast}`,
@@ -86,7 +86,7 @@ Lean axioms only, Lean `module` system enabled across both packages). Both secur
   `Transcript` (SAFE pattern-bound duplex Poseidon Fiat-Shamir with static `remaining` pattern
   enforcement and `finishGadget`; D69, `RG-129`), `Curve` (in-circuit Pasta curves with canonical
   `(0, 0, 1)` infinity, `pointDoubleCanonGadget`, `scalarMulBitsFast`), `NonNative` (multi-limb
-  modular arithmetic including guarded `limbsMulAddModGrouped` / `limbsMulAddModFast`, `I32`,
+  modular arithmetic including guarded `limbsMulAddModGrouped` / `limbsMulAddModFast`, `D74`,
   `RG-126`), and `NovaFold` (single-field `ppDigest`-bound NIFS and cycle-aware non-native NIFS
   `cycleNovaNIFSVerifyCheckedCompact` at 11,104c, total Nova folding overhead 35,217c; `RG-112`).
 - **Verification & automation (`proofs/LurkProofs/`)**: `FieldModel` with prime-field `toNat` laws,
@@ -103,13 +103,13 @@ Lean axioms only, Lean `module` system enabled across both packages). Both secur
 - **Lurk language, pointer VM, step circuit, & CLI (`Lurk/Lang/`, `Lurk/VM/`, `Lurk/CLI.lean`, `Main.lean`)**:
   `ParseIt` (`v1.0.0`) `.lurk` parser with 93-byte `ShortSyms` enforcement (`AUD-32`, `RG-135`),
   `[lurk_sexp| ...]` / `[lurk| ...]` Lean DSL with `$(x)` antiquotations, shared `SurfaceSExpr` →
-  curried de Bruijn `Expr` elaborator, total 1-step 4-hop `CEK.step?` (`I35`, `RG-116`) +
+  curried de Bruijn `Expr` elaborator, total 1-step 4-hop `CEK.step?` (`D77`, `RG-116`) +
   `CommMap`-threaded `evalFuel`, 6-wire content-addressed pointer VM (`Tag`, verified re-hashing
   `Store.reifyVal` per `D68`, `PointerStep` with `checkWellFormedValPtr` parity per `D67`),
   relocatable conditional & zero-gated `U64` + lazy value well-formedness VM gadgets
   (`CircuitGadgets`), **6,228-constraint** pooled `lurkStepCircuit : Nova.StepCircuitWithAdvice 6
-  Store` (`0 blowupWarnings`, Primary **25,133c**, Secondary **16,312c**, plus `rc > 1` batched
-  `lurkMultiStepCircuit rc` [`I31`], split public `LurkProof` vs. `LurkProveReport` [`D68`],
+  Store` (`D72`, `0 blowupWarnings`, Primary **25,133c**, Secondary **16,312c**, plus `rc > 1`
+  batched `lurkMultiStepCircuit rc` [`D73`], split public `LurkProof` vs. `LurkProveReport` [`D68`],
   fail-closed fuel exhaustion, and claim-bound `verifyClaim{,Checked}` / `verifyErrorClaim{,Checked}`),
   `Tests/LurkBench.lean` + `bench/lurk_beta_compare.rs` end-to-end benchmarks (`lake exe bench lurk`,
   [benchmarks.md](benchmarks.md)), and `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL
