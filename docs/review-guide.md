@@ -29,6 +29,26 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-132] Verify native Relaxed R1CS algebra, fast paths, and folding (AUD-23) (2026-11-24)
+
+- **Column layout & well-formedness (`proofs/LurkProofs/Nova/RelaxedR1CS.lean`, `wireToCol_bijective`, `R1CSShape.isWellFormed_eq_true_iff`, `R1CSShape.ofCompiled_isWellFormed`)**:
+  Verify the `(aux, 1, pub)` column bijection with `Compile.lean` and shape well-formedness
+  preconditions (including all four `RG-128` `< UInt64.size` conjuncts).
+- **Polymorphic folding & 3-challenge extraction (`proofs/LurkProofs/Nova/RelaxedR1CS.lean`, `satRelaxedConstraints_fold`, `extract_of_three_challenges`, `extract_isSat_of_three_challenges`)**:
+  Verify the polymorphic `[FieldModel F]` folding completeness and 3-challenge Vandermonde
+  extraction theorem statements and hypotheses (3 pairwise distinct challenges recover relaxed
+  `(U1, W1)`, standard `(u2, W2)`, and exact `T = computeCrossTerm`).
+- **Unboxed & parallel fast-path equivalence (`proofs/LurkProofs/Nova/RelaxedR1CS.lean`, `Pallas.computeCrossTermAndSatFast_spec`, `{Pallas,Vesta}.{computeCrossTermFast_eq,isSatConstraintsFast_eq,isSatRelaxedConstraintsFast_eq}`)**:
+  Verify the unboxed 4-limb and parallel-chunk fast paths match the algebraic `Row.eval` /
+  `R1CS.isSat` definitions unconditionally.
+- **Commitment-homomorphism boundary & committed folding/extraction (`proofs/LurkProofs/Nova/RelaxedR1CS.lean`, `{Pallas,Vesta}.{CurveHomomorphic,PedersenHomomorphic,commitT_eq_spec,isSatRelaxed_eq_true_iff,isSatRelaxed_fold,extract_of_three_challenges}`)**:
+  Inspect the abstract `CurveHomomorphic` / `PedersenHomomorphic` trusted boundary (to be
+  discharged by `Curve/Pasta.lean` + `Curve/MSM.lean`), the zero-`U1`/`zero-E` fast-path soundness
+  proofs, and the committed 3-challenge extraction assumptions (`isOnCurve` on input commitments +
+  well-sized vectors).
+- **Root proofs export (`proofs/LurkProofs.lean`)**: Verify `LurkProofs.Nova.RelaxedR1CS` is
+  exported cleanly with zero warnings and standard Lean axioms only (`[propext, Classical.choice, Quot.sound]`).
+
 ## [RG-131] Harden GeneratorParams, PublicParams, and IVC checked wiring (AUD-28, AUD-30, AUD-21) (2026-11-24)
 
 - **Encapsulated `GeneratorParams` (`Lurk/Curve/Pedersen.lean`, `Pallas.GeneratorParams`, `Vesta.GeneratorParams`, AUD-28)**:

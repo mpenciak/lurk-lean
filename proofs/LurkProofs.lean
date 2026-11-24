@@ -40,6 +40,7 @@ public import LurkProofs.Gadgets.NovaFold
 public import LurkProofs.Gadgets.NovaAugmented
 public import LurkProofs.Nova.StepContract
 public import LurkProofs.Nova.Augmented
+public import LurkProofs.Nova.RelaxedR1CS
 public import LurkProofs.Gadgets.Transcript
 public import LurkProofs.Examples.Refinement
 public import LurkProofs.Lang.BigStep
