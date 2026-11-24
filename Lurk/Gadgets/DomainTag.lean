@@ -135,7 +135,9 @@ def novaCycleNIFSDomainSep : UInt32 := 0x4e435943
 /-- SAFE protocol separator for Nova IVC running-state hashes (`"IVCS"`). -/
 def novaIVCStateDomainSep : UInt32 := 0x49564353
 
-/-- SAFE protocol separator for Nova public-parameter digests (`"PPDG"`). -/
+/-- Reserved SAFE protocol separator for Nova public-parameter digests (`"PPDG"`).
+Off-circuit `computePPDigest` (`Lurk/Nova/Digest.lean`) switched to pure-Lean SHA-256 under D63;
+this Poseidon separator remains reserved in the registry so no other protocol reuses `"PPDG"`. -/
 def novaPPDigestDomainSep : UInt32 := 0x50504447
 
 /-- SAFE protocol separator for Lurk cons-cell / pointer hashing protocols (`"CONS"`). -/
@@ -186,11 +188,76 @@ absorbed field elements `absorbedFields`. -/
 def novaIVCStateIOPattern (absorbedFields : Nat) : IOPattern :=
   [.absorb absorbedFields, .squeeze 1]
 
-/-- Standard SAFE I/O pattern for Nova public-parameter digests (absorbing R1CS shape and generator
-metadata, followed by 1 squeezed digest). Parameterized by the number of absorbed field elements
-`absorbedFields`. -/
+/-- Reserved SAFE I/O pattern for Poseidon-based Nova public-parameter digests.
+Off-circuit `computePPDigest` (`Lurk/Nova/Digest.lean`) now uses SHA-256 (D63); retained as a
+reserved entry in the Poseidon domain-tag registry (`registryEntries`). -/
 def novaPPDigestIOPattern (absorbedFields : Nat) : IOPattern :=
   [.absorb absorbedFields, .squeeze 1]
+
+/-! ## Registry Tag Lists for Distinctness Testing (D18, AUD-24) -/
+
+/-- All named `UInt32` SAFE protocol domain separators in this registry. -/
+def protocolDomainSeps : List (String × UInt32) :=
+  [ ("novaNIFS", novaNIFSDomainSep)
+  , ("novaCycleNIFS", novaCycleNIFSDomainSep)
+  , ("novaIVCState", novaIVCStateDomainSep)
+  , ("novaPPDigest", novaPPDigestDomainSep)
+  , ("lurkCons", lurkConsDomainSep)
+  , ("lurkStep", lurkStepDomainSep)
+  , ("poseidonSponge", poseidonSpongeDomainSep) ]
+
+/-- All allocated Neptune `customTag` capacity identifiers (`id * 2^40`). -/
+def customTags : List (String × Nat) :=
+  [ ("poseidonSpongeDefault", poseidonSpongeDefaultTag)
+  , ("pedersenGenPallas", pedersenGenPallasTag)
+  , ("pedersenGenPallasBlinding", pedersenGenPallasBlindingTag)
+  , ("pedersenGenVesta", pedersenGenVestaTag)
+  , ("pedersenGenVestaBlinding", pedersenGenVestaBlindingTag)
+  , ("lurkComm", lurkCommTag)
+  , ("lurkSym", lurkSymTag) ]
+
+/-- Complete named list of all Poseidon capacity tags registered in `DomainTag`:
+Neptune fixed/constant-length/encryption/custom tags, raw `UInt32` separator values, and
+canonical SAFE `ioPatternTag` instantiations across all protocols. -/
+def registryEntries : List (String × Nat) :=
+  [ ("merkleArity2", merkleArity2)
+  , ("merkleArity4", merkleArity4)
+  , ("constLen1", constLenTag 1)
+  , ("constLen2", constLenTag 2)
+  , ("constLen4", constLenTag 4)
+  , ("encryption", encryptionTag) ] ++
+  customTags ++
+  (protocolDomainSeps.map fun (name, sep) => (s!"sep:{name}", sep.toNat)) ++
+  [ ("safe:novaNIFS", ioPatternTag novaNIFSIOPattern novaNIFSDomainSep)
+  , ("safe:novaCycleNIFS(14)", ioPatternTag (novaCycleNIFSIOPattern 14) novaCycleNIFSDomainSep)
+  , ("safe:novaCycleNIFS(30)", ioPatternTag (novaCycleNIFSIOPattern 30) novaCycleNIFSDomainSep)
+  , ("safe:novaIVCState(17)", ioPatternTag (novaIVCStateIOPattern 17) novaIVCStateDomainSep)
+  , ("safe:novaIVCState(18)", ioPatternTag (novaIVCStateIOPattern 18) novaIVCStateDomainSep)
+  , ("safe:novaIVCState(19)", ioPatternTag (novaIVCStateIOPattern 19) novaIVCStateDomainSep)
+  , ("safe:novaIVCState(20)", ioPatternTag (novaIVCStateIOPattern 20) novaIVCStateDomainSep)
+  , ("safe:novaIVCState(29)", ioPatternTag (novaIVCStateIOPattern 29) novaIVCStateDomainSep)
+  , ("safe:novaIVCState(30)", ioPatternTag (novaIVCStateIOPattern 30) novaIVCStateDomainSep)
+  , ("safe:novaPPDigest(16)", ioPatternTag (novaPPDigestIOPattern 16) novaPPDigestDomainSep)
+  , ("safe:lurkCons(1)", ioPatternTag [.absorb 1, .squeeze 1] lurkConsDomainSep)
+  , ("safe:lurkStep(2)", ioPatternTag [.absorb 2, .squeeze 1] lurkStepDomainSep)
+  , ("safe:poseidonSponge(0)", ioPatternTag [] poseidonSpongeDomainSep) ]
+
+/-- Flat list of all registered `Nat` domain tags (for distinctness checks in `Nat` and finite
+fields). -/
+def registryTags : List Nat :=
+  registryEntries.map Prod.snd
+
+/-- All named `UInt32` protocol domain separators are pairwise distinct. -/
+theorem protocolDomainSeps_distinct : (protocolDomainSeps.map Prod.snd).Nodup := by
+  decide
+
+/-- All allocated Neptune `customTag` identifiers are pairwise distinct. -/
+theorem customTags_distinct : (customTags.map Prod.snd).Nodup := by
+  decide
+
+/-- Every tag in `registryTags` is pairwise distinct as a natural number. -/
+theorem registryTags_distinct : registryTags.Nodup := by
+  decide
 
 end DomainTag
 

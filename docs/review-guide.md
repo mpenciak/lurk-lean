@@ -29,6 +29,18 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-118] Export DomainTag registry lists and wire distinctness test (AUD-24) (2026-11-24)
+
+- **Registry lists & kernel-checked distinctness (`Lurk/Gadgets/DomainTag.lean`)**: Verify
+  `protocolDomainSeps`, `customTags`, `registryEntries`, `registryTags`, and kernel-checked `Nodup`
+  theorems (`protocolDomainSeps_distinct`, `customTags_distinct`, `registryTags_distinct`) cover
+  all live Neptune and SAFE Poseidon capacity tags, and that `novaPPDigestDomainSep` /
+  `novaPPDigestIOPattern` are explicitly documented as reserved after `D63` moved `computePPDigest`
+  to SHA-256 (zero Poseidon combiner remains in `Lurk/Nova/Digest.lean`).
+- **Distinctness test wiring (`Tests/GadgetsPoseidon.lean`)**: Verify the distinctness test
+  consumes `DomainTag.registryTags` / `protocolDomainSeps` / `customTags` directly across `Nat`,
+  `PallasScalar`, and `VestaScalar`.
+
 ## [RG-117] Record post-optimization benchmark results (E6, C4, F1–F6) in docs/benchmarks.md (2026-11-23)
 
 - **Quiet end-to-end benchmark tables (`docs/benchmarks.md`)**: Verify the before (`RG-103`) vs.

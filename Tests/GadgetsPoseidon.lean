@@ -269,42 +269,25 @@ def runTests : IO Nat := do
        340282366920938463463374607090318361668 &&
      DomainTag.ioPatternTag [.absorb 1, .absorb 1, .squeeze 1, .squeeze 1] 0 ==
        340282366920938463463374607090318361668)
-  let registryTags : List Nat :=
-    [ DomainTag.merkleArity2
-    , DomainTag.merkleArity4
-    , DomainTag.constLenTag 1
-    , DomainTag.constLenTag 2
-    , DomainTag.constLenTag 4
-    , DomainTag.poseidonSpongeDefaultTag
-    , DomainTag.pedersenGenPallasTag
-    , DomainTag.pedersenGenPallasBlindingTag
-    , DomainTag.pedersenGenVestaTag
-    , DomainTag.pedersenGenVestaBlindingTag
-    , DomainTag.lurkCommTag
-    , DomainTag.lurkSymTag
-    , DomainTag.encryptionTag
-    , DomainTag.novaNIFSDomainSep.toNat
-    , DomainTag.novaCycleNIFSDomainSep.toNat
-    , DomainTag.novaIVCStateDomainSep.toNat
-    , DomainTag.novaPPDigestDomainSep.toNat
-    , DomainTag.lurkConsDomainSep.toNat
-    , DomainTag.lurkStepDomainSep.toNat
-    , DomainTag.poseidonSpongeDomainSep.toNat
-    , DomainTag.ioPatternTag DomainTag.novaNIFSIOPattern DomainTag.novaNIFSDomainSep
-    , DomainTag.ioPatternTag (DomainTag.novaCycleNIFSIOPattern 14) DomainTag.novaCycleNIFSDomainSep
-    , DomainTag.ioPatternTag (DomainTag.novaIVCStateIOPattern 17) DomainTag.novaIVCStateDomainSep
-    , DomainTag.ioPatternTag (DomainTag.novaIVCStateIOPattern 19) DomainTag.novaIVCStateDomainSep
-    , DomainTag.ioPatternTag (DomainTag.novaPPDigestIOPattern 16) DomainTag.novaPPDigestDomainSep
-    , DomainTag.ioPatternTag [.absorb 1, .squeeze 1] DomainTag.lurkConsDomainSep
-    , DomainTag.ioPatternTag [.absorb 2, .squeeze 1] DomainTag.lurkStepDomainSep
-    , DomainTag.ioPatternTag [] DomainTag.poseidonSpongeDomainSep ]
+  let registryTags : List Nat := DomainTag.registryTags
   let uniqueNat := registryTags.eraseDups.length == registryTags.length
   let uniquePallas := (registryTags.map fun t => ((t : Nat) : F)).eraseDups.length ==
     registryTags.length
   let uniqueVesta := (registryTags.map fun t => ((t : Nat) : FV)).eraseDups.length ==
     registryTags.length
-  expect "AUD-3: all DomainTag registry tags are distinct (Nat, PallasScalar, VestaScalar)"
-    (uniqueNat && uniquePallas && uniqueVesta)
+  let uniqueSepNames :=
+    (DomainTag.protocolDomainSeps.map Prod.fst).eraseDups.length ==
+      DomainTag.protocolDomainSeps.length
+  let uniqueSepVals :=
+    (DomainTag.protocolDomainSeps.map Prod.snd).eraseDups.length ==
+      DomainTag.protocolDomainSeps.length
+  let uniqueCustom :=
+    (DomainTag.customTags.map Prod.snd).eraseDups.length == DomainTag.customTags.length
+  let uniqueEntryNames :=
+    (DomainTag.registryEntries.map Prod.fst).eraseDups.length == DomainTag.registryEntries.length
+  expect "AUD-3/AUD-24: all DomainTag registry tags & separators are distinct (Nat, PallasScalar, VestaScalar)"
+    (!registryTags.isEmpty && uniqueNat && uniquePallas && uniqueVesta &&
+     uniqueSepNames && uniqueSepVals && uniqueCustom && uniqueEntryNames)
 
   -- SAFE Transcript non-collision: [42] vs [42, 0] under distinct SAFE patterns.
   let hr2S : 0 < 2 := by omega
