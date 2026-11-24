@@ -45,6 +45,7 @@ public import LurkProofs.Nova.Augmented
 public import LurkProofs.Nova.RelaxedR1CS
 public import LurkProofs.Nova.NIFS
 public import LurkProofs.Nova.IVC
+public import LurkProofs.Nova.PedersenBridge
 public import LurkProofs.Gadgets.Transcript
 public import LurkProofs.Examples.Refinement
 public import LurkProofs.Lang.BigStep
@@ -54,3 +55,4 @@ public import LurkProofs.VM.Collision
 public import LurkProofs.VM.StepOps
 public import LurkProofs.VM.StepRules
 public import LurkProofs.VM.StepSoundness
+public import LurkProofs.VM.ReifySoundness

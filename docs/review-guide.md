@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-141] Add Pedersen-to-Nova bridge and unconditional reify soundness proofs (AUD-31) (2026-11-24)
+
+- **Pedersen homomorphism bridge (`proofs/LurkProofs/Nova/PedersenBridge.lean`, `Lurk.Nova.{Pallas,Vesta}.mkPedersenHomomorphic`, `Lurk.Nova.RecursiveSNARK.proveSteps_complete_of_generators`)**:
+  Verify the explicit assumptions (`isValidPackedBases`, on-curve generators,
+  `gens.size * 64 < USize.size`, Pasta affine prime-order identities) discharging
+  `PedersenHomomorphic` directly from `LurkProofs.Curve.MSM` and `LurkProofs.Nova.NIFS` and
+  instantiating `RecursiveSNARK.{init,step,proveSteps}_complete_of_generators` directly from
+  `CompiledPublicParams`.
+- **Unconditional `reifyVal` soundness (`proofs/LurkProofs/VM/ReifySoundness.lean`, `Lurk.VM.Store.{reifyVal,reifyExpr,reifyEnv}_sound`)**:
+  Confirm `reifyVal_sound`, `reifyExpr_sound`, and `reifyEnv_sound` carry zero hash-collision or
+  store-trust hypotheses (because `Lurk/VM/Store.lean` re-hashes every lookup) and use standard
+  Lean axioms only (`[propext, Classical.choice, Quot.sound]`).
+- **Root proofs export (`proofs/LurkProofs.lean`)**: Verify `LurkProofs.Nova.PedersenBridge` and
+  `LurkProofs.VM.ReifySoundness` are exported cleanly with zero warnings.
+
 ## [RG-140] Add claim-bound verifiers and reject fuel-exhausted proofs (AUD-29) (2026-11-24)
 
 - **Fail-closed fuel exhaustion & claim-bound verifiers (`Lurk/VM/StepCircuit.lean`, `ptrRunCheckpoints`, `prepareTrace`, `proveTrace`, `encodeTerminalState`, `verifyClaim`, `verifyClaimChecked`, `verifyErrorClaim`, `verifyErrorClaimChecked`)**:
