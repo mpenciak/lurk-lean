@@ -158,6 +158,46 @@ def run : IO Nat := do
   expect failed "LurkNovaIVC/rc4-neg-wrong-numCycles-rejected"
     (!Lurk.VM.verify pp4 arithProof4.snark (arithProof4.numCycles + 1) arithProof4.z0 arithProof4.zOut)
 
+  -- 8. AUD-26 Nova IVC regression tests: adversarial Store commitment payloads fail to prove
+  -- (directly exercising `RecursiveSNARK.init` / `step` with raw adversarial `Store`s).
+  let checkNovaAdversarialFails := fun (name : String) (expr : Expr) (advStore : Store) (steps : Nat) => do
+    let (z0, store0) := advStore.internState (State.init expr)
+    let proved := Id.run do
+      let mut snark ← match Nova.RecursiveSNARK.init pp z0 store0 with
+        | .ok s => pure s
+        | .error _ => return false
+      for _ in [1:steps] do
+        match Nova.RecursiveSNARK.step pp snark store0 with
+        | .ok s => snark := s
+        | .error _ => return false
+      return (snark.verify pp steps z0).isOk
+    expect failed s!"LurkNovaIVC/aud26-{name}-rejected" (!proved)
+
+  let var0Ptr : Ptr VestaFp := ⟨Tag.var, 0⟩
+  let (cVar0Ptr, stVar0) := Store.empty.internComm 0 var0Ptr
+  let cVar0 : Val := .comm cVar0Ptr.hash
+  checkNovaAdversarialFails "binding-break"
+    (.let_ (.val (numV 123)) (.binop .numEq (.unop .open_ (.val cVar0)) (.var 0))) stVar0 8
+  checkNovaAdversarialFails "false-statement"
+    (.let_ (.val (numV 1))
+      (.binop .eq (.unop .open_ (.val cVar0))
+        (.let_ (.val (numV 2)) (.unop .open_ (.val cVar0))))) stVar0 12
+  let (pMulExpr, stMul0) := Store.empty.internExpr (.binop .mul (.var 0) (.var 0))
+  let (cMulPtr, stMul) := stMul0.internComm 0 pMulExpr
+  checkNovaAdversarialFails "code-injection"
+    (.let_ (.val (numV 12)) (.unop .open_ (.val (.comm cMulPtr.hash)))) stMul 8
+  let (pBadCons, stBadCons0) := Store.empty.internPair Tag.cons ⟨Tag.var, VestaFp.ofNat 1⟩ nilPtr
+  let (cBadConsPtr, stBadCons) := stBadCons0.internComm 0 pBadCons
+  checkNovaAdversarialFails "through-car"
+    (.let_ (.val (numV 999))
+      (.let_ (.unop .open_ (.val (.comm cBadConsPtr.hash))) (.unop .car (.var 0)))) stBadCons 10
+  let (cBadU64Ptr, stBadU64) := Store.empty.internComm 0 ⟨Tag.u64, VestaFp.ofNat (2 ^ 64 + 5)⟩
+  checkNovaAdversarialFails "non-canonical-u64"
+    (.binop .ge (.unop .open_ (.val (.comm cBadU64Ptr.hash))) (.val (.u64 6))) stBadU64 8
+  let (cBadNilPtr, stBadNil) := Store.empty.internComm 0 ⟨Tag.nil, 1⟩
+  checkNovaAdversarialFails "non-canonical-nil"
+    (.if_ (.unop .open_ (.val (.comm cBadNilPtr.hash))) (.val (numV 1)) (.val (numV 2))) stBadNil 8
+
   let numFailed ← failed.get
   IO.println s!"Tests.LurkNovaIVC: {if numFailed == 0 then "ALL PASSED" else s!"{numFailed} FAILED"}"
   return numFailed

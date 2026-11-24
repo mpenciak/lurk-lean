@@ -38,6 +38,7 @@ theorem vestaFp_modulus_eq : FieldModel.modulus VestaFp = Pasta.q := rfl
 
 theorem vestaFp_toNat_eq (x : VestaFp) : FieldModel.toNat x = x.toNat := rfl
 
+theorem vestaFp_mod_ge_3 : 2 ^ 3 ≤ FieldModel.modulus VestaFp := by decide
 theorem vestaFp_mod_ge_64 : 2 ^ 64 ≤ FieldModel.modulus VestaFp := by decide
 theorem vestaFp_mod_ge_65 : 2 ^ 65 ≤ FieldModel.modulus VestaFp := by decide
 theorem vestaFp_mod_ge_128 : 2 ^ 128 ≤ FieldModel.modulus VestaFp := by decide
@@ -1128,9 +1129,33 @@ section StepOp1
 
 variable {H : Type}
 
+/-- Bridge from `Ptr.WellFormedVal` to the runtime `isWellFormedValPtr` boolean check. -/
+theorem isWellFormedValPtr_of_wellFormedVal {p : Ptr VestaFp} (h : Ptr.WellFormedVal p) :
+    isWellFormedValPtr p = true := by
+  rcases p with ⟨pt, ph⟩
+  unfold isWellFormedValPtr isValTag isCanonicalPtr
+  simp only
+  have ht : (pt == Tag.nil || pt == Tag.cons || pt == Tag.sym || pt == Tag.num ||
+      pt == Tag.u64 || pt == Tag.comm || pt == Tag.closure ||
+      pt == Tag.recClosure) = true := by
+    rcases (tag_toNat_lt_8_iff pt).mp h.1 with
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
+  have hc : (if pt == Tag.nil then ph == 0
+      else if pt == Tag.u64 then decide (ph.toNat < 2 ^ 64)
+      else true) = true := by
+    by_cases hnil : pt = Tag.nil
+    · simp only [hnil, beq_self_eq_true, ↓reduceIte, beq_iff_eq]
+      exact h.2.1 hnil
+    · by_cases hu64 : pt = Tag.u64
+      · have hne : (Tag.u64 == Tag.nil) = false := by decide
+        simp only [hu64, hne, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, decide_eq_true_eq]
+        exact h.2.2 hu64
+      · simp [hnil, hu64]
+  simp only [ht, hc, Bool.and_self]
+
 /-- Advice condition for `stepOp1`: when `active = 0`, no advice is required; when `active = 1`,
-`proj h` must supply a valid pair preimage for `car`/`cdr` on `Tag.cons` and a valid commitment
-preimage for `open_`/`secret` on `Tag.comm`/`Tag.num`. -/
+`proj h` must supply well-formed pair preimages for `car`/`cdr` on `Tag.cons` and well-formed
+commitment preimages for `open_`/`secret` on `Tag.comm`/`Tag.num` (`AUD-26`). -/
 def stepOp1PtrAdvice (proj : H → Store) (h : H)
     (inp : Triple Single Ptr Ptr VestaFp) : Prop :=
   let (active, opPtr, v) := inp
@@ -1138,57 +1163,70 @@ def stepOp1PtrAdvice (proj : H → Store) (h : H)
   (active = 1 ∧
     (opPtr.tag = Tag.op → (opPtr.hash = VestaFp.ofNat 0 ∨ opPtr.hash = VestaFp.ofNat 1) →
       v.tag = Tag.cons →
-      ∃ a b, (proj h).pairs[v.hash]? = some (a, b) ∧ Lang.hashPair a b = v.hash) ∧
+      ∃ a b, (proj h).pairs[v.hash]? = some (a, b) ∧ Lang.hashPair a b = v.hash ∧
+        Ptr.WellFormedVal a ∧ Ptr.WellFormedVal b) ∧
     (opPtr.tag = Tag.op → (opPtr.hash = VestaFp.ofNat 4 ∨ opPtr.hash = VestaFp.ofNat 5) →
       (v.tag = Tag.comm ∨ v.tag = Tag.num) →
-      ∃ s p, (proj h).comms[v.hash]? = some (s, p) ∧ Lang.poseidonCommHash s p = v.hash))
+      ∃ s p, (proj h).comms[v.hash]? = some (s, p) ∧ Lang.poseidonCommHash s p = v.hash ∧
+        Ptr.WellFormedVal p))
 
-/-- Pointer-level postcondition of `stepOp1`. -/
-def stepOp1PtrPost (inp : Triple Single Ptr Ptr VestaFp) (out : Ptr VestaFp × VestaFp) : Prop :=
+/-- Pointer-level postcondition of `stepOp1` (including `AUD-26` value-tag / canonical-nil
+enforcement and pooled `secU64Hash` wire for `secret` payload). -/
+def stepOp1PtrPost (inp : Triple Single Ptr Ptr VestaFp)
+    (out : (Ptr VestaFp × VestaFp) × VestaFp) : Prop :=
   let (active, opPtr, v) := inp
-  let (res, isErr) := out
+  let ((res, isErr), secU64Hash) := out
   IsBool isErr ∧
+  (active = 0 → secU64Hash = 0) ∧
   (active = 1 →
-    if opPtr.tag ≠ Tag.op then isErr = 1
+    if opPtr.tag ≠ Tag.op then isErr = 1 ∧ secU64Hash = 0
     else if opPtr.hash = VestaFp.ofNat 0 then
-      if v.tag = Tag.cons then isErr = 0 ∧ ∃ b, Lang.hashPair res b = v.hash
-      else if v.tag = Tag.nil then isErr = 0 ∧ res = nilPtr
-      else isErr = 1
+      if v.tag = Tag.cons then
+        isErr = 0 ∧ (∃ b, Lang.hashPair res b = v.hash) ∧
+        res.tag.toNat < 8 ∧ (res.tag = Tag.nil → res.hash = 0) ∧ secU64Hash = 0
+      else if v.tag = Tag.nil then isErr = 0 ∧ res = nilPtr ∧ secU64Hash = 0
+      else isErr = 1 ∧ secU64Hash = 0
     else if opPtr.hash = VestaFp.ofNat 1 then
-      if v.tag = Tag.cons then isErr = 0 ∧ ∃ a, Lang.hashPair a res = v.hash
-      else if v.tag = Tag.nil then isErr = 0 ∧ res = nilPtr
-      else isErr = 1
+      if v.tag = Tag.cons then
+        isErr = 0 ∧ (∃ a, Lang.hashPair a res = v.hash) ∧
+        res.tag.toNat < 8 ∧ (res.tag = Tag.nil → res.hash = 0) ∧ secU64Hash = 0
+      else if v.tag = Tag.nil then isErr = 0 ∧ res = nilPtr ∧ secU64Hash = 0
+      else isErr = 1 ∧ secU64Hash = 0
     else if opPtr.hash = VestaFp.ofNat 2 then
-      isErr = 0 ∧ res = if v.tag = Tag.cons then nilPtr else tPtr
+      isErr = 0 ∧ res = (if v.tag = Tag.cons then nilPtr else tPtr) ∧ secU64Hash = 0
     else if opPtr.hash = VestaFp.ofNat 3 then
-      isErr = 0 ∧ res = ⟨Tag.comm, Lang.poseidonCommHash 0 v⟩
+      isErr = 0 ∧ res = ⟨Tag.comm, Lang.poseidonCommHash 0 v⟩ ∧ secU64Hash = 0
     else if opPtr.hash = VestaFp.ofNat 4 then
       if v.tag = Tag.comm ∨ v.tag = Tag.num then
-        isErr = 0 ∧ ∃ sec, Lang.poseidonCommHash sec res = v.hash
-      else isErr = 1
+        isErr = 0 ∧ (∃ sec, Lang.poseidonCommHash sec res = v.hash) ∧
+        res.tag.toNat < 8 ∧ (res.tag = Tag.nil → res.hash = 0) ∧ secU64Hash = 0
+      else isErr = 1 ∧ secU64Hash = 0
     else if opPtr.hash = VestaFp.ofNat 5 then
       if v.tag = Tag.comm ∨ v.tag = Tag.num then
-        isErr = 0 ∧ ∃ sec payload, Lang.poseidonCommHash sec payload = v.hash ∧ res = ⟨Tag.num, sec⟩
-      else isErr = 1
+        isErr = 0 ∧ ∃ sec payload, Lang.poseidonCommHash sec payload = v.hash ∧
+          res = ⟨Tag.num, sec⟩ ∧ payload.tag.toNat < 8 ∧
+          (payload.tag = Tag.nil → payload.hash = 0) ∧
+          secU64Hash = (if payload.tag = Tag.u64 then payload.hash else 0)
+      else isErr = 1 ∧ secU64Hash = 0
     else if opPtr.hash = VestaFp.ofNat 6 then
       if v.tag = Tag.num ∨ v.tag = Tag.u64 ∨ v.tag = Tag.comm then
-        isErr = 0 ∧ res = ⟨Tag.num, v.hash⟩
-      else isErr = 1
+        isErr = 0 ∧ res = ⟨Tag.num, v.hash⟩ ∧ secU64Hash = 0
+      else isErr = 1 ∧ secU64Hash = 0
     else if opPtr.hash = VestaFp.ofNat 7 then
       if v.tag = Tag.num then
-        isErr = 0 ∧ res = ⟨Tag.u64, VestaFp.ofNat (v.hash.toNat % 2 ^ 64)⟩
+        isErr = 0 ∧ res = ⟨Tag.u64, VestaFp.ofNat (v.hash.toNat % 2 ^ 64)⟩ ∧ secU64Hash = 0
       else if v.tag = Tag.u64 then
-        isErr = 0 ∧ res = ⟨Tag.u64, v.hash⟩
-      else isErr = 1
+        isErr = 0 ∧ res = ⟨Tag.u64, v.hash⟩ ∧ secU64Hash = 0
+      else isErr = 1 ∧ secU64Hash = 0
     else if opPtr.hash = VestaFp.ofNat 8 then
       if v.tag = Tag.comm ∨ v.tag = Tag.num then
-        isErr = 0 ∧ res = ⟨Tag.comm, v.hash⟩
-      else isErr = 1
-    else isErr = 1)
+        isErr = 0 ∧ res = ⟨Tag.comm, v.hash⟩ ∧ secU64Hash = 0
+      else isErr = 1 ∧ secU64Hash = 0
+    else isErr = 1 ∧ secU64Hash = 0)
 
 /-- Pointer-level specification of `stepOp1`. -/
 def stepOp1PtrSpec (proj : H → Store) :
-    Spec VestaFp H (Triple Single Ptr Ptr) (Both Ptr Single) where
+    Spec VestaFp H (Triple Single Ptr Ptr) (Both (Both Ptr Single) Single) where
   pre inp := IsBool inp.1
   advice h inp := stepOp1PtrAdvice proj h inp
   post inp out := stepOp1PtrPost inp out
@@ -1283,7 +1321,8 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
     (commitH openOrSecretValid activeOpenComm commSec : VestaFp)
     (commPayload : Ptr VestaFp)
     (u64Num activeTrunc truncHash u64Hash okPerOp isOk : VestaFp)
-    (resVal : Ptr VestaFp)
+    (resVal op1AdvicePtr : Ptr VestaFp)
+    (activeSecret secU64Hash : VestaFp)
     (hisOpTag : isOpTag = if opPtr.tag = Tag.op then 1 else 0)
     (hopValid : opValid = if active = 1 ∧ isOpTag = 1 then 1 else 0)
     (hopCar : opCar = if opPtr.hash = VestaFp.ofNat 0 then 1 else 0)
@@ -1324,18 +1363,30 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
       (opCommit, ⟨Tag.comm, commitH⟩), (opOpen, commPayload),
       (opSecret, ⟨Tag.num, commSec⟩), (opNum, ⟨Tag.num, v.hash⟩),
       (opU64, ⟨Tag.u64, u64Hash⟩), (opComm, ⟨Tag.comm, v.hash⟩)])
+    (hop1AdvicePtr : op1AdvicePtr = if opSecret = 1 then commPayload else resVal)
+    (hvalTag : activeConsUnpack + activeOpenComm = 1 → op1AdvicePtr.tag.toNat < 8)
+    (hnilCanon : activeConsUnpack + activeOpenComm = 1 → op1AdvicePtr.tag = Tag.nil → op1AdvicePtr.hash = 0)
+    (hactiveSecret : activeSecret = if activeOpenComm = 1 ∧ opSecret = 1 then 1 else 0)
+    (hsecU64Hash : secU64Hash = if activeSecret = 1 ∧ commPayload.tag = Tag.u64 then commPayload.hash else 0)
     (hisOkB : IsBool isOk) :
-    stepOp1PtrPost (active, opPtr, v) (resVal, 1 - isOk) := by
+    stepOp1PtrPost (active, opPtr, v) ((resVal, 1 - isOk), secU64Hash) := by
   rcases opPtr with ⟨opTag, opHash⟩
   dsimp only at hisOpTag hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm
   unfold stepOp1PtrPost
   dsimp only
-  refine ⟨isBool_one_sub hisOkB, fun hact1 => ?_⟩
+  have hsec0_of_not_sec : activeSecret = 0 → secU64Hash = 0 := fun h => by
+    simp [hsecU64Hash, h]
+  refine ⟨isBool_one_sub hisOkB, fun hact0 => ?_, fun hact1 => ?_⟩
+  · have hv0 : opValid = 0 := by simp [hopValid, hact0]
+    have ho0 : activeOpenComm = 0 := by simp [hactiveOpenComm, hv0]
+    exact hsec0_of_not_sec (by simp [hactiveSecret, ho0])
   by_cases htag : opTag ≠ Tag.op
   · rw [ite_eq_left_of_eq_true _ _ (eq_true htag)]
     have h0 : isOpTag = 0 := by simp [hisOpTag, htag]
     have hok0 : isOk = 0 := by simp [hisOk, h0]
-    simp [hok0]
+    have hv0 : opValid = 0 := by simp [hopValid, h0]
+    have ho0 : activeOpenComm = 0 := by simp [hactiveOpenComm, hv0]
+    exact ⟨by simp [hok0], hsec0_of_not_sec (by simp [hactiveSecret, ho0])⟩
   · rw [ite_eq_right_of_eq_false _ _ (eq_false htag)]
     push Not at htag
     have hisOpTag1 : isOpTag = 1 := by simp [hisOpTag, htag]
@@ -1347,6 +1398,7 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
         op1_ne 0 4 (by omega) (by omega) (by omega), op1_ne 0 5 (by omega) (by omega) (by omega),
         op1_ne 0 6 (by omega) (by omega) (by omega), op1_ne 0 7 (by omega) (by omega) (by omega),
         op1_ne 0 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+      have hsec0 : secU64Hash = 0 := hsec0_of_not_sec (by simp [hactiveSecret, hopSecret])
       have hok : okPerOp = vIsNil + vIsCons := by
         simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64,
           hopComm, weightedSum]
@@ -1359,9 +1411,17 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
         have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
         have hactUnp : activeConsUnpack = 1 := by
           simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, hopCar, hopCdr, hvCons1]
+        have hactO0 : activeOpenComm = 0 := by
+          simp [hactiveOpenComm, hopenOrSecretValid, hopOpen, hopSecret]
+        have hactAdv : activeConsUnpack + activeOpenComm = 1 := by simp [hactUnp, hactO0]
+        have hadvEq : op1AdvicePtr = resVal := by simp [hop1AdvicePtr, hopSecret]
         have hpair := hpairRes hactUnp
+        have hvt := hvalTag hactAdv
+        have hnc := hnilCanon hactAdv
+        rw [hadvEq] at hvt hnc
         simp only [hcons, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil0, hvCons1, zero_add, and_self,
-          sub_self, true_and]
+          sub_self, true_and, hsec0]
+        refine ⟨?_, hvt, hnc, trivial⟩
         simp only [hres, hcarRes, hvCons1, ↓reduceIte]
         exact ⟨pair2, hpair⟩
       · simp only [hcons, ↓reduceIte]
@@ -1369,10 +1429,10 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
         by_cases hnil : v.tag = Tag.nil
         · have hvNil1 : vIsNil = 1 := by simp [hvIsNil, hnil]
           simp only [hnil, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil1, hvCons0, add_zero, and_self,
-            sub_self, true_and]
+            sub_self, true_and, hsec0]
           simp [hres, hcarRes, hvCons0]
         · have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
-          simp [hnil, hisOk, hisOpTag1, hok, hvNil0, hvCons0]
+          simp [hnil, hisOk, hisOpTag1, hok, hvNil0, hvCons0, hsec0]
     · simp only [h0, ↓reduceIte]
       by_cases h1 : opHash = VestaFp.ofNat 1
       · subst h1
@@ -1381,6 +1441,7 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
           op1_ne 1 4 (by omega) (by omega) (by omega), op1_ne 1 5 (by omega) (by omega) (by omega),
           op1_ne 1 6 (by omega) (by omega) (by omega), op1_ne 1 7 (by omega) (by omega) (by omega),
           op1_ne 1 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+        have hsec0 : secU64Hash = 0 := hsec0_of_not_sec (by simp [hactiveSecret, hopSecret])
         have hok : okPerOp = vIsNil + vIsCons := by
           simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64,
             hopComm, weightedSum]
@@ -1393,9 +1454,17 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
           have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
           have hactUnp : activeConsUnpack = 1 := by
             simp [hactiveConsUnpack, hopValid1, hcarOrCdrCons, hopCar, hopCdr, hvCons1]
+          have hactO0 : activeOpenComm = 0 := by
+            simp [hactiveOpenComm, hopenOrSecretValid, hopOpen, hopSecret]
+          have hactAdv : activeConsUnpack + activeOpenComm = 1 := by simp [hactUnp, hactO0]
+          have hadvEq : op1AdvicePtr = resVal := by simp [hop1AdvicePtr, hopSecret]
           have hpair := hpairRes hactUnp
+          have hvt := hvalTag hactAdv
+          have hnc := hnilCanon hactAdv
+          rw [hadvEq] at hvt hnc
           simp only [hcons, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil0, hvCons1, zero_add, and_self,
-            sub_self, true_and]
+            sub_self, true_and, hsec0]
+          refine ⟨?_, hvt, hnc, trivial⟩
           simp only [hres, hcdrRes, hvCons1, ↓reduceIte]
           exact ⟨pair1, hpair⟩
         · simp only [hcons, ↓reduceIte]
@@ -1403,10 +1472,10 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
           by_cases hnil : v.tag = Tag.nil
           · have hvNil1 : vIsNil = 1 := by simp [hvIsNil, hnil]
             simp only [hnil, ↓reduceIte, hisOk, hisOpTag1, hok, hvNil1, hvCons0, add_zero, and_self,
-              sub_self, true_and]
+              sub_self, true_and, hsec0]
             simp [hres, hcdrRes, hvCons0]
           · have hvNil0 : vIsNil = 0 := by simp [hvIsNil, hnil]
-            simp [hnil, hisOk, hisOpTag1, hok, hvNil0, hvCons0]
+            simp [hnil, hisOk, hisOpTag1, hok, hvNil0, hvCons0, hsec0]
       · simp only [h1, ↓reduceIte]
         by_cases h2 : opHash = VestaFp.ofNat 2
         · subst h2
@@ -1415,13 +1484,14 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
             op1_ne 2 4 (by omega) (by omega) (by omega), op1_ne 2 5 (by omega) (by omega) (by omega),
             op1_ne 2 6 (by omega) (by omega) (by omega), op1_ne 2 7 (by omega) (by omega) (by omega),
             op1_ne 2 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+          have hsec0 : secU64Hash = 0 := hsec0_of_not_sec (by simp [hactiveSecret, hopSecret])
           have hok : okPerOp = 1 := by
             simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64,
               hopComm, weightedSum]
           have hres : resVal = if 1 - vIsCons = 1 then tPtr else nilPtr := by
             rw [hresVal]; simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom, hopCommit,
               hopOpen, hopSecret, hopNum, hopU64, hopComm]
-          refine ⟨by simp [hisOk, hisOpTag1, hok], ?_⟩
+          refine ⟨by simp [hisOk, hisOpTag1, hok], ?_, hsec0⟩
           rw [hres, hvIsCons]
           by_cases hc' : v.tag = Tag.cons <;> simp [hc']
         · simp only [h2, ↓reduceIte]
@@ -1432,10 +1502,11 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
               op1_ne 3 4 (by omega) (by omega) (by omega), op1_ne 3 5 (by omega) (by omega) (by omega),
               op1_ne 3 6 (by omega) (by omega) (by omega), op1_ne 3 7 (by omega) (by omega) (by omega),
               op1_ne 3 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+            have hsec0 : secU64Hash = 0 := hsec0_of_not_sec (by simp [hactiveSecret, hopSecret])
             have hok : okPerOp = 1 := by
               simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum,
                 hopU64, hopComm, weightedSum]
-            refine ⟨by simp [hisOk, hisOpTag1, hok], ?_⟩
+            refine ⟨by simp [hisOk, hisOpTag1, hok], ?_, hsec0⟩
             rw [hresVal]
             simp [weightedSumPtr, weightedSum, hopCar, hopCdr, hopAtom, hopCommit, hopOpen,
               hopSecret, hopNum, hopU64, hopComm, hcommitH hopCommit]
@@ -1447,6 +1518,7 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
                 op1_ne 4 3 (by omega) (by omega) (by omega), op1_ne 4 5 (by omega) (by omega) (by omega),
                 op1_ne 4 6 (by omega) (by omega) (by omega), op1_ne 4 7 (by omega) (by omega) (by omega),
                 op1_ne 4 8 (by omega) (by omega) (by omega)] at hopCar hopCdr hopAtom hopCommit hopOpen hopSecret hopNum hopU64 hopComm ⊢
+              have hsec0 : secU64Hash = 0 := hsec0_of_not_sec (by simp [hactiveSecret, hopSecret])
               have hok : okPerOp = vIsComm + vIsNum := by
                 simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum,
                   hopU64, hopComm, weightedSum]
@@ -1460,12 +1532,20 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
                   · simp [hvIsComm, hvIsNum, hn', tag_comm_ne_num.symm]
                 have hactO : activeOpenComm = 1 := by
                   simp [hactiveOpenComm, hopValid1, hopenOrSecretValid, hopOpen, hopSecret, hcn1]
-                simp only [hcn, ↓reduceIte, hisOk, hisOpTag1, hok, hcn1, and_self, sub_self, true_and]
+                have hactC0 : activeConsUnpack = 0 := by
+                  simp [hactiveConsUnpack, hcarOrCdrCons, hopCar, hopCdr]
+                have hactAdv : activeConsUnpack + activeOpenComm = 1 := by simp [hactC0, hactO]
+                have hadvEq : op1AdvicePtr = resVal := by simp [hop1AdvicePtr, hopSecret]
+                have hvt := hvalTag hactAdv
+                have hnc := hnilCanon hactAdv
+                rw [hadvEq] at hvt hnc
+                simp only [hcn, ↓reduceIte, hisOk, hisOpTag1, hok, hcn1, and_self, sub_self, true_and, hsec0]
+                refine ⟨?_, hvt, hnc, trivial⟩
                 rw [hres]
                 exact ⟨commSec, hcommRes hactO⟩
               · push Not at hcn
                 have hcn0 : vIsComm + vIsNum = 0 := by simp [hvIsComm, hvIsNum, hcn.1, hcn.2]
-                simp [hcn.1, hcn.2, hisOk, hisOpTag1, hok, hcn0]
+                simp [hcn.1, hcn.2, hisOk, hisOpTag1, hok, hcn0, hsec0]
             · simp only [h4, ↓reduceIte]
               by_cases h5 : opHash = VestaFp.ofNat 5
               · subst h5
@@ -1487,13 +1567,26 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
                     · simp [hvIsComm, hvIsNum, hn', tag_comm_ne_num.symm]
                   have hactO : activeOpenComm = 1 := by
                     simp [hactiveOpenComm, hopValid1, hopenOrSecretValid, hopOpen, hopSecret, hcn1]
+                  have hactC0 : activeConsUnpack = 0 := by
+                    simp [hactiveConsUnpack, hcarOrCdrCons, hopCar, hopCdr]
+                  have hactAdv : activeConsUnpack + activeOpenComm = 1 := by simp [hactC0, hactO]
+                  have hadvEq : op1AdvicePtr = commPayload := by simp [hop1AdvicePtr, hopSecret]
+                  have hvt := hvalTag hactAdv
+                  have hnc := hnilCanon hactAdv
+                  rw [hadvEq] at hvt hnc
+                  have hactSec1 : activeSecret = 1 := by simp [hactiveSecret, hactO, hopSecret]
                   simp only [hcn, ↓reduceIte, hisOk, hisOpTag1, hok, hcn1, and_self, sub_self,
                     true_and]
-                  exact ⟨commSec, commPayload, hcommRes hactO, hres⟩
+                  exact ⟨commSec, commPayload, hcommRes hactO, hres, hvt, hnc,
+                    by simp [hsecU64Hash, hactSec1]⟩
                 · push Not at hcn
                   have hcn0 : vIsComm + vIsNum = 0 := by simp [hvIsComm, hvIsNum, hcn.1, hcn.2]
-                  simp [hcn.1, hcn.2, hisOk, hisOpTag1, hok, hcn0]
+                  have hactO0 : activeOpenComm = 0 := by
+                    simp [hactiveOpenComm, hopenOrSecretValid, hcn0]
+                  have hsec0 : secU64Hash = 0 := hsec0_of_not_sec (by simp [hactiveSecret, hactO0])
+                  simp [hcn.1, hcn.2, hisOk, hisOpTag1, hok, hcn0, hsec0]
               · simp only [h5, ↓reduceIte]
+                have hsec0 : secU64Hash = 0 := hsec0_of_not_sec (by simp [hactiveSecret, hopSecret, h5])
                 by_cases h6 : opHash = VestaFp.ofNat 6
                 · subst h6
                   simp only [↓reduceIte, op1_ne 6 0 (by omega) (by omega) (by omega),
@@ -1514,12 +1607,12 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
                       · simp [hvIsNum, hvIsU64, hvIsComm, ht, tag_num_ne_u64.symm, tag_u64_ne_comm]
                       · simp [hvIsNum, hvIsU64, hvIsComm, ht, tag_num_ne_comm.symm, tag_u64_ne_comm.symm]
                     simp only [hty, ↓reduceIte, hisOk, hisOpTag1, hok, hty1, and_self, sub_self,
-                      true_and]
-                    exact hres
+                      true_and, hsec0]
+                    exact ⟨hres, trivial⟩
                   · push Not at hty
                     have hty0 : vIsNum + vIsU64 + vIsComm = 0 := by
                       simp [hvIsNum, hvIsU64, hvIsComm, hty.1, hty.2.1, hty.2.2]
-                    simp [hty.1, hty.2.1, hty.2.2, hisOk, hisOpTag1, hok, hty0]
+                    simp [hty.1, hty.2.1, hty.2.2, hisOk, hisOpTag1, hok, hty0, hsec0]
                 · simp only [h6, ↓reduceIte]
                   by_cases h7 : opHash = VestaFp.ofNat 7
                   · subst h7
@@ -1540,17 +1633,17 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
                       have hactT : activeTrunc = 1 := by
                         simp [hactiveTrunc, hopValid1, hu64Num, hopU64, hvNum1]
                       simp only [hnum, ↓reduceIte, hisOk, hisOpTag1, hok, hvNum1, hvU64_0,
-                        add_zero, and_self, sub_self, true_and]
+                        add_zero, and_self, sub_self, true_and, hsec0]
                       simp [hres, hu64Hash, hvNum1, htruncHash, hactT]
                     · simp only [hnum, ↓reduceIte]
                       have hvNum0 : vIsNum = 0 := by simp [hvIsNum, hnum]
                       by_cases hu64t : v.tag = Tag.u64
                       · have hvU64_1 : vIsU64 = 1 := by simp [hvIsU64, hu64t]
                         simp only [hu64t, ↓reduceIte, hisOk, hisOpTag1, hok, hvNum0, hvU64_1,
-                          zero_add, and_self, sub_self, true_and]
+                          zero_add, and_self, sub_self, true_and, hsec0]
                         simp [hres, hu64Hash, hvNum0]
                       · have hvU64_0 : vIsU64 = 0 := by simp [hvIsU64, hu64t]
-                        simp [hu64t, hisOk, hisOpTag1, hok, hvNum0, hvU64_0]
+                        simp [hu64t, hisOk, hisOpTag1, hok, hvNum0, hvU64_0, hsec0]
                   · simp only [h7, ↓reduceIte]
                     by_cases h8 : opHash = VestaFp.ofNat 8
                     · subst h8
@@ -1571,16 +1664,16 @@ private theorem stepOp1Ptr_post_aux (active : VestaFp) (opPtr v : Ptr VestaFp)
                           · simp [hvIsComm, hvIsNum, hc', tag_comm_ne_num]
                           · simp [hvIsComm, hvIsNum, hn', tag_comm_ne_num.symm]
                         simp only [hcn, ↓reduceIte, hisOk, hisOpTag1, hok, hcn1, and_self, sub_self,
-                          true_and]
-                        exact hres
+                          true_and, hsec0]
+                        exact ⟨hres, trivial⟩
                       · push Not at hcn
                         have hcn0 : vIsComm + vIsNum = 0 := by simp [hvIsComm, hvIsNum, hcn.1, hcn.2]
-                        simp [hcn.1, hcn.2, hisOk, hisOpTag1, hok, hcn0]
+                        simp [hcn.1, hcn.2, hisOk, hisOpTag1, hok, hcn0, hsec0]
                     · simp only [h8, ↓reduceIte]
                       have hok0 : okPerOp = 0 := by
                         simp [hokPerOp, hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret,
                           hopNum, hopU64, hopComm, h0, h1, h2, h3, h4, h5, h6, h7, h8, weightedSum]
-                      simp [hisOk, hisOpTag1, hok0]
+                      simp [hisOk, hisOpTag1, hok0, hsec0]
 
 theorem stepOp1Ptr_sound (proj : H → Store) :
     (stepOp1PtrSpec (H := H) proj).Sound
@@ -1589,10 +1682,10 @@ theorem stepOp1Ptr_sound (proj : H → Store) :
   simp only [stepOp1PtrSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre ⊢
   dsimp only [stepOp1] at hc ⊢
   simp only [constraintsHold_scope, output_scope] at hc ⊢
-  let P : Ptr (Lin VestaFp) × Lin VestaFp → Prop := fun out =>
+  let P : (Ptr (Lin VestaFp) × Lin VestaFp) × Lin VestaFp → Prop := fun out =>
     stepOp1PtrPost (active.eval env, ⟨opPtr.tag.eval env, opPtr.hash.eval env⟩,
       ⟨v.tag.eval env, v.hash.eval env⟩)
-      (⟨out.1.tag.eval env, out.1.hash.eval env⟩, out.2.eval env)
+      ((⟨out.1.1.tag.eval env, out.1.1.hash.eval env⟩, out.1.2.eval env), out.2.eval env)
   have hisEq := (isEqual_verified (F := VestaFp) (H := H)).sound
   have hAnd := boolAnd_sound (F := VestaFp) (H := H)
   refine bind_sound_step (P := P) (x := (opPtr.tag, .const Tag.op)) hisEq hc trivial
@@ -1738,9 +1831,52 @@ theorem stepOp1Ptr_sound (proj : H → Store) :
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hisOk
   have hisOkB : IsBool (isOk.eval env) := by rw [hisOk]; split_ifs <;> simp [IsBool]
   refine bind_sound_step (P := P) (caseSelectPtr_sound (H := H)) hc trivial
-    fun resVal _ hresVal _ => ?_
+    fun resVal _ hresVal hc => ?_
   simp only [caseSelectPtrSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
     Lin.eval_const] at hresVal
+  -- AUD-26 value well-formedness tail
+  have hopSecB : IsBool (opSecret.eval env) := by rw [hopSecret]; split_ifs <;> simp [IsBool]
+  have hactConsB : IsBool (activeConsUnpack.eval env) := by rw [hactiveConsUnpack]; split_ifs <;> simp [IsBool]
+  have hactOpenB : IsBool (activeOpenComm.eval env) := by rw [hactiveOpenComm]; split_ifs <;> simp [IsBool]
+  have hactDisj : ¬ (activeConsUnpack.eval env = 1 ∧ activeOpenComm.eval env = 1) := by
+    intro ⟨hc1, ho1⟩
+    have hband : ∀ {x a b : VestaFp} {d : Decidable (a = 1 ∧ b = 1)},
+        x = (@ite _ (a = 1 ∧ b = 1) d 1 0) → x = 1 → a = 1 ∧ b = 1 := by
+      intro x a b d h h1; rw [h] at h1; split_ifs at h1 with hc'; exact hc'; exact absurd h1 zero_ne_one
+    have ⟨_, hcc⟩ := hband hactiveConsUnpack hc1
+    have ⟨hsum1, _⟩ := hband hcarOrCdrCons hcc
+    have ⟨_, hos⟩ := hband hactiveOpenComm ho1
+    have ⟨hsum2, _⟩ := hband hopenOrSecretValid hos
+    rw [Lin.eval_add, hopCar, hopCdr] at hsum1
+    rw [Lin.eval_add, hopOpen, hopSecret] at hsum2
+    by_cases h0' : opPtr.hash.eval env = VestaFp.ofNat 0
+    · simp [h0', op1_ne 0 4 (by omega) (by omega) (by omega), op1_ne 0 5 (by omega) (by omega) (by omega)] at hsum2
+    · by_cases h1' : opPtr.hash.eval env = VestaFp.ofNat 1
+      · simp [h1', op1_ne 1 4 (by omega) (by omega) (by omega), op1_ne 1 5 (by omega) (by omega) (by omega)] at hsum2
+      · simp [h0', h1'] at hsum1
+  have hactAdvB : IsBool ((activeConsUnpack + activeOpenComm).eval env) := by
+    rw [Lin.eval_add]; exact isBool_add_of_disjoint hactConsB hactOpenB hactDisj
+  refine bind_sound_step (P := P) (x := (opSecret, op1Pos.2.2.2.2, resVal))
+    (selectPtr_sound (H := H)) hc hopSecB fun op1AdvicePtr _ hop1AdvicePtr hc => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr] at hop1AdvicePtr
+  refine bind_sound_step (P := P) (x := (activeConsUnpack + activeOpenComm, op1AdvicePtr.tag))
+    (condAssertValTag_sound (F := VestaFp) (H := H) vestaFp_mod_ge_3) hc hactAdvB
+    fun _ _ hvalTag hc => ?_
+  simp only [condAssertValTagSpec, evalShape_both, evalShape_single, Lin.eval_add,
+    vestaFp_toNat_eq] at hvalTag
+  refine bind_sound_step (P := P) (x := (activeConsUnpack + activeOpenComm, op1AdvicePtr))
+    (condAssertNilCanon_sound (F := VestaFp) (H := H)) hc hactAdvB
+    fun _ _ hnilCanon hc => ?_
+  simp only [condAssertNilCanonSpec, evalShape_both, evalShape_single, evalShape_ptr,
+    Lin.eval_add] at hnilCanon
+  refine bind_sound_step (P := P) (x := (activeOpenComm, opSecret)) hAnd hc ⟨hactOpenB, hopSecB⟩
+    fun activeSecret _ hactiveSecret hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveSecret
+  have hactSecB : IsBool (activeSecret.eval env) := by rw [hactiveSecret]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (activeSecret, op1Pos.2.2.2.2))
+    (condU64HashGate_sound (F := VestaFp) (H := H) Tag.u64) hc hactSecB
+    fun secU64Hash _ hsecU64Hash _ => ?_
+  simp only [condU64HashGateSpec, evalShape_both, evalShape_single, evalShape_ptr] at hsecU64Hash
   simp only [P, Circuit.output_pure, Lin.eval_sub, Lin.eval_one]
   exact stepOp1Ptr_post_aux (active.eval env) ⟨opPtr.tag.eval env, opPtr.hash.eval env⟩
     ⟨v.tag.eval env, v.hash.eval env⟩
@@ -1759,6 +1895,8 @@ theorem stepOp1Ptr_sound (proj : H → Store) :
     (u64Num.eval env) (activeTrunc.eval env) (truncHash.eval env) (u64Hash.eval env)
     (okPerOp.eval env) (isOk.eval env)
     ⟨resVal.tag.eval env, resVal.hash.eval env⟩
+    ⟨op1AdvicePtr.tag.eval env, op1AdvicePtr.hash.eval env⟩
+    (activeSecret.eval env) (secU64Hash.eval env)
     (eq_ite_of_eq_ite hisOpTag) (eq_ite_of_eq_ite hopValid)
     (eq_ite_of_eq_ite hopCar) (eq_ite_of_eq_ite hopCdr) (eq_ite_of_eq_ite hopAtom)
     (eq_ite_of_eq_ite hopCommit) (eq_ite_of_eq_ite hopOpen) (eq_ite_of_eq_ite hopSecret)
@@ -1780,6 +1918,11 @@ theorem stepOp1Ptr_sound (proj : H → Store) :
       simp only [evalShape_ptr, Lin.eval_sub, Lin.eval_one] at hbt
       rw [hbt] at hresVal
       exact hresVal)
+    (eq_ite_of_eq_ite hop1AdvicePtr)
+    hvalTag
+    (fun hact hnil => hnilCanon hact hnil)
+    (eq_ite_of_eq_ite hactiveSecret)
+    (eq_ite_of_eq_ite hsecU64Hash)
     hisOkB
 
 theorem stepOp1Ptr_complete (proj : H → Store) :
@@ -1867,7 +2010,7 @@ theorem stepOp1Ptr_complete (proj : H → Store) :
           · simp [h0', h1'] at hsum1
       rcases hadv with h0' | ⟨_, hpairAdv, _⟩
       · exact absurd (h0'.symm.trans hact1) zero_ne_one
-      · obtain ⟨a, b, hpre', hhash'⟩ := hpairAdv htagEq hcc_or hvtag
+      · obtain ⟨a, b, hpre', hhash', _, _⟩ := hpairAdv htagEq hcc_or hvtag
         exact ⟨hact, hvtag, a, b, hpre', hhash'⟩
     · left
       rw [hactiveConsUnpack] at hact ⊢
@@ -1954,14 +2097,23 @@ theorem stepOp1Ptr_complete (proj : H → Store) :
           · simp [hc', hn'] at hvcn1
       rcases hadv with h0' | ⟨_, _, hcommAdv'⟩
       · exact absurd (h0'.symm.trans hact1) zero_ne_one
-      · exact hcommAdv' htagEq hos_or hcn_or
-  refine bind_complete_step (x := ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v))
-    (condOp1Poseidon_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params)
-    hh hOp1PosPre hOp1PosAdv fun op1Pos _ _ hh => ?_
+      · obtain ⟨s, p, hpre', hhash', _⟩ := hcommAdv' htagEq hos_or hcn_or
+        exact ⟨s, p, hpre', hhash'⟩
+  -- Use bind_honest_step / manual split on condOp1Poseidon so we retain `hhOp1Pos` for honest output
+  rw [Circuit.honest_bind_eq] at hh
+  have hcOp1Pos := (condOp1Poseidon_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params).complete
+    _ h env ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v) hOp1PosPre hOp1PosAdv hh.1
+  rw [Circuit.constraintsHold_bind_eq]
+  refine ⟨hcOp1Pos, ?_⟩
+  set op1Pos := (condOp1Poseidon (H := H) proj Lang.poseidonT5Params (opCar + opCdr) opCommit
+    activeConsUnpack activeOpenComm v).output _
+  have hhOp1Pos := hh.1
+  have hh := hh.2
   refine bind_complete_step (x := (vIsCons, op1Pos.1, nilPtrLin)) (selectPtr_implements (H := H))
-    hh hvIsConsB trivial fun _ _ _ hh => ?_
+    hh hvIsConsB trivial fun carRes _ hcarRes hh => ?_
   refine bind_complete_step (x := (vIsCons, op1Pos.2.1, nilPtrLin)) (selectPtr_implements (H := H))
-    hh hvIsConsB trivial fun _ _ _ hh => ?_
+    hh hvIsConsB trivial fun cdrRes _ hcdrRes hh => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr] at hcarRes hcdrRes
   refine bind_complete_step (x := (opU64, vIsNum)) hAnd hh ⟨hopU64B, hvIsNumB⟩ trivial
     fun u64Num _ hu64Num hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hu64Num
@@ -1993,7 +2145,140 @@ theorem stepOp1Ptr_complete (proj : H → Store) :
       (isBool_tagSum2 _ tag_comm_ne_num)
   refine bind_complete_step (x := (isOpTag, okPerOp)) hAnd hh ⟨hisOpTagB, hokPerOpB⟩ trivial
     fun _ _ _ hh => ?_
-  refine bind_complete_step (caseSelectPtr_implements (H := H)) hh trivial trivial fun _ _ _ _ => ?_
+  refine bind_complete_step (caseSelectPtr_implements (H := H)) hh trivial trivial fun resVal _ hresVal hh => ?_
+  simp only [caseSelectPtrSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_const] at hresVal
+  have hopSecB : IsBool (opSecret.eval env) := by rw [hopSecret]; split_ifs <;> simp [IsBool]
+  have hactConsB : IsBool (activeConsUnpack.eval env) := by rw [hactiveConsUnpack]; split_ifs <;> simp [IsBool]
+  have hactOpenB : IsBool (activeOpenComm.eval env) := by rw [hactiveOpenComm]; split_ifs <;> simp [IsBool]
+  have hband : ∀ {x a b : VestaFp} {d : Decidable (a = 1 ∧ b = 1)},
+      x = (@ite _ (a = 1 ∧ b = 1) d 1 0) → x = 1 → a = 1 ∧ b = 1 := by
+    intro x a b d h h1; rw [h] at h1; split_ifs at h1 with hc'; exact hc'; exact absurd h1 zero_ne_one
+  have hactDisj : ¬ (activeConsUnpack.eval env = 1 ∧ activeOpenComm.eval env = 1) := by
+    intro ⟨hc1, ho1⟩
+    have ⟨_, hcc⟩ := hband hactiveConsUnpack hc1
+    have ⟨hsum1, _⟩ := hband hcarOrCdrCons hcc
+    have ⟨_, hos⟩ := hband hactiveOpenComm ho1
+    have ⟨hsum2, _⟩ := hband hopenOrSecretValid hos
+    rw [Lin.eval_add, hopCar, hopCdr] at hsum1
+    rw [Lin.eval_add, hopOpen, hopSecret] at hsum2
+    by_cases h0' : opPtr.hash.eval env = VestaFp.ofNat 0
+    · simp [h0', op1_ne 0 4 (by omega) (by omega) (by omega), op1_ne 0 5 (by omega) (by omega) (by omega)] at hsum2
+    · by_cases h1' : opPtr.hash.eval env = VestaFp.ofNat 1
+      · simp [h1', op1_ne 1 4 (by omega) (by omega) (by omega), op1_ne 1 5 (by omega) (by omega) (by omega)] at hsum2
+      · simp [h0', h1'] at hsum1
+  have hactAdvB : IsBool ((activeConsUnpack + activeOpenComm).eval env) := by
+    rw [Lin.eval_add]; exact isBool_add_of_disjoint hactConsB hactOpenB hactDisj
+  refine bind_complete_step (x := (opSecret, op1Pos.2.2.2.2, resVal))
+    (selectPtr_implements (H := H)) hh hopSecB trivial fun op1AdvicePtr _ hop1AdvicePtr hh => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_ptr] at hop1AdvicePtr
+  have hadvWF : (activeConsUnpack + activeOpenComm).eval env = 1 →
+      Ptr.WellFormedVal ⟨op1AdvicePtr.tag.eval env, op1AdvicePtr.hash.eval env⟩ := by
+    intro hsum1
+    rw [Lin.eval_add] at hsum1
+    rcases (isBool_eq_one_add_of_disjoint hactConsB hactOpenB hactDisj).mp hsum1 with hc1 | ho1
+    · have ⟨hopV1, hcc1⟩ := hband hactiveConsUnpack hc1
+      have ⟨hact1, htag1⟩ := hband hopValid hopV1
+      have htagEq : opPtr.tag.eval env = Tag.op := by
+        rw [hisOpTag] at htag1; split_ifs at htag1 with h'; exact h'; exact absurd htag1 zero_ne_one
+      have ⟨hcarcdr1, hvcons1⟩ := hband hcarOrCdrCons hcc1
+      have hvtag : v.tag.eval env = Tag.cons := by
+        rw [hvIsCons] at hvcons1; split_ifs at hvcons1 with h'; exact h'; exact absurd hvcons1 zero_ne_one
+      rw [Lin.eval_add, hopCar, hopCdr] at hcarcdr1
+      rcases hadv with h0' | ⟨_, hpairAdv, _⟩
+      · exact absurd (h0'.symm.trans hact1) zero_ne_one
+      · by_cases h0' : opPtr.hash.eval env = VestaFp.ofNat 0
+        · obtain ⟨a, b, hpre', _, hwfA, _⟩ := hpairAdv htagEq (Or.inl h0') hvtag
+          have hout := condOp1Poseidon_honest_cons (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+            _ h env (opCar + opCdr) opCommit activeConsUnpack activeOpenComm v a b hc1 hpre' hhOp1Pos
+          dsimp only [evalShape_ptr] at hout
+          have hopSec0 : opSecret.eval env = 0 := by
+            simp [hopSecret, h0', op1_ne 0 5 (by omega) (by omega) (by omega)]
+          have hresEq : (⟨resVal.tag.eval env, resVal.hash.eval env⟩ : Ptr VestaFp) = a := by
+            rw [hresVal]
+            simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+              hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h0',
+              op1_ne 0 1 (by omega) (by omega) (by omega), op1_ne 0 2 (by omega) (by omega) (by omega),
+              op1_ne 0 3 (by omega) (by omega) (by omega), op1_ne 0 4 (by omega) (by omega) (by omega),
+              op1_ne 0 5 (by omega) (by omega) (by omega), op1_ne 0 6 (by omega) (by omega) (by omega),
+              op1_ne 0 7 (by omega) (by omega) (by omega), op1_ne 0 8 (by omega) (by omega) (by omega),
+              ↓reduceIte, one_mul, zero_mul, add_zero]
+            rw [hcarRes, hvcons1]; simp only [↓reduceIte]; exact hout.1
+          rw [hop1AdvicePtr, hopSec0]; simp only [zero_ne_one, ↓reduceIte, hresEq]; exact hwfA
+        · by_cases h1' : opPtr.hash.eval env = VestaFp.ofNat 1
+          · obtain ⟨a, b, hpre', _, _, hwfB⟩ := hpairAdv htagEq (Or.inr h1') hvtag
+            have hout := condOp1Poseidon_honest_cons (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+              _ h env (opCar + opCdr) opCommit activeConsUnpack activeOpenComm v a b hc1 hpre' hhOp1Pos
+            dsimp only [evalShape_ptr] at hout
+            have hopSec0 : opSecret.eval env = 0 := by
+              simp [hopSecret, h1', op1_ne 1 5 (by omega) (by omega) (by omega)]
+            have hresEq : (⟨resVal.tag.eval env, resVal.hash.eval env⟩ : Ptr VestaFp) = b := by
+              rw [hresVal]
+              simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+                hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h1',
+                op1_ne 1 0 (by omega) (by omega) (by omega), op1_ne 1 2 (by omega) (by omega) (by omega),
+                op1_ne 1 3 (by omega) (by omega) (by omega), op1_ne 1 4 (by omega) (by omega) (by omega),
+                op1_ne 1 5 (by omega) (by omega) (by omega), op1_ne 1 6 (by omega) (by omega) (by omega),
+                op1_ne 1 7 (by omega) (by omega) (by omega), op1_ne 1 8 (by omega) (by omega) (by omega),
+                ↓reduceIte, one_mul, zero_mul, add_zero, zero_add]
+              rw [hcdrRes, hvcons1]; simp only [↓reduceIte]; exact hout.2
+            rw [hop1AdvicePtr, hopSec0]; simp only [zero_ne_one, ↓reduceIte, hresEq]; exact hwfB
+          · simp [h0', h1'] at hcarcdr1
+    · have ⟨hopV1, hos1⟩ := hband hactiveOpenComm ho1
+      have ⟨hact1, htag1⟩ := hband hopValid hopV1
+      have htagEq : opPtr.tag.eval env = Tag.op := by
+        rw [hisOpTag] at htag1; split_ifs at htag1 with h'; exact h'; exact absurd htag1 zero_ne_one
+      have ⟨hopensec1, hvcn1⟩ := hband hopenOrSecretValid hos1
+      have hcn_or : v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num := by
+        rw [Lin.eval_add, hvIsComm, hvIsNum] at hvcn1
+        by_cases hc' : v.tag.eval env = Tag.comm
+        · exact Or.inl hc'
+        · by_cases hn' : v.tag.eval env = Tag.num
+          · exact Or.inr hn'
+          · simp [hc', hn'] at hvcn1
+      have hc0 : activeConsUnpack.eval env = 0 := hactConsB.resolve_right (fun h => hactDisj ⟨h, ho1⟩)
+      rw [Lin.eval_add, hopOpen, hopSecret] at hopensec1
+      rcases hadv with h0' | ⟨_, _, hcommAdv'⟩
+      · exact absurd (h0'.symm.trans hact1) zero_ne_one
+      · by_cases h4' : opPtr.hash.eval env = VestaFp.ofNat 4
+        · obtain ⟨s, p, hpre', _, hwfP⟩ := hcommAdv' htagEq (Or.inl h4') hcn_or
+          have hout := condOp1Poseidon_honest_comm (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+            _ h env (opCar + opCdr) opCommit activeConsUnpack activeOpenComm v s p hc0 ho1 hpre' hhOp1Pos
+          dsimp only [evalShape_ptr] at hout
+          have hopSec0 : opSecret.eval env = 0 := by
+            simp [hopSecret, h4', op1_ne 4 5 (by omega) (by omega) (by omega)]
+          have hresEq : (⟨resVal.tag.eval env, resVal.hash.eval env⟩ : Ptr VestaFp) = p := by
+            rw [hresVal]
+            simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+              hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h4',
+              op1_ne 4 0 (by omega) (by omega) (by omega), op1_ne 4 1 (by omega) (by omega) (by omega),
+              op1_ne 4 2 (by omega) (by omega) (by omega), op1_ne 4 3 (by omega) (by omega) (by omega),
+              op1_ne 4 5 (by omega) (by omega) (by omega), op1_ne 4 6 (by omega) (by omega) (by omega),
+              op1_ne 4 7 (by omega) (by omega) (by omega), op1_ne 4 8 (by omega) (by omega) (by omega),
+              ↓reduceIte, one_mul, zero_mul, add_zero, zero_add]
+            exact hout.2
+          rw [hop1AdvicePtr, hopSec0]; simp only [zero_ne_one, ↓reduceIte, hresEq]; exact hwfP
+        · by_cases h5' : opPtr.hash.eval env = VestaFp.ofNat 5
+          · obtain ⟨s, p, hpre', _, hwfP⟩ := hcommAdv' htagEq (Or.inr h5') hcn_or
+            have hout := condOp1Poseidon_honest_comm (F := VestaFp) (H := H) proj Lang.poseidonT5Params
+              _ h env (opCar + opCdr) opCommit activeConsUnpack activeOpenComm v s p hc0 ho1 hpre' hhOp1Pos
+            dsimp only [evalShape_ptr] at hout
+            have hopSec1 : opSecret.eval env = 1 := by simp [hopSecret, h5']
+            rw [hop1AdvicePtr, hopSec1]; simp only [↓reduceIte]; rw [hout.2]; exact hwfP
+          · simp [h4', h5'] at hopensec1
+  refine bind_complete_step (x := (activeConsUnpack + activeOpenComm, op1AdvicePtr.tag))
+    (condAssertValTag_implements (F := VestaFp) (H := H) vestaFp_mod_ge_3) hh hactAdvB
+    (fun h1 => (hadvWF h1).1) fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (activeConsUnpack + activeOpenComm, op1AdvicePtr))
+    (condAssertNilCanon_implements (F := VestaFp) (H := H)) hh hactAdvB
+    (fun h1 hnil => (hadvWF h1).2.1 hnil) fun _ _ _ hh => ?_
+  refine bind_complete_step (x := (activeOpenComm, opSecret)) hAnd hh ⟨hactOpenB, hopSecB⟩ trivial
+    fun activeSecret _ hactiveSecret hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveSecret
+  have hactSecB : IsBool (activeSecret.eval env) := by rw [hactiveSecret]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (activeSecret, op1Pos.2.2.2.2))
+    (condU64HashGate_implements (F := VestaFp) (H := H) Tag.u64) hh hactSecB trivial
+    fun _ _ _ _ => ?_
   simp
 
 theorem stepOp1Ptr_implements (proj : H → Store) :
@@ -2002,14 +2287,16 @@ theorem stepOp1Ptr_implements (proj : H → Store) :
   ⟨stepOp1Ptr_sound proj, stepOp1Ptr_complete proj⟩
 
 theorem stepOp1_causal (proj : H → Store) :
-    GadgetCausal (F := VestaFp) (H := H) (In := Triple Single Ptr Ptr) (Out := Both Ptr Single)
+    GadgetCausal (F := VestaFp) (H := H) (In := Triple Single Ptr Ptr)
+      (Out := Both (Both Ptr Single) Single)
       (fun inp => stepOp1 (H := H) proj inp.1 inp.2.1 inp.2.2) := by
   intro n ⟨active, opPtr, v⟩ hinp
   simp only [stepOp1, allWires_both, allWires_single, allWires_ptr,
     opsCausal_scope, output_scope, size_scope] at hinp ⊢
   obtain ⟨hact, ⟨hopT, hopH⟩, ⟨hvT, hvH⟩⟩ := hinp
-  let Q : Nat → Ptr (Lin VestaFp) × Lin VestaFp → Prop := fun m out =>
-    (out.1.tag.auxBelow m ∧ out.1.hash.auxBelow m) ∧ out.2.auxBelow m
+  let Q : Nat → (Ptr (Lin VestaFp) × Lin VestaFp) × Lin VestaFp → Prop := fun m out =>
+    ((out.1.1.tag.auxBelow m ∧ out.1.1.hash.auxBelow m) ∧ out.1.2.auxBelow m) ∧
+      out.2.auxBelow m
   have hisEq := isEqual_causal (F := VestaFp) (H := H)
   have hAnd := boolAnd_causal (F := VestaFp) (H := H)
   refine causal_bind_lin (Q := Q) (hisEq n (opPtr.tag, .const Tag.op) ⟨hopT, trivial⟩)
@@ -2140,7 +2427,30 @@ theorem stepOp1_causal (proj : H → Store) :
     · exact ⟨hopU64.mono (by omega), trivial, hu64Hash.mono (by omega)⟩
     · exact ⟨hopComm.mono (by omega), trivial, hvH.mono (by omega)⟩))
     fun m31 resVal h31 hresVal => ?_
-  exact ⟨by simp, by simpa [Q] using ⟨⟨hresVal.1, hresVal.2⟩, hisOk.mono h31⟩⟩
+  refine causal_bind_ptr (Q := Q)
+    (selectPtr_causal (H := H) m31 (opSecret, op1Pos.2.2.2.2, resVal)
+      ⟨hopSecret.mono (by omega), ⟨hcommRes.2.1.mono (by omega), hcommRes.2.2.mono (by omega)⟩, hresVal⟩)
+    fun m32 op1AdvicePtr h32 hop1AdvicePtr => ?_
+  refine causal_bind (P := fun _ _ => True) (Q := Q)
+    (condAssertValTag_causal (F := VestaFp) (H := H) m32
+      (activeConsUnpack + activeOpenComm, op1AdvicePtr.tag)
+      ⟨⟨hactiveConsUnpack.mono (by omega), hactiveOpenComm.mono (by omega)⟩, hop1AdvicePtr.1⟩)
+    fun m33 _ h33 _ => ?_
+  refine causal_bind (P := fun _ _ => True) (Q := Q)
+    (condAssertNilCanon_causal (F := VestaFp) (H := H) m33
+      (activeConsUnpack + activeOpenComm, op1AdvicePtr)
+      ⟨⟨hactiveConsUnpack.mono (by omega), hactiveOpenComm.mono (by omega)⟩,
+       ⟨hop1AdvicePtr.1.mono h33, hop1AdvicePtr.2.mono h33⟩⟩)
+    fun m34 _ h34 _ => ?_
+  refine causal_bind_lin (Q := Q)
+    (hAnd m34 (activeOpenComm, opSecret) ⟨hactiveOpenComm.mono (by omega), hopSecret.mono (by omega)⟩)
+    fun m35 activeSecret h35 hactiveSecret => ?_
+  refine causal_bind_lin (Q := Q)
+    (condU64HashGate_causal (F := VestaFp) (H := H) Tag.u64 m35 (activeSecret, op1Pos.2.2.2.2)
+      ⟨hactiveSecret, ⟨hcommRes.2.1.mono (by omega), hcommRes.2.2.mono (by omega)⟩⟩)
+    fun m36 secU64Hash h36 hsecU64Hash => ?_
+  exact ⟨by simp, by simpa [Q] using ⟨⟨⟨hresVal.1.mono (by omega), hresVal.2.mono (by omega)⟩,
+    hisOk.mono (by omega)⟩, hsecU64Hash⟩⟩
 
 theorem stepOp1Ptr_verified (proj : H → Store) :
     (stepOp1PtrSpec (H := H) proj).Verified
@@ -2150,7 +2460,7 @@ theorem stepOp1Ptr_verified (proj : H → Store) :
 /-! ### Semantic `Lang.Val` Soundness & Completeness for `stepOp1` -/
 
 /-- Semantic soundness relation for `stepOp1` on `op : Op1` and `val : Val`. -/
-def StepOp1SoundRel (op : Op1) (val : Val) (res : Ptr VestaFp) (isErr : VestaFp) : Prop :=
+def StepOp1SoundRel (op : Op1) (val : Val) (res : Ptr VestaFp) (isErr secU64Hash : VestaFp) : Prop :=
   match op with
   | .car =>
     match val with
@@ -2168,12 +2478,16 @@ def StepOp1SoundRel (op : Op1) (val : Val) (res : Ptr VestaFp) (isErr : VestaFp)
     isErr = 0 ∧ res = ⟨Tag.comm, commitHash 0 val⟩
   | .open_ =>
     match val with
-    | .comm h | .num h => isErr = 0 ∧ ∃ sec, Lang.poseidonCommHash sec res = h
+    | .comm h | .num h =>
+      isErr = 0 ∧ (∃ sec, Lang.poseidonCommHash sec res = h) ∧
+        res.tag.toNat < 8 ∧ (res.tag = Tag.nil → res.hash = 0) ∧ secU64Hash = 0
     | _ => isErr = 1
   | .secret =>
     match val with
     | .comm h | .num h =>
-      isErr = 0 ∧ ∃ sec payload, Lang.poseidonCommHash sec payload = h ∧ res = ⟨Tag.num, sec⟩
+      isErr = 0 ∧ ∃ sec payload, Lang.poseidonCommHash sec payload = h ∧ res = ⟨Tag.num, sec⟩ ∧
+        payload.tag.toNat < 8 ∧ (payload.tag = Tag.nil → payload.hash = 0) ∧
+        secU64Hash = (if payload.tag = Tag.u64 then payload.hash else 0)
     | _ => isErr = 1
   | .num | .u64 | .comm =>
     match evalOp1 (fun _ => none) op val with
@@ -2181,7 +2495,7 @@ def StepOp1SoundRel (op : Op1) (val : Val) (res : Ptr VestaFp) (isErr : VestaFp)
     | .typeError | .missingPreimage => isErr = 1
 
 /-- Semantic soundness of `stepOp1`: when `active = 1`, `opPtr = VM.op1Ptr op`, and
-`v = encodeVal val`, satisfied `stepOp1` constraints imply `StepOp1SoundRel op val res isErr`. -/
+`v = encodeVal val`, satisfied `stepOp1` constraints imply `StepOp1SoundRel op val res isErr secU64Hash`. -/
 theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     (active : Lin VestaFp) (opPtr v : Ptr (Lin VestaFp))
     (op : Op1) (val : Val)
@@ -2189,13 +2503,13 @@ theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     (hop : evalShape (In := Ptr) env opPtr = VM.op1Ptr op)
     (hv : evalShape (In := Ptr) env v = encodeVal val)
     (hc : ConstraintsHold env ((stepOp1 (H := H) proj active opPtr v).ops n)) :
-    let out := evalShape (In := Both Ptr Single) env
+    let out := evalShape (In := Both (Both Ptr Single) Single) env
       ((stepOp1 (H := H) proj active opPtr v).output n)
-    StepOp1SoundRel op val out.1 out.2 := by
+    StepOp1SoundRel op val out.1.1 out.1.2 out.2 := by
   have hpost := stepOp1Ptr_sound proj n env (active, opPtr, v)
     (by simp [stepOp1PtrSpec, hact, IsBool]) hc
   simp only [stepOp1PtrSpec, stepOp1PtrPost, evalShape_both, evalShape_single] at hpost
-  have h1 := hpost.2 hact
+  have h1 := hpost.2.2 hact
   rw [hop, hv] at h1
   dsimp only
   cases op with
@@ -2204,40 +2518,40 @@ theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     cases val with
     | cons a d =>
       simp only [encodeVal, ↓reduceIte] at h1
-      obtain ⟨herr, b, hhash⟩ := h1
+      obtain ⟨herr, ⟨b, hhash⟩, _, _, _⟩ := h1
       rcases hashPair_eq_imp_eq_or_collision hhash with ⟨ha, _⟩ | hcol
       · exact Or.inr ⟨herr, ha⟩
       · exact Or.inl hcol
     | nil =>
       split_ifs at h1 with hc' hn'
       · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
-      · exact h1
+      · exact ⟨h1.1, h1.2.1⟩
       · exact absurd rfl hn'
     | sym _ | num _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
       split_ifs at h1 with hc' hn'
       · have := congrArg VestaFp.toNat hc'; simp [encodeVal] at this
       · have := congrArg VestaFp.toNat hn'; simp [encodeVal] at this
-      · exact h1
+      · exact h1.1
   | cdr =>
     have h01 : VestaFp.ofNat 1 ≠ VestaFp.ofNat 0 := op1_ne 1 0 (by omega) (by omega) (by omega)
     simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte, h01] at h1
     cases val with
     | cons a d =>
       simp only [encodeVal, ↓reduceIte] at h1
-      obtain ⟨herr, a', hhash⟩ := h1
+      obtain ⟨herr, ⟨a', hhash⟩, _, _, _⟩ := h1
       rcases hashPair_eq_imp_eq_or_collision hhash with ⟨_, hd⟩ | hcol
       · exact Or.inr ⟨herr, hd⟩
       · exact Or.inl hcol
     | nil =>
       split_ifs at h1 with hc' hn'
       · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
-      · exact h1
+      · exact ⟨h1.1, h1.2.1⟩
       · exact absurd rfl hn'
     | sym _ | num _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
       split_ifs at h1 with hc' hn'
       · have := congrArg VestaFp.toNat hc'; simp [encodeVal] at this
       · have := congrArg VestaFp.toNat hn'; simp [encodeVal] at this
-      · exact h1
+      · exact h1.1
   | atom =>
     simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
       op1_ne 2 0 (by omega) (by omega) (by omega),
@@ -2245,17 +2559,17 @@ theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     cases val with
     | cons a d =>
       simp only [encodeVal, ↓reduceIte] at h1
-      exact h1
+      exact ⟨h1.1, h1.2.1⟩
     | nil | sym _ | num _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
       split_ifs at h1 with hc'
       · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
-      · exact h1
+      · exact ⟨h1.1, h1.2.1⟩
   | commit =>
     simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
       op1_ne 3 0 (by omega) (by omega) (by omega),
       op1_ne 3 1 (by omega) (by omega) (by omega),
       op1_ne 3 2 (by omega) (by omega) (by omega)] at h1
-    exact h1
+    exact ⟨h1.1, h1.2.1⟩
   | open_ =>
     simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
       op1_ne 4 0 (by omega) (by omega) (by omega),
@@ -2271,7 +2585,7 @@ theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
       · rcases h' with hc' | hn'
         · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
         · have := congrArg VestaFp.toNat hn'; simp [encodeVal, nilPtr] at this
-      · exact h1
+      · exact h1.1
   | secret =>
     simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
       op1_ne 5 0 (by omega) (by omega) (by omega),
@@ -2288,7 +2602,7 @@ theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
       · rcases h' with hc' | hn'
         · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
         · have := congrArg VestaFp.toNat hn'; simp [encodeVal, nilPtr] at this
-      · exact h1
+      · exact h1.1
   | num =>
     simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
       op1_ne 6 0 (by omega) (by omega) (by omega),
@@ -2300,12 +2614,12 @@ theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     cases val with
     | num x | u64 x | comm x =>
       simp only [encodeVal, true_or, or_true, ↓reduceIte] at h1
-      exact h1
+      exact ⟨h1.1, h1.2.1⟩
     | nil | cons _ _ | sym _ | closure _ _ | recClosure _ _ =>
       split_ifs at h1 with h'
       · rcases h' with ht | ht | ht <;>
         · have := congrArg VestaFp.toNat ht; simp [encodeVal, nilPtr] at this
-      · exact h1
+      · exact h1.1
   | u64 =>
     simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
       op1_ne 7 0 (by omega) (by omega) (by omega),
@@ -2319,17 +2633,17 @@ theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     | num x =>
       simp only [encodeVal, ↓reduceIte] at h1
       simp only [StepOp1SoundRel, evalOp1, encodeVal, u64_ofNat_toNat_mod]
-      exact h1
+      exact ⟨h1.1, h1.2.1⟩
     | u64 u =>
       split_ifs at h1 with hn' hu'
       · have := congrArg VestaFp.toNat hn'; simp [encodeVal] at this
-      · exact h1
+      · exact ⟨h1.1, h1.2.1⟩
       · exact absurd rfl hu'
     | nil | cons _ _ | sym _ | comm _ | closure _ _ | recClosure _ _ =>
       split_ifs at h1 with hn' hu'
       · have := congrArg VestaFp.toNat hn'; simp [encodeVal, nilPtr] at this
       · have := congrArg VestaFp.toNat hu'; simp [encodeVal, nilPtr] at this
-      · exact h1
+      · exact h1.1
   | comm =>
     simp only [VM.op1Ptr, Op1.code, ne_eq, not_true_eq_false, ↓reduceIte,
       op1_ne 8 0 (by omega) (by omega) (by omega),
@@ -2343,13 +2657,13 @@ theorem stepOp1_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     cases val with
     | comm h | num h =>
       simp only [encodeVal, true_or, or_true, ↓reduceIte] at h1
-      exact h1
+      exact ⟨h1.1, h1.2.1⟩
     | nil | cons _ _ | sym _ | u64 _ | closure _ _ | recClosure _ _ =>
       split_ifs at h1 with h'
       · rcases h' with hc' | hn'
         · have := congrArg VestaFp.toNat hc'; simp [encodeVal, nilPtr] at this
         · have := congrArg VestaFp.toNat hn'; simp [encodeVal, nilPtr] at this
-      · exact h1
+      · exact h1.1
 
 /-- Inactive completeness of `stepOp1`: when `active = 0`, `stepOp1` ALWAYS satisfies its
 constraints under an honest witness, for ANY `opPtr`, `v`, and `h`. -/
@@ -2369,37 +2683,39 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
     (hadv : stepOp1PtrAdvice proj h
       (active.eval env, evalShape (In := Ptr) env opPtr, evalShape (In := Ptr) env v))
     (hh : Honest h env n ((stepOp1 (H := H) proj active opPtr v).ops n)) :
-    let out := evalShape (In := Both Ptr Single) env
+    let out := evalShape (In := Both (Both Ptr Single) Single) env
       ((stepOp1 (H := H) proj active opPtr v).output n)
     opPtr.tag.eval env = Tag.op →
       (opPtr.hash.eval env = VestaFp.ofNat 0 → v.tag.eval env = Tag.cons →
-        ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) → out.1 = a) ∧
+        ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) → out.1.1 = a) ∧
       (opPtr.hash.eval env = VestaFp.ofNat 1 → v.tag.eval env = Tag.cons →
-        ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) → out.1 = b) ∧
+        ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) → out.1.1 = b) ∧
       (opPtr.hash.eval env = VestaFp.ofNat 4 →
         (v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num) →
-        ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) → out.1 = p) ∧
+        ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) → out.1.1 = p) ∧
       (opPtr.hash.eval env = VestaFp.ofNat 5 →
         (v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num) →
-        ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) → out.1 = ⟨Tag.num, s⟩) := by
+        ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) →
+          out.1.1 = ⟨Tag.num, s⟩ ∧ out.2 = (if p.tag = Tag.u64 then p.hash else 0)) := by
   dsimp only [stepOp1] at hh ⊢
   simp only [honest_scope, output_scope] at hh ⊢
-  let P : Ptr (Lin VestaFp) × Lin VestaFp → Prop := fun out =>
+  let P : (Ptr (Lin VestaFp) × Lin VestaFp) × Lin VestaFp → Prop := fun out =>
     opPtr.tag.eval env = Tag.op →
       (opPtr.hash.eval env = VestaFp.ofNat 0 → v.tag.eval env = Tag.cons →
         ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) →
-          evalShape (In := Ptr) env out.1 = a) ∧
+          evalShape (In := Ptr) env out.1.1 = a) ∧
       (opPtr.hash.eval env = VestaFp.ofNat 1 → v.tag.eval env = Tag.cons →
         ∀ a b, (proj h).pairs[v.hash.eval env]? = some (a, b) →
-          evalShape (In := Ptr) env out.1 = b) ∧
+          evalShape (In := Ptr) env out.1.1 = b) ∧
       (opPtr.hash.eval env = VestaFp.ofNat 4 →
         (v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num) →
         ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) →
-          evalShape (In := Ptr) env out.1 = p) ∧
+          evalShape (In := Ptr) env out.1.1 = p) ∧
       (opPtr.hash.eval env = VestaFp.ofNat 5 →
         (v.tag.eval env = Tag.comm ∨ v.tag.eval env = Tag.num) →
         ∀ s p, (proj h).comms[v.hash.eval env]? = some (s, p) →
-          evalShape (In := Ptr) env out.1 = ⟨Tag.num, s⟩)
+          evalShape (In := Ptr) env out.1.1 = ⟨Tag.num, s⟩ ∧
+          out.2.eval env = (if p.tag = Tag.u64 then p.hash else 0))
   change P _
   have hisEq := (isEqual_verified (F := VestaFp) (H := H)).implements
   have hAnd := boolAnd_implements (F := VestaFp) (H := H)
@@ -2469,7 +2785,7 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
           · simp [h0', h1'] at hsum1
       rcases hadv with h0' | ⟨_, hpairAdv, _⟩
       · exact absurd (h0'.symm.trans hact1) zero_ne_one
-      · obtain ⟨a, b, hpre', hhash'⟩ := hpairAdv htagEq hcc_or hvtag
+      · obtain ⟨a, b, hpre', hhash', _, _⟩ := hpairAdv htagEq hcc_or hvtag
         exact ⟨hact, hvtag, a, b, hpre', hhash'⟩
     · left
       rw [hactiveConsUnpack] at hact ⊢; split_ifs at hact ⊢; exact absurd rfl hact; rfl
@@ -2553,7 +2869,8 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
           · simp [hc', hn'] at hvcn1
       rcases hadv with h0' | ⟨_, _, hcommAdv'⟩
       · exact absurd (h0'.symm.trans hact1) zero_ne_one
-      · exact hcommAdv' htagEq hos_or hcn_or
+      · obtain ⟨s, p, hpre', hhash', _⟩ := hcommAdv' htagEq hos_or hcn_or
+        exact ⟨s, p, hpre', hhash'⟩
   refine bind_honest_step (P := P)
     (x := ((opCar + opCdr, opCommit, activeConsUnpack, activeOpenComm), v))
     (condOp1Poseidon_implements (F := VestaFp) (H := H) proj Lang.poseidonT5Params)
@@ -2596,10 +2913,24 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
   refine bind_honest_step (P := P) (x := (isOpTag, okPerOp)) hAnd hh ⟨hisOpTagB, hokPerOpB⟩ trivial
     fun _ _ _ _ _ hh => ?_
   refine bind_honest_step (P := P) (caseSelectPtr_implements (H := H)) hh trivial trivial
-    fun resVal _ _ _ hresVal _ => ?_
+    fun resVal _ _ _ hresVal hh => ?_
   simp only [caseSelectPtrSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
     Lin.eval_const] at hresVal
-  simp only [P, Circuit.output_pure, evalShape_ptr]
+  -- Skip selectPtr, condAssertValTag, condAssertNilCanon, then step through activeSecret & secU64Hash
+  rw [Circuit.honest_bind_eq] at hh; rw [Circuit.output_bind_eq]; have hh := hh.2
+  rw [Circuit.honest_bind_eq] at hh; rw [Circuit.output_bind_eq]; have hh := hh.2
+  rw [Circuit.honest_bind_eq] at hh; rw [Circuit.output_bind_eq]; have hh := hh.2
+  have hactOpenB : IsBool (activeOpenComm.eval env) := by rw [hactiveOpenComm]; split_ifs <;> simp [IsBool]
+  have hopSecB : IsBool (opSecret.eval env) := by rw [hopSecret]; split_ifs <;> simp [IsBool]
+  refine bind_honest_step (P := P) (x := (activeOpenComm, opSecret)) hAnd hh ⟨hactOpenB, hopSecB⟩ trivial
+    fun activeSecret _ _ _ hactiveSecret hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveSecret
+  have hactSecB : IsBool (activeSecret.eval env) := by rw [hactiveSecret]; split_ifs <;> simp [IsBool]
+  refine bind_honest_step (P := P) (x := (activeSecret, op1Pos.2.2.2.2))
+    (condU64HashGate_implements (F := VestaFp) (H := H) Tag.u64) hh hactSecB trivial
+    fun secU64Hash _ _ _ hsecU64Hash _ => ?_
+  simp only [condU64HashGateSpec, evalShape_both, evalShape_single, evalShape_ptr] at hsecU64Hash
+  simp only [Circuit.output_pure, P, evalShape_ptr]
   intro htag
   have hisOpTag1 : isOpTag.eval env = 1 := by simp [hisOpTag, htag]
   have hopValid1 : opValid.eval env = 1 := by simp [hopValid, hact1, hisOpTag1]
@@ -2681,33 +3012,39 @@ private theorem stepOp1_honest_openings (proj : H → Store) (n : Nat) (h : H) (
     dsimp only at hout
     rw [← hop1PosEq] at hout
     have hs : op1Pos.2.2.2.1.eval env = s := hout.1
-    rw [hresVal]
-    simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
-      hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h5,
-      op1_ne 5 0 (by omega) (by omega) (by omega), op1_ne 5 1 (by omega) (by omega) (by omega),
-      op1_ne 5 2 (by omega) (by omega) (by omega), op1_ne 5 3 (by omega) (by omega) (by omega),
-      op1_ne 5 4 (by omega) (by omega) (by omega), op1_ne 5 6 (by omega) (by omega) (by omega),
-      op1_ne 5 7 (by omega) (by omega) (by omega), op1_ne 5 8 (by omega) (by omega) (by omega),
-      ↓reduceIte, one_mul, zero_mul, add_zero, zero_add, hs]
+    have hp : (⟨op1Pos.2.2.2.2.tag.eval env, op1Pos.2.2.2.2.hash.eval env⟩ : Ptr VestaFp) = p := hout.2
+    have hactSec1 : activeSecret.eval env = 1 := by simp [hactiveSecret, hactO, hopSecret, h5]
+    refine ⟨?_, ?_⟩
+    · rw [hresVal]
+      simp only [weightedSumPtr, weightedSum, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+        hopCar, hopCdr, hopAtom, hopCommit, hopOpen, hopSecret, hopNum, hopU64, hopComm, h5,
+        op1_ne 5 0 (by omega) (by omega) (by omega), op1_ne 5 1 (by omega) (by omega) (by omega),
+        op1_ne 5 2 (by omega) (by omega) (by omega), op1_ne 5 3 (by omega) (by omega) (by omega),
+        op1_ne 5 4 (by omega) (by omega) (by omega), op1_ne 5 6 (by omega) (by omega) (by omega),
+        op1_ne 5 7 (by omega) (by omega) (by omega), op1_ne 5 8 (by omega) (by omega) (by omega),
+        ↓reduceIte, one_mul, zero_mul, add_zero, zero_add, hs]
+    · have hpT : op1Pos.2.2.2.2.tag.eval env = p.tag := congrArg Ptr.tag hp
+      have hpH : op1Pos.2.2.2.2.hash.eval env = p.hash := congrArg Ptr.hash hp
+      simp [hsecU64Hash, hactSec1, hpT, hpH]
 
 private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
-    (out : Ptr VestaFp × VestaFp)
+    (out : (Ptr VestaFp × VestaFp) × VestaFp)
     (hpost : stepOp1PtrPost (1, opV, vV) out)
     (hadv : stepOp1PtrAdvice (fun s => s) store (1, opV, vV))
     (hhonest : opV.tag = Tag.op →
       (opV.hash = VestaFp.ofNat 0 → vV.tag = Tag.cons →
-        ∀ a b, store.pairs[vV.hash]? = some (a, b) → out.1 = a) ∧
+        ∀ a b, store.pairs[vV.hash]? = some (a, b) → out.1.1 = a) ∧
       (opV.hash = VestaFp.ofNat 1 → vV.tag = Tag.cons →
-        ∀ a b, store.pairs[vV.hash]? = some (a, b) → out.1 = b) ∧
+        ∀ a b, store.pairs[vV.hash]? = some (a, b) → out.1.1 = b) ∧
       (opV.hash = VestaFp.ofNat 4 → (vV.tag = Tag.comm ∨ vV.tag = Tag.num) →
-        ∀ s p, store.comms[vV.hash]? = some (s, p) → out.1 = p) ∧
+        ∀ s p, store.comms[vV.hash]? = some (s, p) → out.1.1 = p) ∧
       (opV.hash = VestaFp.ofNat 5 → (vV.tag = Tag.comm ∨ vV.tag = Tag.num) →
-        ∀ s p, store.comms[vV.hash]? = some (s, p) → out.1 = ⟨Tag.num, s⟩)) :
+        ∀ s p, store.comms[vV.hash]? = some (s, p) → out.1.1 = ⟨Tag.num, s⟩)) :
     match evalPtrOp1 store opV vV with
-    | .ok (some (res', _)) => out.2 = 0 ∧ out.1 = res'
-    | .ok none => out.2 = 1
+    | .ok (some (res', _)) => out.1.2 = 0 ∧ out.1.1 = res'
+    | .ok none => out.1.2 = 1
     | .error _ => False := by
-  have h1 := hpost.2 rfl
+  have h1 := hpost.2.2 rfl
   by_cases htag : opV.tag = Tag.op
   · simp only [htag, ne_eq, not_true_eq_false, ↓reduceIte] at h1
     simp only [stepOp1PtrAdvice] at hadv
@@ -2726,15 +3063,18 @@ private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
       simp only [h0, ↓reduceIte] at h1
       by_cases hnil : vV.tag = Tag.nil
       · simp only [hnil, beq_self_eq_true, ↓reduceIte]
-        simpa [hnil, tag_nil_ne_cons] using h1
+        have h1' : out.1.2 = 0 ∧ out.1.1 = nilPtr ∧ out.2 = 0 := by
+          simpa [hnil, tag_nil_ne_cons] using h1
+        exact ⟨h1'.1, h1'.2.1⟩
       · simp only [beq_iff_eq, hnil, ↓reduceIte]
         by_cases hcons : vV.tag = Tag.cons
         · simp only [hcons, ↓reduceIte] at h1 ⊢
-          obtain ⟨a, b, hpre', _⟩ := hpairAdv htag (Or.inl h0) hcons
-          simp only [unpair, hpre', bind, Except.bind]
+          obtain ⟨a, b, hpre', _, hwfA, _⟩ := hpairAdv htag (Or.inl h0) hcons
+          simp only [unpair, checkWellFormedValPtr, isWellFormedValPtr_of_wellFormedVal hwfA,
+            ↓reduceIte, hpre', bind, Except.bind]
           exact ⟨h1.1, hcarH h0 hcons a b hpre'⟩
         · simp [hcons, hnil] at h1 ⊢
-          exact h1
+          exact h1.1
     by_cases hn1 : opV.hash.toNat = 1
     · unfold evalPtrOp1
       simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn1]
@@ -2742,22 +3082,25 @@ private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
       simp only [h1', op1_ne 1 0 (by omega) (by omega) (by omega), ↓reduceIte] at h1
       by_cases hnil : vV.tag = Tag.nil
       · simp only [hnil, beq_self_eq_true, ↓reduceIte]
-        simpa [hnil, tag_nil_ne_cons] using h1
+        have h1'' : out.1.2 = 0 ∧ out.1.1 = nilPtr ∧ out.2 = 0 := by
+          simpa [hnil, tag_nil_ne_cons] using h1
+        exact ⟨h1''.1, h1''.2.1⟩
       · simp only [beq_iff_eq, hnil, ↓reduceIte]
         by_cases hcons : vV.tag = Tag.cons
         · simp only [hcons, ↓reduceIte] at h1 ⊢
-          obtain ⟨a, b, hpre', _⟩ := hpairAdv htag (Or.inr h1') hcons
-          simp only [unpair, hpre', bind, Except.bind]
+          obtain ⟨a, b, hpre', _, _, hwfB⟩ := hpairAdv htag (Or.inr h1') hcons
+          simp only [unpair, checkWellFormedValPtr, isWellFormedValPtr_of_wellFormedVal hwfB,
+            ↓reduceIte, hpre', bind, Except.bind]
           exact ⟨h1.1, hcdrH h1' hcons a b hpre'⟩
         · simp [hcons, hnil] at h1 ⊢
-          exact h1
+          exact h1.1
     by_cases hn2 : opV.hash.toNat = 2
     · unfold evalPtrOp1
       simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn2]
       have h2 := hcast_eq 2 hn2
       simp only [h2, op1_ne 2 0 (by omega) (by omega) (by omega),
         op1_ne 2 1 (by omega) (by omega) (by omega), ↓reduceIte] at h1
-      by_cases hcons : vV.tag = Tag.cons <;> simp [hcons] at h1 ⊢ <;> exact h1
+      by_cases hcons : vV.tag = Tag.cons <;> simp [hcons] at h1 ⊢ <;> exact ⟨h1.1, h1.2.1⟩
     by_cases hn3 : opV.hash.toNat = 3
     · unfold evalPtrOp1
       simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn3]
@@ -2765,7 +3108,7 @@ private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
       simp only [h3, op1_ne 3 0 (by omega) (by omega) (by omega),
         op1_ne 3 1 (by omega) (by omega) (by omega),
         op1_ne 3 2 (by omega) (by omega) (by omega), ↓reduceIte] at h1
-      simpa [Store.internComm] using h1
+      simpa [Store.internComm] using ⟨h1.1, h1.2.1⟩
     by_cases hn4 : opV.hash.toNat = 4
     · unfold evalPtrOp1
       simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn4]
@@ -2779,14 +3122,15 @@ private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
           rcases hcn with h' | h' <;> simp [h']
         simp only [hcn, ↓reduceIte] at h1
         simp only [hcnB, ↓reduceIte]
-        obtain ⟨s, p, hpre', _⟩ := hcommAdv htag (Or.inl h4) hcn
-        simp only [openComm, hpre', bind, Except.bind]
+        obtain ⟨s, p, hpre', _, hwfP⟩ := hcommAdv htag (Or.inl h4) hcn
+        simp only [openComm, checkWellFormedValPtr, isWellFormedValPtr_of_wellFormedVal hwfP,
+          ↓reduceIte, hpre', bind, Except.bind]
         exact ⟨h1.1, hopenH h4 hcn s p hpre'⟩
       · have hcnB : ((vV.tag == Tag.comm) || (vV.tag == Tag.num)) = false := by
           push Not at hcn; simp [hcn.1, hcn.2]
         simp only [hcn, ↓reduceIte] at h1
         simp only [hcnB, Bool.false_eq_true, ↓reduceIte]
-        exact h1
+        exact h1.1
     by_cases hn5 : opV.hash.toNat = 5
     · unfold evalPtrOp1
       simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn5]
@@ -2801,14 +3145,15 @@ private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
           rcases hcn with h' | h' <;> simp [h']
         simp only [hcn, ↓reduceIte] at h1
         simp only [hcnB, ↓reduceIte]
-        obtain ⟨s, p, hpre', _⟩ := hcommAdv htag (Or.inr h5) hcn
-        simp only [openComm, hpre', bind, Except.bind]
+        obtain ⟨s, p, hpre', _, hwfP⟩ := hcommAdv htag (Or.inr h5) hcn
+        simp only [openComm, checkWellFormedValPtr, isWellFormedValPtr_of_wellFormedVal hwfP,
+          ↓reduceIte, hpre', bind, Except.bind]
         exact ⟨h1.1, hsecH h5 hcn s p hpre'⟩
       · have hcnB : ((vV.tag == Tag.comm) || (vV.tag == Tag.num)) = false := by
           push Not at hcn; simp [hcn.1, hcn.2]
         simp only [hcn, ↓reduceIte] at h1
         simp only [hcnB, Bool.false_eq_true, ↓reduceIte]
-        exact h1
+        exact h1.1
     by_cases hn6 : opV.hash.toNat = 6
     · unfold evalPtrOp1
       simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn6]
@@ -2825,13 +3170,13 @@ private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
           rcases hty with h' | h' | h' <;> simp [h']
         simp only [hty, ↓reduceIte] at h1
         simp only [htyB, ↓reduceIte]
-        exact h1
+        exact ⟨h1.1, h1.2.1⟩
       · have htyB : ((vV.tag == Tag.num) || (vV.tag == Tag.u64) ||
             (vV.tag == Tag.comm)) = false := by
           push Not at hty; simp [hty.1, hty.2.1, hty.2.2]
         simp only [hty, ↓reduceIte] at h1
         simp only [htyB, Bool.false_eq_true, ↓reduceIte]
-        exact h1
+        exact h1.1
     by_cases hn7 : opV.hash.toNat = 7
     · unfold evalPtrOp1
       simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn7]
@@ -2845,15 +3190,15 @@ private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
         op1_ne 7 6 (by omega) (by omega) (by omega), ↓reduceIte] at h1
       by_cases hu64 : vV.tag = Tag.u64
       · simp only [hu64, beq_self_eq_true, ↓reduceIte]
-        have h1' : out.2 = 0 ∧ out.1 = ⟨Tag.u64, vV.hash⟩ := by
+        have h1' : out.1.2 = 0 ∧ out.1.1 = ⟨Tag.u64, vV.hash⟩ ∧ out.2 = 0 := by
           simpa [hu64, tag_num_ne_u64.symm] using h1
-        cases vV; simp only at hu64 h1' ⊢; subst hu64; exact h1'
+        cases vV; simp only at hu64 h1' ⊢; subst hu64; exact ⟨h1'.1, h1'.2.1⟩
       · simp only [beq_iff_eq, hu64, ↓reduceIte]
         by_cases hnum : vV.tag = Tag.num
         · simp only [hnum, ↓reduceIte] at h1 ⊢
-          simpa [u64_ofNat_toNat_mod] using h1
+          simpa [u64_ofNat_toNat_mod] using ⟨h1.1, h1.2.1⟩
         · simp [hnum, hu64] at h1 ⊢
-          exact h1
+          exact h1.1
     by_cases hn8 : opV.hash.toNat = 8
     · unfold evalPtrOp1
       simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hn8]
@@ -2871,12 +3216,12 @@ private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
           rcases hcn with h' | h' <;> simp [h']
         simp only [hcn, ↓reduceIte] at h1
         simp only [hcnB, ↓reduceIte]
-        exact h1
+        exact ⟨h1.1, h1.2.1⟩
       · have hcnB : ((vV.tag == Tag.comm) || (vV.tag == Tag.num)) = false := by
           push Not at hcn; simp [hcn.1, hcn.2]
         simp only [hcn, ↓reduceIte] at h1
         simp only [hcnB, Bool.false_eq_true, ↓reduceIte]
-        exact h1
+        exact h1.1
     · obtain ⟨k', hk⟩ : ∃ k', opV.hash.toNat = k' + 9 := ⟨opV.hash.toNat - 9, by omega⟩
       unfold evalPtrOp1
       simp only [htag, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hk]
@@ -2888,13 +3233,82 @@ private theorem stepOp1_complete_aux (store : Store) (opV vV : Ptr VestaFp)
       simp only [hne 0 (by omega), hne 1 (by omega), hne 2 (by omega), hne 3 (by omega),
         hne 4 (by omega), hne 5 (by omega), hne 6 (by omega), hne 7 (by omega),
         hne 8 (by omega), ↓reduceIte] at h1
-      exact h1
+      exact h1.1
   · unfold evalPtrOp1
     simp only [bne_iff_ne, ne_eq, htag, not_false_eq_true, ↓reduceIte] at h1 ⊢
-    exact h1
+    exact h1.1
+
+private theorem stepOp1_complete_sec_bound (store : Store) (opV vV : Ptr VestaFp)
+    (out : (Ptr VestaFp × VestaFp) × VestaFp)
+    (hpost : stepOp1PtrPost (1, opV, vV) out)
+    (hadv : stepOp1PtrAdvice (fun s => s) store (1, opV, vV))
+    (hhonest : opV.tag = Tag.op →
+      opV.hash = VestaFp.ofNat 5 → (vV.tag = Tag.comm ∨ vV.tag = Tag.num) →
+      ∀ s p, store.comms[vV.hash]? = some (s, p) →
+        out.1.1 = ⟨Tag.num, s⟩ ∧ out.2 = (if p.tag = Tag.u64 then p.hash else 0)) :
+    out.2.toNat < 2 ^ 64 ∧ (out.2 ≠ 0 → out.1.2 = 0 ∧ out.1.1.tag = Tag.num) := by
+  have hzero : out.2 = 0 → out.2.toNat < 2 ^ 64 ∧ (out.2 ≠ 0 → out.1.2 = 0 ∧ out.1.1.tag = Tag.num) := by
+    intro h0; rw [h0]; exact ⟨by decide, fun h => absurd rfl h⟩
+  have h1 := hpost.2.2 rfl
+  by_cases htag : opV.tag = Tag.op
+  · simp only [htag, ne_eq, not_true_eq_false, ↓reduceIte] at h1
+    by_cases h0 : opV.hash = VestaFp.ofNat 0
+    · simp only [h0, ↓reduceIte] at h1; split_ifs at h1
+      · exact hzero h1.2.2.2.2
+      · exact hzero h1.2.2
+      · exact hzero h1.2
+    · simp only [h0, ↓reduceIte] at h1
+      by_cases h1' : opV.hash = VestaFp.ofNat 1
+      · simp only [h1', ↓reduceIte] at h1; split_ifs at h1
+        · exact hzero h1.2.2.2.2
+        · exact hzero h1.2.2
+        · exact hzero h1.2
+      · simp only [h1', ↓reduceIte] at h1
+        by_cases h2 : opV.hash = VestaFp.ofNat 2
+        · simp only [h2, ↓reduceIte] at h1; exact hzero h1.2.2
+        · simp only [h2, ↓reduceIte] at h1
+          by_cases h3 : opV.hash = VestaFp.ofNat 3
+          · simp only [h3, ↓reduceIte] at h1; exact hzero h1.2.2
+          · simp only [h3, ↓reduceIte] at h1
+            by_cases h4 : opV.hash = VestaFp.ofNat 4
+            · simp only [h4, ↓reduceIte] at h1; split_ifs at h1
+              · exact hzero h1.2.2.2.2
+              · exact hzero h1.2
+            · simp only [h4, ↓reduceIte] at h1
+              by_cases h5 : opV.hash = VestaFp.ofNat 5
+              · simp only [h5, ↓reduceIte] at h1
+                by_cases hcn : vV.tag = Tag.comm ∨ vV.tag = Tag.num
+                · simp only [hcn, ↓reduceIte] at h1
+                  have hadv1 := hadv.resolve_left one_ne_zero
+                  obtain ⟨s, p, hpre', _, hwfP⟩ := hadv1.2.2 htag (Or.inr h5) hcn
+                  obtain ⟨hres, hsec⟩ := hhonest htag h5 hcn s p hpre'
+                  refine ⟨?_, fun _ => ⟨h1.1, by rw [hres]⟩⟩
+                  rw [hsec]; split_ifs with hu
+                  · exact hwfP.2.2 hu
+                  · decide
+                · simp only [hcn, ↓reduceIte] at h1; exact hzero h1.2
+              · simp only [h5, ↓reduceIte] at h1
+                by_cases h6 : opV.hash = VestaFp.ofNat 6
+                · simp only [h6, ↓reduceIte] at h1; split_ifs at h1
+                  · exact hzero h1.2.2
+                  · exact hzero h1.2
+                · simp only [h6, ↓reduceIte] at h1
+                  by_cases h7 : opV.hash = VestaFp.ofNat 7
+                  · simp only [h7, ↓reduceIte] at h1; split_ifs at h1
+                    · exact hzero h1.2.2
+                    · exact hzero h1.2.2
+                    · exact hzero h1.2
+                  · simp only [h7, ↓reduceIte] at h1
+                    by_cases h8 : opV.hash = VestaFp.ofNat 8
+                    · simp only [h8, ↓reduceIte] at h1; split_ifs at h1
+                      · exact hzero h1.2.2
+                      · exact hzero h1.2
+                    · simp only [h8, ↓reduceIte] at h1; exact hzero h1.2
+  · simp only [htag, ne_eq, not_false_eq_true, ↓reduceIte] at h1
+    exact hzero h1.2
 
 /-- Active completeness of `stepOp1` with exact output matching `evalPtrOp1` under an honest
-witness. -/
+witness, plus the pooled `secU64Hash` bound (`AUD-26`). -/
 theorem stepOp1_complete (proj : H → Store) (n : Nat) (h : H) (env : Env VestaFp)
     (active : Lin VestaFp) (opPtr v : Ptr (Lin VestaFp))
     (hpre : IsBool (active.eval env))
@@ -2902,23 +3316,39 @@ theorem stepOp1_complete (proj : H → Store) (n : Nat) (h : H) (env : Env Vesta
       (active.eval env, evalShape (In := Ptr) env opPtr, evalShape (In := Ptr) env v))
     (hh : Honest h env n ((stepOp1 (H := H) proj active opPtr v).ops n)) :
     ConstraintsHold env ((stepOp1 (H := H) proj active opPtr v).ops n) ∧
+    (let out := evalShape (In := Both (Both Ptr Single) Single) env
+        ((stepOp1 (H := H) proj active opPtr v).output n)
+     out.2.toNat < 2 ^ 64 ∧ (out.2 ≠ 0 → out.1.2 = 0 ∧ out.1.1.tag = Tag.num)) ∧
     (active.eval env = 1 →
-      let out := evalShape (In := Both Ptr Single) env
+      let out := evalShape (In := Both (Both Ptr Single) Single) env
         ((stepOp1 (H := H) proj active opPtr v).output n)
       match evalPtrOp1 (proj h) (evalShape (In := Ptr) env opPtr) (evalShape (In := Ptr) env v) with
-      | .ok (some (res', _)) => out.2 = 0 ∧ out.1 = res'
-      | .ok none => out.2 = 1
+      | .ok (some (res', _)) => out.1.2 = 0 ∧ out.1.1 = res'
+      | .ok none => out.1.2 = 1
       | .error _ => False) := by
   have hc := stepOp1Ptr_complete proj n h env (active, opPtr, v) hpre hadv hh
-  refine ⟨hc, fun hact1 => ?_⟩
   have hpost := stepOp1Ptr_sound proj n env (active, opPtr, v) hpre hc
-  have hhonest := stepOp1_honest_openings proj n h env active opPtr v hpre hact1 hadv hh
-  refine stepOp1_complete_aux (proj h) (evalShape (In := Ptr) env opPtr)
-    (evalShape (In := Ptr) env v)
-    (evalShape (In := Both Ptr Single) env ((stepOp1 (H := H) proj active opPtr v).output n))
-    (by rw [← hact1]; exact hpost)
-    (by simpa [stepOp1PtrAdvice, hact1] using hadv)
-    (by simpa [evalShape_ptr] using hhonest)
+  refine ⟨hc, ?_, fun hact1 => ?_⟩
+  · rcases hpre with h0 | h1
+    · have hsec0 : (evalShape (In := Both (Both Ptr Single) Single) env
+          ((stepOp1 (H := H) proj active opPtr v).output n)).2 = 0 := hpost.2.1 h0
+      dsimp only; rw [hsec0]; exact ⟨by decide, fun h => absurd rfl h⟩
+    · have hhonest := stepOp1_honest_openings proj n h env active opPtr v (Or.inr h1) h1 hadv hh
+      refine stepOp1_complete_sec_bound (proj h) (evalShape (In := Ptr) env opPtr)
+        (evalShape (In := Ptr) env v)
+        (evalShape (In := Both (Both Ptr Single) Single) env ((stepOp1 (H := H) proj active opPtr v).output n))
+        (by rw [← h1]; exact hpost)
+        (by simpa [stepOp1PtrAdvice, h1] using hadv)
+        (fun htag => by simpa [evalShape_ptr] using (hhonest htag).2.2.2)
+  · have hhonest := stepOp1_honest_openings proj n h env active opPtr v hpre hact1 hadv hh
+    refine stepOp1_complete_aux (proj h) (evalShape (In := Ptr) env opPtr)
+      (evalShape (In := Ptr) env v)
+      (evalShape (In := Both (Both Ptr Single) Single) env ((stepOp1 (H := H) proj active opPtr v).output n))
+      (by rw [← hact1]; exact hpost)
+      (by simpa [stepOp1PtrAdvice, hact1] using hadv)
+      (fun htag => by
+        have hh' := hhonest htag
+        exact ⟨hh'.1, hh'.2.1, hh'.2.2.1, fun h5 hcn s p hpre' => (hh'.2.2.2 h5 hcn s p hpre').1⟩)
 
 end StepOp1
 

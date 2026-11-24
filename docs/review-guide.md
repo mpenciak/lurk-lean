@@ -29,6 +29,24 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-134] Enforce in-circuit value well-formedness on advice pointers (AUD-26) (2026-11-24)
+
+- **In-circuit value well-formedness (`Lurk/VM/CircuitGadgets.lean`, `Lurk/VM/StepCircuit.lean`, AUD-26 Option 1)**:
+  Verify `condAssertValTag` (`tag ∈ 0..7`), `condAssertNilCanon` (`nil → hash = 0`), and
+  `condU64HashGate` cover every advice-derived pointer entering `ctrl` in `stepOp1`
+  (`car`/`cdr`/`open`/`secret` payload), `stepVarLookup`, and `lurkStepBody` tail, and confirm the
+  pooled 64-bit `toBits` over `outU64Hash + secU64Hash` is genuinely mutually exclusive (`secret`
+  outputs `Tag.num`, so `outU64Hash = 0`; step circuit `6132c → 6228c`, `0 blowupWarnings`).
+- **Pointer VM parity (`Lurk/VM/PointerStep.lean`)**: Verify `isCanonicalPtr`,
+  `isWellFormedValPtr`, `checkWellFormedValPtr`, and `checkCanonicalCtrl` mirror the R1CS checks.
+- **Restated soundness without `hcov` (`proofs/LurkProofs/VM/StepSoundness.lean`, `StepOpensOpaqueCompound`, `lurkStep_compile_sound`, `lurkStep_multistep_*`, `lurkMultiStep*`)**:
+  Verify `CommOracleCoversStep` (`hcov`) is dropped across all top-level soundness theorems and
+  review the residual `StepOpensOpaqueCompound` disjunct (an uncovered opening to a well-formed
+  compound/symbol pointer outside the image of `encodeVal`, while non-value tags, non-canonical
+  `nil`, and non-canonical `u64` are ruled out unconditionally).
+- **Audit regressions (`Tests/LurkVM.lean`, `Tests/LurkNovaIVC.lean`)**: Verify all 6 AUD-26 audit
+  reproductions and hardening tests pass at both R1CS and full Nova IVC levels.
+
 ## [RG-133] Verify Pasta field sqrt, sqrtCanonical, isSquare, and Tonelli-Shanks (2026-11-24)
 
 - **Tonelli-Shanks soundness, completeness & Euler's criterion (`proofs/LurkProofs/Field/Sqrt.lean`, `{PallasFp,VestaFp}.{powTMinus1Div2_eq_pow,tonelliDlog_spec,sqrt_sound,sqrt_isSome_iff,isSquare_iff,exists_sq_iff_euler}`, AUD-31)**:

@@ -45,6 +45,28 @@ def isValTag (t : VestaFp) : Bool :=
   t == Tag.nil || t == Tag.cons || t == Tag.sym || t == Tag.num ||
   t == Tag.u64 || t == Tag.comm || t == Tag.closure || t == Tag.recClosure
 
+/-- Test canonical `nil` (`hash = 0`) and `u64` (`hash < 2^64`) invariants on a pointer (`AUD-26`). -/
+def isCanonicalPtr (p : Ptr VestaFp) : Bool :=
+  if p.tag == Tag.nil then p.hash == 0
+  else if p.tag == Tag.u64 then p.hash.toNat < 2 ^ 64
+  else true
+
+/-- Test whether `p` is a well-formed value pointer (`tag ∈ 0..7`, `nil → hash = 0`,
+`u64 → hash < 2^64`; `AUD-26`). -/
+def isWellFormedValPtr (p : Ptr VestaFp) : Bool :=
+  isValTag p.tag && isCanonicalPtr p
+
+/-- Validate that an advice-derived pointer is a well-formed value pointer, returning `.error`
+(mirroring R1CS unsatisfiability per D56) on ill-formed heap/commitment advice. -/
+def checkWellFormedValPtr (what : String) (p : Ptr VestaFp) : Except String (Ptr VestaFp) :=
+  if isWellFormedValPtr p then .ok p
+  else .error s!"ill-formed value pointer in {what} (tag={p.tag}, hash={p.hash})"
+
+/-- Validate canonical `nil`/`u64` invariants on a control pointer entering `ctrl`. -/
+def checkCanonicalCtrl (what : String) (p : Ptr VestaFp) : Except String (Ptr VestaFp) :=
+  if isCanonicalPtr p then .ok p
+  else .error s!"non-canonical pointer in {what} (tag={p.tag}, hash={p.hash})"
+
 /-- Convert a Lean `Bool` to a Lurk boolean pointer (`true ↦ 't`, `false ↦ nil`). -/
 def boolPtr (b : Bool) : Ptr VestaFp :=
   if b then tPtr else nilPtr
@@ -76,6 +98,7 @@ def evalPtrOp1 (store : Store) (opPtr : Ptr VestaFp) (v : Ptr VestaFp) :
         .ok (some (nilPtr, store))
       else if v.tag == Tag.cons then do
         let (a, _) ← unpair store "car" v
+        let a ← checkWellFormedValPtr "car" a
         .ok (some (a, store))
       else
         .ok none
@@ -84,6 +107,7 @@ def evalPtrOp1 (store : Store) (opPtr : Ptr VestaFp) (v : Ptr VestaFp) :
         .ok (some (nilPtr, store))
       else if v.tag == Tag.cons then do
         let (_, b) ← unpair store "cdr" v
+        let b ← checkWellFormedValPtr "cdr" b
         .ok (some (b, store))
       else
         .ok none
@@ -98,12 +122,14 @@ def evalPtrOp1 (store : Store) (opPtr : Ptr VestaFp) (v : Ptr VestaFp) :
     | 4 => -- Op1.open_
       if v.tag == Tag.comm || v.tag == Tag.num then do
         let (_, payload) ← openComm store v.hash
+        let payload ← checkWellFormedValPtr "open" payload
         .ok (some (payload, store))
       else
         .ok none
     | 5 => -- Op1.secret
       if v.tag == Tag.comm || v.tag == Tag.num then do
-        let (sec, _) ← openComm store v.hash
+        let (sec, payload) ← openComm store v.hash
+        let _ ← checkWellFormedValPtr "secret" payload
         .ok (some (⟨Tag.num, sec⟩, store))
       else
         .ok none
@@ -218,15 +244,10 @@ def evalPtrOp2 (store : Store) (opPtr : Ptr VestaFp) (v1 v2 : Ptr VestaFp) :
         none
     | _ => none
 
-/-- Single-step pointer VM transition mirroring `Lang.CEK.step?` step-for-step.
-Returns `.error` only when a required pair or commitment preimage is missing from `store`;
-all dynamic runtime errors transition deterministically to `PtrState.errorState`. -/
-def ptrStep (store : Store) (st : PtrState) : Except String (PtrState × Store) :=
-  -- Rule 1: Stutter on terminal / error continuations
-  if st.cont.tag == Tag.terminal || st.cont.tag == Tag.error then
-    .ok (st, store)
+/-- Core single-step pointer VM transition before the shared control-register canonicality check. -/
+def ptrStepCore (store : Store) (st : PtrState) : Except String (PtrState × Store) :=
   -- Rule 2: Value continuation dispatch
-  else if isValTag st.ctrl.tag then
+  if isValTag st.ctrl.tag then
     let v := st.ctrl
     if st.cont.tag == Tag.outermost then
       .ok (⟨v, envEmptyPtr, terminalPtr⟩, store)
@@ -283,19 +304,23 @@ def ptrStep (store : Store) (st : PtrState) : Except String (PtrState × Store) 
   else if st.ctrl.tag == Tag.var then
     if st.env.tag == Tag.envCons then do
       let (v0, r0) ← unpair store "var.envCons0" st.env
-      if st.ctrl.hash == VestaFp.ofNat 0 then
+      if st.ctrl.hash == VestaFp.ofNat 0 then do
+        let v0 ← checkWellFormedValPtr "var" v0
         .ok (⟨v0, st.env, st.cont⟩, store)
       else if r0.tag == Tag.envCons then do
         let (v1, r1) ← unpair store "var.envCons1" r0
-        if st.ctrl.hash == VestaFp.ofNat 1 then
+        if st.ctrl.hash == VestaFp.ofNat 1 then do
+          let v1 ← checkWellFormedValPtr "var" v1
           .ok (⟨v1, st.env, st.cont⟩, store)
         else if r1.tag == Tag.envCons then do
           let (v2, r2) ← unpair store "var.envCons2" r1
-          if st.ctrl.hash == VestaFp.ofNat 2 then
+          if st.ctrl.hash == VestaFp.ofNat 2 then do
+            let v2 ← checkWellFormedValPtr "var" v2
             .ok (⟨v2, st.env, st.cont⟩, store)
           else if r2.tag == Tag.envCons then do
             let (v3, r3) ← unpair store "var.envCons3" r2
-            if st.ctrl.hash == VestaFp.ofNat 3 then
+            if st.ctrl.hash == VestaFp.ofNat 3 then do
+              let v3 ← checkWellFormedValPtr "var" v3
               .ok (⟨v3, st.env, st.cont⟩, store)
             else
               let (lkCont, store1) := store.internPair Tag.lookupCont st.env st.cont
@@ -311,21 +336,25 @@ def ptrStep (store : Store) (st : PtrState) : Except String (PtrState × Store) 
       if st.env.tag == Tag.envCons then do
         let (v0, r0) ← unpair store "lookup.envCons0" st.env
         if st.ctrl.hash == VestaFp.ofNat 0 then do
+          let v0 ← checkWellFormedValPtr "lookup" v0
           let (savedEnv, origCont) ← unpair store "lookupCont" st.cont
           .ok (⟨v0, savedEnv, origCont⟩, store)
         else if r0.tag == Tag.envCons then do
           let (v1, r1) ← unpair store "lookup.envCons1" r0
           if st.ctrl.hash == VestaFp.ofNat 1 then do
+            let v1 ← checkWellFormedValPtr "lookup" v1
             let (savedEnv, origCont) ← unpair store "lookupCont" st.cont
             .ok (⟨v1, savedEnv, origCont⟩, store)
           else if r1.tag == Tag.envCons then do
             let (v2, r2) ← unpair store "lookup.envCons2" r1
             if st.ctrl.hash == VestaFp.ofNat 2 then do
+              let v2 ← checkWellFormedValPtr "lookup" v2
               let (savedEnv, origCont) ← unpair store "lookupCont" st.cont
               .ok (⟨v2, savedEnv, origCont⟩, store)
             else if r2.tag == Tag.envCons then do
               let (v3, r3) ← unpair store "lookup.envCons3" r2
               if st.ctrl.hash == VestaFp.ofNat 3 then do
+                let v3 ← checkWellFormedValPtr "lookup" v3
                 let (savedEnv, origCont) ← unpair store "lookupCont" st.cont
                 .ok (⟨v3, savedEnv, origCont⟩, store)
               else
@@ -375,6 +404,19 @@ def ptrStep (store : Store) (st : PtrState) : Except String (PtrState × Store) 
     .ok (⟨arg1, st.env, b1K⟩, store3)
   else
     .ok (PtrState.errorState, store)
+
+/-- Single-step pointer VM transition mirroring `Lang.CEK.step?` step-for-step.
+Returns `.error` when a required pair/commitment preimage is missing from `store` or when
+advice-derived pointer data violates value well-formedness (`AUD-26`); all dynamic runtime errors
+transition deterministically to `PtrState.errorState`. -/
+def ptrStep (store : Store) (st : PtrState) : Except String (PtrState × Store) :=
+  -- Rule 1: Stutter on terminal / error continuations
+  if st.cont.tag == Tag.terminal || st.cont.tag == Tag.error then
+    .ok (st, store)
+  else do
+    let (next, store') ← ptrStepCore store st
+    let _ ← checkCanonicalCtrl "ctrl" next.ctrl
+    .ok (next, store')
 
 /-- Run `ptrStep` up to `fuel` steps until reaching `Tag.terminal` or `Tag.error` (or running out
 of fuel), returning the final `PtrState`, accumulated `Store`, and step count. -/

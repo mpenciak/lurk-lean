@@ -427,6 +427,95 @@ def run : IO Nat := do
   expect failed "neg/forged-pair-hash-rejected"
     (!(cs.compiled.check stAdd forgedHashVec.toArray).isEmpty)
 
+  -- 14. AUD-26 regression tests: all 6 audit reproductions + secret/var/closure hardening
+  -- Helper: run an expression with an adversarial Store, asserting that BOTH `ptrStep` AND the
+  -- compiled R1CS step circuit reject on the ill-formed advice step (never reaching terminal/error).
+  let checkAdversarialRejected := fun (name : String) (expr : Expr) (advStore : Store) => do
+    let (z0, store0) := advStore.internState (State.init expr)
+    let p0 := PtrState.ofVec z0
+    let rec go (rem : Nat) (st : Store) (p : PtrState) : IO (Bool × String) := do
+      if p.cont.tag == Tag.terminal || p.cont.tag == Tag.error then
+        return (false, s!"unexpectedly reached {if p.cont.tag == Tag.terminal then "terminal" else "error"}")
+      match rem with
+      | 0 => return (false, "ran out of fuel without rejecting")
+      | rem' + 1 =>
+        match ptrStep st p, checkCircuitStep cs st p.toVec with
+        | .error _, .error _ => return (true, "")
+        | .ok (p', st'), .ok zOut =>
+          if zOut != p'.toVec then
+            return (false, "circuit output diverged from ptrStep before rejection")
+          go rem' st' p'
+        | .error msg, .ok _ =>
+          return (false, s!"ptrStep rejected ({msg}) but R1CS circuit SATISFIED!")
+        | .ok _, .error msg =>
+          return (false, s!"R1CS rejected ({msg}) but ptrStep SUCCEEDED!")
+    let (ok, detail) ← go 200 store0 p0
+    expect failed s!"aud26/{name}" ok detail
+
+  -- 14a. Binding break: C = poseidonCommHash 0 ⟨Tag.var, 0⟩ with (let ((r 123)) (= (open C) r))
+  let var0Ptr : Ptr VestaFp := ⟨Tag.var, 0⟩
+  let (cVar0Ptr, stVar0) := Store.empty.internComm 0 var0Ptr
+  let cVar0 : Val := .comm cVar0Ptr.hash
+  checkAdversarialRejected "binding-break-123"
+    (.let_ (.val (numV 123)) (.binop .numEq (.unop .open_ (.val cVar0)) (.var 0))) stVar0
+  checkAdversarialRejected "binding-break-456"
+    (.let_ (.val (numV 456)) (.binop .numEq (.unop .open_ (.val cVar0)) (.var 0))) stVar0
+
+  -- 14b. False statement: (let ((x 1)) (eq (open c) (let ((x 2)) (open c))))
+  checkAdversarialRejected "false-statement-eq-open"
+    (.let_ (.val (numV 1))
+      (.binop .eq
+        (.unop .open_ (.val cVar0))
+        (.let_ (.val (numV 2)) (.unop .open_ (.val cVar0))))) stVar0
+
+  -- 14c. Code injection: payload encoding (* (var 0) (var 0)) in (let ((sk 12)) (open C))
+  let (pMulExpr, stMul0) := Store.empty.internExpr (.binop .mul (.var 0) (.var 0))
+  let (cMulPtr, stMul) := stMul0.internComm 0 pMulExpr
+  checkAdversarialRejected "code-injection-mul"
+    (.let_ (.val (numV 12)) (.unop .open_ (.val (.comm cMulPtr.hash)))) stMul
+
+  -- 14d. Through car: cons cell whose car is ⟨Tag.var, 1⟩
+  let (pBadCons, stBadCons0) := Store.empty.internPair Tag.cons ⟨Tag.var, VestaFp.ofNat 1⟩ nilPtr
+  let (cBadConsPtr, stBadCons) := stBadCons0.internComm 0 pBadCons
+  checkAdversarialRejected "through-car-var1"
+    (.let_ (.val (numV 999))
+      (.let_ (.unop .open_ (.val (.comm cBadConsPtr.hash)))
+        (.unop .car (.var 0)))) stBadCons
+
+  -- 14e. Non-canonical u64: ⟨Tag.u64, 2^64 + 5⟩
+  let badU64Ptr : Ptr VestaFp := ⟨Tag.u64, VestaFp.ofNat (2 ^ 64 + 5)⟩
+  let (cBadU64Ptr, stBadU64) := Store.empty.internComm 0 badU64Ptr
+  checkAdversarialRejected "non-canonical-u64-ge"
+    (.binop .ge (.unop .open_ (.val (.comm cBadU64Ptr.hash))) (.val (u64V 6))) stBadU64
+
+  -- 14f. Non-canonical nil: ⟨Tag.nil, 1⟩
+  let badNilPtr : Ptr VestaFp := ⟨Tag.nil, 1⟩
+  let (cBadNilPtr, stBadNil) := Store.empty.internComm 0 badNilPtr
+  checkAdversarialRejected "non-canonical-nil-if"
+    (.if_ (.unop .open_ (.val (.comm cBadNilPtr.hash))) (.val (numV 1)) (.val (numV 2))) stBadNil
+
+  -- 14g. Hardening: `secret` on ill-formed payloads (var, non-canonical u64, non-canonical nil)
+  checkAdversarialRejected "secret-ill-formed-var"
+    (.unop .secret (.val cVar0)) stVar0
+  checkAdversarialRejected "secret-non-canonical-u64"
+    (.unop .secret (.val (.comm cBadU64Ptr.hash))) stBadU64
+  checkAdversarialRejected "secret-non-canonical-nil"
+    (.unop .secret (.val (.comm cBadNilPtr.hash))) stBadNil
+
+  -- 14h. Hardening: variable lookup hitting an ill-formed env cell (⟨Tag.var, 0⟩)
+  let (badEnvPtr, stBadEnv) := Store.empty.internPair Tag.envCons var0Ptr envEmptyPtr
+  let badVarState : PtrState := ⟨⟨Tag.var, 0⟩, badEnvPtr, outermostPtr⟩
+  expect failed "aud26/var-lookup-ill-formed-env-rejected"
+    (match ptrStep stBadEnv badVarState, checkCircuitStep cs stBadEnv badVarState.toVec with
+     | .error _, .error _ => true
+     | _, _ => false)
+
+  -- 14i. Hardening: forged closure body containing non-canonical u64
+  let (pBadClos, stBadClos0) := Store.empty.internPair Tag.closure badU64Ptr envEmptyPtr
+  let (cBadClosPtr, stBadClos) := stBadClos0.internComm 0 pBadClos
+  checkAdversarialRejected "forged-closure-non-canonical-u64"
+    (.app (.unop .open_ (.val (.comm cBadClosPtr.hash))) (.val (numV 0))) stBadClos
+
   let numFailed ← failed.get
   IO.println s!"Tests.LurkVM: {if numFailed == 0 then "ALL PASSED" else s!"{numFailed} FAILED"}"
   return numFailed

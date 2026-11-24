@@ -1914,4 +1914,184 @@ theorem u64ArithPool_implements (hmod : 2 ^ 129 ≤ FieldModel.modulus F) :
 
 end PooledProofs
 
+/-! ## Conditional Value Well-Formedness Gadgets (`AUD-26`) -/
+
+section ValWellFormedProofs
+
+variable {F H : Type} [FieldModel F]
+
+/-- Specification of `condAssertValTag`: when `active = 1`, enforces `toNat tag < 8`. -/
+def condAssertValTagSpec : Spec F H Pair UnitShape where
+  pre at_ := IsBool at_.1
+  advice _ at_ := at_.1 = 1 → FieldModel.toNat at_.2 < 8
+  post at_ _ := at_.1 = 1 → FieldModel.toNat at_.2 < 8
+
+theorem condAssertValTag_sound (hmod : 2 ^ 3 ≤ FieldModel.modulus F) :
+    (condAssertValTagSpec (F := F) (H := H)).Sound
+      (fun at_ => condAssertValTag (H := H) at_.1 at_.2) := by
+  intro n env ⟨active, tag⟩ _ hc
+  simp only [condAssertValTagSpec, evalShape_both, evalShape_single]
+  dsimp only [condAssertValTag] at hc
+  simp only [constraintsHold_scope, FieldModel.primeField_modulus,
+    decide_eq_true hmod, Lurk.guard_true] at hc
+  rw [Circuit.constraintsHold_bind_eq, Circuit.size_pure, Nat.add_zero] at hc
+  replace hc := hc.2
+  intro hact1
+  rw [Circuit.constraintsHold_bind_eq] at hc
+  have hgated := mul_sound (F := F) (H := H) n env (active, tag) trivial hc.1
+  simp only [mulSpec, evalShape_both, evalShape_single] at hgated
+  rw [Circuit.constraintsHold_bind_eq] at hc
+  have hbits := toBits_sound_canonical (F := F) (H := H) 3 hmod _ env
+    ((mul (H := H) active tag).output n) trivial hc.2.1
+  simp only [toBitsCanonicalSpec, evalShape_single] at hbits
+  have hlt : FieldModel.toNat (((mul (H := H) active tag).output n).eval env) < 8 := hbits.2.1
+  rw [hgated, hact1, one_mul] at hlt
+  exact hlt
+
+theorem condAssertValTag_complete (hmod : 2 ^ 3 ≤ FieldModel.modulus F) :
+    (condAssertValTagSpec (F := F) (H := H)).Complete
+      (fun at_ => condAssertValTag (H := H) at_.1 at_.2) := by
+  intro n h env ⟨active, tag⟩ hpre hadv hh
+  simp only [condAssertValTagSpec, evalShape_both, evalShape_single] at hpre hadv
+  dsimp only [condAssertValTag] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope, FieldModel.primeField_modulus,
+    decide_eq_true hmod, Lurk.guard_true] at hh ⊢
+  rw [Circuit.honest_bind_eq, Circuit.size_pure, Nat.add_zero] at hh
+  replace hh := hh.2
+  rw [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, Circuit.size_pure, Nat.add_zero]
+  refine ⟨constraintsHold_nil env, ?_⟩
+  refine bind_complete_step (x := (active, tag)) (mul_implements (F := F) (H := H)) hh trivial
+    trivial fun gated _ hgated hh => ?_
+  simp only [mulSpec, evalShape_both, evalShape_single] at hgated
+  have hlt : FieldModel.toNat (gated.eval env) < 2 ^ 3 := by
+    rw [hgated]
+    rcases hpre with h0 | h1
+    · simp [h0]
+    · rw [h1, one_mul]; exact hadv h1
+  refine bind_complete_step (x := gated)
+    (toBits_implements_canonical (F := F) (H := H) 3 hmod) hh trivial hlt fun _ _ _ _ => ?_
+  simp [constraintsHold_nil]
+
+theorem condAssertValTag_implements (hmod : 2 ^ 3 ≤ FieldModel.modulus F) :
+    (condAssertValTagSpec (F := F) (H := H)).Implements
+      (fun at_ => condAssertValTag (H := H) at_.1 at_.2) :=
+  ⟨condAssertValTag_sound hmod, condAssertValTag_complete hmod⟩
+
+/-- Specification of `condAssertNilCanon`: when `active = 1` and `p.tag = 0`, enforces
+`p.hash = 0`. -/
+def condAssertNilCanonSpec : Spec F H (Both Single Ptr) UnitShape where
+  pre ap := IsBool ap.1
+  advice _ ap := ap.1 = 1 → ap.2.tag = 0 → ap.2.hash = 0
+  post ap _ := ap.1 = 1 → ap.2.tag = 0 → ap.2.hash = 0
+
+theorem condAssertNilCanon_sound :
+    (condAssertNilCanonSpec (F := F) (H := H)).Sound
+      (fun ap => condAssertNilCanon (H := H) ap.1 ap.2) := by
+  intro n env ⟨active, p⟩ hpre hc
+  simp only [condAssertNilCanonSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre ⊢
+  dsimp only [condAssertNilCanon] at hc
+  simp only [constraintsHold_scope] at hc
+  intro hact1 htag0
+  rw [Circuit.constraintsHold_bind_eq] at hc
+  have hisNil := isZero_sound (F := F) (H := H) n env p.tag trivial hc.1
+  simp only [isZeroSpec, evalShape_single] at hisNil
+  have hisNilB : IsBool (((isZero (H := H) p.tag).output n).eval env) := by
+    rw [hisNil]; split_ifs <;> simp [IsBool]
+  rw [Circuit.constraintsHold_bind_eq] at hc
+  have hactiveNil := boolAnd_sound (F := F) (H := H) _ env
+    (active, (isZero (H := H) p.tag).output n) ⟨hpre, hisNilB⟩ hc.2.1
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveNil
+  have hEq := condAssertEq_sound (F := F) (H := H) "condAssertNilCanon" _ env
+    ((boolAnd (H := H) active ((isZero (H := H) p.tag).output n)).output _, (p.hash, (0 : Lin F)))
+    trivial hc.2.2
+  simp only [condAssertEqSpec, evalShape_both, evalShape_single, Lin.eval_zero] at hEq
+  have hnil1 : ((isZero (H := H) p.tag).output n).eval env = 1 := by simp [hisNil, htag0]
+  have hactNil1 : ((boolAnd (H := H) active ((isZero (H := H) p.tag).output n)).output
+      (n + (isZero (H := H) p.tag).size n)).eval env = 1 := by
+    simp [hactiveNil, hact1, hnil1]
+  exact eq_of_cond_one hEq hactNil1
+
+theorem condAssertNilCanon_complete :
+    (condAssertNilCanonSpec (F := F) (H := H)).Complete
+      (fun ap => condAssertNilCanon (H := H) ap.1 ap.2) := by
+  intro n h env ⟨active, p⟩ hpre hadv hh
+  simp only [condAssertNilCanonSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre hadv
+  dsimp only [condAssertNilCanon] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  refine bind_complete_step (x := p.tag) (isZero_implements (F := F) (H := H)) hh trivial trivial
+    fun isNil _ hisNil hh => ?_
+  simp only [isZeroSpec, evalShape_single] at hisNil
+  have hisNilB : IsBool (isNil.eval env) := by rw [hisNil]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (x := (active, isNil)) (boolAnd_implements (F := F) (H := H)) hh
+    ⟨hpre, hisNilB⟩ trivial fun activeNil _ hactiveNil hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveNil
+  refine condAssertEq_complete (F := F) (H := H) "condAssertNilCanon" _ h env
+    (activeNil, (p.hash, (0 : Lin F))) trivial ?_ trivial hh
+  simp only [evalShape_both, evalShape_single, Lin.eval_zero]
+  by_cases h1 : active.eval env = 1 ∧ p.tag.eval env = 0
+  · exact Or.inr (hadv h1.1 h1.2)
+  · left
+    rw [hactiveNil, hisNil]
+    by_cases htag : p.tag.eval env = 0
+    · have hne : active.eval env ≠ 1 := fun ha => h1 ⟨ha, htag⟩
+      simp [htag, hne]
+    · simp [htag]
+
+theorem condAssertNilCanon_implements :
+    (condAssertNilCanonSpec (F := F) (H := H)).Implements
+      (fun ap => condAssertNilCanon (H := H) ap.1 ap.2) :=
+  ⟨condAssertNilCanon_sound, condAssertNilCanon_complete⟩
+
+/-- Specification of `condU64HashGate`: returns `p.hash` when `active = 1 ∧ p.tag = u64Tag`,
+and `0` otherwise. -/
+def condU64HashGateSpec (u64Tag : F) : Spec F H (Both Single Ptr) Single where
+  pre ap := IsBool ap.1
+  post ap out := out = if ap.1 = 1 ∧ ap.2.tag = u64Tag then ap.2.hash else 0
+
+theorem condU64HashGate_sound (u64Tag : F) :
+    (condU64HashGateSpec (F := F) (H := H) u64Tag).Sound
+      (fun ap => condU64HashGate (H := H) ap.1 u64Tag ap.2) := by
+  intro n env ⟨active, p⟩ hpre hc
+  simp only [condU64HashGateSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre ⊢
+  dsimp only [condU64HashGate] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  let P : Lin F → Prop := fun o =>
+    o.eval env = if active.eval env = 1 ∧ p.tag.eval env = u64Tag then p.hash.eval env else 0
+  have hisEq := isEqualWith_implements (isZero_implements (F := F) (H := H))
+  refine bind_sound_step (In := Pair) (Out := Single) (P := P) (x := (p.tag, .const u64Tag))
+    hisEq.sound hc trivial fun isU64 _ hisU64 hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisU64
+  have hisU64B : IsBool (isU64.eval env) := by rw [hisU64]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (In := Pair) (Out := Single) (P := P) (x := (active, isU64))
+    (boolAnd_sound (F := F) (H := H)) hc ⟨hpre, hisU64B⟩ fun activeU64 _ hactiveU64 hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveU64
+  have hm := mul_sound (F := F) (H := H) _ env (activeU64, p.hash) trivial hc
+  simp only [mulSpec, evalShape_both, evalShape_single] at hm
+  simp only [P]
+  rw [hm, hactiveU64, hisU64]
+  by_cases ha : active.eval env = 1 <;> by_cases ht : p.tag.eval env = u64Tag <;> simp [ha, ht]
+
+theorem condU64HashGate_complete (u64Tag : F) :
+    (condU64HashGateSpec (F := F) (H := H) u64Tag).Complete
+      (fun ap => condU64HashGate (H := H) ap.1 u64Tag ap.2) := by
+  intro n h env ⟨active, p⟩ hpre _ hh
+  simp only [condU64HashGateSpec, evalShape_both, evalShape_single, evalShape_ptr] at hpre
+  dsimp only [condU64HashGate] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope] at hh ⊢
+  have hisEq := isEqualWith_implements (isZero_implements (F := F) (H := H))
+  refine bind_complete_step (In := Pair) (Out := Single) (x := (p.tag, .const u64Tag))
+    hisEq hh trivial trivial fun isU64 _ hisU64 hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisU64
+  have hisU64B : IsBool (isU64.eval env) := by rw [hisU64]; split_ifs <;> simp [IsBool]
+  refine bind_complete_step (In := Pair) (Out := Single) (x := (active, isU64))
+    (boolAnd_implements (F := F) (H := H)) hh ⟨hpre, hisU64B⟩ trivial fun activeU64 _ _ hh => ?_
+  exact mul_complete (F := F) (H := H) _ h env (activeU64, p.hash) trivial trivial hh
+
+theorem condU64HashGate_implements (u64Tag : F) :
+    (condU64HashGateSpec (F := F) (H := H) u64Tag).Implements
+      (fun ap => condU64HashGate (H := H) ap.1 u64Tag ap.2) :=
+  ⟨condU64HashGate_sound u64Tag, condU64HashGate_complete u64Tag⟩
+
+end ValWellFormedProofs
+
 end LurkProofs.VM

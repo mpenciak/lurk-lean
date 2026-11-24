@@ -1433,4 +1433,116 @@ theorem commitHash_eq_imp_eq_or_collision {s1 s2 : VestaFp} {v1 v2 : Val}
     · exact Or.inr hcol
   · exact Or.inr hcol
 
+/-! ## Pointer Value Well-Formedness (`AUD-26`) -/
+
+/-- Canonical `nil` (`hash = 0`) and `u64` (`hash.toNat < 2^64`) invariants on a pointer. -/
+def Ptr.WellFormedCanon (p : Ptr VestaFp) : Prop :=
+  (p.tag = VM.Tag.nil → p.hash = 0) ∧
+  (p.tag = VM.Tag.u64 → p.hash.toNat < 2 ^ 64)
+
+/-- Well-formed runtime value pointer (`tag.toNat < 8`, `nil → hash = 0`, `u64 → hash < 2^64`). -/
+def Ptr.WellFormedVal (p : Ptr VestaFp) : Prop :=
+  p.tag.toNat < 8 ∧ Ptr.WellFormedCanon p
+
+/-- A well-formed compound/symbol value pointer (`cons`, `sym`, `closure`, `recClosure`) that does
+not decode to any well-formed short-symbol `Lang.Val`. Atomic value pointers (`nil`, `num`, `u64`,
+`comm`) NEVER satisfy this predicate because every well-formed atomic pointer decodes directly. -/
+def IsUndecodedCompoundPtr (p : Ptr VestaFp) : Prop :=
+  Ptr.WellFormedVal p ∧
+  (p.tag = VM.Tag.cons ∨ p.tag = VM.Tag.sym ∨ p.tag = VM.Tag.closure ∨ p.tag = VM.Tag.recClosure) ∧
+  ∀ v : Val, Val.WellFormed v → Val.ShortSyms v → encodeVal v ≠ p
+
+theorem tag_toNat_lt_8_iff (t : VestaFp) :
+    t.toNat < 8 ↔
+      (t = VM.Tag.nil ∨ t = VM.Tag.cons ∨ t = VM.Tag.sym ∨ t = VM.Tag.num ∨
+       t = VM.Tag.u64 ∨ t = VM.Tag.comm ∨ t = VM.Tag.closure ∨ t = VM.Tag.recClosure) := by
+  constructor
+  · intro hlt
+    have hcast : t = VestaFp.ofNat t.toNat := by
+      rw [← vestaFp_natCast_eq_ofNat]
+      exact (FieldModel.cast_toNat t).symm
+    rcases (by omega : t.toNat = 0 ∨ t.toNat = 1 ∨ t.toNat = 2 ∨ t.toNat = 3 ∨
+        t.toNat = 4 ∨ t.toNat = 5 ∨ t.toNat = 6 ∨ t.toNat = 7) with
+      h | h | h | h | h | h | h | h
+    · left; rw [hcast, h]; rfl
+    · right; left; rw [hcast, h]; rfl
+    · right; right; left; rw [hcast, h]; rfl
+    · right; right; right; left; rw [hcast, h]; rfl
+    · right; right; right; right; left; rw [hcast, h]; rfl
+    · right; right; right; right; right; left; rw [hcast, h]; rfl
+    · right; right; right; right; right; right; left; rw [hcast, h]; rfl
+    · right; right; right; right; right; right; right; rw [hcast, h]; rfl
+  · rintro (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) <;> simp
+
+theorem encodeVal_wellFormedVal (v : Val) : Ptr.WellFormedVal (encodeVal v) := by
+  refine ⟨Nat.lt_succ_of_le (encodeVal_tag_le_7 v), ?_, ?_⟩
+  · intro hnil
+    cases v with
+    | nil => rfl
+    | _ =>
+      have := congrArg VestaFp.toNat hnil
+      simp [encodeVal] at this
+  · intro hu64
+    cases v with
+    | u64 u =>
+      simp only [encodeVal]
+      rw [vestaFp_ofNat_toNat_of_lt (lt_trans u.toNat_lt_size pow64_lt_pasta_q)]
+      exact u.toNat_lt_size
+    | _ =>
+      have := congrArg VestaFp.toNat hu64
+      simp [encodeVal, VM.nilPtr] at this
+
+theorem encodeControl_wellFormedCanon (c : Control) : Ptr.WellFormedCanon (encodeControl c) := by
+  cases c with
+  | expr e =>
+    cases e with
+    | val v => exact (encodeVal_wellFormedVal v).2
+    | var _ | lam _ | app _ _ | let_ _ _ | letrec _ _ | if_ _ _ _ | unop _ _ | binop _ _ _ =>
+      constructor <;> intro h <;>
+        (have := congrArg VestaFp.toNat h; simp [encodeControl, encodeExpr] at this)
+  | lookup _ =>
+    constructor <;> intro h <;>
+      (have := congrArg VestaFp.toNat h; simp [encodeControl] at this)
+
+/-- Every well-formed value pointer either decodes to a well-formed short-symbol `Lang.Val`
+(always true for atomic tags `nil`, `num`, `u64`, `comm`) or is an `IsUndecodedCompoundPtr`
+(for opaque `cons`, `sym`, `closure`, `recClosure` hashes). -/
+theorem wellFormedVal_decodes_or_undecodedCompound {p : Ptr VestaFp} (hwf : Ptr.WellFormedVal p) :
+    (∃ v : Val, Val.WellFormed v ∧ Val.ShortSyms v ∧ encodeVal v = p) ∨
+      IsUndecodedCompoundPtr p := by
+  rcases p with ⟨pt, ph⟩
+  rcases (tag_toNat_lt_8_iff pt).mp hwf.1 with
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · left
+    refine ⟨.nil, trivial, trivial, ?_⟩
+    have hh : ph = 0 := hwf.2.1 rfl
+    simp [encodeVal, VM.nilPtr, hh]
+  · by_cases hdec : ∃ v : Val, Val.WellFormed v ∧ Val.ShortSyms v ∧ encodeVal v = ⟨VM.Tag.cons, ph⟩
+    · exact Or.inl hdec
+    · push Not at hdec
+      exact Or.inr ⟨hwf, Or.inl rfl, hdec⟩
+  · by_cases hdec : ∃ v : Val, Val.WellFormed v ∧ Val.ShortSyms v ∧ encodeVal v = ⟨VM.Tag.sym, ph⟩
+    · exact Or.inl hdec
+    · push Not at hdec
+      exact Or.inr ⟨hwf, Or.inr (Or.inl rfl), hdec⟩
+  · exact Or.inl ⟨.num ph, trivial, trivial, rfl⟩
+  · left
+    have hlt : ph.toNat < 2 ^ 64 := hwf.2.2 rfl
+    refine ⟨.u64 (UInt64.ofNat ph.toNat), trivial, trivial, ?_⟩
+    have hu : (UInt64.ofNat ph.toNat).toNat = ph.toNat := by
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hlt]
+    simp only [encodeVal, hu]
+    congr 1
+    rw [← vestaFp_natCast_eq_ofNat]
+    exact FieldModel.cast_toNat ph
+  · exact Or.inl ⟨.comm ph, trivial, trivial, rfl⟩
+  · by_cases hdec : ∃ v : Val, Val.WellFormed v ∧ Val.ShortSyms v ∧ encodeVal v = ⟨VM.Tag.closure, ph⟩
+    · exact Or.inl hdec
+    · push Not at hdec
+      exact Or.inr ⟨hwf, Or.inr (Or.inr (Or.inl rfl)), hdec⟩
+  · by_cases hdec : ∃ v : Val, Val.WellFormed v ∧ Val.ShortSyms v ∧ encodeVal v = ⟨VM.Tag.recClosure, ph⟩
+    · exact Or.inl hdec
+    · push Not at hdec
+      exact Or.inr ⟨hwf, Or.inr (Or.inr (Or.inr rfl)), hdec⟩
+
 end LurkProofs.VM

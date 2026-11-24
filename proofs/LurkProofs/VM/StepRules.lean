@@ -922,6 +922,31 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   refine bind_sound_step (P := P)
     (x := [(is0, v0), (is1, v1), (is2, v2), (is3, v3)])
     (caseSelectPtr_sound (H := H)) hc trivial fun foundVal _ hfoundVal hc => ?_
+  -- AUD-26 value-tag check on foundVal
+  refine bind_sound_step (P := P) (x := (activeVar, ok0 + ok1Hit + ok2Hit + ok3))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactBool.1, hvarOkB⟩
+    fun activeVarOk _ hactiveVarOk hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveVarOk
+  have hactVarOkB : IsBool (activeVarOk.eval env) := by rw [hactiveVarOk]; split_ifs <;> simp [IsBool]
+  have hactDisjVL : ¬ (activeVarOk.eval env = 1 ∧ activeLookupOk.eval env = 1) := by
+    intro ⟨hv1, hl1⟩
+    have hv1' : activeVar.eval env = 1 := by
+      rw [hactiveVarOk] at hv1; split_ifs at hv1 with hc'; exact hc'.1; exact absurd hv1 zero_ne_one
+    have hl1' : activeLookup.eval env = 1 := by
+      rw [hactiveLookupOk] at hl1; split_ifs at hl1 with hc'; exact hc'.1; exact absurd hl1 zero_ne_one
+    rcases hact with ⟨_, hlk0, _⟩ | ⟨hvar0, _, _⟩
+    · exact absurd (hlk0.symm.trans hl1') zero_ne_one
+    · exact absurd (hvar0.symm.trans hv1') zero_ne_one
+  have hactOkSumB : IsBool ((activeVarOk + activeLookupOk).eval env) := by
+    rw [Lin.eval_add]; exact isBool_add_of_disjoint hactVarOkB hactiveLookupOkB hactDisjVL
+  refine bind_sound_step (P := P) (x := (activeVarOk + activeLookupOk, is0 + is1 + is2 + is3))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactOkSumB, hisLt4B⟩
+    fun activeVarFound _ hactiveVarFound hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveVarFound
+  have hactFoundB : IsBool (activeVarFound.eval env) := by rw [hactiveVarFound]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (activeVarFound, foundVal.tag))
+    (condAssertValTag_sound (F := VestaFp) (H := H) vestaFp_mod_ge_3) hc hactFoundB
+    fun _ _ _ hc => ?_
   refine bind_sound_step (P := P)
     (x := (is0 + is1 + is2 + is3, foundVal, _))
     (selectPtr_sound (H := H)) hc hisLt4B fun varCtrl _ hvarCtrl hc => ?_
@@ -1311,6 +1336,20 @@ theorem stepVarLookup_complete_inactive (proj : H → Store) (n : Nat) (h : H) (
     (Or.inl halc0) (Or.inl halc0) fun ⟨savedEnv, origCont, lkContH⟩ _ _ hh => ?_
   refine bind_complete_step (x := [(is0, v0), (is1, v1), (is2, v2), (is3, v3)])
     (caseSelectPtr_implements (H := H)) hh trivial trivial fun foundVal _ _ hh => ?_
+  refine bind_complete_step (x := (activeVar, ok0 + ok1Hit + ok2Hit + ok3))
+    (boolAnd_implements (F := VestaFp) (H := H)) hh ⟨Or.inl hvar0, hvarOkB⟩ trivial
+    fun activeVarOk _ hactiveVarOk hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveVarOk
+  have havOk0 : activeVarOk.eval env = 0 := by simp [hactiveVarOk, hvar0]
+  have hsum0 : (activeVarOk + activeLookupOk).eval env = 0 := by simp [Lin.eval_add, havOk0, halOk0]
+  refine bind_complete_step (x := (activeVarOk + activeLookupOk, is0 + is1 + is2 + is3))
+    (boolAnd_implements (F := VestaFp) (H := H)) hh ⟨Or.inl hsum0, hisLt4B⟩ trivial
+    fun activeVarFound _ hactiveVarFound hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveVarFound
+  have havf0 : activeVarFound.eval env = 0 := by simp [hactiveVarFound, hsum0]
+  refine bind_complete_step (x := (activeVarFound, foundVal.tag))
+    (condAssertValTag_implements (F := VestaFp) (H := H) vestaFp_mod_ge_3) hh (Or.inl havf0)
+    (fun h1 => absurd (havf0.symm.trans h1) zero_ne_one) fun _ _ _ hh => ?_
   refine bind_complete_step
     (x := (is0 + is1 + is2 + is3, foundVal, _))
     (selectPtr_implements (H := H)) hh hisLt4B trivial fun _ _ _ hh => ?_
@@ -1700,24 +1739,6 @@ theorem stepVarLookup_complete_active (proj : H → Store) (n : Nat) (h : H) (en
   refine bind_honest_constraints_step (P := P)
     (x := [(is0, v0), (is1, v1), (is2, v2), (is3, v3)])
     (caseSelectPtr_implements (H := H)) hh trivial trivial fun foundVal _ hfoundVal hh => ?_
-  refine bind_honest_constraints_step (P := P)
-    (x := (is0 + is1 + is2 + is3, foundVal, _))
-    (selectPtr_implements (H := H)) hh hisLt4B trivial fun varCtrl _ hvarCtrl hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (is0 + is1 + is2 + is3, envPtr, r3))
-    (selectPtr_implements (H := H)) hh hisLt4B trivial fun varEnv _ hvarEnv hh => ?_
-  refine bind_honest_constraints_step (P := P)
-    (x := (is0 + is1 + is2 + is3, cont, ⟨.const Tag.lookupCont, lkContH⟩))
-    (selectPtr_implements (H := H)) hh hisLt4B trivial fun varCont _ hvarCont hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (is0 + is1 + is2 + is3, savedEnv, r3))
-    (selectPtr_implements (H := H)) hh hisLt4B trivial fun lkEnv _ hlkEnv hh => ?_
-  refine bind_honest_constraints_step (P := P) (x := (is0 + is1 + is2 + is3, origCont, cont))
-    (selectPtr_implements (H := H)) hh hisLt4B trivial fun lkCont _ hlkCont _ => ?_
-  refine ⟨by simp [Circuit.ops_pure, constraintsHold_nil], ?_⟩
-  simp only [caseSelectPtrSpec, selectPtrSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
-    Lin.eval_add, Lin.eval_const, Lin.eval_sub]
-    at hfoundVal hvarCtrl hvarEnv hvarCont hlkEnv hlkCont
-  simp only [P, Circuit.output_pure, evalShape_both, evalShape_stepOut, evalShape_ptr, Lin.eval_add,
-    Lin.eval_sub, Lin.eval_one]
   -- Extract exact (collision-free) 4-hop resolution whenever `activeAny = 1`
   have h4hop : ∀ (idx : Nat), idx < Pasta.q → ctrl.hash.eval env = VestaFp.ofNat idx →
       (activeVar + activeLookupContOk).eval env = 1 →
@@ -1726,13 +1747,19 @@ theorem stepVarLookup_complete_active (proj : H → Store) (n : Nat) (h : H) (en
         (ok0.eval env + ok1Hit.eval env + ok2Hit.eval env + ok3.eval env)
         (evalShape (In := Ptr) env foundVal) (evalShape (In := Ptr) env r3) := by
     intro idx hlt hx hactAny1
+    have hfoundVal' : evalShape (In := Ptr) env foundVal =
+        weightedSumPtr [(is0.eval env, evalShape (In := Ptr) env v0),
+          (is1.eval env, evalShape (In := Ptr) env v1),
+          (is2.eval env, evalShape (In := Ptr) env v2),
+          (is3.eval env, evalShape (In := Ptr) env v3)] := by
+      simpa [caseSelectPtrSpec, evalShape, Shape.map, List.map_cons, List.map_nil] using hfoundVal
     have hres := fourHop_resolve (Bad := False) hlt st.env
       (v0 := evalShape (In := Ptr) env v0) (r0 := evalShape (In := Ptr) env r0)
       (v1 := evalShape (In := Ptr) env v1) (r1 := evalShape (In := Ptr) env r1)
       (v2 := evalShape (In := Ptr) env v2) (r2 := evalShape (In := Ptr) env r2)
       (v3 := evalShape (In := Ptr) env v3) (r3 := evalShape (In := Ptr) env r3)
       (foundVal := evalShape (In := Ptr) env foundVal)
-      (by simpa [evalShape_ptr] using hfoundVal)
+      hfoundVal'
       (by simpa [hx] using his0) (by simpa [hx] using his1)
       (by simpa [hx] using his2) (by simpa [hx] using his3)
       (by simpa [henvTag] using hc0) hc1 hc2 hc3
@@ -1754,6 +1781,120 @@ theorem stepVarLookup_complete_active (proj : H → Store) (n : Nat) (h : H) (en
         exact Or.inl (hp3Out _ _ (by simp [hact3, hactAny1, h3])
           (by rw [hhash]; exact hstore.1 3 v vs (by omega) hdrop)))
     exact hres.resolve_left not_false
+  -- AUD-26 value-tag check on foundVal
+  refine bind_honest_constraints_step (P := P) (x := (activeVar, ok0 + ok1Hit + ok2Hit + ok3))
+    (boolAnd_implements (F := VestaFp) (H := H)) hh ⟨hactBool.1, hvarOkB⟩ trivial
+    fun activeVarOk _ hactiveVarOk hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveVarOk
+  have hactVarOkB : IsBool (activeVarOk.eval env) := by rw [hactiveVarOk]; split_ifs <;> simp [IsBool]
+  have hactDisjVL : ¬ (activeVarOk.eval env = 1 ∧ activeLookupOk.eval env = 1) := by
+    intro ⟨hv1, hl1⟩
+    have hv1' : activeVar.eval env = 1 := by
+      rw [hactiveVarOk] at hv1; split_ifs at hv1 with hc'; exact hc'.1; exact absurd hv1 zero_ne_one
+    have hl1' : activeLookup.eval env = 1 := by
+      rw [hactiveLookupOk] at hl1; split_ifs at hl1 with hc'; exact hc'.1; exact absurd hl1 zero_ne_one
+    rcases hact with ⟨_, hlk0, _⟩ | ⟨hvar0, _, _⟩
+    · exact absurd (hlk0.symm.trans hl1') zero_ne_one
+    · exact absurd (hvar0.symm.trans hv1') zero_ne_one
+  have hactOkSumB : IsBool ((activeVarOk + activeLookupOk).eval env) := by
+    rw [Lin.eval_add]; exact isBool_add_of_disjoint hactVarOkB hactiveLookupOkB hactDisjVL
+  refine bind_honest_constraints_step (P := P) (x := (activeVarOk + activeLookupOk, is0 + is1 + is2 + is3))
+    (boolAnd_implements (F := VestaFp) (H := H)) hh ⟨hactOkSumB, hisLt4B⟩ trivial
+    fun activeVarFound _ hactiveVarFound hh => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveVarFound
+  have hactFoundB : IsBool (activeVarFound.eval env) := by rw [hactiveVarFound]; split_ifs <;> simp [IsBool]
+  have hFoundValTag : activeVarFound.eval env = 1 → (foundVal.tag.eval env).toNat < 8 := by
+    intro hf1
+    have ⟨hsum1, hlt4_1⟩ : (activeVarOk + activeLookupOk).eval env = 1 ∧
+        (is0 + is1 + is2 + is3).eval env = 1 := by
+      rw [hactiveVarFound] at hf1; split_ifs at hf1 with hc'; exact hc'; exact absurd hf1 zero_ne_one
+    simp only [Lin.eval_add] at hsum1 hlt4_1
+    have hfound_val : ∀ (idx : Nat), idx < Pasta.q → ctrl.hash.eval env = VestaFp.ofNat idx →
+        (activeVar + activeLookupContOk).eval env = 1 →
+        ok0.eval env + ok1Hit.eval env + ok2Hit.eval env + ok3.eval env = 1 →
+        (foundVal.tag.eval env).toNat < 8 := by
+      intro idx hlt hx hactAny1 hok1'
+      have hres := h4hop idx hlt hx hactAny1
+      simp only [FourHopResult] at hres
+      revert hres
+      match idx, st.env with
+      | 0, a0 :: _ =>
+        intro hres
+        have hfv : evalShape (In := Ptr) env foundVal = Lang.encodeVal a0 := hres.2.2
+        rw [show foundVal.tag.eval env = (evalShape (In := Ptr) env foundVal).tag from rfl, hfv]
+        exact (encodeVal_wellFormedVal a0).1
+      | 1, _ :: a1 :: _ =>
+        intro hres
+        have hfv : evalShape (In := Ptr) env foundVal = Lang.encodeVal a1 := hres.2.2
+        rw [show foundVal.tag.eval env = (evalShape (In := Ptr) env foundVal).tag from rfl, hfv]
+        exact (encodeVal_wellFormedVal a1).1
+      | 2, _ :: _ :: a2 :: _ =>
+        intro hres
+        have hfv : evalShape (In := Ptr) env foundVal = Lang.encodeVal a2 := hres.2.2
+        rw [show foundVal.tag.eval env = (evalShape (In := Ptr) env foundVal).tag from rfl, hfv]
+        exact (encodeVal_wellFormedVal a2).1
+      | 3, _ :: _ :: _ :: a3 :: _ =>
+        intro hres
+        have hfv : evalShape (In := Ptr) env foundVal = Lang.encodeVal a3 := hres.2.2
+        rw [show foundVal.tag.eval env = (evalShape (In := Ptr) env foundVal).tag from rfl, hfv]
+        exact (encodeVal_wellFormedVal a3).1
+      | _ + 4, _ :: _ :: _ :: _ :: _ =>
+        intro hres; exact absurd (hres.1.symm.trans hlt4_1) zero_ne_one
+      | 0, [] | 1, [] | 1, [_] | 2, [] | 2, [_] | 2, [_, _]
+      | 3, [] | 3, [_] | 3, [_, _] | 3, [_, _, _]
+      | _ + 4, [] | _ + 4, [_] | _ + 4, [_, _] | _ + 4, [_, _, _] =>
+        intro hres; exact absurd (hres.symm.trans hok1') zero_ne_one
+    rcases (isBool_eq_one_add_of_disjoint hactVarOkB hactiveLookupOkB hactDisjVL).mp hsum1 with hv1 | hl1
+    · have ⟨hvar1, hok1'⟩ : activeVar.eval env = 1 ∧ (ok0 + ok1Hit + ok2Hit + ok3).eval env = 1 := by
+        rw [hactiveVarOk] at hv1; split_ifs at hv1 with hc'; exact hc'; exact absurd hv1 zero_ne_one
+      rcases hact with ⟨_, hlk0, htagVar⟩ | ⟨hvar0, _, _⟩
+      · have hne_lk : (Lang.encodeControl st.control).tag ≠ Tag.lookupCtrl := by
+          rw [htagVar]; intro h'; have := congrArg VestaFp.toNat h'; simp at this
+        obtain ⟨e, he⟩ := encodeControl_eq_expr_of_ne_lookup hne_lk
+        have he_eq : Lang.encodeExpr e = ⟨Tag.var, (Lang.encodeExpr e).hash⟩ := by
+          cases h' : Lang.encodeExpr e; rw [he] at htagVar; simp [Lang.encodeControl, h'] at htagVar; subst htagVar; rfl
+        obtain ⟨idx, rfl, _⟩ := encodeExpr_eq_var he_eq
+        have hidx_lt : idx < Pasta.q := by simpa [State.WellFormed, Control.WellFormed, Lang.Expr.WellFormed, he] using hwf.1
+        have hx : ctrl.hash.eval env = VestaFp.ofNat idx := by simpa [he, Lang.encodeControl, Lang.encodeExpr] using hctrlHash
+        have hactAny1 : (activeVar + activeLookupContOk).eval env = 1 := by
+          simp [Lin.eval_add, hvar1, hactLkContOk, hlk0]
+        exact hfound_val idx hidx_lt hx hactAny1 (by simpa [Lin.eval_add] using hok1')
+      · exact absurd (hvar0.symm.trans hvar1) zero_ne_one
+    · have ⟨hlk1, hlkOk1⟩ : activeLookup.eval env = 1 ∧ lookupOk.eval env = 1 := by
+        rw [hactiveLookupOk] at hl1; split_ifs at hl1 with hc'; exact hc'; exact absurd hl1 zero_ne_one
+      have ⟨hcont1, hok1'⟩ : contIsLookup.eval env = 1 ∧ (ok0 + ok1Hit + ok2Hit + ok3).eval env = 1 := by
+        rw [hlookupOk] at hlkOk1; split_ifs at hlkOk1 with hc'; exact hc'; exact absurd hlkOk1 zero_ne_one
+      rcases hact with ⟨_, hlk0, _⟩ | ⟨hvar0, _, htagLk⟩
+      · exact absurd (hlk0.symm.trans hlk1) zero_ne_one
+      · have hctrl_eq : Lang.encodeControl st.control = ⟨Tag.lookupCtrl, (Lang.encodeControl st.control).hash⟩ := by
+          cases h' : Lang.encodeControl st.control; rw [h'] at htagLk; simp at htagLk; subst htagLk; rfl
+        obtain ⟨idx, hctrlLk, _⟩ := encodeControl_eq_lookup hctrl_eq
+        have hidx_lt : idx < Pasta.q := by simpa [State.WellFormed, Control.WellFormed, hctrlLk] using hwf.1
+        have hx : ctrl.hash.eval env = VestaFp.ofNat idx := by simpa [hctrlLk, Lang.encodeControl] using hctrlHash
+        have hactAny1 : (activeVar + activeLookupContOk).eval env = 1 := by
+          simp [Lin.eval_add, hvar0, hactLkContOk, hlk1, hcont1]
+        exact hfound_val idx hidx_lt hx hactAny1 (by simpa [Lin.eval_add] using hok1')
+  refine bind_honest_constraints_step (P := P) (x := (activeVarFound, foundVal.tag))
+    (condAssertValTag_implements (F := VestaFp) (H := H) vestaFp_mod_ge_3) hh hactFoundB
+    hFoundValTag fun _ _ _ hh => ?_
+  refine bind_honest_constraints_step (P := P)
+    (x := (is0 + is1 + is2 + is3, foundVal, _))
+    (selectPtr_implements (H := H)) hh hisLt4B trivial fun varCtrl _ hvarCtrl hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (is0 + is1 + is2 + is3, envPtr, r3))
+    (selectPtr_implements (H := H)) hh hisLt4B trivial fun varEnv _ hvarEnv hh => ?_
+  refine bind_honest_constraints_step (P := P)
+    (x := (is0 + is1 + is2 + is3, cont, ⟨.const Tag.lookupCont, lkContH⟩))
+    (selectPtr_implements (H := H)) hh hisLt4B trivial fun varCont _ hvarCont hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (is0 + is1 + is2 + is3, savedEnv, r3))
+    (selectPtr_implements (H := H)) hh hisLt4B trivial fun lkEnv _ hlkEnv hh => ?_
+  refine bind_honest_constraints_step (P := P) (x := (is0 + is1 + is2 + is3, origCont, cont))
+    (selectPtr_implements (H := H)) hh hisLt4B trivial fun lkCont _ hlkCont _ => ?_
+  refine ⟨by simp [Circuit.ops_pure, constraintsHold_nil], ?_⟩
+  simp only [caseSelectPtrSpec, selectPtrSpec, evalShape, Shape.map, List.map_cons, List.map_nil,
+    Lin.eval_add, Lin.eval_const, Lin.eval_sub]
+    at hfoundVal hvarCtrl hvarEnv hvarCont hlkEnv hlkCont
+  simp only [P, Circuit.output_pure, evalShape_both, evalShape_stepOut, evalShape_ptr, Lin.eval_add,
+    Lin.eval_sub, Lin.eval_one]
   cases st with
   | mk sCtrl sEnv sCont =>
     simp only at hwf hcont_ne hctrl henv hcont hact hstore hctrlHash henvTag henvHash hcontTag hcontHash h4hop
@@ -2076,10 +2217,24 @@ theorem stepVarLookup_causal (proj : H → Store) :
       · exact ⟨his2.mono (by omega), hp2.1.1.mono (by omega), hp2.1.2.mono (by omega)⟩
       · exact ⟨his3.mono (by omega), hp3.1.1.mono (by omega), hp3.1.2.mono (by omega)⟩))
     fun m32 foundVal h3132 hfoundVal => ?_
+  refine causal_bind_lin (Q := Qout)
+    (boolAnd_causal (F := VestaFp) (H := H) m32 (activeVar, ok0 + ok1Hit + ok2Hit + ok3)
+      ⟨hav.mono (by omega),
+        ⟨⟨⟨hok0.mono (by omega), hok1Hit.mono (by omega)⟩, hok2Hit.mono (by omega)⟩, hok3.mono (by omega)⟩⟩)
+    fun m32a activeVarOk h32a hactiveVarOk => ?_
+  refine causal_bind_lin (Q := Qout)
+    (boolAnd_causal (F := VestaFp) (H := H) m32a (activeVarOk + activeLookupOk, is0 + is1 + is2 + is3)
+      ⟨⟨hactiveVarOk, hactiveLookupOk.mono (by omega)⟩,
+        ⟨⟨⟨his0.mono (by omega), his1.mono (by omega)⟩, his2.mono (by omega)⟩, his3.mono (by omega)⟩⟩)
+    fun m32b activeVarFound h32b hactiveVarFound => ?_
+  refine causal_bind (P := fun _ _ => True) (Q := Qout)
+    (condAssertValTag_causal (F := VestaFp) (H := H) m32b (activeVarFound, foundVal.tag)
+      ⟨hactiveVarFound, hfoundVal.1.mono (by omega)⟩)
+    fun m32c _ h32c _ => ?_
   refine causal_bind_ptr (Q := Qout)
-    (selectPtr_causal (H := H) m32 (is0 + is1 + is2 + is3, foundVal, _)
+    (selectPtr_causal (H := H) m32c (is0 + is1 + is2 + is3, foundVal, _)
       ⟨⟨⟨⟨his0.mono (by omega), his1.mono (by omega)⟩, his2.mono (by omega)⟩, his3.mono (by omega)⟩,
-        hfoundVal, ⟨trivial, ⟨hctrl.2.mono (by omega), trivial⟩⟩⟩)
+        ptr_auxBelow_mono hfoundVal (by omega), ⟨trivial, ⟨hctrl.2.mono (by omega), trivial⟩⟩⟩)
     fun m33 varCtrl h3233 hvarCtrl => ?_
   refine causal_bind_ptr (Q := Qout)
     (selectPtr_causal (H := H) m33 (is0 + is1 + is2 + is3, envPtr, r3)

@@ -341,4 +341,32 @@ def u64ArithPool (activeAdd activeSubCmp activeMul activeDivMod a b subA subB : 
     condAssertEq activeDivMod (qb + hi) aSafe "u64ArithPool divMod"
     pure (lo, hi, topBit)
 
+/-! ## Conditional Value Well-Formedness Gadgets (`AUD-26`) -/
+
+/-- Conditionally enforce that `tag` is a canonical `Val` tag (`0..7`, i.e., `tag.toNat < 8`)
+when `active = 1`, via a 3-bit decomposition of `active * tag` (5 constraints). -/
+def condAssertValTag (active tag : Lin F) : Circuit F H Unit :=
+  scope "condAssertValTag" do
+    guard (2 ^ 3 ≤ PrimeField.modulus F)
+      s!"condAssertValTag: 2^3 exceeds field modulus {PrimeField.modulus F}"
+    let gated ← mul active tag
+    let _ ← toBits 3 gated
+    pure ()
+
+/-- Conditionally enforce canonical `Tag.nil` (`p.tag = 0 → p.hash = 0`) when `active = 1`
+(4 constraints). -/
+def condAssertNilCanon (active : Lin F) (p : Ptr (Lin F)) : Circuit F H Unit :=
+  scope "condAssertNilCanon" do
+    let isNil ← isZero p.tag
+    let activeNil ← boolAnd active isNil
+    condAssertEq activeNil p.hash 0 "condAssertNilCanon"
+
+/-- Compute `if active = 1 ∧ p.tag = u64Tag then p.hash else 0` (4 constraints), to be pooled
+into a single `toBits 64` range check across mutually exclusive step rules. -/
+def condU64HashGate (active : Lin F) (u64Tag : F) (p : Ptr (Lin F)) : Circuit F H (Lin F) :=
+  scope "condU64HashGate" do
+    let isU64 ← isEqual p.tag (.const u64Tag)
+    let activeU64 ← boolAnd active isU64
+    mul activeU64 p.hash
+
 end Lurk.VM

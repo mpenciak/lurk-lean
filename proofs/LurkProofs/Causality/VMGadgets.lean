@@ -339,6 +339,50 @@ theorem u64Truncate_causal (fullBits : Nat := 255) :
   exact fromBits_causal (F := F) (H := H) (min 64 fullBits) m2 (bits.take 64)
     (vector_take_auxBelow 64 hbits)
 
+theorem condAssertValTag_causal :
+    GadgetCausal (F := F) (H := H) (In := Pair) (Out := UnitShape)
+      (fun at_ => condAssertValTag at_.1 at_.2) := by
+  intro n at_ hat
+  simp only [condAssertValTag, allWires_both, allWires_single,
+    opsCausal_scope, output_scope, size_scope, opsCausal_bind_guard, output_bind_guard,
+    size_bind_guard] at hat ⊢
+  let Qout : Nat → Unit → Prop := fun _ _ => True
+  refine causal_bind_lin (Q := Qout) (mul_causal (F := F) (H := H) n at_ hat)
+    fun m1 gated _ hgated => ?_
+  refine causal_bind_vec (Q := Qout) (toBits_causal (F := F) (H := H) 3 m1 gated hgated)
+    fun _ _ _ _ => ?_
+  simp [Qout]
+
+theorem condAssertNilCanon_causal :
+    GadgetCausal (F := F) (H := H) (In := Both Single Ptr) (Out := UnitShape)
+      (fun ap => condAssertNilCanon ap.1 ap.2) := by
+  intro n ap hap
+  simp only [condAssertNilCanon, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hap ⊢
+  let Qout : Nat → Unit → Prop := fun _ _ => True
+  refine causal_bind_lin (Q := Qout) (isZero_causal (F := F) (H := H) n ap.2.tag hap.2.1)
+    fun m1 isNil hm01 hisNil => ?_
+  refine causal_bind_lin (Q := Qout)
+    (boolAnd_causal (F := F) (H := H) m1 (ap.1, isNil) ⟨hap.1.mono hm01, hisNil⟩)
+    fun m2 activeNil _ _ => ?_
+  simp [condAssertEq, Qout]
+
+theorem condU64HashGate_causal (u64Tag : F) :
+    GadgetCausal (F := F) (H := H) (In := Both Single Ptr) (Out := Single)
+      (fun ap => condU64HashGate ap.1 u64Tag ap.2) := by
+  intro n ap hap
+  simp only [condU64HashGate, allWires_both, allWires_single, allWires_ptr,
+    opsCausal_scope, output_scope, size_scope] at hap ⊢
+  let Qout : Nat → Lin F → Prop := fun m w => w.auxBelow m
+  refine causal_bind_lin (Q := Qout)
+    (isEqual_causal (F := F) (H := H) n (ap.2.tag, .const u64Tag) ⟨hap.2.1, trivial⟩)
+    fun m1 isU64 hm01 hisU64 => ?_
+  refine causal_bind_lin (Q := Qout)
+    (boolAnd_causal (F := F) (H := H) m1 (ap.1, isU64) ⟨hap.1.mono hm01, hisU64⟩)
+    fun m2 activeU64 hm12 hactiveU64 => ?_
+  exact mul_causal (F := F) (H := H) m2 (activeU64, ap.2.hash)
+    ⟨hactiveU64, hap.2.2.mono (Nat.le_trans hm01 hm12)⟩
+
 end Causality
 
 /-! ## Bundled Verification (`Verified`) -/
@@ -397,6 +441,21 @@ theorem u64Truncate_verified (fullBits : Nat := 255)
     (u64TruncateSpec (F := F) (H := H)).Verified
       (fun ax => u64Truncate (H := H) ax.1 ax.2 fullBits) :=
   ⟨u64Truncate_implements fullBits h64 hmod64 hfull, u64Truncate_causal fullBits⟩
+
+theorem condAssertValTag_verified (hmod : 2 ^ 3 ≤ FieldModel.modulus F) :
+    (condAssertValTagSpec (F := F) (H := H)).Verified
+      (fun at_ => condAssertValTag (H := H) at_.1 at_.2) :=
+  ⟨condAssertValTag_implements hmod, condAssertValTag_causal⟩
+
+theorem condAssertNilCanon_verified :
+    (condAssertNilCanonSpec (F := F) (H := H)).Verified
+      (fun ap => condAssertNilCanon (H := H) ap.1 ap.2) :=
+  ⟨condAssertNilCanon_implements, condAssertNilCanon_causal⟩
+
+theorem condU64HashGate_verified (u64Tag : F) :
+    (condU64HashGateSpec (F := F) (H := H) u64Tag).Verified
+      (fun ap => condU64HashGate (H := H) ap.1 u64Tag ap.2) :=
+  ⟨condU64HashGate_implements u64Tag, condU64HashGate_causal u64Tag⟩
 
 end Verified
 

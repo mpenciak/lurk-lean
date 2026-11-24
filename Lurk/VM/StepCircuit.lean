@@ -110,9 +110,13 @@ def caseSelectOneHotStepOut (cases : List (Lin VestaFp × StepOut (Lin VestaFp))
 /-! ## Unary Built-in Operators (`stepOp1`) -/
 
 /-- Evaluate all 9 unary built-in operators (`Op1` codes `0..8`) in-circuit.
-Returns `(resVal, isErr)` where `isErr ∈ {0, 1}` is `1` on invalid op tag/code or type error. -/
+Returns `((resVal, isErr), secU64Hash)` where `isErr ∈ {0, 1}` is `1` on invalid op tag/code or
+type error, advice-derived `car`/`cdr`/`open`/`secret` pointers are checked for valid value tags
+(`0..7`) and canonical `nil` (`hash = 0`), and `secU64Hash` carries `commPayload.hash` when
+`secret` opens a `Tag.u64` payload (and `0` otherwise) to be pooled into the single `toBits 64`
+range check in `lurkStepBody` (`AUD-26`). -/
 def stepOp1 (proj : H → Store) (active : Lin VestaFp) (opPtr v : Ptr (Lin VestaFp)) :
-    Circuit VestaFp H (Ptr (Lin VestaFp) × Lin VestaFp) := scope "stepOp1" do
+    Circuit VestaFp H ((Ptr (Lin VestaFp) × Lin VestaFp) × Lin VestaFp) := scope "stepOp1" do
   let params := Lang.poseidonT5Params
   let isOpTag ← isEqual opPtr.tag (.const Tag.op)
   let opValid ← boolAnd active isOpTag
@@ -186,7 +190,15 @@ def stepOp1 (proj : H → Store) (active : Lin VestaFp) (opPtr v : Ptr (Lin Vest
     (opU64, u64Res),
     (opComm, commRes)
   ]
-  pure (resVal, 1 - isOk)
+  -- AUD-26: enforce value tag (0..7) and canonical nil on advice-derived car/cdr/open/secret
+  -- pointers, and export gated u64 hash for `secret` payload to pool with `outCtrl` in `lurkStepBody`.
+  let activeOp1Advice := activeConsUnpack + activeOpenComm
+  let op1AdvicePtr ← selectPtr opSecret commPayload resVal
+  condAssertValTag activeOp1Advice op1AdvicePtr.tag
+  condAssertNilCanon activeOp1Advice op1AdvicePtr
+  let activeSecret ← boolAnd activeOpenComm opSecret
+  let secU64Hash ← condU64HashGate activeSecret Tag.u64 commPayload
+  pure ((resVal, 1 - isOk), secU64Hash)
 
 /-! ## Binary Built-in Operators (`stepOp2`) -/
 
@@ -313,10 +325,11 @@ def stepOp2 (active : Lin VestaFp) (opPtr v1 v2 : Ptr (Lin VestaFp)) :
 
 /-- Dispatch all non-stutter continuations when `ctrl` holds a runtime value `v` (`tags 0..7`),
 using a shared 5-permutation Poseidon pool (3 openings + 2 hashes instead of 23 dedicated
-permutations outside `stepOp1`/`stepOp2`). -/
+permutations outside `stepOp1`/`stepOp2`). Also returns `secU64Hash` from `stepOp1` for the
+single pooled `toBits 64` check in `lurkStepBody` (`AUD-26`). -/
 def stepValCont (proj : H → Store) (active : Lin VestaFp)
     (v env cont : Ptr (Lin VestaFp)) :
-    Circuit VestaFp H (StepOut (Lin VestaFp)) := scope "stepValCont" do
+    Circuit VestaFp H (StepOut (Lin VestaFp) × Lin VestaFp) := scope "stepValCont" do
   let params := Lang.poseidonT5Params
   let isOutermost  ← isEqual cont.tag (.const Tag.outermost)
   let isArgCont    ← isEqual cont.tag (.const Tag.argCont)
@@ -350,7 +363,7 @@ def stepValCont (proj : H → Store) (active : Lin VestaFp)
   let branch ← selectPtr vIsNil u3B u3A
   -- `unopCont` and `binop2Cont` built-in operator dispatch
   let activeUnop ← boolAnd active isUnopCont
-  let (op1Val, op1Err) ← stepOp1 proj activeUnop k1 v
+  let ((op1Val, op1Err), secU64Hash) ← stepOp1 proj activeUnop k1 v
   let activeB2 ← boolAnd active isBinop2Cont
   let (op2Val, op2Err) ← stepOp2 activeB2 u2A u2B v
   -- Shared hash #1:
@@ -383,7 +396,7 @@ def stepValCont (proj : H → Store) (active : Lin VestaFp)
   let unopOut : StepOut (Lin VestaFp) := ⟨op1Val, env, k2, op1Err⟩
   let b1Out : StepOut (Lin VestaFp) := ⟨u2B, u3A, ⟨.const Tag.binop2Cont, h2⟩, 0⟩
   let b2Out : StepOut (Lin VestaFp) := ⟨op2Val, env, k2, op2Err⟩
-  caseSelectOneHotStepOut [
+  let out ← caseSelectOneHotStepOut [
     (isOutermost, outermostOut),
     (isArgCont, argOut),
     (isFuncCont, funcOut),
@@ -394,6 +407,7 @@ def stepValCont (proj : H → Store) (active : Lin VestaFp)
     (isBinop2Cont, b2Out),
     (isOtherCont, errorStepOut)
   ]
+  pure (out, secU64Hash)
 
 /-! ## Variable Lookup Start & Hop (`stepVarLookup`) -/
 
@@ -448,6 +462,10 @@ def stepVarLookup (proj : H → Store) (activeVar activeLookup : Lin VestaFp)
     condUnconsOrHash proj params activeLookupContUnpack cont.hash env cont
   let lkContNew : Ptr (Lin VestaFp) := ⟨.const Tag.lookupCont, lkContH⟩
   let foundVal ← caseSelectPtr [(is0, v0), (is1, v1), (is2, v2), (is3, v3)]
+  -- AUD-26: enforce valid value tag (0..7) on advice-derived variable lookup hits.
+  let activeVarOk ← boolAnd activeVar varOk
+  let activeVarFound ← boolAnd (activeVarOk + activeLookupOk) isLt4
+  condAssertValTag activeVarFound foundVal.tag
   let decIdxCtrl : Ptr (Lin VestaFp) := ⟨.const Tag.lookupCtrl, ctrl.hash - .const (VestaFp.ofNat 4)⟩
   -- Tag.var output
   let varCtrl ← selectPtr isLt4 foundVal decIdxCtrl
@@ -573,7 +591,7 @@ def lurkStepBody (proj : H → Store) (zIn : Vector (Lin VestaFp) 6) :
   ]
   -- Evaluate sub-gadgets
   let stutterOut : StepOut (Lin VestaFp) := ⟨ctrl, env, cont, 0⟩
-  let valOut ← stepValCont proj selVal ctrl env cont
+  let (valOut, secU64Hash) ← stepValCont proj selVal ctrl env cont
   let (varOut, lookupOut) ← stepVarLookup proj selVar selLookup ctrl env cont
   let comp ← stepCompoundExpr proj selLam selLetrec selApp selLet selIf selUnop selBinop
     ctrl env cont
@@ -595,6 +613,12 @@ def lurkStepBody (proj : H → Store) (zIn : Vector (Lin VestaFp) 6) :
   let outCtrl ← selectPtr chosen.isErr nilPtrLin chosen.ctrl
   let outEnv ← selectPtr chosen.isErr envEmptyPtrLin chosen.env
   let outCont ← selectPtr chosen.isErr errorContPtrLin chosen.cont
+  -- AUD-26: enforce canonical nil (`hash = 0`) and pooled 64-bit u64 range check across all
+  -- running transitions (`outCtrl`) and `secret` commitment payload (`secU64Hash`, mutually
+  -- exclusive with `outCtrl.tag = Tag.u64` because `secret` outputs `Tag.num`).
+  condAssertNilCanon isRunning outCtrl
+  let outU64Hash ← condU64HashGate isRunning Tag.u64 outCtrl
+  let _ ← toBits 64 (outU64Hash + secU64Hash)
   pure #v[outCtrl.tag, outCtrl.hash, outEnv.tag, outEnv.hash, outCont.tag, outCont.hash]
 
 /-- Chain `rc` sequential `lurkStepBody` frames in a single circuit (`rc = 0` is identity).
