@@ -113,7 +113,12 @@ def challenge (ppDigest : PallasFp) (U1 : RelaxedR1CSInstance) (u2 : R1CSInstanc
 
 /-- Prove a NIFS folding step on the Pallas side (folding a fresh `VestaFp` R1CS pair `(u2, W2)`
 into a running relaxed pair `(U1, W1)` with cross-term blinding scalar `rT`, defaulting to `0`
-per D50). Returns `(proof, U', W')`. -/
+per D50). Returns `(proof, U', W')`.
+
+Preconditions: `shape.isWellFormed`, `shape.minGenerators ≤ ck.gens.size`,
+`W1.W.size == shape.numAux`, `W1.E.size == shape.numCons`, `W2.W.size == shape.numAux`,
+`U1.x.size == shape.numPub`, `u2.x.size == shape.numPub` (use `proveChecked` to enforce,
+AUD-21). -/
 def prove (ppDigest : PallasFp) (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
     (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness VestaFp)
     (u2 : R1CSInstance) (W2 : R1CSWitness VestaFp)
@@ -125,6 +130,39 @@ def prove (ppDigest : PallasFp) (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.Ge
     Task.spawn fun _ => RelaxedR1CSInstance.fold U1 u2 commT r
   let W' := RelaxedR1CSWitness.fold W1 W2 T rT r
   ({ commT }, uTask.get, W')
+
+/-- Checked NIFS folding prover on the Pallas side enforcing shape well-formedness, sufficient
+Pedersen commitment generators (`shape.minGenerators ≤ ck.gens.size`), matching witness vector
+lengths (`W1.W.size == shape.numAux`, `W1.E.size == shape.numCons`, `W2.W.size == shape.numAux`),
+and matching public-input arities (`U1.x.size == shape.numPub`, `u2.x.size == shape.numPub`) before
+committing `T` and folding `(U1, W1)` with `(u2, W2)` (AUD-21). -/
+def proveChecked (ppDigest : PallasFp) (shape : R1CSShape VestaFp)
+    (ck : Lurk.Pallas.GeneratorParams)
+    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness VestaFp)
+    (u2 : R1CSInstance) (W2 : R1CSWitness VestaFp)
+    (rT : VestaFp := 0) :
+    Except String (NIFSProof × RelaxedR1CSInstance × RelaxedR1CSWitness VestaFp) := do
+  if !shape.isWellFormed then
+    throw "Pallas NIFS.proveChecked: R1CS shape is not well-formed"
+  if shape.minGenerators > ck.gens.size then
+    throw s!"Pallas NIFS.proveChecked: undersized commitment key ({ck.gens.size} < {shape.minGenerators})"
+  if W1.W.size != shape.numAux then
+    throw s!"Pallas NIFS.proveChecked: running W1.W length mismatch ({W1.W.size} vs {shape.numAux})"
+  if W1.E.size != shape.numCons then
+    throw s!"Pallas NIFS.proveChecked: running W1.E length mismatch ({W1.E.size} vs {shape.numCons})"
+  if W2.W.size != shape.numAux then
+    throw s!"Pallas NIFS.proveChecked: fresh W2.W length mismatch ({W2.W.size} vs {shape.numAux})"
+  if U1.x.size != shape.numPub then
+    throw s!"Pallas NIFS.proveChecked: running U1.x length mismatch ({U1.x.size} vs {shape.numPub})"
+  if u2.x.size != shape.numPub then
+    throw s!"Pallas NIFS.proveChecked: fresh u2.x length mismatch ({u2.x.size} vs {shape.numPub})"
+  let (T, commT) ← commitTChecked shape ck U1 W1 u2 W2 rT
+  let r := challenge ppDigest U1 u2 commT
+  let uTask : Task (Except String RelaxedR1CSInstance) :=
+    Task.spawn fun _ => RelaxedR1CSInstance.foldChecked U1 u2 commT r
+  let W' ← RelaxedR1CSWitness.foldChecked W1 W2 T rT r
+  let U' ← uTask.get
+  pure ({ commT }, U', W')
 
 /-- Verify a NIFS folding proof on the Pallas side.
 Checks:
@@ -204,7 +242,12 @@ def challenge (ppDigest : VestaFp) (U1 : RelaxedR1CSInstance) (u2 : R1CSInstance
 
 /-- Prove a NIFS folding step on the Vesta side (folding a fresh `PallasFp` R1CS pair `(u2, W2)`
 into a running relaxed pair `(U1, W1)` with cross-term blinding scalar `rT`, defaulting to `0`
-per D50). Returns `(proof, U', W')`. -/
+per D50). Returns `(proof, U', W')`.
+
+Preconditions: `shape.isWellFormed`, `shape.minGenerators ≤ ck.gens.size`,
+`W1.W.size == shape.numAux`, `W1.E.size == shape.numCons`, `W2.W.size == shape.numAux`,
+`U1.x.size == shape.numPub`, `u2.x.size == shape.numPub` (use `proveChecked` to enforce,
+AUD-21). -/
 def prove (ppDigest : VestaFp) (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
     (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness PallasFp)
     (u2 : R1CSInstance) (W2 : R1CSWitness PallasFp)
@@ -216,6 +259,39 @@ def prove (ppDigest : VestaFp) (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.Gen
     Task.spawn fun _ => RelaxedR1CSInstance.fold U1 u2 commT r
   let W' := RelaxedR1CSWitness.fold W1 W2 T rT r
   ({ commT }, uTask.get, W')
+
+/-- Checked NIFS folding prover on the Vesta side enforcing shape well-formedness, sufficient
+Pedersen commitment generators (`shape.minGenerators ≤ ck.gens.size`), matching witness vector
+lengths (`W1.W.size == shape.numAux`, `W1.E.size == shape.numCons`, `W2.W.size == shape.numAux`),
+and matching public-input arities (`U1.x.size == shape.numPub`, `u2.x.size == shape.numPub`) before
+committing `T` and folding `(U1, W1)` with `(u2, W2)` (AUD-21). -/
+def proveChecked (ppDigest : VestaFp) (shape : R1CSShape PallasFp)
+    (ck : Lurk.Vesta.GeneratorParams)
+    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness PallasFp)
+    (u2 : R1CSInstance) (W2 : R1CSWitness PallasFp)
+    (rT : PallasFp := 0) :
+    Except String (NIFSProof × RelaxedR1CSInstance × RelaxedR1CSWitness PallasFp) := do
+  if !shape.isWellFormed then
+    throw "Vesta NIFS.proveChecked: R1CS shape is not well-formed"
+  if shape.minGenerators > ck.gens.size then
+    throw s!"Vesta NIFS.proveChecked: undersized commitment key ({ck.gens.size} < {shape.minGenerators})"
+  if W1.W.size != shape.numAux then
+    throw s!"Vesta NIFS.proveChecked: running W1.W length mismatch ({W1.W.size} vs {shape.numAux})"
+  if W1.E.size != shape.numCons then
+    throw s!"Vesta NIFS.proveChecked: running W1.E length mismatch ({W1.E.size} vs {shape.numCons})"
+  if W2.W.size != shape.numAux then
+    throw s!"Vesta NIFS.proveChecked: fresh W2.W length mismatch ({W2.W.size} vs {shape.numAux})"
+  if U1.x.size != shape.numPub then
+    throw s!"Vesta NIFS.proveChecked: running U1.x length mismatch ({U1.x.size} vs {shape.numPub})"
+  if u2.x.size != shape.numPub then
+    throw s!"Vesta NIFS.proveChecked: fresh u2.x length mismatch ({u2.x.size} vs {shape.numPub})"
+  let (T, commT) ← commitTChecked shape ck U1 W1 u2 W2 rT
+  let r := challenge ppDigest U1 u2 commT
+  let uTask : Task (Except String RelaxedR1CSInstance) :=
+    Task.spawn fun _ => RelaxedR1CSInstance.foldChecked U1 u2 commT r
+  let W' ← RelaxedR1CSWitness.foldChecked W1 W2 T rT r
+  let U' ← uTask.get
+  pure ({ commT }, U', W')
 
 /-- Verify a NIFS folding proof on the Vesta side.
 Checks:

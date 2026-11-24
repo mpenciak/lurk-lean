@@ -135,25 +135,62 @@ def generate (n : Nat) : GeneratorParams :=
 
 end GeneratorParams
 
-/-- Unblinded Pedersen vector commitment `∑_{i} vals[i] · G_i` on Pallas. -/
+/-- Unblinded Pedersen vector commitment `∑_{i} vals[i] · G_i` on Pallas.
+Precondition: `vals.size ≤ params.gens.size` (trailing entries beyond `params.gens.size` are
+ignored by `msm`; use `commitChecked` to enforce key sufficiency, AUD-21). -/
 def commit (params : GeneratorParams) (vals : Array VestaFp) : Jacobian :=
   if params.packedBases.size == params.gens.size * 64 then
     msmPrepacked params.packedBases vals
   else
     msm params.gens vals
 
-/-- Blinded Pedersen vector commitment `∑_{i} vals[i] · G_i + blind · H` on Pallas. -/
+/-- Blinded Pedersen vector commitment `∑_{i} vals[i] · G_i + blind · H` on Pallas.
+Precondition: `vals.size ≤ params.gens.size` (use `commitBlindedChecked` to enforce, AUD-21). -/
 def commitBlinded (params : GeneratorParams) (vals : Array VestaFp) (blind : VestaFp) : Jacobian :=
   (commit params vals).add (params.h.scalarMul blind)
 
-/-- Unblinded Pedersen vector commitment in affine form on Pallas. -/
+/-- Unblinded Pedersen vector commitment in affine form on Pallas.
+Precondition: `vals.size ≤ params.gens.size` (use `commitAffineChecked` to enforce, AUD-21). -/
 def commitAffine (params : GeneratorParams) (vals : Array VestaFp) : Affine :=
   (commit params vals).toAffine
 
-/-- Blinded Pedersen vector commitment in affine form on Pallas. -/
+/-- Blinded Pedersen vector commitment in affine form on Pallas.
+Precondition: `vals.size ≤ params.gens.size` (use `commitBlindedAffineChecked` to enforce,
+AUD-21). -/
 def commitBlindedAffine (params : GeneratorParams) (vals : Array VestaFp) (blind : VestaFp) :
     Affine :=
   (commitBlinded params vals blind).toAffine
+
+/-- Checked unblinded Pedersen vector commitment on Pallas, rejecting `vals.size > params.gens.size`
+instead of silently truncating high coordinates (AUD-21). -/
+def commitChecked (params : GeneratorParams) (vals : Array VestaFp) : Except String Jacobian := do
+  if vals.size > params.gens.size then
+    throw s!"Pallas.commitChecked: vector length ({vals.size}) exceeds generator count ({params.gens.size})"
+  if params.packedBases.size == params.gens.size * 64 then
+    msmPrepackedChecked params.packedBases vals
+  else
+    msmChecked params.gens vals
+
+/-- Checked blinded Pedersen vector commitment on Pallas, rejecting `vals.size > params.gens.size`
+(AUD-21). -/
+def commitBlindedChecked (params : GeneratorParams) (vals : Array VestaFp) (blind : VestaFp) :
+    Except String Jacobian := do
+  let c ← commitChecked params vals
+  pure (c.add (params.h.scalarMul blind))
+
+/-- Checked unblinded Pedersen vector commitment in affine form on Pallas, rejecting
+`vals.size > params.gens.size` (AUD-21). -/
+def commitAffineChecked (params : GeneratorParams) (vals : Array VestaFp) :
+    Except String Affine := do
+  let c ← commitChecked params vals
+  pure c.toAffine
+
+/-- Checked blinded Pedersen vector commitment in affine form on Pallas, rejecting
+`vals.size > params.gens.size` (AUD-21). -/
+def commitBlindedAffineChecked (params : GeneratorParams) (vals : Array VestaFp)
+    (blind : VestaFp) : Except String Affine := do
+  let c ← commitBlindedChecked params vals blind
+  pure c.toAffine
 
 end Pallas
 
@@ -269,25 +306,62 @@ def generate (n : Nat) : GeneratorParams :=
 
 end GeneratorParams
 
-/-- Unblinded Pedersen vector commitment `∑_{i} vals[i] · G_i` on Vesta. -/
+/-- Unblinded Pedersen vector commitment `∑_{i} vals[i] · G_i` on Vesta.
+Precondition: `vals.size ≤ params.gens.size` (trailing entries beyond `params.gens.size` are
+ignored by `msm`; use `commitChecked` to enforce key sufficiency, AUD-21). -/
 def commit (params : GeneratorParams) (vals : Array PallasFp) : Jacobian :=
   if params.packedBases.size == params.gens.size * 64 then
     msmPrepacked params.packedBases vals
   else
     msm params.gens vals
 
-/-- Blinded Pedersen vector commitment `∑_{i} vals[i] · G_i + blind · H` on Vesta. -/
+/-- Blinded Pedersen vector commitment `∑_{i} vals[i] · G_i + blind · H` on Vesta.
+Precondition: `vals.size ≤ params.gens.size` (use `commitBlindedChecked` to enforce, AUD-21). -/
 def commitBlinded (params : GeneratorParams) (vals : Array PallasFp) (blind : PallasFp) : Jacobian :=
   (commit params vals).add (params.h.scalarMul blind)
 
-/-- Unblinded Pedersen vector commitment in affine form on Vesta. -/
+/-- Unblinded Pedersen vector commitment in affine form on Vesta.
+Precondition: `vals.size ≤ params.gens.size` (use `commitAffineChecked` to enforce, AUD-21). -/
 def commitAffine (params : GeneratorParams) (vals : Array PallasFp) : Affine :=
   (commit params vals).toAffine
 
-/-- Blinded Pedersen vector commitment in affine form on Vesta. -/
+/-- Blinded Pedersen vector commitment in affine form on Vesta.
+Precondition: `vals.size ≤ params.gens.size` (use `commitBlindedAffineChecked` to enforce,
+AUD-21). -/
 def commitBlindedAffine (params : GeneratorParams) (vals : Array PallasFp) (blind : PallasFp) :
     Affine :=
   (commitBlinded params vals blind).toAffine
+
+/-- Checked unblinded Pedersen vector commitment on Vesta, rejecting `vals.size > params.gens.size`
+instead of silently truncating high coordinates (AUD-21). -/
+def commitChecked (params : GeneratorParams) (vals : Array PallasFp) : Except String Jacobian := do
+  if vals.size > params.gens.size then
+    throw s!"Vesta.commitChecked: vector length ({vals.size}) exceeds generator count ({params.gens.size})"
+  if params.packedBases.size == params.gens.size * 64 then
+    msmPrepackedChecked params.packedBases vals
+  else
+    msmChecked params.gens vals
+
+/-- Checked blinded Pedersen vector commitment on Vesta, rejecting `vals.size > params.gens.size`
+(AUD-21). -/
+def commitBlindedChecked (params : GeneratorParams) (vals : Array PallasFp) (blind : PallasFp) :
+    Except String Jacobian := do
+  let c ← commitChecked params vals
+  pure (c.add (params.h.scalarMul blind))
+
+/-- Checked unblinded Pedersen vector commitment in affine form on Vesta, rejecting
+`vals.size > params.gens.size` (AUD-21). -/
+def commitAffineChecked (params : GeneratorParams) (vals : Array PallasFp) :
+    Except String Affine := do
+  let c ← commitChecked params vals
+  pure c.toAffine
+
+/-- Checked blinded Pedersen vector commitment in affine form on Vesta, rejecting
+`vals.size > params.gens.size` (AUD-21). -/
+def commitBlindedAffineChecked (params : GeneratorParams) (vals : Array PallasFp)
+    (blind : PallasFp) : Except String Affine := do
+  let c ← commitBlindedChecked params vals blind
+  pure c.toAffine
 
 end Vesta
 

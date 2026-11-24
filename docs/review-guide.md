@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-120] Add checked commitment, MSM, witness-folding, and NIFS.prove entrypoints (AUD-21) (2026-11-24)
+
+- **Checked `Except String` entrypoints across Pallas and Vesta (preserving pure fast-path signatures with precondition docstrings)**:
+  - `Lurk/Curve/MSM.lean`: Verify `msmChecked`, `msmWithWindowChecked`, `msmSeqWithWindowChecked`,
+    and `msmPrepackedChecked` reject `scalars.size > bases.size` and unaligned `baseBytes`.
+  - `Lurk/Curve/Pedersen.lean`: Verify `commitChecked`, `commitBlindedChecked`,
+    `commitAffineChecked`, and `commitBlindedAffineChecked` reject `vals.size > params.gens.size`.
+  - `Lurk/Nova/RelaxedR1CS.lean`: Verify `vecAddScaledChecked`, `RelaxedR1CSWitness.foldChecked`,
+    `RelaxedR1CSInstance.foldChecked`, `commitWitnessChecked`, `commitRelaxedWitnessChecked`, and
+    `commitTChecked` enforce `shape.isWellFormed`, `shape.numCons ≤ ck.gens.size` before the
+    zero-`U1` fast path, and exact `W`/`E`/`T`/`x` lengths.
+  - `Lurk/Nova/NIFS.lean`: Verify `NIFS.proveChecked` enforces `shape.isWellFormed`,
+    `shape.minGenerators ≤ ck.gens.size`, and all `W`/`E`/`x` lengths.
+- **Unit tests (`Tests/CurveMSM.lean`, `Tests/NovaRelaxedR1CS.lean`, `Tests/NovaNIFS.lean`)**:
+  Verify positive parity and negative rejection tests for every checked API on both Pallas and
+  Vesta.
+
 ## [RG-119] Harden mulHi macro, extractWindow bounds, hashToCurve fallback, and R1CSShape.isWellFormed (AUD-25) (2026-11-24)
 
 - **Inline C macro hygiene (`Lurk/Field/Limbs4.lean`, `mulHi`)**: Verify `@[extern c inline]`

@@ -306,6 +306,28 @@ private def runPallasTests (failed : IO.Ref Nat) : IO Unit := do
     (isError (Nova.Pallas.NIFS.verify ppDigest { U1 with u := VestaFp.ofNat (Pasta.p - 1) }
       u2 proof2))
 
+  -- 5h. AUD-21: NIFS.proveChecked agrees with NIFS.prove and rejects undersized ck / mismatched lengths
+  let smallCk : Lurk.Pallas.GeneratorParams :=
+    { ck with gens := ck.gens.extract 0 (shape.minGenerators - 1), packedBases := ByteArray.empty }
+  let badShape : R1CSShape VestaFp := ⟨{ shape.r1cs with b := shape.r1cs.b.pop }⟩
+  let proveCheckedOk :=
+    (match Nova.Pallas.NIFS.proveChecked ppDigest shape ck U1 W1 u2 w2 rT2 with
+     | .ok res => res == (proof2, U2, W2)
+     | .error _ => false) &&
+    (match Nova.Pallas.NIFS.proveChecked ppDigest shape ck U0 W0 u1 w1 0 with
+     | .ok res => res == (proof1, U1, W1)
+     | .error _ => false) &&
+    isError (Nova.Pallas.NIFS.proveChecked ppDigest badShape ck U1 W1 u2 w2 rT2) &&
+    isError (Nova.Pallas.NIFS.proveChecked ppDigest shape smallCk U1 W1 u2 w2 rT2) &&
+    isError (Nova.Pallas.NIFS.proveChecked ppDigest shape smallCk U0 W0 u1 w1 0) &&
+    isError (Nova.Pallas.NIFS.proveChecked ppDigest shape ck U1 { W1 with W := W1.W.pop } u2 w2 rT2) &&
+    isError (Nova.Pallas.NIFS.proveChecked ppDigest shape ck U1 { W1 with E := W1.E.pop } u2 w2 rT2) &&
+    isError (Nova.Pallas.NIFS.proveChecked ppDigest shape ck U1 W1 u2 { w2 with W := w2.W.push 0 } rT2) &&
+    isError (Nova.Pallas.NIFS.proveChecked ppDigest shape ck { U1 with x := U1.x.pop } W1 u2 w2 rT2) &&
+    isError (Nova.Pallas.NIFS.proveChecked ppDigest shape ck U1 W1 { u2 with x := u2.x.push 0 } w2 rT2)
+  expect "AUD-21 Pallas NIFS.proveChecked: matches prove on valid inputs and rejects undersized ck / length mismatches"
+    proveCheckedOk
+
 /-! ## Vesta-side tests (`PallasFp` circuits, Vesta commitments, `VestaFp` verifier) -/
 
 private def manualVestaChallenge (ppDigest : VestaFp)
@@ -485,6 +507,28 @@ private def runVestaTests (failed : IO.Ref Nat) : IO Unit := do
   expect "Vesta NIFS (neg): rejects U1.u = Pasta.p - 1 (violates no-wrap)"
     (isError (Nova.Vesta.NIFS.verify ppDigest { U1 with u := PallasFp.ofNat (Pasta.p - 1) }
       u2 proof2))
+
+  -- 5h. AUD-21: NIFS.proveChecked agrees with NIFS.prove and rejects undersized ck / mismatched lengths
+  let smallCk : Lurk.Vesta.GeneratorParams :=
+    { ck with gens := ck.gens.extract 0 (shape.minGenerators - 1), packedBases := ByteArray.empty }
+  let badShape : R1CSShape PallasFp := ⟨{ shape.r1cs with b := shape.r1cs.b.pop }⟩
+  let proveCheckedOk :=
+    (match Nova.Vesta.NIFS.proveChecked ppDigest shape ck U1 W1 u2 w2 rT2 with
+     | .ok res => res == (proof2, U2, W2)
+     | .error _ => false) &&
+    (match Nova.Vesta.NIFS.proveChecked ppDigest shape ck U0 W0 u1 w1 0 with
+     | .ok res => res == (proof1, U1, W1)
+     | .error _ => false) &&
+    isError (Nova.Vesta.NIFS.proveChecked ppDigest badShape ck U1 W1 u2 w2 rT2) &&
+    isError (Nova.Vesta.NIFS.proveChecked ppDigest shape smallCk U1 W1 u2 w2 rT2) &&
+    isError (Nova.Vesta.NIFS.proveChecked ppDigest shape smallCk U0 W0 u1 w1 0) &&
+    isError (Nova.Vesta.NIFS.proveChecked ppDigest shape ck U1 { W1 with W := W1.W.pop } u2 w2 rT2) &&
+    isError (Nova.Vesta.NIFS.proveChecked ppDigest shape ck U1 { W1 with E := W1.E.pop } u2 w2 rT2) &&
+    isError (Nova.Vesta.NIFS.proveChecked ppDigest shape ck U1 W1 u2 { w2 with W := w2.W.push 0 } rT2) &&
+    isError (Nova.Vesta.NIFS.proveChecked ppDigest shape ck { U1 with x := U1.x.pop } W1 u2 w2 rT2) &&
+    isError (Nova.Vesta.NIFS.proveChecked ppDigest shape ck U1 W1 { u2 with x := u2.x.push 0 } w2 rT2)
+  expect "AUD-21 Vesta NIFS.proveChecked: matches prove on valid inputs and rejects undersized ck / length mismatches"
+    proveCheckedOk
 
 /-- Run all native Nova NIFS tests on both Pallas and Vesta; returns the number of failed checks. -/
 def run : IO Nat := do

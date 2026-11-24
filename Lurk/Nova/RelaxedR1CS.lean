@@ -197,7 +197,8 @@ end R1CSShape
 
 /-- Vector linear combination `a + r · b` (elementwise over `max a.size b.size`, zero-padded),
 skipping multiplication on zero entries of `b` and parallelized over moderate chunks to avoid
-allocator contention on boxed field elements. -/
+allocator contention on boxed field elements. Callers requiring equal vector lengths should use
+`vecAddScaledChecked` (AUD-21). -/
 @[specialize] def vecAddScaled {F : Type} [PrimeField F] (a b : Array F) (r : F) : Array F :=
   Id.run do
     let n := max a.size b.size
@@ -228,6 +229,14 @@ allocator contention on boxed field elements. -/
       out := out ++ task.get
     out := out ++ lastChunk
     return out
+
+/-- Checked vector linear combination `a + r · b`, rejecting mismatched lengths (`a.size ≠ b.size`)
+instead of silently zero-padding (AUD-21). -/
+@[specialize] def vecAddScaledChecked {F : Type} [PrimeField F] (a b : Array F) (r : F) :
+    Except String (Array F) := do
+  if a.size != b.size then
+    throw s!"vecAddScaledChecked: vector length mismatch ({a.size} vs {b.size})"
+  pure (vecAddScaled a b r)
 
 /-- General Nova cross-term vector `T` for folding two relaxed instances with scalars `u1, u2`:
 `T[i] = (A z1)[i] * (B z2)[i] + (A z2)[i] * (B z1)[i] - u1 * (C z2)[i] - u2 * (C z1)[i]`.
@@ -449,7 +458,10 @@ cross-term blinding `rT`, and folding challenge `r` (D50):
 - `W'  = W1 + r · W2`
 - `E'  = E1 + r · T`
 - `rW' = rW1 + r · rW2`
-- `rE' = rE1 + r · rT` -/
+- `rE' = rE1 + r · rT`
+
+Preconditions: `U1.W.size == u2.W.size` and `U1.E.size == T.size` (use `foldChecked` to enforce
+instead of zero-padding, AUD-21). -/
 @[specialize] def fold {F : Type} [PrimeField F] (U1 : RelaxedR1CSWitness F) (u2 : R1CSWitness F)
     (T : Array F) (rT : F) (r : F) : RelaxedR1CSWitness F :=
   if max U1.W.size u2.W.size < 4096 then
@@ -464,6 +476,17 @@ cross-term blinding `rT`, and folding challenge `r` (D50):
       E := e'
       rW := U1.rW + r * u2.rW
       rE := U1.rE + r * rT }
+
+/-- Checked witness folding rejecting mismatched witness vector lengths (`U1.W.size ≠ u2.W.size` or
+`U1.E.size ≠ T.size`) instead of silently zero-padding (AUD-21). -/
+@[specialize] def foldChecked {F : Type} [PrimeField F] (U1 : RelaxedR1CSWitness F)
+    (u2 : R1CSWitness F) (T : Array F) (rT : F) (r : F) :
+    Except String (RelaxedR1CSWitness F) := do
+  if U1.W.size != u2.W.size then
+    throw s!"RelaxedR1CSWitness.foldChecked: W length mismatch ({U1.W.size} vs {u2.W.size})"
+  if U1.E.size != T.size then
+    throw s!"RelaxedR1CSWitness.foldChecked: E/T length mismatch ({U1.E.size} vs {T.size})"
+  pure (fold U1 u2 T rT r)
 
 end RelaxedR1CSWitness
 
@@ -530,7 +553,9 @@ commitment `commT` and challenge scalar `r : VestaFp`:
 - `commW' = U1.commW + [r] · u2.commW`
 - `commE' = U1.commE + [r] · commT`
 - `u'     = U1.u + r`
-- `x'     = U1.x + r · u2.x` -/
+- `x'     = U1.x + r · u2.x`
+
+Precondition: `U1.x.size == u2.x.size` (use `foldChecked` to enforce, AUD-21). -/
 def fold (U1 : RelaxedR1CSInstance) (u2 : R1CSInstance) (commT : Lurk.Pallas.Affine)
     (r : VestaFp) : RelaxedR1CSInstance :=
   let commW'J :=
@@ -544,6 +569,14 @@ def fold (U1 : RelaxedR1CSInstance) (u2 : R1CSInstance) (commT : Lurk.Pallas.Aff
     commE := aff.getD 1 Lurk.Pallas.Affine.inf
     u := U1.u + r
     x := vecAddScaled U1.x u2.x r }
+
+/-- Checked instance folding on Pallas rejecting mismatched public-input arities
+(`U1.x.size ≠ u2.x.size`, AUD-21). -/
+def foldChecked (U1 : RelaxedR1CSInstance) (u2 : R1CSInstance) (commT : Lurk.Pallas.Affine)
+    (r : VestaFp) : Except String RelaxedR1CSInstance := do
+  if U1.x.size != u2.x.size then
+    throw s!"Pallas.RelaxedR1CSInstance.foldChecked: public input arity mismatch ({U1.x.size} vs {u2.x.size})"
+  pure (fold U1 u2 commT r)
 
 /-- Convert to an in-circuit `CycleRelaxedR1CSInstance arity 4 PallasFp` (for the Secondary
 verifier circuit running over `PallasFp`). Assumes Nova's no-wrap invariant `u.toNat < Pasta.p`
@@ -571,19 +604,38 @@ def ofCycleInstance {arity : Nat} (c : CycleRelaxedR1CSInstance arity 4 PallasFp
 
 end RelaxedR1CSInstance
 
-/-- Commit to a standard witness `w` on Pallas using blinded Pedersen commitment `commW`. -/
+/-- Commit to a standard witness `w` on Pallas using blinded Pedersen commitment `commW`.
+Precondition: `w.W.size ≤ ck.gens.size` (use `commitWitnessChecked` to enforce, AUD-21). -/
 def commitWitness (ck : Lurk.Pallas.GeneratorParams) (w : R1CSWitness VestaFp)
     (x : Array VestaFp) : R1CSInstance where
   commW := Lurk.Pallas.commitBlindedAffine ck w.W w.rW
   x := x
 
-/-- Commit to a relaxed witness `w` on Pallas using blinded Pedersen commitments `(commW, commE)`. -/
+/-- Checked standard witness commitment on Pallas rejecting undersized commitment keys
+(`w.W.size > ck.gens.size`, AUD-21). -/
+def commitWitnessChecked (ck : Lurk.Pallas.GeneratorParams) (w : R1CSWitness VestaFp)
+    (x : Array VestaFp) : Except String R1CSInstance := do
+  let commW ← Lurk.Pallas.commitBlindedAffineChecked ck w.W w.rW
+  pure { commW, x }
+
+/-- Commit to a relaxed witness `w` on Pallas using blinded Pedersen commitments `(commW, commE)`.
+Preconditions: `w.W.size ≤ ck.gens.size` and `w.E.size ≤ ck.gens.size` (use
+`commitRelaxedWitnessChecked` to enforce, AUD-21). -/
 def commitRelaxedWitness (ck : Lurk.Pallas.GeneratorParams) (w : RelaxedR1CSWitness VestaFp)
     (u : VestaFp) (x : Array VestaFp) : RelaxedR1CSInstance where
   commW := Lurk.Pallas.commitBlindedAffine ck w.W w.rW
   commE := Lurk.Pallas.commitBlindedAffine ck w.E w.rE
   u := u
   x := x
+
+/-- Checked relaxed witness commitment on Pallas rejecting undersized commitment keys
+(`w.W.size > ck.gens.size` or `w.E.size > ck.gens.size`, AUD-21). -/
+def commitRelaxedWitnessChecked (ck : Lurk.Pallas.GeneratorParams)
+    (w : RelaxedR1CSWitness VestaFp) (u : VestaFp) (x : Array VestaFp) :
+    Except String RelaxedR1CSInstance := do
+  let commW ← Lurk.Pallas.commitBlindedAffineChecked ck w.W w.rW
+  let commE ← Lurk.Pallas.commitBlindedAffineChecked ck w.E w.rE
+  pure { commW, commE, u, x }
 
 /-! ### Zero-RC, register-unboxed `VestaFp` SpMV kernels -/
 
@@ -862,7 +914,10 @@ def isSatRelaxedConstraintsFast (shape : R1CSShape VestaFp) (W E : Array VestaFp
 
 /-- Compute the cross-term vector `T` and its blinded Pallas Pedersen commitment `commT` for
 folding a fresh instance-witness pair `(U2, W2)` into a running relaxed pair `(U1, W1)`.
-Fast-paths the trivial base-fold case where `(W1.W, U1.u, U1.x)` is identically zero (`T = 0`). -/
+Fast-paths the trivial base-fold case where `(W1.W, U1.u, U1.x)` is identically zero (`T = 0`).
+Preconditions: `shape.isWellFormed`, `shape.numCons ≤ ck.gens.size`, `W1.W.size == shape.numAux`,
+`W2.W.size == shape.numAux`, `U1.x.size == shape.numPub`, `U2.x.size == shape.numPub` (use
+`commitTChecked` to enforce, AUD-21). -/
 def commitT (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
     (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness VestaFp)
     (U2 : R1CSInstance) (W2 : R1CSWitness VestaFp)
@@ -877,6 +932,36 @@ def commitT (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
     let T := computeCrossTermFast shape U1.u z1 z2
     let commT := Lurk.Pallas.commitBlindedAffine ck T rT
     (T, commT)
+
+/-- Checked cross-term computation and commitment on Pallas enforcing shape well-formedness,
+sufficient commitment generators (`shape.numCons ≤ ck.gens.size`), and exact witness/public-input
+vector lengths (AUD-21). -/
+def commitTChecked (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
+    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness VestaFp)
+    (U2 : R1CSInstance) (W2 : R1CSWitness VestaFp)
+    (rT : VestaFp := 0) : Except String (Array VestaFp × Lurk.Pallas.Affine) := do
+  if !shape.isWellFormed then
+    throw "Pallas.commitTChecked: R1CS shape is not well-formed"
+  if shape.numCons > ck.gens.size then
+    throw s!"Pallas.commitTChecked: undersized commitment key ({ck.gens.size} < {shape.numCons})"
+  if W1.W.size != shape.numAux then
+    throw s!"Pallas.commitTChecked: running W1.W length mismatch ({W1.W.size} vs {shape.numAux})"
+  if W2.W.size != shape.numAux then
+    throw s!"Pallas.commitTChecked: fresh W2.W length mismatch ({W2.W.size} vs {shape.numAux})"
+  if U1.x.size != shape.numPub then
+    throw s!"Pallas.commitTChecked: running U1.x length mismatch ({U1.x.size} vs {shape.numPub})"
+  if U2.x.size != shape.numPub then
+    throw s!"Pallas.commitTChecked: fresh U2.x length mismatch ({U2.x.size} vs {shape.numPub})"
+  if U1.u == VestaFp.zero && U1.x.all (· == VestaFp.zero) && W1.W.all (· == VestaFp.zero) then
+    let T := Array.replicate shape.numCons VestaFp.zero
+    let commT := (ck.h.scalarMul rT).toAffine
+    pure (T, commT)
+  else
+    let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
+    let z2 := R1CSShape.assemble W2.W U2.x
+    let T := computeCrossTermFast shape U1.u z1 z2
+    let commT ← Lurk.Pallas.commitBlindedAffineChecked ck T rT
+    pure (T, commT)
 
 /-- Verify that `(inst, wit)` is a satisfying Pallas-committed standard R1CS pair:
 checks shape well-formedness, generator sufficiency (`shape.numAux ≤ ck.gens.size`), vector sizes,
@@ -978,7 +1063,9 @@ commitment `commT` and challenge scalar `r : PallasFp`:
 - `commW' = U1.commW + [r] · u2.commW`
 - `commE' = U1.commE + [r] · commT`
 - `u'     = U1.u + r`
-- `x'     = U1.x + r · u2.x` -/
+- `x'     = U1.x + r · u2.x`
+
+Precondition: `U1.x.size == u2.x.size` (use `foldChecked` to enforce, AUD-21). -/
 def fold (U1 : RelaxedR1CSInstance) (u2 : R1CSInstance) (commT : Lurk.Vesta.Affine)
     (r : PallasFp) : RelaxedR1CSInstance :=
   let commW'J :=
@@ -992,6 +1079,14 @@ def fold (U1 : RelaxedR1CSInstance) (u2 : R1CSInstance) (commT : Lurk.Vesta.Affi
     commE := aff.getD 1 Lurk.Vesta.Affine.inf
     u := U1.u + r
     x := vecAddScaled U1.x u2.x r }
+
+/-- Checked instance folding on Vesta rejecting mismatched public-input arities
+(`U1.x.size ≠ u2.x.size`, AUD-21). -/
+def foldChecked (U1 : RelaxedR1CSInstance) (u2 : R1CSInstance) (commT : Lurk.Vesta.Affine)
+    (r : PallasFp) : Except String RelaxedR1CSInstance := do
+  if U1.x.size != u2.x.size then
+    throw s!"Vesta.RelaxedR1CSInstance.foldChecked: public input arity mismatch ({U1.x.size} vs {u2.x.size})"
+  pure (fold U1 u2 commT r)
 
 /-- Convert to an in-circuit `CycleRelaxedR1CSInstance arity 4 VestaFp` (for the Primary verifier
 circuit running over `VestaFp`). Assumes Nova's no-wrap invariant `u.toNat < Pasta.q` (which
@@ -1019,19 +1114,38 @@ def ofCycleInstance {arity : Nat} (c : CycleRelaxedR1CSInstance arity 4 VestaFp)
 
 end RelaxedR1CSInstance
 
-/-- Commit to a standard witness `w` on Vesta using blinded Pedersen commitment `commW`. -/
+/-- Commit to a standard witness `w` on Vesta using blinded Pedersen commitment `commW`.
+Precondition: `w.W.size ≤ ck.gens.size` (use `commitWitnessChecked` to enforce, AUD-21). -/
 def commitWitness (ck : Lurk.Vesta.GeneratorParams) (w : R1CSWitness PallasFp)
     (x : Array PallasFp) : R1CSInstance where
   commW := Lurk.Vesta.commitBlindedAffine ck w.W w.rW
   x := x
 
-/-- Commit to a relaxed witness `w` on Vesta using blinded Pedersen commitments `(commW, commE)`. -/
+/-- Checked standard witness commitment on Vesta rejecting undersized commitment keys
+(`w.W.size > ck.gens.size`, AUD-21). -/
+def commitWitnessChecked (ck : Lurk.Vesta.GeneratorParams) (w : R1CSWitness PallasFp)
+    (x : Array PallasFp) : Except String R1CSInstance := do
+  let commW ← Lurk.Vesta.commitBlindedAffineChecked ck w.W w.rW
+  pure { commW, x }
+
+/-- Commit to a relaxed witness `w` on Vesta using blinded Pedersen commitments `(commW, commE)`.
+Preconditions: `w.W.size ≤ ck.gens.size` and `w.E.size ≤ ck.gens.size` (use
+`commitRelaxedWitnessChecked` to enforce, AUD-21). -/
 def commitRelaxedWitness (ck : Lurk.Vesta.GeneratorParams) (w : RelaxedR1CSWitness PallasFp)
     (u : PallasFp) (x : Array PallasFp) : RelaxedR1CSInstance where
   commW := Lurk.Vesta.commitBlindedAffine ck w.W w.rW
   commE := Lurk.Vesta.commitBlindedAffine ck w.E w.rE
   u := u
   x := x
+
+/-- Checked relaxed witness commitment on Vesta rejecting undersized commitment keys
+(`w.W.size > ck.gens.size` or `w.E.size > ck.gens.size`, AUD-21). -/
+def commitRelaxedWitnessChecked (ck : Lurk.Vesta.GeneratorParams)
+    (w : RelaxedR1CSWitness PallasFp) (u : PallasFp) (x : Array PallasFp) :
+    Except String RelaxedR1CSInstance := do
+  let commW ← Lurk.Vesta.commitBlindedAffineChecked ck w.W w.rW
+  let commE ← Lurk.Vesta.commitBlindedAffineChecked ck w.E w.rE
+  pure { commW, commE, u, x }
 
 /-! ### Zero-RC, register-unboxed `PallasFp` SpMV kernels -/
 
@@ -1259,7 +1373,10 @@ def isSatRelaxedConstraintsFast (shape : R1CSShape PallasFp) (W E : Array Pallas
 
 /-- Compute the cross-term vector `T` and its blinded Vesta Pedersen commitment `commT` for
 folding a fresh instance-witness pair `(U2, W2)` into a running relaxed pair `(U1, W1)`.
-Fast-paths the trivial base-fold case where `(W1.W, U1.u, U1.x)` is identically zero (`T = 0`). -/
+Fast-paths the trivial base-fold case where `(W1.W, U1.u, U1.x)` is identically zero (`T = 0`).
+Preconditions: `shape.isWellFormed`, `shape.numCons ≤ ck.gens.size`, `W1.W.size == shape.numAux`,
+`W2.W.size == shape.numAux`, `U1.x.size == shape.numPub`, `U2.x.size == shape.numPub` (use
+`commitTChecked` to enforce, AUD-21). -/
 def commitT (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
     (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness PallasFp)
     (U2 : R1CSInstance) (W2 : R1CSWitness PallasFp)
@@ -1274,6 +1391,36 @@ def commitT (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
     let T := computeCrossTermFast shape U1.u z1 z2
     let commT := Lurk.Vesta.commitBlindedAffine ck T rT
     (T, commT)
+
+/-- Checked cross-term computation and commitment on Vesta enforcing shape well-formedness,
+sufficient commitment generators (`shape.numCons ≤ ck.gens.size`), and exact witness/public-input
+vector lengths (AUD-21). -/
+def commitTChecked (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
+    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness PallasFp)
+    (U2 : R1CSInstance) (W2 : R1CSWitness PallasFp)
+    (rT : PallasFp := 0) : Except String (Array PallasFp × Lurk.Vesta.Affine) := do
+  if !shape.isWellFormed then
+    throw "Vesta.commitTChecked: R1CS shape is not well-formed"
+  if shape.numCons > ck.gens.size then
+    throw s!"Vesta.commitTChecked: undersized commitment key ({ck.gens.size} < {shape.numCons})"
+  if W1.W.size != shape.numAux then
+    throw s!"Vesta.commitTChecked: running W1.W length mismatch ({W1.W.size} vs {shape.numAux})"
+  if W2.W.size != shape.numAux then
+    throw s!"Vesta.commitTChecked: fresh W2.W length mismatch ({W2.W.size} vs {shape.numAux})"
+  if U1.x.size != shape.numPub then
+    throw s!"Vesta.commitTChecked: running U1.x length mismatch ({U1.x.size} vs {shape.numPub})"
+  if U2.x.size != shape.numPub then
+    throw s!"Vesta.commitTChecked: fresh U2.x length mismatch ({U2.x.size} vs {shape.numPub})"
+  if U1.u == PallasFp.zero && U1.x.all (· == PallasFp.zero) && W1.W.all (· == PallasFp.zero) then
+    let T := Array.replicate shape.numCons PallasFp.zero
+    let commT := (ck.h.scalarMul rT).toAffine
+    pure (T, commT)
+  else
+    let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
+    let z2 := R1CSShape.assemble W2.W U2.x
+    let T := computeCrossTermFast shape U1.u z1 z2
+    let commT ← Lurk.Vesta.commitBlindedAffineChecked ck T rT
+    pure (T, commT)
 
 /-- Verify that `(inst, wit)` is a satisfying Vesta-committed standard R1CS pair:
 checks shape well-formedness, generator sufficiency (`shape.numAux ≤ ck.gens.size`), vector sizes,

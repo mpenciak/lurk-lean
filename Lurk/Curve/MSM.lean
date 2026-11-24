@@ -491,7 +491,9 @@ def combineWindows (windowSums : Array Jacobian) (c : Nat) : Jacobian := Id.run 
     acc := acc.add windowSums[w]!
   return acc
 
-/-- Sequential signed-bucket Pippenger MSM on Pallas with explicit window width `c`. -/
+/-- Sequential signed-bucket Pippenger MSM on Pallas with explicit window width `c`.
+Processes `min bases.size scalars.size` pairs; callers must ensure `scalars.size ≤ bases.size`
+(or use `msmSeqWithWindowChecked` to reject trailing scalars, AUD-21). -/
 def msmSeqWithWindow (c : Nat) (bases : Array Affine) (scalars : Array VestaFp) : Jacobian :=
   Id.run do
     let n := min bases.size scalars.size
@@ -506,7 +508,8 @@ def msmSeqWithWindow (c : Nat) (bases : Array Affine) (scalars : Array VestaFp) 
     return combineWindows sums c
 
 /-- Parallel signed-bucket Pippenger MSM on Pallas with explicit window width `c` and `splits`
-point-range sub-tasks per window (each sub-task processes a disjoint slice of packed chunks). -/
+point-range sub-tasks per window (each sub-task processes a disjoint slice of packed chunks).
+Processes `min bases.size scalars.size` pairs; callers must ensure `scalars.size ≤ bases.size`. -/
 def msmWithWindowSplits (c splits : Nat) (bases : Array Affine) (scalars : Array VestaFp) :
     Jacobian :=
   Id.run do
@@ -549,19 +552,46 @@ def msmWithWindowSplits (c splits : Nat) (bases : Array Affine) (scalars : Array
       return combineWindows sums c
 
 /-- Parallel signed-bucket Pippenger MSM on Pallas with explicit window width `c`,
-spawning independent tasks per window (and sub-window slices for large `n`) via `Task.spawn`. -/
+spawning independent tasks per window (and sub-window slices for large `n`) via `Task.spawn`.
+Processes `min bases.size scalars.size` pairs; callers must ensure `scalars.size ≤ bases.size`
+(or use `msmWithWindowChecked`, AUD-21). -/
 def msmWithWindow (c : Nat) (bases : Array Affine) (scalars : Array VestaFp) : Jacobian :=
   let n := min bases.size scalars.size
   let splits := if n >= 32768 then 3 else 1
   msmWithWindowSplits c splits bases scalars
 
 /-- Parallel signed-bucket Pippenger MSM on Pallas with automatic window-width selection.
-Uses sequential execution for tiny inputs (`n < 64`) to avoid task-scheduling overhead. -/
+Uses sequential execution for tiny inputs (`n < 64`) to avoid task-scheduling overhead.
+Processes `min bases.size scalars.size` pairs; callers must ensure `scalars.size ≤ bases.size`
+(or use `msmChecked` to reject silent truncation, AUD-21). -/
 def msm (bases : Array Affine) (scalars : Array VestaFp) : Jacobian :=
   let n := min bases.size scalars.size
   let c := optimalWindowBits n
   if n < 64 then msmSeqWithWindow c bases scalars
   else msmWithWindow c bases scalars
+
+/-- Checked sequential signed-bucket Pippenger MSM on Pallas rejecting `scalars.size > bases.size`
+instead of silently truncating trailing scalars (AUD-21). -/
+def msmSeqWithWindowChecked (c : Nat) (bases : Array Affine) (scalars : Array VestaFp) :
+    Except String Jacobian := do
+  if scalars.size > bases.size then
+    throw s!"Pallas.msmSeqWithWindowChecked: scalar count ({scalars.size}) exceeds base count ({bases.size})"
+  pure (msmSeqWithWindow c bases scalars)
+
+/-- Checked parallel signed-bucket Pippenger MSM on Pallas with explicit window width `c`,
+rejecting `scalars.size > bases.size` (AUD-21). -/
+def msmWithWindowChecked (c : Nat) (bases : Array Affine) (scalars : Array VestaFp) :
+    Except String Jacobian := do
+  if scalars.size > bases.size then
+    throw s!"Pallas.msmWithWindowChecked: scalar count ({scalars.size}) exceeds base count ({bases.size})"
+  pure (msmWithWindow c bases scalars)
+
+/-- Checked parallel signed-bucket Pippenger MSM on Pallas rejecting `scalars.size > bases.size`
+instead of silently truncating trailing scalars (AUD-21). -/
+def msmChecked (bases : Array Affine) (scalars : Array VestaFp) : Except String Jacobian := do
+  if scalars.size > bases.size then
+    throw s!"Pallas.msmChecked: scalar count ({scalars.size}) exceeds base count ({bases.size})"
+  pure (msm bases scalars)
 
 /-- Pack an array of Pallas affine bases into a contiguous `64 * bases.size`-byte `ByteArray`
 (little-endian Montgomery limbs `(x, y)`, with `(0, 0)` encoding infinity) for reuse across
@@ -683,7 +713,9 @@ def msmWindowPrepacked (baseBytes : ByteArray) (chunks : Array ScalarChunk) (c w
   return windowSum.toJacobian
 
 /-- Parallel signed-bucket Pippenger MSM on Pallas using pre-packed `baseBytes` (skipping base
-re-packing on every Pedersen commitment). -/
+re-packing on every Pedersen commitment). Processes `min (baseBytes.size / 64) scalars.size` pairs;
+callers must ensure `baseBytes.size % 64 == 0` and `scalars.size ≤ baseBytes.size / 64` (or use
+`msmPrepackedChecked`, AUD-21). -/
 def msmPrepacked (baseBytes : ByteArray) (scalars : Array VestaFp) : Jacobian := Id.run do
   let n := min (baseBytes.size / 64) scalars.size
   if n == 0 then return Jacobian.inf
@@ -727,6 +759,17 @@ def msmPrepacked (baseBytes : ByteArray) (scalars : Array VestaFp) : Jacobian :=
           idx := idx + 1
       sums := sums.push acc
     return combineWindows sums c
+
+/-- Checked pre-packed Pippenger MSM on Pallas rejecting malformed `baseBytes` (not a multiple of
+64 bytes) or `scalars.size > baseBytes.size / 64` instead of silently truncating (AUD-21). -/
+def msmPrepackedChecked (baseBytes : ByteArray) (scalars : Array VestaFp) :
+    Except String Jacobian := do
+  if baseBytes.size % 64 != 0 then
+    throw s!"Pallas.msmPrepackedChecked: packed base byte length ({baseBytes.size}) is not a multiple of 64"
+  let numBases := baseBytes.size / 64
+  if scalars.size > numBases then
+    throw s!"Pallas.msmPrepackedChecked: scalar count ({scalars.size}) exceeds pre-packed base count ({numBases})"
+  pure (msmPrepacked baseBytes scalars)
 
 end Lurk.Pallas
 
@@ -1041,7 +1084,9 @@ def combineWindows (windowSums : Array Jacobian) (c : Nat) : Jacobian := Id.run 
     acc := acc.add windowSums[w]!
   return acc
 
-/-- Sequential signed-bucket Pippenger MSM on Vesta with explicit window width `c`. -/
+/-- Sequential signed-bucket Pippenger MSM on Vesta with explicit window width `c`.
+Processes `min bases.size scalars.size` pairs; callers must ensure `scalars.size ≤ bases.size`
+(or use `msmSeqWithWindowChecked` to reject trailing scalars, AUD-21). -/
 def msmSeqWithWindow (c : Nat) (bases : Array Affine) (scalars : Array PallasFp) : Jacobian :=
   Id.run do
     let n := min bases.size scalars.size
@@ -1056,7 +1101,8 @@ def msmSeqWithWindow (c : Nat) (bases : Array Affine) (scalars : Array PallasFp)
     return combineWindows sums c
 
 /-- Parallel signed-bucket Pippenger MSM on Vesta with explicit window width `c` and `splits`
-point-range sub-tasks per window (each sub-task processes a disjoint slice of packed chunks). -/
+point-range sub-tasks per window (each sub-task processes a disjoint slice of packed chunks).
+Processes `min bases.size scalars.size` pairs; callers must ensure `scalars.size ≤ bases.size`. -/
 def msmWithWindowSplits (c splits : Nat) (bases : Array Affine) (scalars : Array PallasFp) :
     Jacobian :=
   Id.run do
@@ -1099,19 +1145,46 @@ def msmWithWindowSplits (c splits : Nat) (bases : Array Affine) (scalars : Array
       return combineWindows sums c
 
 /-- Parallel signed-bucket Pippenger MSM on Vesta with explicit window width `c`,
-spawning independent tasks per window (and sub-window slices for large `n`) via `Task.spawn`. -/
+spawning independent tasks per window (and sub-window slices for large `n`) via `Task.spawn`.
+Processes `min bases.size scalars.size` pairs; callers must ensure `scalars.size ≤ bases.size`
+(or use `msmWithWindowChecked`, AUD-21). -/
 def msmWithWindow (c : Nat) (bases : Array Affine) (scalars : Array PallasFp) : Jacobian :=
   let n := min bases.size scalars.size
   let splits := if n >= 32768 then 3 else 1
   msmWithWindowSplits c splits bases scalars
 
 /-- Parallel signed-bucket Pippenger MSM on Vesta with automatic window-width selection.
-Uses sequential execution for tiny inputs (`n < 64`) to avoid task-scheduling overhead. -/
+Uses sequential execution for tiny inputs (`n < 64`) to avoid task-scheduling overhead.
+Processes `min bases.size scalars.size` pairs; callers must ensure `scalars.size ≤ bases.size`
+(or use `msmChecked` to reject silent truncation, AUD-21). -/
 def msm (bases : Array Affine) (scalars : Array PallasFp) : Jacobian :=
   let n := min bases.size scalars.size
   let c := optimalWindowBits n
   if n < 64 then msmSeqWithWindow c bases scalars
   else msmWithWindow c bases scalars
+
+/-- Checked sequential signed-bucket Pippenger MSM on Vesta rejecting `scalars.size > bases.size`
+instead of silently truncating trailing scalars (AUD-21). -/
+def msmSeqWithWindowChecked (c : Nat) (bases : Array Affine) (scalars : Array PallasFp) :
+    Except String Jacobian := do
+  if scalars.size > bases.size then
+    throw s!"Vesta.msmSeqWithWindowChecked: scalar count ({scalars.size}) exceeds base count ({bases.size})"
+  pure (msmSeqWithWindow c bases scalars)
+
+/-- Checked parallel signed-bucket Pippenger MSM on Vesta with explicit window width `c`,
+rejecting `scalars.size > bases.size` (AUD-21). -/
+def msmWithWindowChecked (c : Nat) (bases : Array Affine) (scalars : Array PallasFp) :
+    Except String Jacobian := do
+  if scalars.size > bases.size then
+    throw s!"Vesta.msmWithWindowChecked: scalar count ({scalars.size}) exceeds base count ({bases.size})"
+  pure (msmWithWindow c bases scalars)
+
+/-- Checked parallel signed-bucket Pippenger MSM on Vesta rejecting `scalars.size > bases.size`
+instead of silently truncating trailing scalars (AUD-21). -/
+def msmChecked (bases : Array Affine) (scalars : Array PallasFp) : Except String Jacobian := do
+  if scalars.size > bases.size then
+    throw s!"Vesta.msmChecked: scalar count ({scalars.size}) exceeds base count ({bases.size})"
+  pure (msm bases scalars)
 
 /-- Pack an array of Vesta affine bases into a contiguous `64 * bases.size`-byte `ByteArray`
 (little-endian Montgomery limbs `(x, y)`, with `(0, 0)` encoding infinity) for reuse across
@@ -1233,7 +1306,9 @@ def msmWindowPrepacked (baseBytes : ByteArray) (chunks : Array ScalarChunk) (c w
   return windowSum.toJacobian
 
 /-- Parallel signed-bucket Pippenger MSM on Vesta using pre-packed `baseBytes` (skipping base
-re-packing on every Pedersen commitment). -/
+re-packing on every Pedersen commitment). Processes `min (baseBytes.size / 64) scalars.size` pairs;
+callers must ensure `baseBytes.size % 64 == 0` and `scalars.size ≤ baseBytes.size / 64` (or use
+`msmPrepackedChecked`, AUD-21). -/
 def msmPrepacked (baseBytes : ByteArray) (scalars : Array PallasFp) : Jacobian := Id.run do
   let n := min (baseBytes.size / 64) scalars.size
   if n == 0 then return Jacobian.inf
@@ -1277,5 +1352,16 @@ def msmPrepacked (baseBytes : ByteArray) (scalars : Array PallasFp) : Jacobian :
           idx := idx + 1
       sums := sums.push acc
     return combineWindows sums c
+
+/-- Checked pre-packed Pippenger MSM on Vesta rejecting malformed `baseBytes` (not a multiple of
+64 bytes) or `scalars.size > baseBytes.size / 64` instead of silently truncating (AUD-21). -/
+def msmPrepackedChecked (baseBytes : ByteArray) (scalars : Array PallasFp) :
+    Except String Jacobian := do
+  if baseBytes.size % 64 != 0 then
+    throw s!"Vesta.msmPrepackedChecked: packed base byte length ({baseBytes.size}) is not a multiple of 64"
+  let numBases := baseBytes.size / 64
+  if scalars.size > numBases then
+    throw s!"Vesta.msmPrepackedChecked: scalar count ({scalars.size}) exceeds pre-packed base count ({numBases})"
+  pure (msmPrepacked baseBytes scalars)
 
 end Lurk.Vesta

@@ -252,6 +252,46 @@ private def runPallasTests (expect : String → Bool → IO Unit) : IO Unit := d
     (!badColA.isWellFormed && !badColB.isWellFormed && !badColC.isWellFormed &&
      !Nova.Pallas.isSat badColA ck u2 w2 && !Nova.Pallas.isSatRelaxed badColC ck curU curW)
 
+  -- 7. AUD-21: checked commitment, cross-term, and witness/instance folding guards
+  let isErr {α : Type} : Except String α → Bool
+    | .error _ => true
+    | .ok _ => false
+  let isOkEq {α : Type} [BEq α] (expected : α) : Except String α → Bool
+    | .ok v => v == expected
+    | .error _ => false
+  let smallCkW : Lurk.Pallas.GeneratorParams :=
+    { ck with gens := ck.gens.extract 0 (shape.numAux - 1), packedBases := ByteArray.empty }
+  let smallCkE : Lurk.Pallas.GeneratorParams :=
+    { ck with gens := ck.gens.extract 0 (shape.numCons - 1), packedBases := ByteArray.empty }
+  let (tCur, commTCur) := Nova.Pallas.commitT shape ck curU curW u3 w3 (VestaFp.ofNat 55)
+  let pAud21Ok :=
+    isOkEq #[VestaFp.ofNat 42, VestaFp.ofNat 53]
+      (vecAddScaledChecked #[VestaFp.ofNat 2, VestaFp.ofNat 3] #[VestaFp.ofNat 4, VestaFp.ofNat 5]
+        (VestaFp.ofNat 10)) &&
+    isErr (vecAddScaledChecked #[VestaFp.one] #[VestaFp.one, VestaFp.one] VestaFp.one) &&
+    isOkEq u2 (Nova.Pallas.commitWitnessChecked ck w2 u2.x) &&
+    isErr (Nova.Pallas.commitWitnessChecked smallCkW w2 u2.x) &&
+    isOkEq curU (Nova.Pallas.commitRelaxedWitnessChecked ck curW curU.u curU.x) &&
+    isErr (Nova.Pallas.commitRelaxedWitnessChecked smallCkW curW curU.u curU.x) &&
+    isErr (Nova.Pallas.commitRelaxedWitnessChecked smallCkE curW curU.u curU.x) &&
+    isOkEq (tCur, commTCur) (Nova.Pallas.commitTChecked shape ck curU curW u3 w3 (VestaFp.ofNat 55)) &&
+    -- Undersized ck rejected on BOTH recursive path and zero-U1 base-case fast path
+    isErr (Nova.Pallas.commitTChecked shape smallCkE curU curW u3 w3 0) &&
+    isErr (Nova.Pallas.commitTChecked shape smallCkE uDef wDef u1 w1 0) &&
+    isErr (Nova.Pallas.commitTChecked badShape ck curU curW u3 w3 0) &&
+    isErr (Nova.Pallas.commitTChecked shape ck curU { curW with W := curW.W.pop } u3 w3 0) &&
+    isErr (Nova.Pallas.commitTChecked shape ck curU curW u3 { w3 with W := w3.W.push 0 } 0) &&
+    isErr (Nova.Pallas.commitTChecked shape ck { curU with x := curU.x.pop } curW u3 w3 0) &&
+    isErr (Nova.Pallas.commitTChecked shape ck curU curW { u3 with x := u3.x.push 0 } w3 0) &&
+    isOkEq (curW.fold w3 tCur (VestaFp.ofNat 55) rVesta)
+      (curW.foldChecked w3 tCur (VestaFp.ofNat 55) rVesta) &&
+    isErr (curW.foldChecked { w3 with W := w3.W.pop } tCur 0 rVesta) &&
+    isErr (curW.foldChecked w3 tCur.pop 0 rVesta) &&
+    isOkEq (curU.fold u3 commTCur rVesta) (curU.foldChecked u3 commTCur rVesta) &&
+    isErr (curU.foldChecked { u3 with x := u3.x.pop } commTCur rVesta)
+  expect "AUD-21 Pallas: checked commitWitness/commitRelaxedWitness/commitT/fold/vecAddScaled reject truncation & length mismatches"
+    pAud21Ok
+
 /-! ## Vesta Side Tests (`PallasFp` circuits, `Lurk.Vesta` commitments, `VestaFp` verifier) -/
 
 private def runVestaTests (expect : String → Bool → IO Unit) : IO Unit := do
@@ -435,6 +475,46 @@ private def runVestaTests (expect : String → Bool → IO Unit) : IO Unit := do
   expect "AUD-25 Vesta: isWellFormed rejects out-of-range column indices in A, B, and C"
     (!badColA.isWellFormed && !badColB.isWellFormed && !badColC.isWellFormed &&
      !Nova.Vesta.isSat badColA ck u2 w2 && !Nova.Vesta.isSatRelaxed badColC ck curU curW)
+
+  -- 7. AUD-21: checked commitment, cross-term, and witness/instance folding guards
+  let isErr {α : Type} : Except String α → Bool
+    | .error _ => true
+    | .ok _ => false
+  let isOkEq {α : Type} [BEq α] (expected : α) : Except String α → Bool
+    | .ok v => v == expected
+    | .error _ => false
+  let smallCkW : Lurk.Vesta.GeneratorParams :=
+    { ck with gens := ck.gens.extract 0 (shape.numAux - 1), packedBases := ByteArray.empty }
+  let smallCkE : Lurk.Vesta.GeneratorParams :=
+    { ck with gens := ck.gens.extract 0 (shape.numCons - 1), packedBases := ByteArray.empty }
+  let (tCur, commTCur) := Nova.Vesta.commitT shape ck curU curW u3 w3 (PallasFp.ofNat 55)
+  let vAud21Ok :=
+    isOkEq #[PallasFp.ofNat 42, PallasFp.ofNat 53]
+      (vecAddScaledChecked #[PallasFp.ofNat 2, PallasFp.ofNat 3] #[PallasFp.ofNat 4, PallasFp.ofNat 5]
+        (PallasFp.ofNat 10)) &&
+    isErr (vecAddScaledChecked #[PallasFp.one] #[PallasFp.one, PallasFp.one] PallasFp.one) &&
+    isOkEq u2 (Nova.Vesta.commitWitnessChecked ck w2 u2.x) &&
+    isErr (Nova.Vesta.commitWitnessChecked smallCkW w2 u2.x) &&
+    isOkEq curU (Nova.Vesta.commitRelaxedWitnessChecked ck curW curU.u curU.x) &&
+    isErr (Nova.Vesta.commitRelaxedWitnessChecked smallCkW curW curU.u curU.x) &&
+    isErr (Nova.Vesta.commitRelaxedWitnessChecked smallCkE curW curU.u curU.x) &&
+    isOkEq (tCur, commTCur) (Nova.Vesta.commitTChecked shape ck curU curW u3 w3 (PallasFp.ofNat 55)) &&
+    -- Undersized ck rejected on BOTH recursive path and zero-U1 base-case fast path
+    isErr (Nova.Vesta.commitTChecked shape smallCkE curU curW u3 w3 0) &&
+    isErr (Nova.Vesta.commitTChecked shape smallCkE uDef wDef u1 w1 0) &&
+    isErr (Nova.Vesta.commitTChecked badShape ck curU curW u3 w3 0) &&
+    isErr (Nova.Vesta.commitTChecked shape ck curU { curW with W := curW.W.pop } u3 w3 0) &&
+    isErr (Nova.Vesta.commitTChecked shape ck curU curW u3 { w3 with W := w3.W.push 0 } 0) &&
+    isErr (Nova.Vesta.commitTChecked shape ck { curU with x := curU.x.pop } curW u3 w3 0) &&
+    isErr (Nova.Vesta.commitTChecked shape ck curU curW { u3 with x := u3.x.push 0 } w3 0) &&
+    isOkEq (curW.fold w3 tCur (PallasFp.ofNat 55) rPallas)
+      (curW.foldChecked w3 tCur (PallasFp.ofNat 55) rPallas) &&
+    isErr (curW.foldChecked { w3 with W := w3.W.pop } tCur 0 rPallas) &&
+    isErr (curW.foldChecked w3 tCur.pop 0 rPallas) &&
+    isOkEq (curU.fold u3 commTCur rPallas) (curU.foldChecked u3 commTCur rPallas) &&
+    isErr (curU.foldChecked { u3 with x := u3.x.pop } commTCur rPallas)
+  expect "AUD-21 Vesta: checked commitWitness/commitRelaxedWitness/commitT/fold/vecAddScaled reject truncation & length mismatches"
+    vAud21Ok
 
 private def perturbMatrixCoeff {F : Type} [PrimeField F] (m : Array (Row F)) : Array (Row F) := Id.run do
   for i in [:m.size] do

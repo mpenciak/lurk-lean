@@ -312,6 +312,84 @@ def run : IO Nat := do
   expect "AUD-25: Vesta  hashToCurveWithParams returns none on exhaustion (no Affine.generator fallback) & generateChecked works"
     (vHashNoneOk && vGenCheckedOk)
 
+  -- 8. AUD-21: checked MSM & Pedersen entrypoints reject silent vector truncation (scalars.size > bases.size)
+  let isErr {α : Type} : Except String α → Bool
+    | .error _ => true
+    | .ok _ => false
+  let pBases16 := pBases.extract 0 16
+  let pScalars10 := pScalars.extract 0 10
+  let pScalars16 := pScalars.extract 0 16
+  let pScalars17 := pScalars.extract 0 17
+  let pPacked16 := Pallas.packBases pBases16
+  let pParams16Unpacked : Pallas.GeneratorParams := { pParams16 with packedBases := ByteArray.empty }
+  let pAud21Ok :=
+    (match Pallas.msmChecked pBases16 pScalars16 with
+     | .ok r => r.eq (Pallas.msm pBases16 pScalars16)
+     | .error _ => false) &&
+    (match Pallas.msmChecked pBases16 pScalars10 with
+     | .ok r => r.eq (Pallas.msm pBases16 pScalars10)
+     | .error _ => false) &&
+    (match Pallas.msmPrepackedChecked pPacked16 pScalars10 with
+     | .ok r => r.eq (Pallas.msmPrepacked pPacked16 pScalars10)
+     | .error _ => false) &&
+    isErr (Pallas.msmChecked pBases16 pScalars17) &&
+    isErr (Pallas.msmWithWindowChecked 4 pBases16 pScalars17) &&
+    isErr (Pallas.msmSeqWithWindowChecked 4 pBases16 pScalars17) &&
+    isErr (Pallas.msmPrepackedChecked pPacked16 pScalars17) &&
+    isErr (Pallas.msmPrepackedChecked (pPacked16.push 0) pScalars10) &&
+    (match Pallas.commitChecked pParams16 pScalars10 with
+     | .ok r => r.eq (Pallas.commit pParams16 pScalars10)
+     | .error _ => false) &&
+    (match Pallas.commitBlindedAffineChecked pParams16 pScalars16 r1P with
+     | .ok r => r == Pallas.commitBlindedAffine pParams16 pScalars16 r1P
+     | .error _ => false) &&
+    (match Pallas.commitBlindedAffineChecked pParams16Unpacked pScalars16 r1P with
+     | .ok r => r == Pallas.commitBlindedAffine pParams16Unpacked pScalars16 r1P
+     | .error _ => false) &&
+    isErr (Pallas.commitChecked pParams16 pScalars17) &&
+    isErr (Pallas.commitBlindedChecked pParams16 pScalars17 r1P) &&
+    isErr (Pallas.commitAffineChecked pParams16 pScalars17) &&
+    isErr (Pallas.commitBlindedAffineChecked pParams16 pScalars17 r1P) &&
+    isErr (Pallas.commitChecked pParams16Unpacked pScalars17)
+  expect "AUD-21: Pallas checked MSM & Pedersen APIs accept ≤ bases and reject > bases / unaligned packedBases" pAud21Ok
+
+  let vBases16 := vBases.extract 0 16
+  let vScalars10 := vScalars.extract 0 10
+  let vScalars16 := vScalars.extract 0 16
+  let vScalars17 := vScalars.extract 0 17
+  let vPacked16 := Vesta.packBases vBases16
+  let vParams16Unpacked : Vesta.GeneratorParams := { vParams16 with packedBases := ByteArray.empty }
+  let vAud21Ok :=
+    (match Vesta.msmChecked vBases16 vScalars16 with
+     | .ok r => r.eq (Vesta.msm vBases16 vScalars16)
+     | .error _ => false) &&
+    (match Vesta.msmChecked vBases16 vScalars10 with
+     | .ok r => r.eq (Vesta.msm vBases16 vScalars10)
+     | .error _ => false) &&
+    (match Vesta.msmPrepackedChecked vPacked16 vScalars10 with
+     | .ok r => r.eq (Vesta.msmPrepacked vPacked16 vScalars10)
+     | .error _ => false) &&
+    isErr (Vesta.msmChecked vBases16 vScalars17) &&
+    isErr (Vesta.msmWithWindowChecked 4 vBases16 vScalars17) &&
+    isErr (Vesta.msmSeqWithWindowChecked 4 vBases16 vScalars17) &&
+    isErr (Vesta.msmPrepackedChecked vPacked16 vScalars17) &&
+    isErr (Vesta.msmPrepackedChecked (vPacked16.push 0) vScalars10) &&
+    (match Vesta.commitChecked vParams16 vScalars10 with
+     | .ok r => r.eq (Vesta.commit vParams16 vScalars10)
+     | .error _ => false) &&
+    (match Vesta.commitBlindedAffineChecked vParams16 vScalars16 r1V with
+     | .ok r => r == Vesta.commitBlindedAffine vParams16 vScalars16 r1V
+     | .error _ => false) &&
+    (match Vesta.commitBlindedAffineChecked vParams16Unpacked vScalars16 r1V with
+     | .ok r => r == Vesta.commitBlindedAffine vParams16Unpacked vScalars16 r1V
+     | .error _ => false) &&
+    isErr (Vesta.commitChecked vParams16 vScalars17) &&
+    isErr (Vesta.commitBlindedChecked vParams16 vScalars17 r1V) &&
+    isErr (Vesta.commitAffineChecked vParams16 vScalars17) &&
+    isErr (Vesta.commitBlindedAffineChecked vParams16 vScalars17 r1V) &&
+    isErr (Vesta.commitChecked vParams16Unpacked vScalars17)
+  expect "AUD-21: Vesta  checked MSM & Pedersen APIs accept ≤ bases and reject > bases / unaligned packedBases" vAud21Ok
+
   failed.get
 
 end Tests.CurveMSM
