@@ -19,13 +19,15 @@ standard Lean axioms only:
 2. **`RecursiveSNARK.verify` and `verifyChecked` exact specifications**:
    - `IVCVerifyProp`, `RecursiveSNARK.verify_eq_ok_iff`, and `RecursiveSNARK.verifyChecked_eq_ok_iff`.
 3. **End-to-end multi-step `RecursiveSNARK` completeness**:
-   - Under `CompiledPublicParams step pp`, `LawfulStepCircuit step stepSpec` (with deterministic
-     `stepSpec.post`), `Pallas.PedersenHomomorphic pp.ckPrimary`,
-     `Vesta.PedersenHomomorphic pp.ckSecondary`, and the `AUD-20` / `D39` step-count bound
-     `numSteps * 2 ^ 128 < min(Pasta.p, Pasta.q)`, proves:
-     - `RecursiveSNARK.init_complete` (base step `0 → 1`),
-     - `RecursiveSNARK.step_complete` (recursive step `k → k + 1`),
-     - `RecursiveSNARK.proveSteps_complete` (arbitrary `numSteps ≥ 1` multi-step induction),
+   - Under `CompiledPublicParams step pp`, `LawfulStepCircuit step stepSpec`,
+     `Pallas.PedersenHomomorphic pp.ckPrimary`, `Vesta.PedersenHomomorphic pp.ckSecondary`, and
+     the `AUD-20` / `D39` step-count bound `numSteps * 2 ^ 128 < min(Pasta.p, Pasta.q)`, proves
+     the shared `ExactHonestStep` completeness core (`D78`, without requiring `StepDeterministic`):
+     - `RecursiveSNARK.init_complete_exact` (base step `0 → 1`),
+     - `RecursiveSNARK.step_complete_exact` (recursive step `k → k + 1`),
+     - `RecursiveSNARK.proveSteps_complete_exact` (arbitrary `numSteps ≥ 1` multi-step induction),
+     and derives the `StepDeterministic` corollaries `RecursiveSNARK.init_complete`,
+     `RecursiveSNARK.step_complete`, and `RecursiveSNARK.proveSteps_complete`,
      establishing `IVCInvariant` (`CycleRunningValid`, `isSatRelaxed`, D62 `ri1`/`ri2` hash chain,
      `StepChain stepSpec.post numSteps z0 snark.zi`) and both
      `RecursiveSNARK.verify pp snark numSteps z0 = .ok snark.zi` and
@@ -254,11 +256,6 @@ theorem ImpliesStepChain.toStepChain {α : Type} {pre : α → Prop} {post : α 
 
 /-! ### `PublicParams` Specifications -/
 
-/-- Determinism of a step specification: each input state `z` admits at most one valid next state. -/
-def StepDeterministic {arity : Nat} {UserH : Type}
-    (stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)) : Prop :=
-  ∀ z z₁ z₂, stepSpec.post z z₁ → stepSpec.post z z₂ → z₁ = z₂
-
 /-- Formal characterization of a `PublicParams` record compiled for a given user step circuit `step`
 (as produced by `PublicParams.setupWithAdvice step`). -/
 structure CompiledPublicParams {arity : Nat} {UserH : Type}
@@ -444,6 +441,50 @@ theorem evalStep_post {arity : Nat} {UserH : Type}
   rw [hComp.stepOut]
   rw [evalShape_vec, encodePub_vec_eq] at hpost
   exact hpost
+
+/-- Under `CompiledPublicParams step pp` and `LawfulStepCircuit step stepSpec`, any
+`ExactHonestStep step adv z zNext` implies `pp.evalStep adv z = zNext` (and `stepSpec.post z zNext`
+when `stepSpec.pre z` holds). -/
+theorem evalStep_exact {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    {pp : PublicParams arity UserH}
+    (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
+    {adv : UserH} {z zNext : Vector VestaFp arity}
+    (hExact : ExactHonestStep step adv z zNext) :
+    pp.evalStep adv z = zNext ∧ (stepSpec.pre z → stepSpec.post z zNext) := by
+  have hcompOps : compileOps arity
+      ((step.synthesize id (PubShape.pubWires (T := Vec arity) 0)).ops 0) = .ok pp.compiledStep := by
+    have h := hComp.stepComp
+    unfold compileWithPubShape Circuit.compile at h
+    simpa [pubWidth_vec] using h
+  obtain ⟨_, _, hwit, _, _, _, _, _⟩ := compileOps_spec hcompOps
+  let wires : Vector (Lin VestaFp) arity := PubShape.pubWires (T := Vec arity) 0
+  let ops := (step.synthesize id wires).ops 0
+  let pub := PubShape.encodePub (T := Vec arity) z
+  let aux := pp.compiledStep.witgen adv pub
+  let env := Env.ofArrays pub aux
+  have hauxEq : aux = (extractWitness ops).foldl (runWitStep adv pub) #[] := by
+    change pp.compiledStep.witness.foldl (runWitStep adv pub) #[] = _
+    rw [← Array.foldl_toList, hwit]
+  have hcausal : OpsCausal 0 ops :=
+    (hStep.verified_standalone.2 0 wires
+      (by intro i hi; simp [wires, PubShape.pubWires, allWires_single])).1
+  have hsteps : StepsHonest adv env 0 (extractWitness ops) := by
+    have h1 := foldl_runWitStep_stepsHonest adv pub (extractWitness ops) #[]
+      ((opsCausal_iff_witStepsCausal 0 ops).mp hcausal)
+    simpa [env, hauxEq] using h1
+  have hh : Honest adv env 0 ops := (honest_iff_stepsHonest adv env 0 ops).mpr hsteps
+  have heval : evalShape (In := Vec arity) env wires = z :=
+    LawfulPubShape.evalShape_pubWires_encodePub (T := Vec arity) z aux
+  obtain ⟨hc, hout⟩ := hExact id 0 adv env wires rfl heval hh
+  have hev : pp.evalStep adv z = zNext := by
+    unfold PublicParams.evalStep
+    rw [hComp.stepOut, ← encodePub_vec_eq z]
+    simpa [evalShape_vec, env, pub, aux, wires] using hout
+  refine ⟨hev, fun hpre => ?_⟩
+  have hpost := hStep.verified_standalone.1.1 0 env wires (heval.symm ▸ hpre) hc
+  rwa [heval, hout] at hpost
 
 end PublicParams
 
@@ -711,23 +752,25 @@ private theorem compiledSecondary_witgen_size
   unfold compileSecondaryAugmented compileWithPubShape Circuit.compile at hcomp
   exact compileOps_witgen_size hcomp adv pub
 
-/-- **Base-step (`0 → 1`) completeness of `RecursiveSNARK.init` / `proveStep`**:
-under `CompiledPublicParams`, `LawfulStepCircuit` (deterministic), and `PedersenHomomorphic` on
-both keys, `RecursiveSNARK.init` succeeds and produces a `RecursiveSNARK` satisfying `IVCInvariant`
-at step `1` (hence passing both `verify` and `verifyChecked`). -/
-theorem init_complete {arity : Nat} {UserH : Type}
+/-- **Base-step (`0 → 1`) completeness of `RecursiveSNARK.init` / `proveStep` under `ExactHonestStep`**
+(`D78`, without requiring `StepDeterministic`): under `CompiledPublicParams`, `LawfulStepCircuit`,
+`PedersenHomomorphic` on both keys, `stepSpec.pre z0`, and `ExactHonestStep step userAdvice z0 z1`,
+`RecursiveSNARK.init` succeeds and produces a `RecursiveSNARK` with `snark.zi = z1` satisfying
+`IVCInvariant` at step `1` (hence passing both `verify` and `verifyChecked`). -/
+theorem init_complete_exact {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
     {pp : PublicParams arity UserH}
     (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
-    (hDet : StepDeterministic stepSpec)
     (hPed1 : Pallas.PedersenHomomorphic pp.ckPrimary)
     (hPed2 : Vesta.PedersenHomomorphic pp.ckSecondary)
-    (z0 : Vector VestaFp arity) (userAdvice : UserH)
-    (hPre : stepSpec.pre z0) (hAdv : stepSpec.advice userAdvice z0)
+    (z0 z1 : Vector VestaFp arity) (userAdvice : UserH)
+    (hPre : stepSpec.pre z0)
+    (hExact : ExactHonestStep step userAdvice z0 z1)
     (blinding : BlindingSchedule := {}) :
     ∃ snark : RecursiveSNARK arity,
       init pp z0 userAdvice blinding = .ok snark ∧
+      snark.zi = z1 ∧
       IVCInvariant stepSpec pp z0 1 snark := by
   have hval := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
   obtain ⟨_, hwf1, hwf2, hck1Ge, _, hck2Ge, _, _, _, _⟩ := hval
@@ -739,9 +782,10 @@ theorem init_complete {arity : Nat} {UserH : Type}
     le_trans (Nat.le_max_left _ _) hck1Ge
   have hAux2 : pp.shapeSecondary.numAux ≤ pp.ckSecondary.gens.size :=
     le_trans (Nat.le_max_left _ _) hck2Ge
-  -- Step evaluation zNext = evalStep
+  -- Step evaluation zNext = evalStep = z1
+  obtain ⟨rfl, hPostFn⟩ := PublicParams.evalStep_exact hComp hStep hExact
+  have hPost : stepSpec.post z0 (pp.evalStep userAdvice z0) := hPostFn hPre
   set zNext := pp.evalStep userAdvice z0
-  have hPost : stepSpec.post z0 zNext := PublicParams.evalStep_post hComp hStep hPre hAdv
   -- Base default running instances & witnesses
   set rU1 := Pallas.RelaxedR1CSInstance.default 2
   set rW1 := RelaxedR1CSWitness.default (F := VestaFp) pp.shapePrimary
@@ -758,16 +802,14 @@ theorem init_complete {arity : Nat} {UserH : Type}
   set pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, VestaFp.zero]
   set adv1 : PrimaryAdvice arity UserH :=
     PrimaryAdvice.mkBase userAdvice pp.digest.primary z0 blinding.rNext1
-  have hadv1 : primaryAugmentedAdvice stepSpec adv1 #v[h1Out, 0] := by
-    refine primaryAugmentedAdvice_mkBase userAdvice pp.digest.primary z0 blinding.rNext1 h1Out
-      hPre hAdv (fun z' hpost' => ?_)
-    have hzeq : z' = zNext := hDet z0 z' zNext hpost' hPost
-    subst hzeq
+  have hadv1 : exactPrimaryAdvice step adv1 zNext #v[h1Out, 0] := by
+    refine exactPrimaryAdvice_mkBase userAdvice pp.digest.primary z0 zNext blinding.rNext1 h1Out
+      hExact ?_
     have hdef2 : rU2.toCycleInstance = defaultCycleRelaxedInstance (F := VestaFp) 2 4 :=
       Vesta.toCycleInstanceWith_default 2
     rw [← hdef2]
   have hprimSatC : pp.compiledPrimary.isSat adv1 pub1 = true :=
-    compilePrimaryAugmented_complete hStep hComp.primComp hadv1
+    compilePrimaryAugmented_complete_exact hStep hComp.primComp hadv1
   set W1 := pp.compiledPrimary.witgen adv1 pub1
   have hW1_sz : W1.size = pp.shapePrimary.numAux := by
     rw [hComp.shapePrim]; exact compiledPrimary_witgen_size hStep hComp.primComp adv1 pub1
@@ -887,7 +929,7 @@ theorem init_complete {arity : Nat} {UserH : Type}
     rU1 := rU1', rW1 := rW1', rU2, rW2, l_u2, l_w2,
     z0, zi := zNext, i := 1, ri1 := blinding.rNext1, ri2 := blinding.rNext2
   }
-  refine ⟨snark, ?_, ?_⟩
+  refine ⟨snark, ?_, rfl, ?_⟩
   · unfold init proveStep
     have h1ge : ¬ 1 * 2 ^ nifsChallBits ≥ min Pasta.p Pasta.q := by
       have h := two_pow_128_lt_min_pasta; omega
@@ -926,6 +968,31 @@ theorem init_complete {arity : Nat} {UserH : Type}
     · dsimp only [snark]
       have hu0 : rU2.u.toNat = 0 := FieldModel.toNat_zero (F := PallasFp)
       omega
+
+/-- **Base-step (`0 → 1`) completeness of `RecursiveSNARK.init` / `proveStep`**:
+under `CompiledPublicParams`, `LawfulStepCircuit` (deterministic), and `PedersenHomomorphic` on
+both keys, `RecursiveSNARK.init` succeeds and produces a `RecursiveSNARK` satisfying `IVCInvariant`
+at step `1` (hence passing both `verify` and `verifyChecked`). -/
+theorem init_complete {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    {pp : PublicParams arity UserH}
+    (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
+    (hDet : StepDeterministic stepSpec)
+    (hPed1 : Pallas.PedersenHomomorphic pp.ckPrimary)
+    (hPed2 : Vesta.PedersenHomomorphic pp.ckSecondary)
+    (z0 : Vector VestaFp arity) (userAdvice : UserH)
+    (hPre : stepSpec.pre z0) (hAdv : stepSpec.advice userAdvice z0)
+    (blinding : BlindingSchedule := {}) :
+    ∃ snark : RecursiveSNARK arity,
+      init pp z0 userAdvice blinding = .ok snark ∧
+      IVCInvariant stepSpec pp z0 1 snark := by
+  have hExact : ExactHonestStep step userAdvice z0 (pp.evalStep userAdvice z0) :=
+    hStep.exactHonestStep_of_det hDet hPre hAdv (PublicParams.evalStep_post hComp hStep hPre hAdv)
+  obtain ⟨snark, hok, _, hinv⟩ :=
+    init_complete_exact hComp hStep hPed1 hPed2 z0 (pp.evalStep userAdvice z0) userAdvice
+      hPre hExact blinding
+  exact ⟨snark, hok, hinv⟩
 
 private theorem except_bind_ok_step {ε α β : Type} {x : Except ε α} {a : α}
     {f : α → Except ε β} {r : Except ε β} (hx : x = .ok a) (hf : f a = r) :
@@ -1087,26 +1154,28 @@ private theorem proveStep_recursive_eval {arity : Nat} {UserH : Type}
   refine except_bind_ok_step hFoldW2 ?_
   rfl
 
-/-- **Recursive-step (`k → k + 1`) completeness of `RecursiveSNARK.step` / `proveStep`**:
-given `IVCInvariant` at step `k ≥ 1`, `(k + 1) * 2 ^ 128 < min(Pasta.p, Pasta.q)`, and valid step
-precondition/advice at `snark.zi`, `RecursiveSNARK.step` succeeds and produces `snark'` satisfying
-`IVCInvariant` at step `k + 1`. -/
-theorem step_complete {arity : Nat} {UserH : Type}
+/-- **Recursive-step (`k → k + 1`) completeness of `RecursiveSNARK.step` / `proveStep` under
+`ExactHonestStep`** (`D78`, without requiring `StepDeterministic`): given `IVCInvariant` at step
+`k ≥ 1`, `(k + 1) * 2 ^ 128 < min(Pasta.p, Pasta.q)`, `stepSpec.pre snark.zi`, and
+`ExactHonestStep step userAdvice snark.zi zNext`, `RecursiveSNARK.step` succeeds and produces
+`snark'` with `snark'.zi = zNext` satisfying `IVCInvariant` at step `k + 1`. -/
+theorem step_complete_exact {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
     {pp : PublicParams arity UserH}
     (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
-    (hDet : StepDeterministic stepSpec)
     (hPed1 : Pallas.PedersenHomomorphic pp.ckPrimary)
     (hPed2 : Vesta.PedersenHomomorphic pp.ckSecondary)
-    {z0 : Vector VestaFp arity} {k : Nat} {snark : RecursiveSNARK arity}
+    {z0 zNext : Vector VestaFp arity} {k : Nat} {snark : RecursiveSNARK arity}
     (hinv : IVCInvariant stepSpec pp z0 k snark)
     (hNoWrapNext : (k + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
     (userAdvice : UserH)
-    (hPre : stepSpec.pre snark.zi) (hAdv : stepSpec.advice userAdvice snark.zi)
+    (hPre : stepSpec.pre snark.zi)
+    (hExact : ExactHonestStep step userAdvice snark.zi zNext)
     (blinding : BlindingSchedule := {}) :
     ∃ snark' : RecursiveSNARK arity,
       RecursiveSNARK.step pp snark userAdvice blinding = .ok snark' ∧
+      snark'.zi = zNext ∧
       IVCInvariant stepSpec pp z0 (k + 1) snark' := by
   have hval := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
   obtain ⟨_, hwf1, hwf2, hck1Ge, _, hck2Ge, _, _, _, _⟩ := hval
@@ -1179,9 +1248,11 @@ theorem step_complete {arity : Nat} {UserH : Type}
     rw [hceq]
     exact hPed2.commitBlindedAffine_isOnCurve T2 blinding.rT2 (hT2_sz ▸ hCons2)
   -- 2. User step evaluation & Primary augmented circuit completeness at i = k ≥ 1
-  set zNext := pp.evalStep userAdvice snark.zi
-  have hPost : stepSpec.post snark.zi zNext := PublicParams.evalStep_post hComp hStep hPre hAdv
-  set h1Out := ivcHashPrimary pp.digest.primary (k + 1) snark.z0 zNext
+  obtain ⟨hevalEq, hPostFn⟩ := PublicParams.evalStep_exact hComp hStep hExact
+  have hPost : stepSpec.post snark.zi zNext := hPostFn hPre
+  set zNextEval := pp.evalStep userAdvice snark.zi
+  have hzNextEq : zNextEval = zNext := hevalEq
+  set h1Out := ivcHashPrimary pp.digest.primary (k + 1) snark.z0 zNextEval
     rU2'.toCycleInstance blinding.rNext1
   set secFwd : VestaFp := VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat
   set pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, secFwd]
@@ -1192,13 +1263,13 @@ theorem step_complete {arity : Nat} {UserH : Type}
     commT2 := commT2.toCurvePoint, ri := snark.ri1, rNext := blinding.rNext1
   }
   have hikV_ne : VestaFp.ofNat k ≠ (0 : VestaFp) := vestaFp_ofNat_ne_zero hk_pos hk_lt_q
-  have hadv1 : primaryAugmentedAdvice stepSpec adv1 #v[h1Out, secFwd] := by
+  have hadv1 : exactPrimaryAdvice step adv1 zNextEval #v[h1Out, secFwd] := by
     refine ⟨fun h0 => absurd h0 hikV_ne, fun _ => ?_,
       Vesta.cycleRunningValid_toCycleInstanceWith hinv.rU2_commW_onCurve hinv.rU2_commE_onCurve,
       fun j hj => (Vesta.toCycleInstanceWith_relaxed_x_canonical snark.rU2 j hj).2,
       ⟨Vesta.onCurve_toCurvePoint hinv.l_u2_commW_onCurve, Vesta.onCurve_toCurvePoint hcommT2_on⟩,
       fun j hj => Vesta.toCycleInstanceWith_r1cs_x_canonical snark.l_u2 j hj,
-      hPre, hAdv, fun z' hpost' => ?_, ?_⟩
+      hzNextEq.symm ▸ hExact, ?_, ?_⟩
     · -- adv1.u2.x[0] = (primaryIVCHashOut ...).hLimbs
       simp only [adv1, Vesta.R1CSInstance.toCycleInstance, Vesta.R1CSInstance.toCycleInstanceWith,
         Vector.getElem_ofFn, hinv.z0_eq]
@@ -1214,8 +1285,6 @@ theorem step_complete {arity : Nat} {UserH : Type}
       exact (primaryIVCHashOut_hLimbs_eq pp.digest.primary (VestaFp.ofNat k) z0 snark.zi
         snark.rU2.toCycleInstance snark.ri1).symm
     · -- pubIO[0] = (primaryIVCHashOut ppDigest (k + 1) ...).hNative
-      have hzeq : z' = zNext := hDet snark.zi z' zNext hpost' hPost
-      subst hzeq
       simp only [adv1, primaryNextU2, hikV_ne, ↓reduceIte, vestaFp_ofNat_add_one,
         primaryIVCHashOut_ofNat, ← hrU2'_cyc]
       rfl
@@ -1228,7 +1297,7 @@ theorem step_complete {arity : Nat} {UserH : Type}
         (lt_trans hltP (by decide : Pasta.p < (2 ^ 64) ^ 4))]
       rfl
   have hprimSatC : pp.compiledPrimary.isSat adv1 pub1 = true :=
-    compilePrimaryAugmented_complete hStep hComp.primComp hadv1
+    compilePrimaryAugmented_complete_exact hStep hComp.primComp hadv1
   set W1 := pp.compiledPrimary.witgen adv1 pub1
   have hW1_sz : W1.size = pp.shapePrimary.numAux := by
     rw [hComp.shapePrim]; exact compiledPrimary_witgen_size hStep hComp.primComp adv1 pub1
@@ -1313,7 +1382,7 @@ theorem step_complete {arity : Nat} {UserH : Type}
   }
   have hikP_ne : PallasFp.ofNat k ≠ (0 : PallasFp) := pallasFp_ofNat_ne_zero hk_pos hk_lt_p
   have hh1Out_lt : h1Out.toNat < 2 ^ novaHashBits :=
-    (primaryIVCHashOut_props pp.digest.primary (VestaFp.ofNat (k + 1)) snark.z0 zNext
+    (primaryIVCHashOut_props pp.digest.primary (VestaFp.ofNat (k + 1)) snark.z0 zNextEval
       rU2'.toCycleInstance blinding.rNext1).2.2
   have hpub2_0_toNat : (PallasFp.ofNat h1Out.toNat).toNat = h1Out.toNat := by
     rw [PallasFp.toNat_natCast, Nat.mod_eq_of_lt (lt_trans hh1Out_lt two_pow_250_lt_p)]
@@ -1381,9 +1450,9 @@ theorem step_complete {arity : Nat} {UserH : Type}
     hPed2.commitBlindedAffine_isOnCurve W2 blinding.rW2 (hW2_sz ▸ hAux2)
   let snark' : RecursiveSNARK arity := {
     rU1 := rU1', rW1 := rW1', rU2 := rU2', rW2 := rW2', l_u2, l_w2,
-    z0 := snark.z0, zi := zNext, i := k + 1, ri1 := blinding.rNext1, ri2 := blinding.rNext2
+    z0 := snark.z0, zi := zNextEval, i := k + 1, ri1 := blinding.rNext1, ri2 := blinding.rNext2
   }
-  refine ⟨snark', ?_, ?_⟩
+  refine ⟨snark', ?_, hzNextEq, ?_⟩
   · have hsi := hinv.step_eq
     have hev := proveStep_recursive_eval pp snark userAdvice blinding
       (hsi ▸ hk_pos) (hsi ▸ hNoWrapNext)
@@ -1400,7 +1469,7 @@ theorem step_complete {arity : Nat} {UserH : Type}
       by rw [← hinv.z0_eq]; exact encodePub_vec2_getD0 _ _,
       encodePub_vec2_getD1 _ _,
       hrU1'_sat, hrU2'_sat, hl_u2_sat,
-      StepChain.succ hinv.chain hPost⟩
+      StepChain.succ hinv.chain (show stepSpec.post snark.zi zNextEval from hzNextEq.symm ▸ hPost)⟩
     · dsimp only [snark']
       have hr1lt : r1.toNat < 2 ^ nifsChallBits := Pallas.NIFS.challenge_lt ..
       have hlt := hinv.rU1_u_lt
@@ -1417,6 +1486,33 @@ theorem step_complete {arity : Nat} {UserH : Type}
       simp only [Nat.add_sub_cancel]
       omega
 
+/-- **Recursive-step (`k → k + 1`) completeness of `RecursiveSNARK.step` / `proveStep`**:
+given `IVCInvariant` at step `k ≥ 1`, `(k + 1) * 2 ^ 128 < min(Pasta.p, Pasta.q)`, and valid step
+precondition/advice at `snark.zi`, `RecursiveSNARK.step` succeeds and produces `snark'` satisfying
+`IVCInvariant` at step `k + 1`. -/
+theorem step_complete {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    {pp : PublicParams arity UserH}
+    (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
+    (hDet : StepDeterministic stepSpec)
+    (hPed1 : Pallas.PedersenHomomorphic pp.ckPrimary)
+    (hPed2 : Vesta.PedersenHomomorphic pp.ckSecondary)
+    {z0 : Vector VestaFp arity} {k : Nat} {snark : RecursiveSNARK arity}
+    (hinv : IVCInvariant stepSpec pp z0 k snark)
+    (hNoWrapNext : (k + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (userAdvice : UserH)
+    (hPre : stepSpec.pre snark.zi) (hAdv : stepSpec.advice userAdvice snark.zi)
+    (blinding : BlindingSchedule := {}) :
+    ∃ snark' : RecursiveSNARK arity,
+      RecursiveSNARK.step pp snark userAdvice blinding = .ok snark' ∧
+      IVCInvariant stepSpec pp z0 (k + 1) snark' := by
+  have hExact : ExactHonestStep step userAdvice snark.zi (pp.evalStep userAdvice snark.zi) :=
+    hStep.exactHonestStep_of_det hDet hPre hAdv (PublicParams.evalStep_post hComp hStep hPre hAdv)
+  obtain ⟨snark', hok, _, hinv'⟩ :=
+    step_complete_exact hComp hStep hPed1 hPed2 hinv hNoWrapNext userAdvice hPre hExact blinding
+  exact ⟨snark', hok, hinv'⟩
+
 /-- Iterate `RecursiveSNARK.init` followed by `extraSteps` calls to `RecursiveSNARK.step`
 using per-step user advice `advs` and blinding schedules `blinds` (total `extraSteps + 1` steps). -/
 def proveSteps {arity : Nat} {UserH : Type}
@@ -1427,6 +1523,60 @@ def proveSteps {arity : Nat} {UserH : Type}
   | m + 1 => do
       let prev ← proveSteps pp z0 advs blinds m
       step pp prev (advs (m + 1)) (blinds (m + 1))
+
+/-- **End-to-end multi-step `RecursiveSNARK` completeness under `ExactHonestStep`** (`D78`,
+without requiring `StepDeterministic`): along any trajectory `traj : Nat → Vector VestaFp arity`
+satisfying `stepSpec.pre (traj j)` and `ExactHonestStep step (advs j) (traj j) (traj (j + 1))`
+for each `j ≤ extraSteps`, and `AUD-20` (`(extraSteps + 1) * 2 ^ 128 < min(p, q)`), `proveSteps`
+succeeds and produces `snark` with `snark.zi = traj (extraSteps + 1)`, `IVCInvariant`, and
+acceptance under both `verify` and `verifyChecked`. -/
+theorem proveSteps_complete_exact {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    {pp : PublicParams arity UserH}
+    (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
+    (hPed1 : Pallas.PedersenHomomorphic pp.ckPrimary)
+    (hPed2 : Vesta.PedersenHomomorphic pp.ckSecondary)
+    (traj : Nat → Vector VestaFp arity)
+    (advs : Nat → UserH) (blinds : Nat → BlindingSchedule)
+    (extraSteps : Nat)
+    (hPre : ∀ j, j ≤ extraSteps → stepSpec.pre (traj j))
+    (hExact : ∀ j, j ≤ extraSteps → ExactHonestStep step (advs j) (traj j) (traj (j + 1)))
+    (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q) :
+    ∃ snark : RecursiveSNARK arity,
+      proveSteps pp (traj 0) advs blinds extraSteps = .ok snark ∧
+      snark.zi = traj (extraSteps + 1) ∧
+      IVCInvariant stepSpec pp (traj 0) (extraSteps + 1) snark ∧
+      verify pp snark (extraSteps + 1) (traj 0) = .ok (traj (extraSteps + 1)) ∧
+      verifyChecked pp snark (extraSteps + 1) (traj 0) = .ok (traj (extraSteps + 1)) := by
+  have hmain : ∀ m, m ≤ extraSteps →
+      ∃ snark : RecursiveSNARK arity,
+        proveSteps pp (traj 0) advs blinds m = .ok snark ∧
+        snark.zi = traj (m + 1) ∧
+        IVCInvariant stepSpec pp (traj 0) (m + 1) snark := by
+    intro m
+    induction m with
+    | zero =>
+      intro h0
+      obtain ⟨s, hs, hzi, hinv⟩ := init_complete_exact hComp hStep hPed1 hPed2
+        (traj 0) (traj 1) (advs 0) (hPre 0 h0) (hExact 0 h0) (blinds 0)
+      exact ⟨s, hs, hzi, hinv⟩
+    | succ m ih =>
+      intro hm
+      obtain ⟨prev, hprevOk, hprevZi, hprevInv⟩ := ih (Nat.le_of_succ_le hm)
+      have hnw' : (m + 1 + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q := by
+        have hle : (m + 1 + 1) * 2 ^ nifsChallBits ≤ (extraSteps + 1) * 2 ^ nifsChallBits :=
+          Nat.mul_le_mul_right _ (by omega)
+        omega
+      obtain ⟨snark', hstepOk, hzi', hinv'⟩ := step_complete_exact hComp hStep hPed1 hPed2
+        hprevInv hnw' (advs (m + 1)) (hprevZi.symm ▸ hPre (m + 1) hm)
+        (hprevZi.symm ▸ hExact (m + 1) hm) (blinds (m + 1))
+      refine ⟨snark', ?_, hzi', hinv'⟩
+      simp only [proveSteps, bind, Except.bind, hprevOk]
+      exact hstepOk
+  obtain ⟨snark, hok, hzi, hinv⟩ := hmain extraSteps (Nat.le_refl _)
+  have ⟨_, _, hver, hverChk⟩ := hinv.verify_ok hComp.valid
+  exact ⟨snark, hok, hzi, hinv, hzi ▸ hver, hzi ▸ hverChk⟩
 
 /-- **End-to-end multi-step `RecursiveSNARK` completeness (`numSteps = extraSteps + 1 ≥ 1`)**:
 under `CompiledPublicParams step pp`, `LawfulStepCircuit step stepSpec` (deterministic and

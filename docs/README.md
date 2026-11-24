@@ -115,9 +115,9 @@ Lean axioms only, Lean `module` system enabled across both packages). Both secur
   [benchmarks.md](benchmarks.md)), and `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL
   (`D53`–`D60`, `D65`–`D69`).
 - **Not yet built**: Nova `CompressedSNARK` via Spartan + IPA (`E8` per `D49`), optional
-  probabilistic cryptographic soundness modelling via probability monads (`E9` per `D60`), optional
-  further VM step-count levers (`F5` AST uncurrying / continuation fusion), and minor proof
-  refactoring follow-ups for `NovaComposition.lean` Section 4 (tracked in [TODO.md](TODO.md)).
+  probabilistic cryptographic soundness modelling via probability monads (`E9` per `D60`), and
+  optional further VM step-count levers (`F5` AST uncurrying / continuation fusion; tracked in
+  [TODO.md](TODO.md)).
 
 Code layout:
 

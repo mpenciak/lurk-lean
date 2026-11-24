@@ -946,8 +946,10 @@ extending `VarLookupStoreReady` to cover the first 4 `envCons` cells (`668 → 5
 
 Because `lurkStepCircuit` / `lurkMultiStepCircuit rc` read Poseidon hash preimages from advice and
 Poseidon is many-to-one (making global collision-freedom refutable per `AUD-27`), Lurk-in-Nova
-completeness in `proofs/LurkProofs/VM/NovaComposition.lean` uses `ExactHonestStep step adv z zNext`
-(the honest witness for concrete `(adv, z)` satisfies the step constraints and outputs `zNext`,
-discharged from a real CEK transition, ready `Store` advice, and no finite-query `eq` collision)
-rather than `StepDeterministic`. Refactoring `Nova/IVC.lean` to eliminate the ~1,000-line
-completeness duplication in `NovaComposition.lean` Section 4 is tracked in `TODO.md` (`C8`).
+completeness uses `ExactHonestStep step adv z zNext` (the honest witness for concrete `(adv, z)`
+satisfies the step constraints and outputs `zNext`, discharged from a real CEK transition, ready
+`Store` advice, and no finite-query `eq` collision) rather than `StepDeterministic`. As of `RG-147`
+(`C8`), `ExactHonestStep` and the shared `RecursiveSNARK.{init,step,proveSteps}_complete_exact`
+core live in `proofs/LurkProofs/Nova/{StepContract,Augmented,IVC}.lean`, with both
+`StepDeterministic` and Lurk-in-Nova completeness derived as short corollaries and
+`PedersenHomomorphic` discharged via `proofs/LurkProofs/Nova/PedersenBridge.lean`.

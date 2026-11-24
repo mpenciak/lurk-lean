@@ -12,24 +12,13 @@ When an item is finished, delete it here and record any decision it produced in 
 
 ## Suggested order
 
-This is a proposal, not an agreement. (Items B1–B8, C1–C7, D1–D4, E1–E7, F1–F4, F5a, and F6 are
+This is a proposal, not an agreement. (Items B1–B8, C1–C8, D1–D4, E1–E7, F1–F4, F5a, and F6 are
 complete; see [audit-2026-11-23.md](audit-2026-11-23.md), [audit-2026-11-24.md](audit-2026-11-24.md),
 and [benchmarks.md](benchmarks.md).)
 
-1. Optional proof-maintenance cleanup from `RG-144` / `D78` (`NovaComposition.lean` Section 4
-   deduplication and `mkPedersenHomomorphic` wiring).
-2. Nova `CompressedSNARK` via Spartan + IPA (`E8`), optional probabilistic cryptographic soundness
+1. Nova `CompressedSNARK` via Spartan + IPA (`E8`), optional probabilistic cryptographic soundness
    modelling (`E9`), and optional further VM step-count reductions (`F5` uncurrying / continuation
    fusion).
-
-## C. Proof-maintenance follow-ups
-
-- **C8. Deduplicate `NovaComposition.lean` Section 4 & wire `mkPedersenHomomorphic` (follow-up from `RG-144` / `D78`):**
-  Factor `RecursiveSNARK.{init,step}_complete` in `proofs/LurkProofs/Nova/IVC.lean` through a shared
-  "primary augmented circuit is satisfiable" hypothesis so that both the `StepDeterministic` and
-  `ExactHonestStep` variants are short corollaries (removing ~1,000 duplicated lines in Section 4 of
-  `proofs/LurkProofs/VM/NovaComposition.lean`), and discharge the `PedersenHomomorphic` hypotheses
-  of the Lurk completeness theorems via `mkPedersenHomomorphic` (`proofs/LurkProofs/Nova/PedersenBridge.lean`, `RG-141`).
 
 ## E. The rest of the proving stack
 

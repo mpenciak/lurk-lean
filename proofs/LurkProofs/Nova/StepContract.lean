@@ -405,6 +405,60 @@ theorem compileStep_complete_isSat (h : LawfulStepCircuit step stepSpec)
 
 end LawfulStepCircuit
 
+/-! ## Determinism & Exact Honest-Step Completeness Contracts (`D78`) -/
+
+/-- Determinism of a step specification: each input state `z` admits at most one valid next state. -/
+def StepDeterministic {arity : Nat} {UserH : Type}
+    (stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)) : Prop :=
+  ∀ z z₁ z₂, stepSpec.post z z₁ → stepSpec.post z z₂ → z₁ = z₂
+
+/-- Exact honest completeness of `step.synthesize` at a concrete `(adv, z, zNext)` transition (`D78`):
+under any enclosing advice type `H` and projection `proj : H → UserH` with `proj h = adv`, honest
+execution of `step.synthesize proj` on input wires evaluating to `z` satisfies all constraints AND
+evaluates its output wires to `zNext`.
+
+Unlike `StepDeterministic` (which is mathematically unprovable for hash-unconsing circuits such as
+`lurkStepCircuit` because 4-to-1 Poseidon is many-to-one), `ExactHonestStep` only constrains the
+**honest** witness trace. Any deterministic `LawfulStepCircuit` implies `ExactHonestStep` via
+`LawfulStepCircuit.exactHonestStep_of_det`. -/
+def ExactHonestStep {arity : Nat} {UserH : Type}
+    (step : StepCircuitWithAdvice arity UserH)
+    (adv : UserH) (z zNext : Vector VestaFp arity) : Prop :=
+  ∀ {H : Type} (proj : H → UserH) (n : Nat) (h : H) (env : Env VestaFp)
+    (zi : Vector (Lin VestaFp) arity),
+    proj h = adv →
+    evalShape (In := Vec arity) env zi = z →
+    Honest h env n ((step.synthesize proj zi).ops n) →
+    ConstraintsHold env ((step.synthesize proj zi).ops n) ∧
+      evalShape (In := Vec arity) env ((step.synthesize proj zi).output n) = zNext
+
+/-- Any `LawfulStepCircuit` with a deterministic `stepSpec` satisfies `ExactHonestStep` at any
+transition `(adv, z, zNext)` witnessing `stepSpec.pre z`, `stepSpec.advice adv z`, and
+`stepSpec.post z zNext`. -/
+theorem LawfulStepCircuit.exactHonestStep_of_det {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    (hStep : LawfulStepCircuit step stepSpec)
+    (hDet : StepDeterministic stepSpec)
+    {adv : UserH} {z zNext : Vector VestaFp arity}
+    (hPre : stepSpec.pre z) (hAdv : stepSpec.advice adv z)
+    (hPost : stepSpec.post z zNext) :
+    ExactHonestStep step adv z zNext := by
+  intro H proj n h env zi hproj hzi hh
+  have hver := hStep.verified proj
+  have hpre' : (stepSpec.mapAdvice proj).pre (evalShape (In := Vec arity) env zi) := by
+    simp only [Spec.mapAdvice_pre, hzi]; exact hPre
+  have hadv' : (stepSpec.mapAdvice proj).advice h (evalShape (In := Vec arity) env zi) := by
+    simp only [Spec.mapAdvice_advice, hproj, hzi]; exact hAdv
+  have hc : ConstraintsHold env ((step.synthesize proj zi).ops n) :=
+    hver.complete n h env zi hpre' hadv' hh
+  have hpost' : stepSpec.post z
+      (evalShape (In := Vec arity) env ((step.synthesize proj zi).output n)) := by
+    have hs := hver.sound n env zi hpre' hc
+    simp only [Spec.mapAdvice_post, hzi] at hs
+    exact hs
+  exact ⟨hc, hDet z _ zNext hpost' hPost⟩
+
 /-! ## Concrete Verified `LawfulStepCircuit` Examples -/
 
 section ConcreteExamples

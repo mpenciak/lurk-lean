@@ -29,6 +29,29 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-147] Deduplicate `ExactHonestStep` completeness and wire `PedersenBridge` in Lurk completeness (C8) (2026-11-24)
+
+- **Shared `ExactHonestStep` Nova completeness core (`proofs/LurkProofs/Nova/{StepContract,Augmented,IVC}.lean`)**:
+  Verify `ExactHonestStep` and `LawfulStepCircuit.exactHonestStep_of_det` (`StepContract.lean`),
+  `exactPrimaryAdvice` / `compilePrimaryAugmented_complete_exact` (`Augmented.lean`), and
+  `PublicParams.evalStep_exact` / `RecursiveSNARK.{init,step,proveSteps}_complete_exact`
+  (`IVC.lean`), confirming that all existing `StepDeterministic` completeness signatures
+  (`RecursiveSNARK.{init,step,proveSteps}_complete`) are preserved unchanged as short corollaries.
+- **Concrete `GeneratorParams` completeness bridge (`proofs/LurkProofs/Nova/PedersenBridge.lean`)**:
+  Verify `RecursiveSNARK.{init,step,proveSteps}_complete_exact_of_generators` discharge
+  `PedersenHomomorphic` directly from `CompiledPublicParams.valid` (`isValidPackedBases`),
+  on-curve generator checks, `gens.size * 64 < USize.size`, and the Pasta curve group-order
+  identities (`Pasta.q • P = 0` on Pallas, `Pasta.p • P = 0` on Vesta).
+- **Deduplicated Lurk-in-Nova completeness (`proofs/LurkProofs/VM/NovaComposition.lean`)**:
+  Confirm Section 4 removes ~1,130 duplicated lines (preserving `ExactHonestStep` as an `abbrev`
+  and `exactHonestStep_evalStep_eq` / `exactNova_{init,step,proveSteps}_complete` with unchanged
+  signatures) and verify the updated top-level Lurk completeness theorems
+  (`lurk{MultiStep,Step}_nova_proveSteps_complete`, `lurk{MultiStep,Step}_verifyClaim_complete`,
+  `lurk{MultiStep,Step}_verifyErrorClaim_complete`) no longer take abstract `PedersenHomomorphic`
+  hypotheses.
+- **Docs closure (`docs/{TODO,README,decisions,log}.md`)**: Verify `C8` is removed from `TODO.md`
+  and `D78` / `README.md` / `log.md` reflect the completed refactor.
+
 ## [RG-146] Confirm implementation choices I28–I36 as settled decisions D70–D78 (2026-11-24)
 
 - **Promoted decisions & cleared unreviewed choices** (`docs/decisions.md` `D70`–`D78`,

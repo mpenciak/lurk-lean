@@ -17,7 +17,10 @@ homomorphism proofs in `LurkProofs.Nova.NIFS`:
   `Lurk.Nova.Vesta.commitBlindedAffine_homomorphic_toMathlib`
 - `Lurk.Nova.RecursiveSNARK.init_complete_of_generators`,
   `Lurk.Nova.RecursiveSNARK.step_complete_of_generators`, and
-  `Lurk.Nova.RecursiveSNARK.proveSteps_complete_of_generators`
+  `Lurk.Nova.RecursiveSNARK.proveSteps_complete_of_generators` (`StepDeterministic`)
+- `Lurk.Nova.RecursiveSNARK.init_complete_exact_of_generators`,
+  `Lurk.Nova.RecursiveSNARK.step_complete_exact_of_generators`, and
+  `Lurk.Nova.RecursiveSNARK.proveSteps_complete_exact_of_generators` (`ExactHonestStep`, `D78`)
 
 Callers of Nova's `RecursiveSNARK` completeness theorems no longer need to supply abstract
 `PedersenHomomorphic` witnesses: concrete `GeneratorParams` validity (`isValidPackedBases`,
@@ -342,6 +345,110 @@ theorem proveSteps_complete_of_generators {arity : Nat} {UserH : Type}
     (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
     (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
     z0 advs blinds hPre0 hPrePres hAdvs extraSteps hNoWrap
+
+/-- Base-step (`0 → 1`) completeness of `RecursiveSNARK.init` under `ExactHonestStep` (`D78`),
+instantiated directly from concrete `GeneratorParams` validity and the Pasta curve group-order
+identities (`isValidPackedBases` is extracted automatically from `hComp.valid`). -/
+theorem init_complete_exact_of_generators {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    {pp : PublicParams arity UserH}
+    (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
+    (hGens1 : ∀ i (hi : i < pp.ckPrimary.gens.size), pp.ckPrimary.gens[i].isOnCurve = true)
+    (hH1 : pp.ckPrimary.h.isOnCurve = true)
+    (hUS1 : pp.ckPrimary.gens.size * 64 < USize.size)
+    (hOrd1 : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hGens2 : ∀ i (hi : i < pp.ckSecondary.gens.size), pp.ckSecondary.gens[i].isOnCurve = true)
+    (hH2 : pp.ckSecondary.h.isOnCurve = true)
+    (hUS2 : pp.ckSecondary.gens.size * 64 < USize.size)
+    (hOrd2 : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
+    (z0 z1 : Vector VestaFp arity) (userAdvice : UserH)
+    (hPre : stepSpec.pre z0)
+    (hExact : ExactHonestStep step userAdvice z0 z1)
+    (blinding : BlindingSchedule := {}) :
+    ∃ snark : RecursiveSNARK arity,
+      init pp z0 userAdvice blinding = .ok snark ∧
+      snark.zi = z1 ∧
+      IVCInvariant stepSpec pp z0 1 snark := by
+  obtain ⟨_, _, _, _, _, _, _, hpb1, hpb2, _⟩ := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
+  exact init_complete_exact hComp hStep
+    (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
+    (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
+    z0 z1 userAdvice hPre hExact blinding
+
+/-- Recursive-step (`k → k + 1`) completeness of `RecursiveSNARK.step` under `ExactHonestStep`
+(`D78`), instantiated directly from concrete `GeneratorParams` validity and the Pasta curve
+group-order identities. -/
+theorem step_complete_exact_of_generators {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    {pp : PublicParams arity UserH}
+    (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
+    (hGens1 : ∀ i (hi : i < pp.ckPrimary.gens.size), pp.ckPrimary.gens[i].isOnCurve = true)
+    (hH1 : pp.ckPrimary.h.isOnCurve = true)
+    (hUS1 : pp.ckPrimary.gens.size * 64 < USize.size)
+    (hOrd1 : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hGens2 : ∀ i (hi : i < pp.ckSecondary.gens.size), pp.ckSecondary.gens[i].isOnCurve = true)
+    (hH2 : pp.ckSecondary.h.isOnCurve = true)
+    (hUS2 : pp.ckSecondary.gens.size * 64 < USize.size)
+    (hOrd2 : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
+    {z0 zNext : Vector VestaFp arity} {k : Nat} {snark : RecursiveSNARK arity}
+    (hinv : IVCInvariant stepSpec pp z0 k snark)
+    (hNoWrapNext : (k + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (userAdvice : UserH)
+    (hPre : stepSpec.pre snark.zi)
+    (hExact : ExactHonestStep step userAdvice snark.zi zNext)
+    (blinding : BlindingSchedule := {}) :
+    ∃ snark' : RecursiveSNARK arity,
+      RecursiveSNARK.step pp snark userAdvice blinding = .ok snark' ∧
+      snark'.zi = zNext ∧
+      IVCInvariant stepSpec pp z0 (k + 1) snark' := by
+  obtain ⟨_, _, _, _, _, _, _, hpb1, hpb2, _⟩ := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
+  exact step_complete_exact hComp hStep
+    (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
+    (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
+    hinv hNoWrapNext userAdvice hPre hExact blinding
+
+/-- **End-to-end multi-step `RecursiveSNARK` completeness under `ExactHonestStep` without abstract
+`PedersenHomomorphic`** (`D78`): instantiates `RecursiveSNARK.proveSteps_complete_exact` directly
+from `CompiledPublicParams`, on-curve generator checks, `USize` bounds, and the Pasta curve
+group-order identities (`isValidPackedBases` is discharged automatically from `hComp.valid`). -/
+theorem proveSteps_complete_exact_of_generators {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    {pp : PublicParams arity UserH}
+    (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
+    (hGens1 : ∀ i (hi : i < pp.ckPrimary.gens.size), pp.ckPrimary.gens[i].isOnCurve = true)
+    (hH1 : pp.ckPrimary.h.isOnCurve = true)
+    (hUS1 : pp.ckPrimary.gens.size * 64 < USize.size)
+    (hOrd1 : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hGens2 : ∀ i (hi : i < pp.ckSecondary.gens.size), pp.ckSecondary.gens[i].isOnCurve = true)
+    (hH2 : pp.ckSecondary.h.isOnCurve = true)
+    (hUS2 : pp.ckSecondary.gens.size * 64 < USize.size)
+    (hOrd2 : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
+    (traj : Nat → Vector VestaFp arity)
+    (advs : Nat → UserH) (blinds : Nat → BlindingSchedule)
+    (extraSteps : Nat)
+    (hPre : ∀ j, j ≤ extraSteps → stepSpec.pre (traj j))
+    (hExact : ∀ j, j ≤ extraSteps → ExactHonestStep step (advs j) (traj j) (traj (j + 1)))
+    (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q) :
+    ∃ snark : RecursiveSNARK arity,
+      proveSteps pp (traj 0) advs blinds extraSteps = .ok snark ∧
+      snark.zi = traj (extraSteps + 1) ∧
+      IVCInvariant stepSpec pp (traj 0) (extraSteps + 1) snark ∧
+      verify pp snark (extraSteps + 1) (traj 0) = .ok (traj (extraSteps + 1)) ∧
+      verifyChecked pp snark (extraSteps + 1) (traj 0) = .ok (traj (extraSteps + 1)) := by
+  obtain ⟨_, _, _, _, _, _, _, hpb1, hpb2, _⟩ := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
+  exact proveSteps_complete_exact hComp hStep
+    (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
+    (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
+    traj advs blinds extraSteps hPre hExact hNoWrap
 
 end RecursiveSNARK
 

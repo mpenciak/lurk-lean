@@ -4,7 +4,7 @@ public import LurkProofs.VM.StepSoundness
 public import LurkProofs.Nova.StepContract
 public import LurkProofs.Nova.Augmented
 public import LurkProofs.Nova.IVC
-import all Lurk.Nova.IVC
+public import LurkProofs.Nova.PedersenBridge
 
 /-!
 # End-to-End Lurk-in-Nova IVC Composition (`AUD-31`)
@@ -31,10 +31,10 @@ stack (`LurkProofs.Nova.{StepContract,Augmented,IVC}`):
      up to concrete Nova IVC hash collisions, concrete finite-query Lurk Poseidon lane-1 collisions,
      or uncovered lazy opaque compound openings.
 4. **Section 4 — End-to-End Lurk-in-Nova Completeness**:
-   - Proves exact Primary augmented-circuit completeness and multi-cycle `RecursiveSNARK.proveSteps`
-     completeness directly from `lurkMultiStepBody_complete_exact` (requiring only finite
-     `¬ HasLane1Collision (cekEqTraceQueries co rc st)` and ready `Store` advice, without needing
-     the unprovable `StepDeterministic` assumption), yielding acceptance under `RecursiveSNARK.verify`,
+   - Instantiates the shared `ExactHonestStep` completeness core in `LurkProofs.Nova.IVC`
+     (`D78`, requiring only finite `¬ HasLane1Collision (cekEqTraceQueries co rc st)` and ready
+     `Store` advice, without `StepDeterministic`) and discharges `PedersenHomomorphic` via
+     `LurkProofs.Nova.PedersenBridge`, yielding acceptance under `RecursiveSNARK.verify`,
      `RecursiveSNARK.verifyChecked`, `Lurk.VM.verifyClaim`, `Lurk.VM.verifyClaimChecked`,
      `Lurk.VM.verifyErrorClaim`, and `Lurk.VM.verifyErrorClaimChecked`.
 -/
@@ -2856,25 +2856,12 @@ section NovaCompleteness
 
 /-! ### Exact Honest Step Contract -/
 
-/-- Exact honest completeness of `step.synthesize` at a concrete `(adv, z, zNext)` transition:
-under any enclosing advice type `H` and projection `proj : H → UserH` with `proj h = adv`, honest
-execution of `step.synthesize proj` on input wires evaluating to `z` satisfies all constraints AND
-evaluates its output wires to `zNext`.
-
-Unlike `StepDeterministic` (which is mathematically unprovable for hash-unconsing circuits such as
-`lurkStepCircuit` because 4-to-1 Poseidon is many-to-one), `ExactHonestStep` only constrains the
-**honest** witness trace and holds directly from `lurkStepBody_complete_exact` and
-`lurkMultiStepBody_complete_exact` under explicit finite-query `eq` collision avoidance (`AUD-27`). -/
-def ExactHonestStep {arity : Nat} {UserH : Type}
+/-- Exact honest completeness of `step.synthesize` at a concrete `(adv, z, zNext)` transition (`D78`),
+re-exported from `Lurk.Nova.ExactHonestStep`. -/
+abbrev ExactHonestStep {arity : Nat} {UserH : Type}
     (step : StepCircuitWithAdvice arity UserH)
     (adv : UserH) (z zNext : Vector VestaFp arity) : Prop :=
-  ∀ {H : Type} (proj : H → UserH) (n : Nat) (h : H) (env : Env VestaFp)
-    (zi : Vector (Lin VestaFp) arity),
-    proj h = adv →
-    evalShape (In := Vec arity) env zi = z →
-    Honest h env n ((step.synthesize proj zi).ops n) →
-    ConstraintsHold env ((step.synthesize proj zi).ops n) ∧
-      evalShape (In := Vec arity) env ((step.synthesize proj zi).output n) = zNext
+  Lurk.Nova.ExactHonestStep step adv z zNext
 
 /-- Determinism of `CEK.Steps` under a fixed commitment oracle `co`. -/
 private theorem cek_steps_det {co : Lang.CommOracle} :
@@ -2948,206 +2935,11 @@ theorem exactHonestStep_lurkMultiStep {co : Lang.CommOracle} (hCoWF : CommOracle
     subst hstEq
     exact ⟨hc, hout1⟩
 
-/-! ### Self-Contained Helpers for Nova Completeness -/
-
-private theorem two_pow_250_lt_p' : 2 ^ novaHashBits < Pasta.p := by
-  change 2 ^ 250 < Pasta.p; decide
-
-private theorem two_pow_250_lt_q' : 2 ^ novaHashBits < Pasta.q := by
-  change 2 ^ 250 < Pasta.q; decide
-
-private theorem two_pow_128_lt_min_pasta' : 2 ^ nifsChallBits < min Pasta.p Pasta.q := by
-  change 2 ^ 128 < min Pasta.p Pasta.q; decide
-
-private theorem encodePub_vec_eq' {F : Type} {k : Nat} (v : Vector F k) :
-    PubShape.encodePub (T := Vec k) v = v.toArray := by
-  have hfold : ∀ (l : List F) (acc : Array F),
-      l.foldl (fun a e => a.push e) acc = acc ++ l.toArray := by
-    intro l
-    induction l with
-    | nil => intro acc; simp
-    | cons x xs ih => intro acc; simp [ih]
-  change v.toArray.foldl (init := Array.emptyWithCapacity (k * 1))
-    (fun acc elem => acc ++ #[elem]) = v.toArray
-  simp only [Array.emptyWithCapacity_eq, Array.append_singleton]
-  rw [← Array.foldl_toList, hfold]
-  simp
-
-private theorem encodePub_vec2_size' {F : Type} (a b : F) :
-    (PubShape.encodePub (T := Vec 2) #v[a, b]).size = 2 := by
-  simp [PubShape.encodePub]
-
-private theorem encodePub_vec2_getD0' {F : Type} [Zero F] (a b : F) :
-    (PubShape.encodePub (T := Vec 2) #v[a, b]).getD 0 0 = a := by
-  simp [PubShape.encodePub, Array.getD]
-
-private theorem encodePub_vec2_getD1' {F : Type} [Zero F] (a b : F) :
-    (PubShape.encodePub (T := Vec 2) #v[a, b]).getD 1 0 = b := by
-  simp [PubShape.encodePub, Array.getD]
-
-private theorem primaryIVCHashOut_hLimbs_eq' {arity : Nat} (ppDigest i : VestaFp)
-    (z0 zi : Vector VestaFp arity) (U2 : CycleRelaxedR1CSInstance 2 4 VestaFp) (r : VestaFp) :
-    (primaryIVCHashOut ppDigest i z0 zi U2 r).hLimbs =
-      natToLimbs (F := VestaFp) 4 64 (primaryIVCHashOut ppDigest i z0 zi U2 r).hNative.toNat := by
-  unfold primaryIVCHashOut ivcStateHash ivcStateHashWith
-  dsimp only
-  have hlt : PrimeField.toNat
-      (ivcStateHashFullWith (rate := 2) (by omega) (poseidonPerm Vesta.poseidonT3Params)
-        ⟨ppDigest, i, z0, zi, U2, r⟩) % 2 ^ novaHashBits < Pasta.q :=
-    lt_trans (Nat.mod_lt _ (Nat.two_pow_pos _)) two_pow_250_lt_q'
-  have hnat : ((PrimeField.toNat
-      (ivcStateHashFullWith (rate := 2) (by omega) (poseidonPerm Vesta.poseidonT3Params)
-        ⟨ppDigest, i, z0, zi, U2, r⟩) % 2 ^ novaHashBits : Nat) : VestaFp).toNat =
-      PrimeField.toNat
-        (ivcStateHashFullWith (rate := 2) (by omega) (poseidonPerm Vesta.poseidonT3Params)
-          ⟨ppDigest, i, z0, zi, U2, r⟩) % 2 ^ novaHashBits := by
-    change (VestaFp.ofNat _).toNat = _
-    rw [VestaFp.toNat_natCast, Nat.mod_eq_of_lt hlt]
-  rw [hnat]
-
-private theorem secondaryIVCHashOut_hLimbs_eq' (ppDigest i : PallasFp)
-    (U1 : CycleRelaxedR1CSInstance 2 4 PallasFp) (r : PallasFp) :
-    (secondaryIVCHashOut ppDigest i U1 r).hLimbs =
-      natToLimbs (F := PallasFp) 4 64 (secondaryIVCHashOut ppDigest i U1 r).hNative.toNat := by
-  unfold secondaryIVCHashOut ivcStateHash ivcStateHashWith
-  dsimp only
-  have hlt : PrimeField.toNat
-      (ivcStateHashFullWith (rate := 2) (by omega) (poseidonPerm Pallas.poseidonT3Params)
-        ⟨ppDigest, i, #v[], #v[], U1, r⟩) % 2 ^ novaHashBits < Pasta.p :=
-    lt_trans (Nat.mod_lt _ (Nat.two_pow_pos _)) two_pow_250_lt_p'
-  have hnat : ((PrimeField.toNat
-      (ivcStateHashFullWith (rate := 2) (by omega) (poseidonPerm Pallas.poseidonT3Params)
-        ⟨ppDigest, i, #v[], #v[], U1, r⟩) % 2 ^ novaHashBits : Nat) : PallasFp).toNat =
-      PrimeField.toNat
-        (ivcStateHashFullWith (rate := 2) (by omega) (poseidonPerm Pallas.poseidonT3Params)
-          ⟨ppDigest, i, #v[], #v[], U1, r⟩) % 2 ^ novaHashBits := by
-    change (PallasFp.ofNat _).toNat = _
-    rw [PallasFp.toNat_natCast, Nat.mod_eq_of_lt hlt]
-  rw [hnat]
-
-private theorem vestaFp_ofNat_add_one' (k : Nat) :
-    VestaFp.ofNat k + (1 : VestaFp) = VestaFp.ofNat (k + 1) := by
-  change ((k : Nat) : VestaFp) + ((1 : Nat) : VestaFp) = ((k + 1 : Nat) : VestaFp)
-  exact (Nat.cast_add (R := VestaFp) k 1).symm
-
-private theorem pallasFp_ofNat_add_one' (k : Nat) :
-    PallasFp.ofNat k + (1 : PallasFp) = PallasFp.ofNat (k + 1) := by
-  change ((k : Nat) : PallasFp) + ((1 : Nat) : PallasFp) = ((k + 1 : Nat) : PallasFp)
-  exact (Nat.cast_add (R := PallasFp) k 1).symm
-
-private theorem vestaFp_ofNat_ne_zero' {k : Nat} (hpos : 0 < k) (hlt : k < Pasta.q) :
-    VestaFp.ofNat k ≠ (0 : VestaFp) := by
-  intro h
-  have hnat := congrArg VestaFp.toNat h
-  have hz : (0 : VestaFp).toNat = 0 := FieldModel.toNat_zero (F := VestaFp)
-  rw [VestaFp.toNat_natCast, Nat.mod_eq_of_lt hlt, hz] at hnat
-  omega
-
-private theorem pallasFp_ofNat_ne_zero' {k : Nat} (hpos : 0 < k) (hlt : k < Pasta.p) :
-    PallasFp.ofNat k ≠ (0 : PallasFp) := by
-  intro h
-  have hnat := congrArg PallasFp.toNat h
-  have hz : (0 : PallasFp).toNat = 0 := FieldModel.toNat_zero (F := PallasFp)
-  rw [PallasFp.toNat_natCast, Nat.mod_eq_of_lt hlt, hz] at hnat
-  omega
-
-private theorem pallas_commitWitness_toCycleInstance_x'
-    (ck : Lurk.Pallas.GeneratorParams) (w : R1CSWitness VestaFp) (x : Array VestaFp)
-    (j : Nat) (hj : j < 2) :
-    (Lurk.Nova.Pallas.commitWitness ck w x).toCycleInstance.x[j] =
-      natToLimbs (F := PallasFp) 4 64 (x.getD j 0).toNat := by
-  simp [Lurk.Nova.Pallas.commitWitness, Lurk.Nova.Pallas.R1CSInstance.toCycleInstance,
-    Lurk.Nova.Pallas.R1CSInstance.toCycleInstanceWith]
-
-private theorem natToLimbs_zero_eq_default_pallas' :
-    natToLimbs (F := PallasFp) 4 64 0 = defaultZeroLimbs (F := PallasFp) 4 := by
-  unfold natToLimbs defaultZeroLimbs; congr 1
-
-private theorem compiledPrimary_numPub' {arity : Nat} {UserH : Type}
-    {step : StepCircuitWithAdvice arity UserH}
-    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
-    (hStep : LawfulStepCircuit step stepSpec)
-    {c : Compiled VestaFp (PrimaryAdvice arity UserH)}
-    (hcomp : compilePrimaryAugmented step = .ok c) :
-    (R1CSShape.ofCompiled c).numPub = 2 := by
-  rw [compilePrimaryAugmented_eq_compileWithPubShape hStep] at hcomp
-  unfold compileWithPubShape Circuit.compile at hcomp
-  obtain ⟨hpub, _, _, _, _, _, _, _⟩ := compileOps_spec hcomp
-  simpa [R1CSShape.ofCompiled, R1CSShape.numPub, pubWidth_vec] using hpub
-
-private theorem compiledSecondary_numPub'
-    {c : Compiled PallasFp SecondaryAdvice}
-    (hcomp : compileSecondaryAugmented = .ok c) :
-    (R1CSShape.ofCompiled c).numPub = 2 := by
-  unfold compileSecondaryAugmented compileWithPubShape Circuit.compile at hcomp
-  obtain ⟨hpub, _, _, _, _, _, _, _⟩ := compileOps_spec hcomp
-  simpa [R1CSShape.ofCompiled, R1CSShape.numPub, pubWidth_vec] using hpub
-
-private theorem compiledPrimary_witgen_size' {arity : Nat} {UserH : Type}
-    {step : StepCircuitWithAdvice arity UserH}
-    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
-    (hStep : LawfulStepCircuit step stepSpec)
-    {c : Compiled VestaFp (PrimaryAdvice arity UserH)}
-    (hcomp : compilePrimaryAugmented step = .ok c)
-    (adv : PrimaryAdvice arity UserH) (pub : Array VestaFp) :
-    (c.witgen adv pub).size = (R1CSShape.ofCompiled c).numAux := by
-  rw [compilePrimaryAugmented_eq_compileWithPubShape hStep] at hcomp
-  unfold compileWithPubShape Circuit.compile at hcomp
-  exact compileOps_witgen_size hcomp adv pub
-
-private theorem compiledSecondary_witgen_size'
-    {c : Compiled PallasFp SecondaryAdvice}
-    (hcomp : compileSecondaryAugmented = .ok c)
-    (adv : SecondaryAdvice) (pub : Array PallasFp) :
-    (c.witgen adv pub).size = (R1CSShape.ofCompiled c).numAux := by
-  unfold compileSecondaryAugmented compileWithPubShape Circuit.compile at hcomp
-  exact compileOps_witgen_size hcomp adv pub
-
-private theorem bind_alloc_lin_complete' {F H : Type} [PrimeField F] {n : Nat} {h : H} {env : Env F}
-    {get : H → F} {f : Lin F → Circuit F H Unit}
-    (hh : Honest h env n ((Bind.bind (alloc fun h _ => get h) f).ops n))
-    (hf : ∀ (a : Lin F) (m : Nat), a.eval env = get h → Honest h env m ((f a).ops m) →
-      ConstraintsHold env ((f a).ops m)) :
-    ConstraintsHold env ((Bind.bind (alloc fun h _ => get h) f).ops n) := by
-  rw [Circuit.honest_bind_eq] at hh
-  rw [Circuit.constraintsHold_bind_eq]
-  exact ⟨constraintsHold_allocConst get env n,
-    hf _ (n + (alloc fun h _ => get h).size n) (honest_eval_allocConst get h env n hh.1) hh.2⟩
-
-private theorem bind_alloc_shape_complete' {F H : Type} [PrimeField F] {Out : Type → Type} [Shape Out]
-    {n : Nat} {h : H} {env : Env F}
-    {c : Circuit F H (Out (Lin F))} {val : Out F} {f : Out (Lin F) → Circuit F H Unit}
-    (hc : ∀ m, ConstraintsHold env (c.ops m))
-    (heval : ∀ m, Honest h env m (c.ops m) → evalShape (In := Out) env (c.output m) = val)
-    (hh : Honest h env n ((Bind.bind c f).ops n))
-    (hf : ∀ (a : Out (Lin F)) (m : Nat), evalShape (In := Out) env a = val →
-      Honest h env m ((f a).ops m) → ConstraintsHold env ((f a).ops m)) :
-    ConstraintsHold env ((Bind.bind c f).ops n) := by
-  rw [Circuit.honest_bind_eq] at hh
-  rw [Circuit.constraintsHold_bind_eq]
-  exact ⟨hc n, hf (c.output n) (n + c.size n) (heval n hh.1) hh.2⟩
-
-private theorem bind_assert_complete' {F H : Type} [PrimeField F] {In : Type → Type}
-    [Shape In] {n : Nat} {h : H} {env : Env F}
-    {g : In (Lin F) → Circuit F H Unit} {A : AssertSpec F H In}
-    (hcomp : A.Complete g)
-    {x : In (Lin F)} {f : Unit → Circuit F H Unit}
-    (hh : Honest h env n ((Bind.bind (g x) f).ops n))
-    (hpre : A.pre (evalShape env x))
-    (hprop : A.prop (evalShape env x))
-    (hadv : A.advice h (evalShape env x))
-    (hf : ∀ (m : Nat), Honest h env m ((f ()).ops m) →
-      ConstraintsHold env ((f ()).ops m)) :
-    ConstraintsHold env ((Bind.bind (g x) f).ops n) := by
-  rw [Circuit.honest_bind_eq] at hh
-  rw [Circuit.constraintsHold_bind_eq]
-  exact ⟨hcomp n h env x hpre hprop hadv hh.1, hf (n + (g x).size n) hh.2⟩
-
-/-! ### Exact `evalStep` and Primary Augmented-Circuit Completeness -/
+/-! ### Exact `evalStep` and Multi-Step Nova Completeness Corollaries (`D78`) -/
 
 /-- Under `CompiledPublicParams step pp` and `LawfulStepCircuit step stepSpec`, any
 `ExactHonestStep step adv z zNext` implies `pp.evalStep adv z = zNext` (and `stepSpec.post z zNext`
-when `stepSpec.pre z` holds). -/
+when `stepSpec.pre z` holds). Corollary of `PublicParams.evalStep_exact`. -/
 theorem exactHonestStep_evalStep_eq {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
@@ -3155,431 +2947,11 @@ theorem exactHonestStep_evalStep_eq {arity : Nat} {UserH : Type}
     (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
     {adv : UserH} {z zNext : Vector VestaFp arity}
     (hExact : ExactHonestStep step adv z zNext) :
-    pp.evalStep adv z = zNext ∧ (stepSpec.pre z → stepSpec.post z zNext) := by
-  have hcompOps : compileOps arity
-      ((step.synthesize id (PubShape.pubWires (T := Vec arity) 0)).ops 0) = .ok pp.compiledStep := by
-    have h := hComp.stepComp
-    unfold compileWithPubShape Circuit.compile at h
-    simpa [pubWidth_vec] using h
-  obtain ⟨_, _, hwit, _, _, _, _, _⟩ := compileOps_spec hcompOps
-  let wires : Vector (Lin VestaFp) arity := PubShape.pubWires (T := Vec arity) 0
-  let ops := (step.synthesize id wires).ops 0
-  let pub := PubShape.encodePub (T := Vec arity) z
-  let aux := pp.compiledStep.witgen adv pub
-  let env := Env.ofArrays pub aux
-  have hauxEq : aux = (extractWitness ops).foldl (runWitStep adv pub) #[] := by
-    change pp.compiledStep.witness.foldl (runWitStep adv pub) #[] = _
-    rw [← Array.foldl_toList, hwit]
-  have hcausal : OpsCausal 0 ops :=
-    (hStep.verified_standalone.2 0 wires
-      (by intro i hi; simp [wires, PubShape.pubWires, allWires_single])).1
-  have hsteps : StepsHonest adv env 0 (extractWitness ops) := by
-    have h1 := foldl_runWitStep_stepsHonest adv pub (extractWitness ops) #[]
-      ((opsCausal_iff_witStepsCausal 0 ops).mp hcausal)
-    simpa [env, hauxEq] using h1
-  have hh : Honest adv env 0 ops := (honest_iff_stepsHonest adv env 0 ops).mpr hsteps
-  have heval : evalShape (In := Vec arity) env wires = z :=
-    LawfulPubShape.evalShape_pubWires_encodePub (T := Vec arity) z aux
-  obtain ⟨hc, hout⟩ := hExact id 0 adv env wires rfl heval hh
-  have hev : pp.evalStep adv z = zNext := by
-    unfold PublicParams.evalStep
-    rw [hComp.stepOut, ← encodePub_vec_eq' z]
-    simpa [evalShape_vec, env, pub, aux, wires] using hout
-  refine ⟨hev, fun hpre => ?_⟩
-  have hpost := hStep.verified_standalone.1.1 0 env wires (heval.symm ▸ hpre) hc
-  rwa [heval, hout] at hpost
-
-/-- Exact Primary augmented-circuit completeness advice at a concrete next state `zNext`
-(replacing `∀ z', stepSpec.post h.zi z' → ...` with `ExactHonestStep step h.userAdvice h.zi zNext`). -/
-private def exactPrimaryAdvice {arity : Nat} {UserH : Type}
-    (step : StepCircuitWithAdvice arity UserH)
-    (h : PrimaryAdvice arity UserH) (zNext : Vector VestaFp arity) (pubIO : Vector VestaFp 2) : Prop :=
-  (h.i = 0 → h.zi = h.z0) ∧
-  (h.i ≠ 0 → h.u2.x[0] = (primaryIVCHashOut h.ppDigest h.i h.z0 h.zi h.U2 h.ri).hLimbs) ∧
-  CycleRunningValid Lurk.Vesta.b 64 h.U2 ∧
-  (∀ j (hj : j < 2), limbsToNat 64 h.U2.x[j] < Pasta.p) ∧
-  (onCurve Lurk.Vesta.b h.u2.commW ∧ onCurve Lurk.Vesta.b h.commT2) ∧
-  (∀ j (hj : j < 2), limbsBounded 64 h.u2.x[j] ∧ limbsToNat 64 h.u2.x[j] < Pasta.p) ∧
-  ExactHonestStep step h.userAdvice h.zi zNext ∧
-  pubIO[0] = (primaryIVCHashOut h.ppDigest (h.i + 1) h.z0 zNext
-    (primaryNextU2 h.ppDigest h.i h.U2 h.u2 h.commT2) h.rNext).hNative ∧
-  pubIO[1] = if h.i = 0 then (0 : VestaFp) else ((limbsToNat 64 h.u2.x[1] : Nat) : VestaFp)
-
-private theorem exactPrimaryAugmentedBody_complete {arity : Nat} {UserH : Type}
-    {step : StepCircuitWithAdvice arity UserH}
-    (n : Nat) (h : PrimaryAdvice arity UserH) (env : Env VestaFp) (pubIO : Vector (Lin VestaFp) 2)
-    {zNext : Vector VestaFp arity}
-    (hadv : exactPrimaryAdvice step h zNext (evalShape (In := Vec 2) env pubIO))
-    (hh : Honest h env n ((primaryAugmentedBody step pubIO).ops n)) :
-    ConstraintsHold env ((primaryAugmentedBody step pubIO).ops n) := by
-  obtain ⟨hBase, hRec, hU2Run, hU2Lt, hu2OnC, hu2Canon, hExact, hPub0Eq, hPub1Eq⟩ := hadv
-  simp only [evalShape_vec, Vector.getElem_map] at hPub0Eq hPub1Eq
-  dsimp only [primaryAugmentedBody] at hh ⊢
-  simp only [honest_scope, constraintsHold_scope] at hh ⊢
-  refine bind_alloc_lin_complete' hh fun ppDigest _ hpp hh => ?_
-  refine bind_alloc_lin_complete' hh fun i _ hi hh => ?_
-  refine bind_alloc_shape_complete' (Out := Vec arity)
-    (constraintsHold_allocVec arity PrimaryAdvice.z0 env)
-    (honest_eval_allocVec arity PrimaryAdvice.z0 h env) hh fun z0 _ hz0 hh => ?_
-  refine bind_alloc_shape_complete' (Out := Vec arity)
-    (constraintsHold_allocVec arity PrimaryAdvice.zi env)
-    (honest_eval_allocVec arity PrimaryAdvice.zi h env) hh fun zi _ hzi hh => ?_
-  refine bind_alloc_shape_complete' (Out := CycleRelaxedR1CSInstance 2 4)
-    (constraintsHold_allocCycleRelaxed 2 4 PrimaryAdvice.U2 env)
-    (honest_eval_allocCycleRelaxed 2 4 PrimaryAdvice.U2 h env) hh fun U2 _ hU2 hh => ?_
-  refine bind_alloc_shape_complete' (Out := CycleR1CSInstance 2 4)
-    (constraintsHold_allocCycleR1CS 2 4 PrimaryAdvice.u2 env)
-    (honest_eval_allocCycleR1CS 2 4 PrimaryAdvice.u2 h env) hh fun u2 _ hu2 hh => ?_
-  refine bind_alloc_shape_complete' (Out := CurvePoint)
-    (constraintsHold_allocCurvePoint PrimaryAdvice.commT2 env)
-    (honest_eval_allocCurvePoint PrimaryAdvice.commT2 h env) hh fun commT2 _ hcommT2 hh => ?_
-  refine bind_alloc_lin_complete' hh fun ri _ hri hh => ?_
-  refine bind_alloc_lin_complete' hh fun rNext _ hrNext hh => ?_
-  refine bind_complete_step (isZero_implements (F := VestaFp) (H := PrimaryAdvice arity UserH))
-    hh trivial trivial fun isBase _ hisBase hh => ?_
-  simp only [isZeroSpec, evalShape_single, hi] at hisBase
-  have hisBaseBool : IsBool (isBase.eval env) := by rw [hisBase]; exact IsBool.ite _
-  have hu2x0 : evalShape (In := Limbs 4) env u2.x[0] = h.u2.x[0] := by
-    have := congrArg (fun u : CycleR1CSInstance 2 4 VestaFp => u.x[0]) hu2
-    simpa [evalShape_cycleR1CS, Vector.getElem_map] using this
-  have hu2x1 : evalShape (In := Limbs 4) env u2.x[1] = h.u2.x[1] := by
-    have := congrArg (fun u : CycleR1CSInstance 2 4 VestaFp => u.x[1]) hu2
-    simpa [evalShape_cycleR1CS, Vector.getElem_map] using this
-  have hCondZi : (condAssertVecEqSpec (F := VestaFp) (H := PrimaryAdvice arity UserH) (m := arity)).prop
-      (evalShape (In := Triple Single (Vec arity) (Vec arity)) env (isBase, (zi, z0))) := by
-    simp only [condAssertVecEqSpec, evalShape_both, evalShape_single, hisBase, hzi, hz0]
-    by_cases hi0 : h.i = 0
-    · exact Or.inr (hBase hi0)
-    · exact Or.inl (by simp [hi0])
-  refine bind_assert_complete'
-    (condAssertVecEq_complete (F := VestaFp) (H := PrimaryAdvice arity UserH) (m := arity))
-    (x := (isBase, (zi, z0))) hh trivial hCondZi trivial fun _ hh => ?_
-  refine bind_complete_step
-    (vesta_ivcStateHashCompact_implements (stateArity := arity) (ioArity := 2)
-      (H := PrimaryAdvice arity UserH))
-    hh trivial trivial fun hIn _ hhIn hh => ?_
-  have hz0Map : z0.map (Lin.eval env) = h.z0 := hz0
-  have hziMap : zi.map (Lin.eval env) = h.zi := hzi
-  simp only [ivcStateHashSpec, evalShape_ivcStateHashInput, evalShape_ivcHashOut,
-    hpp, hi, hz0Map, hziMap, hU2, hri] at hhIn
-  have hInLimbs : evalShape (In := Limbs 4) env hIn.hLimbs =
-      (primaryIVCHashOut h.ppDigest h.i h.z0 h.zi h.U2 h.ri).hLimbs := by
-    have := congrArg IVCHashOut.hLimbs hhIn.1
-    simpa [primaryIVCHashOut, ivcStateHash] using this
-  have hCondU2x0 : (condAssertLimbsEqSpec (F := VestaFp) (H := PrimaryAdvice arity UserH) (k := 4)).prop
-      (evalShape (In := Triple Single (Limbs 4) (Limbs 4)) env (1 - isBase, (u2.x[0], hIn.hLimbs))) := by
-    simp only [condAssertLimbsEqSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_one,
-      hisBase, hu2x0, hInLimbs]
-    by_cases hi0 : h.i = 0
-    · exact Or.inl (by simp [hi0])
-    · exact Or.inr (hRec hi0)
-  refine bind_assert_complete'
-    (condAssertLimbsEq_complete (F := VestaFp) (H := PrimaryAdvice arity UserH) (k := 4))
-    (x := (1 - isBase, (u2.x[0], hIn.hLimbs))) hh trivial hCondU2x0 trivial fun _ hh => ?_
-  have hNifsPre : (cycleNovaNIFSVerifyCheckedSpec (F := VestaFp) (H := PrimaryAdvice arity UserH)
-      (arity := 2) (rate := 2) (by omega) (poseidonPerm Vesta.poseidonT3Params) Vesta.b 64
-      pLimbsVesta 128).pre
-      (evalShape (In := CycleNovaNIFSInput 2 4) env ⟨ppDigest, U2, u2, commT2⟩) := by
-    simp only [cycleNovaNIFSVerifyCheckedSpec, evalShape_cycleNovaNIFSInput, hU2]
-    exact hU2Run
-  have hNifsAdv : (cycleNovaNIFSVerifyCheckedSpec (F := VestaFp) (H := PrimaryAdvice arity UserH)
-      (arity := 2) (rate := 2) (by omega) (poseidonPerm Vesta.poseidonT3Params) Vesta.b 64
-      pLimbsVesta 128).advice h
-      (evalShape (In := CycleNovaNIFSInput 2 4) env ⟨ppDigest, U2, u2, commT2⟩) := by
-    simp only [cycleNovaNIFSVerifyCheckedSpec, evalShape_cycleNovaNIFSInput,
-      limbsToNat_pLimbsVesta, hU2, hu2, hcommT2]
-    exact ⟨hu2OnC, hu2Canon, hU2Lt⟩
-  refine bind_complete_step
-    (vesta_cycleNovaNIFSVerifyCheckedCompact_implements (arity := 2)
-      (H := PrimaryAdvice arity UserH))
-    hh hNifsPre hNifsAdv fun U2Folded _ hFold hh => ?_
-  simp only [cycleNovaNIFSVerifyCheckedSpec, evalShape_cycleNovaNIFSInput,
-    hpp, hU2, hu2, hcommT2] at hFold
-  have hU2FoldedEq : evalShape (In := CycleRelaxedR1CSInstance 2 4) env U2Folded =
-      primaryNIFSFold h.ppDigest h.U2 h.u2 h.commT2 := hFold.2.2.1
-  refine bind_complete_step
-    (selectCycleRelaxed_implements (F := VestaFp) (H := PrimaryAdvice arity UserH)
-      (arity := 2) (k := 4))
-    (x := (isBase, (defaultCycleRelaxedInstanceLin 2 4, U2Folded)))
-    hh (by simpa [selectCycleRelaxedSpec, evalShape_both, evalShape_single] using hisBaseBool)
-    trivial fun U2Next _ hSelU2 hh => ?_
-  have hU2NextEq : evalShape (In := CycleRelaxedR1CSInstance 2 4) env U2Next =
-      primaryNextU2 h.ppDigest h.i h.U2 h.u2 h.commT2 := by
-    simp only [selectCycleRelaxedSpec, evalShape_both, evalShape_single,
-      evalShape_defaultCycleRelaxedInstanceLin, hisBase, hU2FoldedEq] at hSelU2
-    rw [hSelU2]
-    unfold primaryNextU2
-    by_cases hi0 : h.i = 0 <;> simp [hi0]
-  -- Exact user step execution: no `StepDeterministic` needed!
-  rw [Circuit.honest_bind_eq] at hh
-  rw [Circuit.constraintsHold_bind_eq]
-  obtain ⟨hcStep, hzNextEq⟩ := hExact PrimaryAdvice.userAdvice _ h env zi rfl hzi hh.1
-  refine ⟨hcStep, ?_⟩
-  have hh' := hh.2
-  refine bind_complete_step
-    (vesta_ivcStateHashCompact_implements (stateArity := arity) (ioArity := 2)
-      (H := PrimaryAdvice arity UserH))
-    hh' trivial trivial fun hOut _ hhOut hh => ?_
-  simp only [ivcStateHashSpec, evalShape_ivcStateHashInput, evalShape_ivcHashOut,
-    Lin.eval_add, Lin.eval_one, hpp, hi, hz0Map, hU2NextEq, hrNext] at hhOut
-  have hOutNative : hOut.hNative.eval env =
-      (primaryIVCHashOut h.ppDigest (h.i + 1) h.z0 zNext
-        (primaryNextU2 h.ppDigest h.i h.U2 h.u2 h.commT2) h.rNext).hNative := by
-    have := congrArg IVCHashOut.hNative hhOut.1
-    simp only [evalShape_vec] at hzNextEq
-    rwa [hzNextEq] at this
-  have hPub0Prop : (assertEqSpec (F := VestaFp) (H := PrimaryAdvice arity UserH)).prop
-      (evalShape (In := Pair) env (pubIO[0], hOut.hNative)) := by
-    simp only [assertEqSpec, evalShape_both, evalShape_single, hOutNative]
-    exact hPub0Eq
-  refine bind_assert_complete'
-    (assertEq_complete (F := VestaFp) (H := PrimaryAdvice arity UserH) "primary output hash")
-    (x := (pubIO[0], hOut.hNative)) hh trivial hPub0Prop trivial fun _ hh => ?_
-  refine bind_complete_step (select_implements (F := VestaFp) (H := PrimaryAdvice arity UserH))
-    (x := (isBase, (0, limbsToField 64 u2.x[1]))) hh
-    (by simpa [selectSpec, evalShape_both, evalShape_single] using hisBaseBool) trivial
-    fun secOut m hSecOut hh => ?_
-  simp only [selectSpec, evalShape_both, evalShape_single, Lin.eval_zero, limbsToField_eval,
-    hisBase, hu2x1] at hSecOut
-  have hSecOutEq : secOut.eval env =
-      if h.i = 0 then (0 : VestaFp) else ((limbsToNat 64 h.u2.x[1] : Nat) : VestaFp) := by
-    rw [hSecOut]
-    by_cases hi0 : h.i = 0 <;> simp [hi0]
-  exact (assertEq_complete (F := VestaFp) (H := PrimaryAdvice arity UserH)
-    "secondary forwarded hash").apply (n := m) (h := h) (env := env) (x := (pubIO[1], secOut))
-    trivial (by simp [assertEqSpec, hPub1Eq, hSecOutEq]) trivial hh
-
-private theorem exactCompilePrimaryAugmented_complete {arity : Nat} {UserH : Type}
-    {step : StepCircuitWithAdvice arity UserH}
-    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
-    (hStep : LawfulStepCircuit step stepSpec)
-    {c : Compiled VestaFp (PrimaryAdvice arity UserH)}
-    (hcomp : compilePrimaryAugmented step = .ok c)
-    {h : PrimaryAdvice arity UserH} {zNext : Vector VestaFp arity} {pubIO : Vector VestaFp 2}
-    (hadv : exactPrimaryAdvice step h zNext pubIO) :
-    c.isSat h (PubShape.encodePub (T := Vec 2) pubIO) = true := by
-  rw [compilePrimaryAugmented_eq_compileWithPubShape hStep] at hcomp
-  unfold compileWithPubShape Circuit.compile at hcomp
-  obtain ⟨_, _, hwit, _, _, _, _, _⟩ := compileOps_spec hcomp
-  let wires : Vector (Lin VestaFp) 2 := PubShape.pubWires (T := Vec 2) 0
-  let ops := (primaryAugmentedBody step wires).ops 0
-  let pub := PubShape.encodePub (T := Vec 2) pubIO
-  let aux := c.witgen h pub
-  let env := Env.ofArrays pub aux
-  have haux : aux.size = c.shape.numAux := compileOps_witgen_size hcomp h pub
-  have hpub : pub.size = PubShape.pubWidth (T := Vec 2) := by
-    simp [pub, encodePub_vec_eq']
-  have hcausal : OpsCausal 0 ops :=
-    (primaryAugmentedBody_causal hStep 0 wires
-      (by intro i hi; simp [wires, PubShape.pubWires, allWires_single])).1
-  have hauxEq : aux = (extractWitness ops).foldl (runWitStep h pub) #[] := by
-    change c.witness.foldl (runWitStep h pub) #[] = _
-    rw [← Array.foldl_toList, hwit]
-  have hsteps : StepsHonest h env 0 (extractWitness ops) := by
-    have h1 := foldl_runWitStep_stepsHonest h pub (extractWitness ops) #[]
-      ((opsCausal_iff_witStepsCausal 0 ops).mp hcausal)
-    simpa [env, hauxEq] using h1
-  have hh : Honest h env 0 ops := (honest_iff_stepsHonest h env 0 ops).mpr hsteps
-  have heval : evalShape (In := Vec 2) env wires = pubIO :=
-    LawfulPubShape.evalShape_pubWires_encodePub (T := Vec 2) pubIO aux
-  have hc : ConstraintsHold env ops :=
-    exactPrimaryAugmentedBody_complete 0 h env wires (heval.symm ▸ hadv) hh
-  have hsat := (compileOps_isSat_iff_constraintsHold hcomp haux hpub).mpr hc
-  simpa [Compiled.isSat, Compiled.assignment, aux, pub] using hsat
-
-/-! ### Multi-Step Nova Completeness under `ExactHonestStep` -/
-
-private theorem except_bind_ok_step' {ε α β : Type} {x : Except ε α} {a : α}
-    {f : α → Except ε β} {r : Except ε β} (hx : x = .ok a) (hf : f a = r) :
-    (x >>= f) = r := by
-  rw [hx]; exact hf
-
-private theorem ite_false_step' {α : Type} {p : Prop} [Decidable p] {a b c : α}
-    (hp : ¬ p) (hb : b = c) : (if p then a else b) = c := by
-  simp [hp, hb]
-
-private theorem proveStep_recursive_eval' {arity : Nat} {UserH : Type}
-    (pp : PublicParams arity UserH) (snark : RecursiveSNARK arity)
-    (userAdvice : UserH) (blinding : BlindingSchedule)
-    (hi_pos : 0 < snark.i)
-    (hNoWrapNext : (snark.i + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
-    (T2 : Array PallasFp) (commT2 : Lurk.Vesta.Affine)
-    (hCT2 : Lurk.Nova.Vesta.commitTChecked pp.shapeSecondary pp.ckSecondary
-      snark.rU2 snark.rW2 snark.l_u2 snark.l_w2 blinding.rT2 = .ok (T2, commT2))
-    (rU2' : Lurk.Nova.Vesta.RelaxedR1CSInstance)
-    (hFoldU2 : snark.rU2.foldChecked snark.l_u2 commT2
-      (Lurk.Nova.Vesta.NIFS.challenge pp.digest.primary snark.rU2 snark.l_u2 commT2) = .ok rU2')
-    (rW2' : RelaxedR1CSWitness PallasFp)
-    (hFoldW2 : snark.rW2.foldChecked snark.l_w2 T2 blinding.rT2
-      (Lurk.Nova.Vesta.NIFS.challenge pp.digest.primary snark.rU2 snark.l_u2 commT2) = .ok rW2')
-    (hwf1 : pp.shapePrimary.isWellFormed = true)
-    (hW1_sz : (pp.compiledPrimary.witgen {
-        userAdvice, ppDigest := pp.digest.primary, i := VestaFp.ofNat snark.i,
-        z0 := snark.z0, zi := snark.zi,
-        U2 := snark.rU2.toCycleInstance, u2 := snark.l_u2.toCycleInstance,
-        commT2 := commT2.toCurvePoint, ri := snark.ri1, rNext := blinding.rNext1
-      } (PubShape.encodePub (T := Vec 2)
-        #v[ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0 (pp.evalStep userAdvice snark.zi)
-            rU2'.toCycleInstance blinding.rNext1,
-          VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat])).size = pp.shapePrimary.numAux)
-    (hpub1_sz : (PubShape.encodePub (T := Vec 2)
-        #v[ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0 (pp.evalStep userAdvice snark.zi)
-            rU2'.toCycleInstance blinding.rNext1,
-          VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat]).size = pp.shapePrimary.numPub)
-    (hrW1_sz : snark.rW1.W.size = pp.shapePrimary.numAux)
-    (hrE1_sz : snark.rW1.E.size = pp.shapePrimary.numCons)
-    (hrX1_sz : snark.rU1.x.size = pp.shapePrimary.numPub)
-    (T1 : Array VestaFp)
-    (hT1 : Lurk.Nova.Pallas.computeCrossTermAndSatFast pp.shapePrimary snark.rU1.u
-      (R1CSShape.assembleRelaxed snark.rW1.W snark.rU1.u snark.rU1.x)
-      (R1CSShape.assemble (pp.compiledPrimary.witgen {
-        userAdvice, ppDigest := pp.digest.primary, i := VestaFp.ofNat snark.i,
-        z0 := snark.z0, zi := snark.zi,
-        U2 := snark.rU2.toCycleInstance, u2 := snark.l_u2.toCycleInstance,
-        commT2 := commT2.toCurvePoint, ri := snark.ri1, rNext := blinding.rNext1
-      } (PubShape.encodePub (T := Vec 2)
-        #v[ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0 (pp.evalStep userAdvice snark.zi)
-            rU2'.toCycleInstance blinding.rNext1,
-          VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat]))
-        (PubShape.encodePub (T := Vec 2)
-          #v[ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0 (pp.evalStep userAdvice snark.zi)
-              rU2'.toCycleInstance blinding.rNext1,
-            VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat])) = (T1, true))
-    (commT1 : Lurk.Pallas.Affine)
-    (hcommT1 : Lurk.Pallas.commitBlindedAffineChecked pp.ckPrimary T1 blinding.rT1 = .ok commT1)
-    (u1 : Lurk.Nova.Pallas.R1CSInstance)
-    (hu1 : Lurk.Nova.Pallas.commitWitnessChecked pp.ckPrimary ⟨pp.compiledPrimary.witgen {
-        userAdvice, ppDigest := pp.digest.primary, i := VestaFp.ofNat snark.i,
-        z0 := snark.z0, zi := snark.zi,
-        U2 := snark.rU2.toCycleInstance, u2 := snark.l_u2.toCycleInstance,
-        commT2 := commT2.toCurvePoint, ri := snark.ri1, rNext := blinding.rNext1
-      } (PubShape.encodePub (T := Vec 2)
-        #v[ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0 (pp.evalStep userAdvice snark.zi)
-            rU2'.toCycleInstance blinding.rNext1,
-          VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat]), blinding.rW1⟩
-      (PubShape.encodePub (T := Vec 2)
-        #v[ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0 (pp.evalStep userAdvice snark.zi)
-            rU2'.toCycleInstance blinding.rNext1,
-          VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat]) = .ok u1)
-    (rU1' : Lurk.Nova.Pallas.RelaxedR1CSInstance)
-    (hFoldU1 : snark.rU1.foldChecked u1 commT1
-      (Lurk.Nova.Pallas.NIFS.challenge pp.digest.secondary snark.rU1 u1 commT1) = .ok rU1')
-    (rW1' : RelaxedR1CSWitness VestaFp)
-    (hFoldW1 : snark.rW1.foldChecked ⟨pp.compiledPrimary.witgen {
-        userAdvice, ppDigest := pp.digest.primary, i := VestaFp.ofNat snark.i,
-        z0 := snark.z0, zi := snark.zi,
-        U2 := snark.rU2.toCycleInstance, u2 := snark.l_u2.toCycleInstance,
-        commT2 := commT2.toCurvePoint, ri := snark.ri1, rNext := blinding.rNext1
-      } (PubShape.encodePub (T := Vec 2)
-        #v[ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0 (pp.evalStep userAdvice snark.zi)
-            rU2'.toCycleInstance blinding.rNext1,
-          VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat]), blinding.rW1⟩ T1 blinding.rT1
-      (Lurk.Nova.Pallas.NIFS.challenge pp.digest.secondary snark.rU1 u1 commT1) = .ok rW1')
-    (hok2 : Lurk.Nova.Vesta.isSatConstraintsFast pp.shapeSecondary (pp.compiledSecondary.witgen {
-        ppDigest := pp.digest.secondary, i := PallasFp.ofNat snark.i,
-        U1 := snark.rU1.toCycleInstance, u1 := u1.toCycleInstance,
-        commT1 := commT1.toCurvePoint, ri := snark.ri2, rNext := blinding.rNext2
-      } (PubShape.encodePub (T := Vec 2)
-        #v[PallasFp.ofNat (ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0
-            (pp.evalStep userAdvice snark.zi) rU2'.toCycleInstance blinding.rNext1).toNat,
-          ivcHashSecondary pp.digest.secondary (snark.i + 1)
-            rU1'.toCycleInstance blinding.rNext2]))
-      (PubShape.encodePub (T := Vec 2)
-        #v[PallasFp.ofNat (ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0
-            (pp.evalStep userAdvice snark.zi) rU2'.toCycleInstance blinding.rNext1).toNat,
-          ivcHashSecondary pp.digest.secondary (snark.i + 1)
-            rU1'.toCycleInstance blinding.rNext2]) = true)
-    (l_u2 : Lurk.Nova.Vesta.R1CSInstance)
-    (hl_u2 : Lurk.Nova.Vesta.commitWitnessChecked pp.ckSecondary ⟨pp.compiledSecondary.witgen {
-        ppDigest := pp.digest.secondary, i := PallasFp.ofNat snark.i,
-        U1 := snark.rU1.toCycleInstance, u1 := u1.toCycleInstance,
-        commT1 := commT1.toCurvePoint, ri := snark.ri2, rNext := blinding.rNext2
-      } (PubShape.encodePub (T := Vec 2)
-        #v[PallasFp.ofNat (ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0
-            (pp.evalStep userAdvice snark.zi) rU2'.toCycleInstance blinding.rNext1).toNat,
-          ivcHashSecondary pp.digest.secondary (snark.i + 1)
-            rU1'.toCycleInstance blinding.rNext2]), blinding.rW2⟩
-      (PubShape.encodePub (T := Vec 2)
-        #v[PallasFp.ofNat (ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0
-            (pp.evalStep userAdvice snark.zi) rU2'.toCycleInstance blinding.rNext1).toNat,
-          ivcHashSecondary pp.digest.secondary (snark.i + 1)
-            rU1'.toCycleInstance blinding.rNext2]) = .ok l_u2) :
-    RecursiveSNARK.step pp snark userAdvice blinding = .ok {
-      rU1 := rU1', rW1 := rW1', rU2 := rU2', rW2 := rW2',
-      l_u2,
-      l_w2 := ⟨pp.compiledSecondary.witgen {
-        ppDigest := pp.digest.secondary, i := PallasFp.ofNat snark.i,
-        U1 := snark.rU1.toCycleInstance, u1 := u1.toCycleInstance,
-        commT1 := commT1.toCurvePoint, ri := snark.ri2, rNext := blinding.rNext2
-      } (PubShape.encodePub (T := Vec 2)
-        #v[PallasFp.ofNat (ivcHashPrimary pp.digest.primary (snark.i + 1) snark.z0
-            (pp.evalStep userAdvice snark.zi) rU2'.toCycleInstance blinding.rNext1).toNat,
-          ivcHashSecondary pp.digest.secondary (snark.i + 1)
-            rU1'.toCycleInstance blinding.rNext2]), blinding.rW2⟩,
-      z0 := snark.z0, zi := pp.evalStep userAdvice snark.zi, i := snark.i + 1,
-      ri1 := blinding.rNext1, ri2 := blinding.rNext2
-    } := by
-  unfold RecursiveSNARK.step RecursiveSNARK.proveStep
-  refine ite_false_step' (by simp [Nat.ne_of_gt hi_pos]) ?_
-  refine ite_false_step' (by omega) ?_
-  refine ite_false_step' (by simp) ?_
-  refine except_bind_ok_step' hCT2 ?_
-  refine except_bind_ok_step' hFoldU2 ?_
-  refine ite_false_step' (by
-    simp only [hwf1, Bool.not_true, Bool.false_or, Bool.or_eq_true, bne_iff_ne, ne_eq,
-      not_or, Classical.not_not]
-    exact ⟨hW1_sz, hpub1_sz⟩) ?_
-  refine ite_false_step' (by simp [hrW1_sz, hrE1_sz, hrX1_sz]) ?_
-  have hT1_1 : (Lurk.Nova.Pallas.computeCrossTermAndSatFast pp.shapePrimary snark.rU1.u _ _).1 = T1 :=
-    congrArg Prod.fst hT1
-  have hT1_2 : (Lurk.Nova.Pallas.computeCrossTermAndSatFast pp.shapePrimary snark.rU1.u _ _).2 = true :=
-    congrArg Prod.snd hT1
-  refine ite_false_step' (by
-    intro h; rw [Bool.not_eq_true'] at h; exact Bool.false_ne_true (h.symm.trans hT1_2)) ?_
-  refine except_bind_ok_step' (hT1_1.symm ▸ hcommT1) ?_
-  refine except_bind_ok_step' hu1 ?_
-  refine except_bind_ok_step' hFoldU1 ?_
-  refine except_bind_ok_step' hl_u2 ?_
-  refine ite_false_step' (by
-    intro h; rw [Bool.not_eq_true'] at h; exact Bool.false_ne_true (h.symm.trans hok2)) ?_
-  refine except_bind_ok_step' (hT1_1.symm ▸ hFoldW1) ?_
-  refine except_bind_ok_step' hFoldW2 ?_
-  rfl
-
-private theorem zero_lt_pasta_p' : 0 < Pasta.p := by decide
-
-private theorem pasta_q_lt_256' : Pasta.q < (2 ^ 64) ^ 4 := by decide
-
-/-- Base-case (`i = 0`) constructor for `exactPrimaryAdvice` using `PrimaryAdvice.mkBase`
-(the `ExactHonestStep` analogue of `primaryAugmentedAdvice_mkBase`). Stated over abstract
-`ppDigest`, `z0`, `zNext`, and `pub0` so that discharging the outgoing-hash conjunct never has to
-unfold `PublicParams.evalStep` or `ivcHashPrimary` at concrete `PublicParams`. -/
-private theorem exactPrimaryAdvice_mkBase {arity : Nat} {UserH : Type}
-    {step : StepCircuitWithAdvice arity UserH}
-    (userAdvice : UserH) (ppDigest : VestaFp) (z0 zNext : Vector VestaFp arity)
-    (rNext pub0 : VestaFp)
-    (hExact : ExactHonestStep step userAdvice z0 zNext)
-    (hPub0 : pub0 = ivcHashPrimary ppDigest 1 z0 zNext (defaultCycleRelaxedInstance 2 4) rNext) :
-    exactPrimaryAdvice step (PrimaryAdvice.mkBase userAdvice ppDigest z0 rNext) zNext
-      #v[pub0, 0] := by
-  refine ⟨fun _ => rfl, fun hne => absurd rfl hne,
-    cycleRunningValid_default Lurk.Vesta.b 64 2 4,
-    fun j hj => by
-      simp only [PrimaryAdvice.mkBase]
-      rw [limbsToNat_defaultCycleRelaxedInstance]; decide,
-    ⟨onCurve_inf Lurk.Vesta.b, onCurve_inf Lurk.Vesta.b⟩,
-    fun j hj => by
-      simp only [PrimaryAdvice.mkBase, defaultCycleR1CSInstance, Vector.getElem_replicate]
-      exact ⟨limbsBounded_defaultZeroLimbs 64 4, by rw [limbsToNat_defaultZeroLimbs]; decide⟩,
-    hExact, ?_, by simp [PrimaryAdvice.mkBase]⟩
-  have h1 : (0 : VestaFp) + 1 = VestaFp.ofNat 1 := by
-    rw [zero_add]
-    exact (Nat.cast_one (R := VestaFp)).symm
-  simpa [PrimaryAdvice.mkBase, primaryNextU2, ivcHashPrimary, ivcHashPrimaryOut,
-    primaryIVCHashOut, h1] using hPub0
+    pp.evalStep adv z = zNext ∧ (stepSpec.pre z → stepSpec.post z zNext) :=
+  PublicParams.evalStep_exact hComp hStep hExact
 
 /-- Base-step (`0 → 1`) completeness of `RecursiveSNARK.init` under `ExactHonestStep`
-(without `StepDeterministic`). -/
+(without `StepDeterministic`). Corollary of `RecursiveSNARK.init_complete_exact`. -/
 theorem exactNova_init_complete {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
@@ -3594,206 +2966,11 @@ theorem exactNova_init_complete {arity : Nat} {UserH : Type}
     ∃ snark : RecursiveSNARK arity,
       RecursiveSNARK.init pp z0 userAdvice blinding = .ok snark ∧
       snark.zi = z1 ∧
-      IVCInvariant stepSpec pp z0 1 snark := by
-  have hval := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
-  obtain ⟨_, hwf1, hwf2, hck1Ge, _, hck2Ge, _, _, _, _⟩ := hval
-  have hnumPub1 : pp.shapePrimary.numPub = 2 := by
-    rw [hComp.shapePrim]; exact compiledPrimary_numPub' hStep hComp.primComp
-  have hnumPub2 : pp.shapeSecondary.numPub = 2 := by
-    rw [hComp.shapeSec]; exact compiledSecondary_numPub' hComp.secComp
-  have hAux1 : pp.shapePrimary.numAux ≤ pp.ckPrimary.gens.size :=
-    le_trans (Nat.le_max_left _ _) hck1Ge
-  have hAux2 : pp.shapeSecondary.numAux ≤ pp.ckSecondary.gens.size :=
-    le_trans (Nat.le_max_left _ _) hck2Ge
-  obtain ⟨rfl, hPostFn⟩ := exactHonestStep_evalStep_eq hComp hStep hExact
-  have hPost := hPostFn hPre
-  set zNext := pp.evalStep userAdvice z0
-  set rU1 := Lurk.Nova.Pallas.RelaxedR1CSInstance.default 2
-  set rW1 := RelaxedR1CSWitness.default (F := VestaFp) pp.shapePrimary
-  set rU2 := Lurk.Nova.Vesta.RelaxedR1CSInstance.default 2
-  set rW2 := RelaxedR1CSWitness.default (F := PallasFp) pp.shapeSecondary
-  have hrU1_sat : Lurk.Nova.Pallas.isSatRelaxed pp.shapePrimary pp.ckPrimary rU1 rW1 = true := by
-    have hdef := Lurk.Nova.Pallas.isSatRelaxed_default hPed1 pp.shapePrimary hwf1 hck1Ge
-    simpa [rU1, rW1, hnumPub1] using hdef
-  have hrU2_sat : Lurk.Nova.Vesta.isSatRelaxed pp.shapeSecondary pp.ckSecondary rU2 rW2 = true := by
-    have hdef := Lurk.Nova.Vesta.isSatRelaxed_default hPed2 pp.shapeSecondary hwf2 hck2Ge
-    simpa [rU2, rW2, hnumPub2] using hdef
-  set h1Out := ivcHashPrimary pp.digest.primary 1 z0 zNext rU2.toCycleInstance blinding.rNext1
-  set pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, VestaFp.zero]
-  set adv1 : PrimaryAdvice arity UserH :=
-    PrimaryAdvice.mkBase userAdvice pp.digest.primary z0 blinding.rNext1
-  have hadv1 : exactPrimaryAdvice step adv1 zNext #v[h1Out, 0] := by
-    refine exactPrimaryAdvice_mkBase userAdvice pp.digest.primary z0 zNext blinding.rNext1 h1Out
-      hExact ?_
-    have hdef2 : rU2.toCycleInstance = defaultCycleRelaxedInstance (F := VestaFp) 2 4 :=
-      Lurk.Nova.Vesta.toCycleInstanceWith_default 2
-    rw [← hdef2]
-  have hprimSatC : pp.compiledPrimary.isSat adv1 pub1 = true :=
-    exactCompilePrimaryAugmented_complete hStep hComp.primComp hadv1
-  set W1 := pp.compiledPrimary.witgen adv1 pub1
-  have hW1_sz : W1.size = pp.shapePrimary.numAux := by
-    rw [hComp.shapePrim]; exact compiledPrimary_witgen_size' hStep hComp.primComp adv1 pub1
-  have hpub1_sz : pub1.size = pp.shapePrimary.numPub := by
-    rw [hnumPub1]; exact encodePub_vec2_size' _ _
-  have hok1 : Lurk.Nova.Pallas.isSatConstraintsFast pp.shapePrimary W1 pub1 = true := by
-    rw [Lurk.Nova.Pallas.isSatConstraintsFast_eq,
-      isSatConstraints_iff_r1cs_isSat _ _ _ hwf1 hW1_sz hpub1_sz]
-    rw [hComp.shapePrim]
-    simpa [R1CSShape.ofCompiled, Compiled.isSat, Compiled.assignment] using hprimSatC
-  set w1 : R1CSWitness VestaFp := ⟨W1, blinding.rW1⟩
-  have hu1_chk : Lurk.Nova.Pallas.commitWitnessChecked pp.ckPrimary w1 pub1 =
-      .ok (Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1) :=
-    (Lurk.Nova.Pallas.commitWitnessChecked_eq_ok_iff ..).mpr ⟨hW1_sz ▸ hAux1, rfl⟩
-  set u1 := Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1
-  have hu1_sat : Lurk.Nova.Pallas.isSat pp.shapePrimary pp.ckPrimary u1 w1 = true := by
-    rw [Lurk.Nova.Pallas.isSat_eq_true_iff]
-    refine ⟨hAux1, (isSatConstraints_eq_true_iff ..).mp
-      (by rwa [← Lurk.Nova.Pallas.isSatConstraintsFast_eq]), rfl⟩
-  have hnoWrap0 : rU1.u.toNat + 2 ^ nifsChallBits < min Pasta.p Pasta.q := by
-    have hu0 : rU1.u.toNat = 0 := FieldModel.toNat_zero (F := VestaFp)
-    rw [hu0, zero_add]; exact two_pow_128_lt_min_pasta'
-  have hnifs1 := Lurk.Nova.Pallas.NIFS.prove_verify_complete hPed1 pp.digest.secondary pp.shapePrimary
-    hrU1_sat hu1_sat hnoWrap0 blinding.rT1
-  set T1 := (Lurk.Nova.Pallas.commitT pp.shapePrimary pp.ckPrimary rU1 rW1 u1 w1 blinding.rT1).1
-  set commT1 := (Lurk.Nova.Pallas.commitT pp.shapePrimary pp.ckPrimary rU1 rW1 u1 w1 blinding.rT1).2
-  set r1 := Lurk.Nova.Pallas.NIFS.challenge pp.digest.secondary rU1 u1 commT1
-  set rU1' := rU1.fold u1 commT1 r1
-  set rW1' := rW1.fold w1 T1 blinding.rT1 r1
-  have hfold1 := Lurk.Nova.Pallas.isSatRelaxed_fold hPed1 pp.shapePrimary hrU1_sat hu1_sat
-    blinding.rT1 r1
-  have hCT1_chk : Lurk.Nova.Pallas.commitTChecked pp.shapePrimary pp.ckPrimary rU1 rW1 u1 w1
-      blinding.rT1 = .ok (T1, commT1) := hfold1.1
-  have hFoldU1_chk : rU1.foldChecked u1 commT1 r1 = .ok rU1' := hfold1.2.1
-  have hFoldW1_chk : rW1.foldChecked w1 T1 blinding.rT1 r1 = .ok rW1' := hfold1.2.2.1
-  have hrU1'_sat : Lurk.Nova.Pallas.isSatRelaxed pp.shapePrimary pp.ckPrimary rU1' rW1' = true :=
-    hfold1.2.2.2
-  have hrU1'_onW : rU1'.commW.isOnCurve = true := hnifs1.2.2.2.1
-  have hrU1'_onE : rU1'.commE.isOnCurve = true := hnifs1.2.2.2.2.1
-  have hrU1'_u : rU1'.u.toNat = rU1.u.toNat + r1.toNat := hnifs1.2.2.2.2.2.1
-  have hrU1'_xsz : rU1'.x.size = 2 := hnumPub1 ▸ hnifs1.2.2.2.2.2.2.1
-  have hrU1'_cyc : rU1'.toCycleInstance =
-      secondaryNIFSFold pp.digest.secondary (defaultCycleRelaxedInstance 2 4)
-        u1.toCycleInstance commT1.toCurvePoint := by
-    have hc := hnifs1.2.2.2.2.2.2.2
-    rw [hnumPub1] at hc
-    have hdef1 : rU1.toCycleInstance = defaultCycleRelaxedInstance (F := PallasFp) 2 4 :=
-      Lurk.Nova.Pallas.toCycleInstanceWith_default 2
-    rw [← hdef1]
-    exact hc
-  set h2Out := ivcHashSecondary pp.digest.secondary 1 rU1'.toCycleInstance blinding.rNext2
-  set pub2 : Array PallasFp := PubShape.encodePub (T := Vec 2) #v[PallasFp.ofNat h1Out.toNat, h2Out]
-  set adv2 : SecondaryAdvice :=
-    SecondaryAdvice.mkBase pp.digest.secondary u1.toCycleInstance commT1.toCurvePoint blinding.rNext2
-  have hh1Out_lt : h1Out.toNat < 2 ^ novaHashBits :=
-    (primaryIVCHashOut_props pp.digest.primary (VestaFp.ofNat 1) z0 zNext
-      rU2.toCycleInstance blinding.rNext1).2.2
-  have hpub2_0_toNat : (PallasFp.ofNat h1Out.toNat).toNat = h1Out.toNat := by
-    rw [PallasFp.toNat_natCast, Nat.mod_eq_of_lt (lt_trans hh1Out_lt two_pow_250_lt_p')]
-  have hu1_x0 : u1.toCycleInstance.x[0] = natToLimbs (F := PallasFp) 4 64 h1Out.toNat := by
-    rw [pallas_commitWitness_toCycleInstance_x' _ _ _ 0 (by omega), encodePub_vec2_getD0']
-  have hu1_x1 : u1.toCycleInstance.x[1] = defaultZeroLimbs (F := PallasFp) 4 := by
-    have h0 : VestaFp.zero.toNat = 0 := FieldModel.toNat_zero (F := VestaFp)
-    rw [pallas_commitWitness_toCycleInstance_x' _ _ _ 1 (by omega), encodePub_vec2_getD1', h0]
-    exact natToLimbs_zero_eq_default_pallas'
-  have hu1_onW : u1.commW.isOnCurve = true :=
-    hPed1.commitBlindedAffine_isOnCurve W1 blinding.rW1 (hW1_sz ▸ hAux1)
-  have hT1_sz : T1.size = pp.shapePrimary.numCons := by
-    have hTspec := Lurk.Nova.Pallas.commitT_eq_spec hPed1 pp.shapePrimary rU1 rW1 u1 w1 blinding.rT1
-      (le_trans (Nat.le_max_right _ _) hck1Ge)
-    have hTeq : T1 = computeCrossTerm pp.shapePrimary rU1.u
-        (R1CSShape.assembleRelaxed rW1.W rU1.u rU1.x) (R1CSShape.assemble w1.W u1.x) := hTspec.1
-    rw [hTeq, computeCrossTerm_size]
-  have hcommT1_on : commT1.isOnCurve = true := by
-    have hTspec := Lurk.Nova.Pallas.commitT_eq_spec hPed1 pp.shapePrimary rU1 rW1 u1 w1 blinding.rT1
-      (le_trans (Nat.le_max_right _ _) hck1Ge)
-    have hceq : commT1 = Lurk.Pallas.commitBlindedAffine pp.ckPrimary T1 blinding.rT1 := hTspec.2
-    rw [hceq]
-    exact hPed1.commitBlindedAffine_isOnCurve T1 blinding.rT1
-      (hT1_sz ▸ le_trans (Nat.le_max_right _ _) hck1Ge)
-  have hadv2 : secondaryAugmentedAdvice adv2 #v[PallasFp.ofNat h1Out.toNat, h2Out] := by
-    have hbase := secondaryAugmentedAdvice_mkBase pp.digest.secondary u1.toCycleInstance
-      commT1.toCurvePoint blinding.rNext2 (PallasFp.ofNat h1Out.toNat)
-      hu1_x1
-      ⟨Lurk.Nova.Pallas.onCurve_toCurvePoint hu1_onW, Lurk.Nova.Pallas.onCurve_toCurvePoint hcommT1_on⟩
-      (by rw [hu1_x0]; exact limbsBounded_natToLimbs pallas_two_pow_64_le _)
-      (by rw [hpub2_0_toNat]; exact hh1Out_lt)
-      (by
-        rw [hu1_x0, hpub2_0_toNat]
-        exact limbsToNat_natToLimbs pallas_two_pow_64_le
-          (lt_trans hh1Out_lt (lt_trans two_pow_250_lt_q' (by decide : Pasta.q < (2 ^ 64) ^ 4))))
-    rw [← hrU1'_cyc] at hbase
-    exact hbase
-  have hsecSatC : pp.compiledSecondary.isSat adv2 pub2 = true :=
-    compileSecondaryAugmented_complete hComp.secComp hadv2
-  set W2 := pp.compiledSecondary.witgen adv2 pub2
-  have hW2_sz : W2.size = pp.shapeSecondary.numAux := by
-    rw [hComp.shapeSec]; exact compiledSecondary_witgen_size' hComp.secComp adv2 pub2
-  have hpub2_sz : pub2.size = pp.shapeSecondary.numPub := by
-    rw [hnumPub2]; exact encodePub_vec2_size' _ _
-  have hok2 : Lurk.Nova.Vesta.isSatConstraintsFast pp.shapeSecondary W2 pub2 = true := by
-    rw [Lurk.Nova.Vesta.isSatConstraintsFast_eq,
-      isSatConstraints_iff_r1cs_isSat _ _ _ hwf2 hW2_sz hpub2_sz]
-    rw [hComp.shapeSec]
-    simpa [R1CSShape.ofCompiled, Compiled.isSat, Compiled.assignment] using hsecSatC
-  set l_w2 : R1CSWitness PallasFp := ⟨W2, blinding.rW2⟩
-  have hl_u2_chk : Lurk.Nova.Vesta.commitWitnessChecked pp.ckSecondary l_w2 pub2 =
-      .ok (Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2) :=
-    (Lurk.Nova.Vesta.commitWitnessChecked_eq_ok_iff ..).mpr ⟨hW2_sz ▸ hAux2, rfl⟩
-  set l_u2 := Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2
-  have hl_u2_sat : Lurk.Nova.Vesta.isSat pp.shapeSecondary pp.ckSecondary l_u2 l_w2 = true := by
-    rw [Lurk.Nova.Vesta.isSat_eq_true_iff]
-    refine ⟨hAux2, (isSatConstraints_eq_true_iff ..).mp
-      (by rwa [← Lurk.Nova.Vesta.isSatConstraintsFast_eq]), rfl⟩
-  have hl_u2_on : l_u2.commW.isOnCurve = true :=
-    hPed2.commitBlindedAffine_isOnCurve W2 blinding.rW2 (hW2_sz ▸ hAux2)
-  let snark : RecursiveSNARK arity := {
-    rU1 := rU1', rW1 := rW1', rU2, rW2, l_u2, l_w2,
-    z0, zi := zNext, i := 1, ri1 := blinding.rNext1, ri2 := blinding.rNext2
-  }
-  refine ⟨snark, ?_, rfl, ?_⟩
-  · unfold RecursiveSNARK.init RecursiveSNARK.proveStep
-    have h1ge : ¬ 1 * 2 ^ nifsChallBits ≥ min Pasta.p Pasta.q := by
-      have h := two_pow_128_lt_min_pasta'; omega
-    simp only [h1ge, ↓reduceIte]
-    have hTaskOk1 : (Task.spawn fun _ =>
-        Lurk.Nova.Pallas.isSatConstraintsFast pp.shapePrimary W1 pub1).get =
-        Lurk.Nova.Pallas.isSatConstraintsFast pp.shapePrimary W1 pub1 := rfl
-    have hTaskW1 : (Task.spawn fun _ => rW1.foldChecked w1 T1 blinding.rT1 r1).get =
-        rW1.foldChecked w1 T1 blinding.rT1 r1 := rfl
-    have hTaskOk2 : (Task.spawn fun _ =>
-        Lurk.Nova.Vesta.isSatConstraintsFast pp.shapeSecondary W2 pub2).get =
-        Lurk.Nova.Vesta.isSatConstraintsFast pp.shapeSecondary W2 pub2 := rfl
-    dsimp only [bind, Except.bind, pure, Except.pure]
-    rw [hu1_chk]
-    dsimp only
-    rw [hTaskOk1, hok1]
-    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    rw [hCT1_chk]
-    dsimp only
-    rw [hFoldU1_chk]
-    dsimp only
-    rw [hl_u2_chk]
-    dsimp only
-    rw [hTaskOk2, hok2]
-    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    rw [hTaskW1, hFoldW1_chk]
-  · refine ⟨by omega, rfl, rfl, by simpa using two_pow_128_lt_min_pasta', ?_, ?_,
-      hrU1'_xsz, Array.size_replicate,
-      encodePub_vec2_size' _ _, hrU1'_onW, hrU1'_onE,
-      Lurk.Nova.Vesta.isOnCurve_inf, Lurk.Nova.Vesta.isOnCurve_inf, hl_u2_on,
-      encodePub_vec2_getD0' _ _, encodePub_vec2_getD1' _ _,
-      hrU1'_sat, hrU2_sat, hl_u2_sat,
-      StepChain.succ (StepChain.zero z0) hPost⟩
-    · dsimp only [snark]
-      have hu0 : rU1.u.toNat = 0 := FieldModel.toNat_zero (F := VestaFp)
-      have hr1lt : r1.toNat < 2 ^ nifsChallBits := Lurk.Nova.Pallas.NIFS.challenge_lt ..
-      omega
-    · dsimp only [snark]
-      have hu0 : rU2.u.toNat = 0 := FieldModel.toNat_zero (F := PallasFp)
-      omega
+      IVCInvariant stepSpec pp z0 1 snark :=
+  RecursiveSNARK.init_complete_exact hComp hStep hPed1 hPed2 z0 z1 userAdvice hPre hExact blinding
 
 /-- Recursive-step (`k → k + 1`) completeness of `RecursiveSNARK.step` under `ExactHonestStep`
-(without `StepDeterministic`). -/
+(without `StepDeterministic`). Corollary of `RecursiveSNARK.step_complete_exact`. -/
 theorem exactNova_step_complete {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
@@ -3811,306 +2988,13 @@ theorem exactNova_step_complete {arity : Nat} {UserH : Type}
     ∃ snark' : RecursiveSNARK arity,
       RecursiveSNARK.step pp snark userAdvice blinding = .ok snark' ∧
       snark'.zi = zNext ∧
-      IVCInvariant stepSpec pp z0 (k + 1) snark' := by
-  have hval := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
-  obtain ⟨_, hwf1, hwf2, hck1Ge, _, hck2Ge, _, _, _, _⟩ := hval
-  have hnumPub1 : pp.shapePrimary.numPub = 2 := by
-    rw [hComp.shapePrim]; exact compiledPrimary_numPub' hStep hComp.primComp
-  have hnumPub2 : pp.shapeSecondary.numPub = 2 := by
-    rw [hComp.shapeSec]; exact compiledSecondary_numPub' hComp.secComp
-  have hAux1 : pp.shapePrimary.numAux ≤ pp.ckPrimary.gens.size :=
-    le_trans (Nat.le_max_left _ _) hck1Ge
-  have hCons1 : pp.shapePrimary.numCons ≤ pp.ckPrimary.gens.size :=
-    le_trans (Nat.le_max_right _ _) hck1Ge
-  have hAux2 : pp.shapeSecondary.numAux ≤ pp.ckSecondary.gens.size :=
-    le_trans (Nat.le_max_left _ _) hck2Ge
-  have hCons2 : pp.shapeSecondary.numCons ≤ pp.ckSecondary.gens.size :=
-    le_trans (Nat.le_max_right _ _) hck2Ge
-  have hk_pos : 0 < k := hinv.step_pos
-  have hk_lt_p : k < Pasta.p := by
-    calc k = k * 1 := (Nat.mul_one k).symm
-      _ ≤ k * 2 ^ nifsChallBits := Nat.mul_le_mul_left k Nat.one_le_two_pow
-      _ < min Pasta.p Pasta.q := hinv.noWrap_k
-      _ ≤ Pasta.p := Nat.min_le_left _ _
-  have hk_lt_q : k < Pasta.q := lt_trans hk_lt_p pasta_p_lt_vesta_modulus
-  have hnoWrap2 : snark.rU2.u.toNat + 2 ^ nifsChallBits < min Pasta.p Pasta.q := by
-    have hle := hinv.rU2_u_le
-    have hnw := hinv.noWrap_k
-    have hsub : (k - 1) * 2 ^ nifsChallBits + 2 ^ nifsChallBits = k * 2 ^ nifsChallBits := by
-      cases k with
-      | zero => omega
-      | succ m => simp [Nat.succ_mul]
-    omega
-  have hnifs2 := Lurk.Nova.Vesta.NIFS.prove_verify_complete hPed2 pp.digest.primary pp.shapeSecondary
-    hinv.sat_rU2 hinv.sat_l_u2 hnoWrap2 blinding.rT2
-  set T2 := (Lurk.Nova.Vesta.commitT pp.shapeSecondary pp.ckSecondary snark.rU2 snark.rW2
-    snark.l_u2 snark.l_w2 blinding.rT2).1
-  set commT2 := (Lurk.Nova.Vesta.commitT pp.shapeSecondary pp.ckSecondary snark.rU2 snark.rW2
-    snark.l_u2 snark.l_w2 blinding.rT2).2
-  set r2 := Lurk.Nova.Vesta.NIFS.challenge pp.digest.primary snark.rU2 snark.l_u2 commT2
-  set rU2' := snark.rU2.fold snark.l_u2 commT2 r2
-  set rW2' := snark.rW2.fold snark.l_w2 T2 blinding.rT2 r2
-  have hfold2 := Lurk.Nova.Vesta.isSatRelaxed_fold hPed2 pp.shapeSecondary
-    hinv.sat_rU2 hinv.sat_l_u2 blinding.rT2 r2
-  have hCT2_chk : Lurk.Nova.Vesta.commitTChecked pp.shapeSecondary pp.ckSecondary snark.rU2 snark.rW2
-      snark.l_u2 snark.l_w2 blinding.rT2 = .ok (T2, commT2) := hfold2.1
-  have hFoldU2_chk : snark.rU2.foldChecked snark.l_u2 commT2 r2 = .ok rU2' := hfold2.2.1
-  have hFoldW2_chk : snark.rW2.foldChecked snark.l_w2 T2 blinding.rT2 r2 = .ok rW2' := hfold2.2.2.1
-  have hrU2'_sat : Lurk.Nova.Vesta.isSatRelaxed pp.shapeSecondary pp.ckSecondary rU2' rW2' = true :=
-    hfold2.2.2.2
-  have hrU2'_onW : rU2'.commW.isOnCurve = true := hnifs2.2.2.2.1
-  have hrU2'_onE : rU2'.commE.isOnCurve = true := hnifs2.2.2.2.2.1
-  have hrU2'_u : rU2'.u.toNat = snark.rU2.u.toNat + r2.toNat := hnifs2.2.2.2.2.2.1
-  have hrU2'_xsz : rU2'.x.size = 2 := hnumPub2 ▸ hnifs2.2.2.2.2.2.2.1
-  have hrU2'_cyc : rU2'.toCycleInstance =
-      primaryNIFSFold pp.digest.primary snark.rU2.toCycleInstance
-        snark.l_u2.toCycleInstance commT2.toCurvePoint := by
-    have hc := hnifs2.2.2.2.2.2.2.2
-    rw [hnumPub2] at hc
-    exact hc
-  have hT2_sz : T2.size = pp.shapeSecondary.numCons := by
-    have hTspec := Lurk.Nova.Vesta.commitT_eq_spec hPed2 pp.shapeSecondary snark.rU2 snark.rW2
-      snark.l_u2 snark.l_w2 blinding.rT2 hCons2
-    have hTeq : T2 = computeCrossTerm pp.shapeSecondary snark.rU2.u
-        (R1CSShape.assembleRelaxed snark.rW2.W snark.rU2.u snark.rU2.x)
-        (R1CSShape.assemble snark.l_w2.W snark.l_u2.x) := hTspec.1
-    rw [hTeq, computeCrossTerm_size]
-  have hcommT2_on : commT2.isOnCurve = true := by
-    have hTspec := Lurk.Nova.Vesta.commitT_eq_spec hPed2 pp.shapeSecondary snark.rU2 snark.rW2
-      snark.l_u2 snark.l_w2 blinding.rT2 hCons2
-    have hceq : commT2 = Lurk.Vesta.commitBlindedAffine pp.ckSecondary T2 blinding.rT2 := hTspec.2
-    rw [hceq]
-    exact hPed2.commitBlindedAffine_isOnCurve T2 blinding.rT2 (hT2_sz ▸ hCons2)
-  obtain ⟨hevalEq, hPostFn⟩ := exactHonestStep_evalStep_eq hComp hStep hExact
-  have hPost : stepSpec.post snark.zi zNext := hPostFn hPre
-  set zNextEval := pp.evalStep userAdvice snark.zi
-  have hzNextEq : zNextEval = zNext := hevalEq
-  set h1Out := ivcHashPrimary pp.digest.primary (k + 1) snark.z0 zNextEval
-    rU2'.toCycleInstance blinding.rNext1
-  set secFwd : VestaFp := VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat
-  set pub1 : Array VestaFp := PubShape.encodePub (T := Vec 2) #v[h1Out, secFwd]
-  set adv1 : PrimaryAdvice arity UserH := {
-    userAdvice, ppDigest := pp.digest.primary, i := VestaFp.ofNat k,
-    z0 := snark.z0, zi := snark.zi,
-    U2 := snark.rU2.toCycleInstance, u2 := snark.l_u2.toCycleInstance,
-    commT2 := commT2.toCurvePoint, ri := snark.ri1, rNext := blinding.rNext1
-  }
-  have hikV_ne : VestaFp.ofNat k ≠ (0 : VestaFp) := vestaFp_ofNat_ne_zero' hk_pos hk_lt_q
-  have hadv1 : exactPrimaryAdvice step adv1 zNextEval #v[h1Out, secFwd] := by
-    refine ⟨fun h0 => absurd h0 hikV_ne, fun _ => ?_,
-      Lurk.Nova.Vesta.cycleRunningValid_toCycleInstanceWith hinv.rU2_commW_onCurve hinv.rU2_commE_onCurve,
-      fun j hj => (Lurk.Nova.Vesta.toCycleInstanceWith_relaxed_x_canonical snark.rU2 j hj).2,
-      ⟨Lurk.Nova.Vesta.onCurve_toCurvePoint hinv.l_u2_commW_onCurve,
-       Lurk.Nova.Vesta.onCurve_toCurvePoint hcommT2_on⟩,
-      fun j hj => Lurk.Nova.Vesta.toCycleInstanceWith_r1cs_x_canonical snark.l_u2 j hj,
-      hzNextEq.symm ▸ hExact, ?_, ?_⟩
-    · simp only [adv1, Lurk.Nova.Vesta.R1CSInstance.toCycleInstance,
-        Lurk.Nova.Vesta.R1CSInstance.toCycleInstanceWith, Vector.getElem_ofFn, hinv.z0_eq]
-      have h0eq : snark.l_u2.x.getD 0 PallasFp.zero =
-          PallasFp.ofNat (ivcHashPrimary pp.digest.primary k z0 snark.zi
-            snark.rU2.toCycleInstance snark.ri1).toNat := hinv.hash_primary
-      rw [h0eq, PallasFp.toNat_natCast]
-      have hlt250 : (ivcHashPrimary pp.digest.primary k z0 snark.zi
-          snark.rU2.toCycleInstance snark.ri1).toNat < 2 ^ novaHashBits :=
-        (primaryIVCHashOut_props pp.digest.primary (VestaFp.ofNat k) z0 snark.zi
-          snark.rU2.toCycleInstance snark.ri1).2.2
-      rw [Nat.mod_eq_of_lt (lt_trans hlt250 two_pow_250_lt_p')]
-      exact (primaryIVCHashOut_hLimbs_eq' pp.digest.primary (VestaFp.ofNat k) z0 snark.zi
-        snark.rU2.toCycleInstance snark.ri1).symm
-    · simp only [adv1, primaryNextU2, hikV_ne, ↓reduceIte, vestaFp_ofNat_add_one',
-        primaryIVCHashOut_ofNat, ← hrU2'_cyc]
-      rfl
-    · simp only [adv1, hikV_ne, ↓reduceIte, Lurk.Nova.Vesta.R1CSInstance.toCycleInstance,
-        Lurk.Nova.Vesta.R1CSInstance.toCycleInstanceWith, Vector.getElem_ofFn, secFwd]
-      have hltP : (snark.l_u2.x.getD 1 PallasFp.zero).toNat < Pasta.p :=
-        FieldModel.toNat_lt (F := PallasFp) _
-      rw [limbsToNat_natToLimbs vesta_two_pow_64_le
-        (lt_trans hltP (by decide : Pasta.p < (2 ^ 64) ^ 4))]
-      rfl
-  have hprimSatC : pp.compiledPrimary.isSat adv1 pub1 = true :=
-    exactCompilePrimaryAugmented_complete hStep hComp.primComp hadv1
-  set W1 := pp.compiledPrimary.witgen adv1 pub1
-  have hW1_sz : W1.size = pp.shapePrimary.numAux := by
-    rw [hComp.shapePrim]; exact compiledPrimary_witgen_size' hStep hComp.primComp adv1 pub1
-  have hpub1_sz : pub1.size = pp.shapePrimary.numPub := by
-    rw [hnumPub1]; exact encodePub_vec2_size' _ _
-  have hsat1_raw : pp.shapePrimary.r1cs.isSat (R1CS.assemble W1 pub1) = true := by
-    rw [hComp.shapePrim]
-    simpa [R1CSShape.ofCompiled, Compiled.isSat, Compiled.assignment] using hprimSatC
-  have hsat1_cons : pp.shapePrimary.SatConstraints W1 pub1 :=
-    (isSatConstraints_eq_true_iff ..).mp
-      ((isSatConstraints_iff_r1cs_isSat _ _ _ hwf1 hW1_sz hpub1_sz).mpr hsat1_raw)
-  have hr1_unp := (Lurk.Nova.Pallas.isSatRelaxed_eq_true_iff hPed1 pp.shapePrimary snark.rU1 snark.rW1).mp hinv.sat_rU1
-  obtain ⟨_, ⟨_, hrW1_sz, hrE1_sz, hrX1_sz, _⟩, _, _⟩ := hr1_unp
-  set w1 : R1CSWitness VestaFp := ⟨W1, blinding.rW1⟩
-  have hu1_chk : Lurk.Nova.Pallas.commitWitnessChecked pp.ckPrimary w1 pub1 =
-      .ok (Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1) :=
-    (Lurk.Nova.Pallas.commitWitnessChecked_eq_ok_iff ..).mpr ⟨hW1_sz ▸ hAux1, rfl⟩
-  set u1 := Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1
-  have hu1_sat : Lurk.Nova.Pallas.isSat pp.shapePrimary pp.ckPrimary u1 w1 = true :=
-    (Lurk.Nova.Pallas.isSat_eq_true_iff ..).mpr ⟨hAux1, hsat1_cons, rfl⟩
-  set z1 := R1CSShape.assembleRelaxed snark.rW1.W snark.rU1.u snark.rU1.x
-  set z2 := R1CSShape.assemble W1 pub1
-  have hCTSat := Lurk.Nova.Pallas.computeCrossTermAndSatFast_spec pp.shapePrimary snark.rU1.u z1 z2
-  set T1 := (Lurk.Nova.Pallas.computeCrossTermAndSatFast pp.shapePrimary snark.rU1.u z1 z2).1
-  set ok1 := (Lurk.Nova.Pallas.computeCrossTermAndSatFast pp.shapePrimary snark.rU1.u z1 z2).2
-  have hok1 : ok1 = true := hCTSat.2.mpr hsat1_cons.2.2.2
-  have hT1_eq : T1 = computeCrossTerm pp.shapePrimary snark.rU1.u z1 z2 := hCTSat.1
-  have hT1_sz : T1.size = pp.shapePrimary.numCons := by rw [hT1_eq, computeCrossTerm_size]
-  have hcommT1_chk : Lurk.Pallas.commitBlindedAffineChecked pp.ckPrimary T1 blinding.rT1 =
-      .ok (Lurk.Pallas.commitBlindedAffine pp.ckPrimary T1 blinding.rT1) :=
-    (Lurk.Nova.Pallas.commitBlindedAffineChecked_eq_ok_iff ..).mpr ⟨hT1_sz ▸ hCons1, rfl⟩
-  set commT1 := Lurk.Pallas.commitBlindedAffine pp.ckPrimary T1 blinding.rT1
-  have hCT1_eq : Lurk.Nova.Pallas.commitT pp.shapePrimary pp.ckPrimary snark.rU1 snark.rW1 u1 w1 blinding.rT1 =
-      (T1, commT1) := by
-    have hspec := Lurk.Nova.Pallas.commitT_eq_spec hPed1 pp.shapePrimary snark.rU1 snark.rW1 u1 w1
-      blinding.rT1 hCons1
-    refine Prod.ext (hspec.1.trans hT1_eq.symm) ?_
-    rw [hspec.2, hspec.1.trans hT1_eq.symm]
-  have hnoWrap1 : snark.rU1.u.toNat + 2 ^ nifsChallBits < min Pasta.p Pasta.q := by
-    have hlt := hinv.rU1_u_lt
-    have hadd : k * 2 ^ nifsChallBits + 2 ^ nifsChallBits = (k + 1) * 2 ^ nifsChallBits := by
-      simp [Nat.succ_mul]
-    omega
-  have hnifs1 := Lurk.Nova.Pallas.NIFS.prove_verify_complete hPed1 pp.digest.secondary pp.shapePrimary
-    hinv.sat_rU1 hu1_sat hnoWrap1 blinding.rT1
-  set r1 := Lurk.Nova.Pallas.NIFS.challenge pp.digest.secondary snark.rU1 u1 commT1
-  set rU1' := snark.rU1.fold u1 commT1 r1
-  set rW1' := snark.rW1.fold w1 T1 blinding.rT1 r1
-  have hprove1_eq : Lurk.Nova.Pallas.NIFS.prove pp.digest.secondary pp.shapePrimary pp.ckPrimary
-      snark.rU1 snark.rW1 u1 w1 blinding.rT1 = (⟨commT1⟩, rU1', rW1') := by
-    unfold Lurk.Nova.Pallas.NIFS.prove; rw [hCT1_eq]; rfl
-  rw [hprove1_eq] at hnifs1
-  have hFoldU1_chk : snark.rU1.foldChecked u1 commT1 r1 = .ok rU1' :=
-    (Lurk.Nova.Pallas.RelaxedR1CSInstance.foldChecked_eq_ok_iff ..).mpr ⟨hrX1_sz.trans hpub1_sz.symm, rfl⟩
-  have hFoldW1_chk : snark.rW1.foldChecked w1 T1 blinding.rT1 r1 = .ok rW1' :=
-    (RelaxedR1CSWitness.foldChecked_eq_ok_iff ..).mpr
-      ⟨hrW1_sz.trans hW1_sz.symm, hrE1_sz.trans hT1_sz.symm, rfl⟩
-  have hrU1'_sat : Lurk.Nova.Pallas.isSatRelaxed pp.shapePrimary pp.ckPrimary rU1' rW1' = true :=
-    hnifs1.2.2.1
-  have hrU1'_onW : rU1'.commW.isOnCurve = true := hnifs1.2.2.2.1
-  have hrU1'_onE : rU1'.commE.isOnCurve = true := hnifs1.2.2.2.2.1
-  have hrU1'_u : rU1'.u.toNat = snark.rU1.u.toNat + r1.toNat := hnifs1.2.2.2.2.2.1
-  have hrU1'_xsz : rU1'.x.size = 2 := hnumPub1 ▸ hnifs1.2.2.2.2.2.2.1
-  have hrU1'_cyc : rU1'.toCycleInstance =
-      secondaryNIFSFold pp.digest.secondary snark.rU1.toCycleInstance
-        u1.toCycleInstance commT1.toCurvePoint := by
-    have hc := hnifs1.2.2.2.2.2.2.2
-    rw [hnumPub1] at hc
-    exact hc
-  set h2Out := ivcHashSecondary pp.digest.secondary (k + 1) rU1'.toCycleInstance blinding.rNext2
-  set pub2 : Array PallasFp := PubShape.encodePub (T := Vec 2) #v[PallasFp.ofNat h1Out.toNat, h2Out]
-  set adv2 : SecondaryAdvice := {
-    ppDigest := pp.digest.secondary, i := PallasFp.ofNat k,
-    U1 := snark.rU1.toCycleInstance, u1 := u1.toCycleInstance,
-    commT1 := commT1.toCurvePoint, ri := snark.ri2, rNext := blinding.rNext2
-  }
-  have hikP_ne : PallasFp.ofNat k ≠ (0 : PallasFp) := pallasFp_ofNat_ne_zero' hk_pos hk_lt_p
-  have hh1Out_lt : h1Out.toNat < 2 ^ novaHashBits :=
-    (primaryIVCHashOut_props pp.digest.primary (VestaFp.ofNat (k + 1)) snark.z0 zNextEval
-      rU2'.toCycleInstance blinding.rNext1).2.2
-  have hpub2_0_toNat : (PallasFp.ofNat h1Out.toNat).toNat = h1Out.toNat := by
-    rw [PallasFp.toNat_natCast, Nat.mod_eq_of_lt (lt_trans hh1Out_lt two_pow_250_lt_p')]
-  have hu1_onW : u1.commW.isOnCurve = true :=
-    hPed1.commitBlindedAffine_isOnCurve W1 blinding.rW1 (hW1_sz ▸ hAux1)
-  have hcommT1_on : commT1.isOnCurve = true :=
-    hPed1.commitBlindedAffine_isOnCurve T1 blinding.rT1 (hT1_sz ▸ hCons1)
-  have hadv2 : secondaryAugmentedAdvice adv2 #v[PallasFp.ofNat h1Out.toNat, h2Out] := by
-    refine ⟨fun h0 => absurd h0 hikP_ne, fun _ => ?_,
-      Lurk.Nova.Pallas.cycleRunningValid_toCycleInstanceWith hinv.rU1_commW_onCurve hinv.rU1_commE_onCurve,
-      fun j hj => (Lurk.Nova.Pallas.toCycleInstanceWith_relaxed_x_canonical snark.rU1 j hj).2,
-      ⟨Lurk.Nova.Pallas.onCurve_toCurvePoint hu1_onW,
-       Lurk.Nova.Pallas.onCurve_toCurvePoint hcommT1_on⟩,
-      fun j hj => Lurk.Nova.Pallas.toCycleInstanceWith_r1cs_x_canonical u1 j hj,
-      ⟨by change (PallasFp.ofNat h1Out.toNat).toNat < 2 ^ novaHashBits
-          rw [hpub2_0_toNat]; exact hh1Out_lt, ?_⟩, ?_⟩
-    · change u1.toCycleInstance.x[1] =
-        (secondaryIVCHashOut pp.digest.secondary (PallasFp.ofNat k)
-          snark.rU1.toCycleInstance snark.ri2).hLimbs
-      rw [pallas_commitWitness_toCycleInstance_x' _ _ _ 1 (by omega), encodePub_vec2_getD1']
-      have hsecEq : snark.l_u2.x.getD 1 PallasFp.zero =
-          ivcHashSecondary pp.digest.secondary k snark.rU1.toCycleInstance snark.ri2 :=
-        hinv.hash_secondary
-      change natToLimbs (F := PallasFp) 4 64
-          (VestaFp.ofNat (snark.l_u2.x.getD 1 PallasFp.zero).toNat).toNat = _
-      rw [hsecEq, VestaFp.toNat_natCast]
-      have hltP : (ivcHashSecondary pp.digest.secondary k snark.rU1.toCycleInstance snark.ri2).toNat < Pasta.q :=
-        lt_trans (FieldModel.toNat_lt (F := PallasFp) _) pasta_p_lt_vesta_modulus
-      rw [Nat.mod_eq_of_lt hltP]
-      exact (secondaryIVCHashOut_hLimbs_eq' pp.digest.secondary (PallasFp.ofNat k)
-        snark.rU1.toCycleInstance snark.ri2).symm
-    · change limbsToNat 64 u1.toCycleInstance.x[0] = (PallasFp.ofNat h1Out.toNat).toNat
-      rw [pallas_commitWitness_toCycleInstance_x' _ _ _ 0 (by omega), encodePub_vec2_getD0',
-        hpub2_0_toNat]
-      exact limbsToNat_natToLimbs pallas_two_pow_64_le
-        (lt_trans hh1Out_lt (lt_trans two_pow_250_lt_q' (by decide : Pasta.q < (2 ^ 64) ^ 4)))
-    · change ivcHashSecondary pp.digest.secondary (k + 1) rU1'.toCycleInstance blinding.rNext2 =
-        (secondaryIVCHashOut pp.digest.secondary (PallasFp.ofNat k + 1)
-          (secondaryNIFSFold pp.digest.secondary snark.rU1.toCycleInstance
-            u1.toCycleInstance commT1.toCurvePoint) blinding.rNext2).hNative
-      rw [pallasFp_ofNat_add_one', ← hrU1'_cyc]
-      rfl
-  have hsecSatC : pp.compiledSecondary.isSat adv2 pub2 = true :=
-    compileSecondaryAugmented_complete hComp.secComp hadv2
-  set W2 := pp.compiledSecondary.witgen adv2 pub2
-  have hW2_sz : W2.size = pp.shapeSecondary.numAux := by
-    rw [hComp.shapeSec]; exact compiledSecondary_witgen_size' hComp.secComp adv2 pub2
-  have hpub2_sz : pub2.size = pp.shapeSecondary.numPub := by
-    rw [hnumPub2]; exact encodePub_vec2_size' _ _
-  have hok2 : Lurk.Nova.Vesta.isSatConstraintsFast pp.shapeSecondary W2 pub2 = true := by
-    rw [Lurk.Nova.Vesta.isSatConstraintsFast_eq, isSatConstraints_iff_r1cs_isSat _ _ _ hwf2 hW2_sz hpub2_sz]
-    rw [hComp.shapeSec]
-    simpa [R1CSShape.ofCompiled, Compiled.isSat, Compiled.assignment] using hsecSatC
-  set l_w2 : R1CSWitness PallasFp := ⟨W2, blinding.rW2⟩
-  have hl_u2_chk : Lurk.Nova.Vesta.commitWitnessChecked pp.ckSecondary l_w2 pub2 =
-      .ok (Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2) :=
-    (Lurk.Nova.Vesta.commitWitnessChecked_eq_ok_iff ..).mpr ⟨hW2_sz ▸ hAux2, rfl⟩
-  set l_u2 := Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2
-  have hl_u2_sat : Lurk.Nova.Vesta.isSat pp.shapeSecondary pp.ckSecondary l_u2 l_w2 = true := by
-    rw [Lurk.Nova.Vesta.isSat_eq_true_iff]
-    refine ⟨hAux2, (isSatConstraints_eq_true_iff ..).mp (by rwa [← Lurk.Nova.Vesta.isSatConstraintsFast_eq]), rfl⟩
-  have hl_u2_on : l_u2.commW.isOnCurve = true :=
-    hPed2.commitBlindedAffine_isOnCurve W2 blinding.rW2 (hW2_sz ▸ hAux2)
-  let snark' : RecursiveSNARK arity := {
-    rU1 := rU1', rW1 := rW1', rU2 := rU2', rW2 := rW2', l_u2, l_w2,
-    z0 := snark.z0, zi := zNextEval, i := k + 1, ri1 := blinding.rNext1, ri2 := blinding.rNext2
-  }
-  refine ⟨snark', ?_, hzNextEq, ?_⟩
-  · have hsi := hinv.step_eq
-    have hev := proveStep_recursive_eval' pp snark userAdvice blinding
-      (hsi ▸ hk_pos) (hsi ▸ hNoWrapNext)
-      T2 commT2 hCT2_chk rU2' hFoldU2_chk rW2' hFoldW2_chk
-      hwf1 (hsi ▸ hW1_sz) (hsi ▸ hpub1_sz) hrW1_sz hrE1_sz hrX1_sz
-      T1 (hsi ▸ Prod.ext rfl hok1) commT1 hcommT1_chk u1 (hsi ▸ hu1_chk)
-      rU1' hFoldU1_chk rW1' (hsi ▸ hFoldW1_chk)
-      (hsi ▸ hok2) l_u2 (hsi ▸ hl_u2_chk)
-    rw [hsi] at hev
-    exact hev
-  · refine ⟨by omega, rfl, hinv.z0_eq, hNoWrapNext, ?_, ?_,
-      hrU1'_xsz, hrU2'_xsz, encodePub_vec2_size' _ _,
-      hrU1'_onW, hrU1'_onE, hrU2'_onW, hrU2'_onE, hl_u2_on,
-      by rw [← hinv.z0_eq]; exact encodePub_vec2_getD0' _ _,
-      encodePub_vec2_getD1' _ _,
-      hrU1'_sat, hrU2'_sat, hl_u2_sat,
-      StepChain.succ hinv.chain (show stepSpec.post snark.zi zNextEval from hzNextEq.symm ▸ hPost)⟩
-    · dsimp only [snark']
-      have hr1lt : r1.toNat < 2 ^ nifsChallBits := Lurk.Nova.Pallas.NIFS.challenge_lt ..
-      have hlt := hinv.rU1_u_lt
-      have hadd : k * 2 ^ nifsChallBits + 2 ^ nifsChallBits = (k + 1) * 2 ^ nifsChallBits := by
-        simp [Nat.succ_mul]
-      omega
-    · dsimp only [snark']
-      have hr2lt : r2.toNat < 2 ^ nifsChallBits := Lurk.Nova.Vesta.NIFS.challenge_lt ..
-      have hle := hinv.rU2_u_le
-      have hsub : (k - 1) * 2 ^ nifsChallBits + 2 ^ nifsChallBits = k * 2 ^ nifsChallBits := by
-        cases k with
-        | zero => omega
-        | succ m => simp [Nat.succ_mul]
-      simp only [Nat.add_sub_cancel]
-      omega
+      IVCInvariant stepSpec pp z0 (k + 1) snark' :=
+  RecursiveSNARK.step_complete_exact hComp hStep hPed1 hPed2 hinv hNoWrapNext userAdvice
+    hPre hExact blinding
 
-/-- Multi-step completeness of `RecursiveSNARK.proveSteps` along any trajectory `traj : Nat → Vector VestaFp arity`
-satisfying `ExactHonestStep` at each cycle `j ≤ extraSteps` (without `StepDeterministic`). -/
+/-- Multi-step completeness of `RecursiveSNARK.proveSteps` along any trajectory
+`traj : Nat → Vector VestaFp arity` satisfying `ExactHonestStep` at each cycle `j ≤ extraSteps`
+(without `StepDeterministic`). Corollary of `RecursiveSNARK.proveSteps_complete_exact`. -/
 theorem exactNova_proveSteps_complete {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
@@ -4129,50 +3013,34 @@ theorem exactNova_proveSteps_complete {arity : Nat} {UserH : Type}
       snark.zi = traj (extraSteps + 1) ∧
       IVCInvariant stepSpec pp (traj 0) (extraSteps + 1) snark ∧
       snark.verify pp (extraSteps + 1) (traj 0) = .ok (traj (extraSteps + 1)) ∧
-      snark.verifyChecked pp (extraSteps + 1) (traj 0) = .ok (traj (extraSteps + 1)) := by
-  have hmain : ∀ m, m ≤ extraSteps →
-      ∃ snark : RecursiveSNARK arity,
-        RecursiveSNARK.proveSteps pp (traj 0) advs blinds m = .ok snark ∧
-        snark.zi = traj (m + 1) ∧
-        IVCInvariant stepSpec pp (traj 0) (m + 1) snark := by
-    intro m
-    induction m with
-    | zero =>
-      intro h0
-      obtain ⟨s, hs, hzi, hinv⟩ := exactNova_init_complete hComp hStep hPed1 hPed2
-        (traj 0) (traj 1) (advs 0) (hPre 0 h0) (hExact 0 h0) (blinds 0)
-      exact ⟨s, hs, hzi, hinv⟩
-    | succ m ih =>
-      intro hm
-      obtain ⟨prev, hprevOk, hprevZi, hprevInv⟩ := ih (Nat.le_of_succ_le hm)
-      have hnw' : (m + 1 + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q := by
-        have hle : (m + 1 + 1) * 2 ^ nifsChallBits ≤ (extraSteps + 1) * 2 ^ nifsChallBits :=
-          Nat.mul_le_mul_right _ (by omega)
-        omega
-      obtain ⟨snark', hstepOk, hzi', hinv'⟩ := exactNova_step_complete hComp hStep hPed1 hPed2
-        hprevInv hnw' (advs (m + 1)) (hprevZi.symm ▸ hPre (m + 1) hm)
-        (hprevZi.symm ▸ hExact (m + 1) hm) (blinds (m + 1))
-      refine ⟨snark', ?_, hzi', hinv'⟩
-      simp only [RecursiveSNARK.proveSteps, bind, Except.bind, hprevOk]
-      exact hstepOk
-  obtain ⟨snark, hok, hzi, hinv⟩ := hmain extraSteps (Nat.le_refl _)
-  have ⟨_, _, hver, hverChk⟩ := hinv.verify_ok hComp.valid
-  exact ⟨snark, hok, hzi, hinv, hzi ▸ hver, hzi ▸ hverChk⟩
+      snark.verifyChecked pp (extraSteps + 1) (traj 0) = .ok (traj (extraSteps + 1)) :=
+  RecursiveSNARK.proveSteps_complete_exact hComp hStep hPed1 hPed2 traj advs blinds extraSteps
+    hPre hExact hNoWrap
 
 /-! ### Top-Level Lurk-in-Nova Completeness Theorems (`AUD-31`) -/
 
 /-- **End-to-End Lurk-in-Nova Multi-Cycle Completeness (`lurkMultiStepCircuit rc`)**:
 for any well-formed short-symbol CEK trajectory `st : Nat → Lang.State` advancing `rc` steps per
-Nova cycle (`CEK.Steps co rc (st j) (st (j + 1))` for `j ≤ extraSteps`), with ready `Store` advice
-and no finite-query `eq` collision along each cycle (`¬ HasLane1Collision (cekEqTraceQueries co rc (st j))`),
-and `(extraSteps + 1) * 2 ^ 128 < min(p, q)`, `RecursiveSNARK.proveSteps` succeeds and produces
+Nova cycle (`CEK.Steps co rc (st j) (st (j + 1))` for `j ≤ extraSteps`), with ready `Store` advice,
+no finite-query `eq` collision along each cycle (`¬ HasLane1Collision (cekEqTraceQueries co rc (st j))`),
+concrete on-curve generator validity + `USize` bounds + Pasta curve group-order identities
+(discharging `PedersenHomomorphic` via `LurkProofs.Nova.PedersenBridge`), and
+`(extraSteps + 1) * 2 ^ 128 < min(p, q)`, `RecursiveSNARK.proveSteps` succeeds and produces
 a `RecursiveSNARK` whose `zi = encodeState (st (extraSteps + 1))` and which passes both
 `RecursiveSNARK.verify` and `RecursiveSNARK.verifyChecked`. -/
 theorem lurkMultiStep_nova_proveSteps_complete (rc : Nat)
     {pp : PublicParams 6 Store}
     (hComp : CompiledPublicParams (lurkMultiStepCircuit rc) pp)
-    (hPed1 : Lurk.Nova.Pallas.PedersenHomomorphic pp.ckPrimary)
-    (hPed2 : Lurk.Nova.Vesta.PedersenHomomorphic pp.ckSecondary)
+    (hGens1 : ∀ i (hi : i < pp.ckPrimary.gens.size), pp.ckPrimary.gens[i].isOnCurve = true)
+    (hH1 : pp.ckPrimary.h.isOnCurve = true)
+    (hUS1 : pp.ckPrimary.gens.size * 64 < USize.size)
+    (hOrd1 : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hGens2 : ∀ i (hi : i < pp.ckSecondary.gens.size), pp.ckSecondary.gens[i].isOnCurve = true)
+    (hH2 : pp.ckSecondary.h.isOnCurve = true)
+    (hUS2 : pp.ckSecondary.gens.size * 64 < USize.size)
+    (hOrd2 : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     (st : Nat → Lang.State) (advs : Nat → Store) (blinds : Nat → BlindingSchedule)
     (extraSteps : Nat)
@@ -4191,7 +3059,9 @@ theorem lurkMultiStep_nova_proveSteps_complete (rc : Nat)
       snark.verifyChecked pp (extraSteps + 1) (Lang.encodeState (st 0)) =
         .ok (Lang.encodeState (st (extraSteps + 1))) := by
   obtain ⟨snark, hok, hzi, _, hver, hverChk⟩ :=
-    exactNova_proveSteps_complete hComp (lurkMultiStepCircuit_lawful co hCoWF rc) hPed1 hPed2
+    RecursiveSNARK.proveSteps_complete_exact_of_generators hComp
+      (lurkMultiStepCircuit_lawful co hCoWF rc)
+      hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2
       (fun j => Lang.encodeState (st j)) advs blinds extraSteps
       (fun _ _ => trivial)
       (fun j hj => exactHonestStep_lurkMultiStep hCoWF (hwf j hj) (hss j hj)
@@ -4199,12 +3069,22 @@ theorem lurkMultiStep_nova_proveSteps_complete (rc : Nat)
       hNoWrap
   exact ⟨snark, hok, hzi, hver, hverChk⟩
 
-/-- **End-to-End Lurk-in-Nova Multi-Cycle Completeness (`lurkStepCircuit`, `rc = 1`)**. -/
+/-- **End-to-End Lurk-in-Nova Multi-Cycle Completeness (`lurkStepCircuit`, `rc = 1`)**
+(with concrete `GeneratorParams` validity and Pasta curve group-order identities, discharging
+`PedersenHomomorphic` via `LurkProofs.Nova.PedersenBridge`). -/
 theorem lurkStep_nova_proveSteps_complete
     {pp : PublicParams 6 Store}
     (hComp : CompiledPublicParams lurkStepCircuit pp)
-    (hPed1 : Lurk.Nova.Pallas.PedersenHomomorphic pp.ckPrimary)
-    (hPed2 : Lurk.Nova.Vesta.PedersenHomomorphic pp.ckSecondary)
+    (hGens1 : ∀ i (hi : i < pp.ckPrimary.gens.size), pp.ckPrimary.gens[i].isOnCurve = true)
+    (hH1 : pp.ckPrimary.h.isOnCurve = true)
+    (hUS1 : pp.ckPrimary.gens.size * 64 < USize.size)
+    (hOrd1 : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hGens2 : ∀ i (hi : i < pp.ckSecondary.gens.size), pp.ckSecondary.gens[i].isOnCurve = true)
+    (hH2 : pp.ckSecondary.h.isOnCurve = true)
+    (hUS2 : pp.ckSecondary.gens.size * 64 < USize.size)
+    (hOrd2 : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     (st : Nat → Lang.State) (advs : Nat → Store) (blinds : Nat → BlindingSchedule)
     (extraSteps : Nat)
@@ -4222,7 +3102,9 @@ theorem lurkStep_nova_proveSteps_complete
       snark.verifyChecked pp (extraSteps + 1) (Lang.encodeState (st 0)) =
         .ok (Lang.encodeState (st (extraSteps + 1))) := by
   obtain ⟨snark, hok, hzi, _, hver, hverChk⟩ :=
-    exactNova_proveSteps_complete hComp (lurkStepCircuit_lawful co hCoWF) hPed1 hPed2
+    RecursiveSNARK.proveSteps_complete_exact_of_generators hComp
+      (lurkStepCircuit_lawful co hCoWF)
+      hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2
       (fun j => Lang.encodeState (st j)) advs blinds extraSteps
       (fun _ _ => trivial)
       (fun j hj => exactHonestStep_lurkStep hCoWF (hwf j hj) (hss j hj)
@@ -4311,13 +3193,23 @@ private theorem verifyErrorClaim_of_snark_ok {pp : PublicParams 6 Store}
 /-- **End-to-End Lurk-in-Nova `verifyClaim` / `verifyClaimChecked` Completeness
 (`lurkMultiStepCircuit rc`)**: when a valid `rc`-batched CEK trajectory starts at `State.init expr`
 and ends at `⟨.expr (.val v), [], .terminal⟩` (with `expr` and `v` well-formed with short symbols),
+under concrete on-curve generator validity, `USize` bounds, and the Pasta curve group-order
+identities (discharging `PedersenHomomorphic` via `LurkProofs.Nova.PedersenBridge`),
 `RecursiveSNARK.proveSteps` yields a `LurkProof` accepted by BOTH `Lurk.VM.verifyClaim` AND
 `Lurk.VM.verifyClaimChecked`. -/
 theorem lurkMultiStep_verifyClaim_complete (rc : Nat)
     {pp : PublicParams 6 Store}
     (hComp : CompiledPublicParams (lurkMultiStepCircuit rc) pp)
-    (hPed1 : Lurk.Nova.Pallas.PedersenHomomorphic pp.ckPrimary)
-    (hPed2 : Lurk.Nova.Vesta.PedersenHomomorphic pp.ckSecondary)
+    (hGens1 : ∀ i (hi : i < pp.ckPrimary.gens.size), pp.ckPrimary.gens[i].isOnCurve = true)
+    (hH1 : pp.ckPrimary.h.isOnCurve = true)
+    (hUS1 : pp.ckPrimary.gens.size * 64 < USize.size)
+    (hOrd1 : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hGens2 : ∀ i (hi : i < pp.ckSecondary.gens.size), pp.ckSecondary.gens[i].isOnCurve = true)
+    (hH2 : pp.ckSecondary.h.isOnCurve = true)
+    (hUS2 : pp.ckSecondary.gens.size * 64 < USize.size)
+    (hOrd2 : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {expr : Lang.Expr} {v : Lang.Val}
     (heWF : Lang.Expr.WellFormed expr) (heSS : Expr.ShortSyms expr)
@@ -4342,8 +3234,8 @@ theorem lurkMultiStep_verifyClaim_complete (rc : Nat)
       Lurk.VM.verifyClaim pp proof expr v = true ∧
       Lurk.VM.verifyClaimChecked pp proof expr v = .ok () := by
   obtain ⟨snark, hok, _, hver, hverChk⟩ :=
-    lurkMultiStep_nova_proveSteps_complete rc hComp hPed1 hPed2 co hCoWF st advs blinds extraSteps
-      hwf hss hsteps hNoEq hready hNoWrap
+    lurkMultiStep_nova_proveSteps_complete rc hComp hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2
+      co hCoWF st advs blinds extraSteps hwf hss hsteps hNoEq hready hNoWrap
   rw [hst0] at hok hver hverChk
   rw [hstEnd] at hver hverChk
   have ⟨hv1, hv2⟩ := verifyClaim_of_snark_ok heWF heSS hvWF hvSS hver hverChk
@@ -4355,8 +3247,16 @@ theorem lurkMultiStep_verifyClaim_complete (rc : Nat)
 theorem lurkMultiStep_verifyErrorClaim_complete (rc : Nat)
     {pp : PublicParams 6 Store}
     (hComp : CompiledPublicParams (lurkMultiStepCircuit rc) pp)
-    (hPed1 : Lurk.Nova.Pallas.PedersenHomomorphic pp.ckPrimary)
-    (hPed2 : Lurk.Nova.Vesta.PedersenHomomorphic pp.ckSecondary)
+    (hGens1 : ∀ i (hi : i < pp.ckPrimary.gens.size), pp.ckPrimary.gens[i].isOnCurve = true)
+    (hH1 : pp.ckPrimary.h.isOnCurve = true)
+    (hUS1 : pp.ckPrimary.gens.size * 64 < USize.size)
+    (hOrd1 : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hGens2 : ∀ i (hi : i < pp.ckSecondary.gens.size), pp.ckSecondary.gens[i].isOnCurve = true)
+    (hH2 : pp.ckSecondary.h.isOnCurve = true)
+    (hUS2 : pp.ckSecondary.gens.size * 64 < USize.size)
+    (hOrd2 : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {expr : Lang.Expr}
     (heWF : Lang.Expr.WellFormed expr) (heSS : Expr.ShortSyms expr)
@@ -4380,8 +3280,8 @@ theorem lurkMultiStep_verifyErrorClaim_complete (rc : Nat)
       Lurk.VM.verifyErrorClaim pp proof expr = true ∧
       Lurk.VM.verifyErrorClaimChecked pp proof expr = .ok () := by
   obtain ⟨snark, hok, _, hver, hverChk⟩ :=
-    lurkMultiStep_nova_proveSteps_complete rc hComp hPed1 hPed2 co hCoWF st advs blinds extraSteps
-      hwf hss hsteps hNoEq hready hNoWrap
+    lurkMultiStep_nova_proveSteps_complete rc hComp hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2
+      co hCoWF st advs blinds extraSteps hwf hss hsteps hNoEq hready hNoWrap
   rw [hst0] at hok hver hverChk
   rw [hstEnd] at hver hverChk
   have ⟨hv1, hv2⟩ := verifyErrorClaim_of_snark_ok heWF heSS hver hverChk
@@ -4393,8 +3293,16 @@ theorem lurkMultiStep_verifyErrorClaim_complete (rc : Nat)
 theorem lurkStep_verifyClaim_complete
     {pp : PublicParams 6 Store}
     (hComp : CompiledPublicParams lurkStepCircuit pp)
-    (hPed1 : Lurk.Nova.Pallas.PedersenHomomorphic pp.ckPrimary)
-    (hPed2 : Lurk.Nova.Vesta.PedersenHomomorphic pp.ckSecondary)
+    (hGens1 : ∀ i (hi : i < pp.ckPrimary.gens.size), pp.ckPrimary.gens[i].isOnCurve = true)
+    (hH1 : pp.ckPrimary.h.isOnCurve = true)
+    (hUS1 : pp.ckPrimary.gens.size * 64 < USize.size)
+    (hOrd1 : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hGens2 : ∀ i (hi : i < pp.ckSecondary.gens.size), pp.ckSecondary.gens[i].isOnCurve = true)
+    (hH2 : pp.ckSecondary.h.isOnCurve = true)
+    (hUS2 : pp.ckSecondary.gens.size * 64 < USize.size)
+    (hOrd2 : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {expr : Lang.Expr} {v : Lang.Val}
     (heWF : Lang.Expr.WellFormed expr) (heSS : Expr.ShortSyms expr)
@@ -4418,8 +3326,8 @@ theorem lurkStep_verifyClaim_complete
       Lurk.VM.verifyClaim pp proof expr v = true ∧
       Lurk.VM.verifyClaimChecked pp proof expr v = .ok () := by
   obtain ⟨snark, hok, _, hver, hverChk⟩ :=
-    lurkStep_nova_proveSteps_complete hComp hPed1 hPed2 co hCoWF st advs blinds extraSteps
-      hwf hss hstep hNoEq hready hNoWrap
+    lurkStep_nova_proveSteps_complete hComp hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2
+      co hCoWF st advs blinds extraSteps hwf hss hstep hNoEq hready hNoWrap
   rw [hst0] at hok hver hverChk
   rw [hstEnd] at hver hverChk
   have ⟨hv1, hv2⟩ := verifyClaim_of_snark_ok heWF heSS hvWF hvSS hver hverChk
@@ -4431,8 +3339,16 @@ theorem lurkStep_verifyClaim_complete
 theorem lurkStep_verifyErrorClaim_complete
     {pp : PublicParams 6 Store}
     (hComp : CompiledPublicParams lurkStepCircuit pp)
-    (hPed1 : Lurk.Nova.Pallas.PedersenHomomorphic pp.ckPrimary)
-    (hPed2 : Lurk.Nova.Vesta.PedersenHomomorphic pp.ckSecondary)
+    (hGens1 : ∀ i (hi : i < pp.ckPrimary.gens.size), pp.ckPrimary.gens[i].isOnCurve = true)
+    (hH1 : pp.ckPrimary.h.isOnCurve = true)
+    (hUS1 : pp.ckPrimary.gens.size * 64 < USize.size)
+    (hOrd1 : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hGens2 : ∀ i (hi : i < pp.ckSecondary.gens.size), pp.ckSecondary.gens[i].isOnCurve = true)
+    (hH2 : pp.ckSecondary.h.isOnCurve = true)
+    (hUS2 : pp.ckSecondary.gens.size * 64 < USize.size)
+    (hOrd2 : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {expr : Lang.Expr}
     (heWF : Lang.Expr.WellFormed expr) (heSS : Expr.ShortSyms expr)
@@ -4455,8 +3371,8 @@ theorem lurkStep_verifyErrorClaim_complete
       Lurk.VM.verifyErrorClaim pp proof expr = true ∧
       Lurk.VM.verifyErrorClaimChecked pp proof expr = .ok () := by
   obtain ⟨snark, hok, _, hver, hverChk⟩ :=
-    lurkStep_nova_proveSteps_complete hComp hPed1 hPed2 co hCoWF st advs blinds extraSteps
-      hwf hss hstep hNoEq hready hNoWrap
+    lurkStep_nova_proveSteps_complete hComp hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2
+      co hCoWF st advs blinds extraSteps hwf hss hstep hNoEq hready hNoWrap
   rw [hst0] at hok hver hverChk
   rw [hstEnd] at hver hverChk
   have ⟨hv1, hv2⟩ := verifyErrorClaim_of_snark_ok heWF heSS hver hverChk

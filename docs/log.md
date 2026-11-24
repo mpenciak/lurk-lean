@@ -193,3 +193,9 @@ Chronological log of sessions that changed the design.
   checks, 4,377 proof jobs, zero `sorry`, standard Lean axioms only).
 - 2026-11-24. Matej confirmed all 9 pending implementation choices `I28`–`I36` as settled decisions
   `D70`–`D78` (`RG-146`), clearing `docs/open-questions.md`.
+- 2026-11-24. Completed proof-maintenance cleanup `C8` (`RG-147`, follow-up to `D78` / `RG-144`):
+  lifted `ExactHonestStep` into `Nova/{StepContract,Augmented,IVC}.lean`, refactored
+  `RecursiveSNARK.{init,step,proveSteps}_complete` and `NovaComposition.lean` Section 4 as short
+  corollaries of `RecursiveSNARK.*_complete_exact` (deleting ~1,130 duplicated lines), and wired
+  `PedersenBridge.lean`'s `proveSteps_complete_exact_of_generators` so the top-level Lurk-in-Nova
+  completeness theorems no longer take abstract `PedersenHomomorphic` hypotheses.

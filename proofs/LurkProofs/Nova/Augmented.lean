@@ -1464,6 +1464,21 @@ def primaryAugmentedAdvice (stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity
         (primaryNextU2 h.ppDigest h.i h.U2 h.u2 h.commT2) h.rNext).hNative) ∧
   pubIO[1] = if h.i = 0 then (0 : VestaFp) else ((limbsToNat 64 h.u2.x[1] : Nat) : VestaFp)
 
+/-- Exact Primary augmented-circuit completeness advice at a concrete next state `zNext` (`D78`),
+replacing `∀ z', stepSpec.post h.zi z' → ...` with `ExactHonestStep step h.userAdvice h.zi zNext`. -/
+def exactPrimaryAdvice (step : StepCircuitWithAdvice arity UserH)
+    (h : PrimaryAdvice arity UserH) (zNext : Vector VestaFp arity) (pubIO : Vector VestaFp 2) : Prop :=
+  (h.i = 0 → h.zi = h.z0) ∧
+  (h.i ≠ 0 → h.u2.x[0] = (primaryIVCHashOut h.ppDigest h.i h.z0 h.zi h.U2 h.ri).hLimbs) ∧
+  CycleRunningValid Vesta.b 64 h.U2 ∧
+  (∀ j (hj : j < 2), limbsToNat 64 h.U2.x[j] < Pasta.p) ∧
+  (onCurve Vesta.b h.u2.commW ∧ onCurve Vesta.b h.commT2) ∧
+  (∀ j (hj : j < 2), limbsBounded 64 h.u2.x[j] ∧ limbsToNat 64 h.u2.x[j] < Pasta.p) ∧
+  ExactHonestStep step h.userAdvice h.zi zNext ∧
+  pubIO[0] = (primaryIVCHashOut h.ppDigest (h.i + 1) h.z0 zNext
+    (primaryNextU2 h.ppDigest h.i h.U2 h.u2 h.commT2) h.rNext).hNative ∧
+  pubIO[1] = if h.i = 0 then (0 : VestaFp) else ((limbsToNat 64 h.u2.x[1] : Nat) : VestaFp)
+
 /-- `AssertSpec` for `primaryAugmentedBody step` over `VestaFp` with public outputs `Vec 2`. -/
 def primaryAugmentedSpec (stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)) :
     AssertSpec VestaFp (PrimaryAdvice arity UserH) (Vec 2) where
@@ -1599,15 +1614,27 @@ theorem primaryAugmentedBody_sound {step : StepCircuitWithAdvice arity UserH}
       congrArg IVCHashOut.hNative hhOut.1
     simpa [evalShape_vec, Vector.getElem_map] using hPub0.trans hOutNat
 
-private theorem primaryAugmentedBody_complete_raw {step : StepCircuitWithAdvice arity UserH}
-    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
-    (hStep : LawfulStepCircuit step stepSpec)
+private theorem primaryAugmentedBody_complete_core {step : StepCircuitWithAdvice arity UserH}
     (n : Nat) (h : PrimaryAdvice arity UserH) (env : Env VestaFp) (pubIO : Vector (Lin VestaFp) 2)
-    (hadv : primaryAugmentedAdvice stepSpec h (evalShape (In := Vec 2) env pubIO))
+    (hBase : h.i = 0 → h.zi = h.z0)
+    (hRec : h.i ≠ 0 → h.u2.x[0] = (primaryIVCHashOut h.ppDigest h.i h.z0 h.zi h.U2 h.ri).hLimbs)
+    (hU2Run : CycleRunningValid Vesta.b 64 h.U2)
+    (hU2Lt : ∀ j (hj : j < 2), limbsToNat 64 h.U2.x[j] < Pasta.p)
+    (hu2OnC : onCurve Vesta.b h.u2.commW ∧ onCurve Vesta.b h.commT2)
+    (hu2Canon : ∀ j (hj : j < 2), limbsBounded 64 h.u2.x[j] ∧ limbsToNat 64 h.u2.x[j] < Pasta.p)
+    (hPub1Eq : pubIO[1].eval env =
+      if h.i = 0 then (0 : VestaFp) else ((limbsToNat 64 h.u2.x[1] : Nat) : VestaFp))
+    (hStepHonest : ∀ (m : Nat) (zi : Vector (Lin VestaFp) arity),
+      evalShape (In := Vec arity) env zi = h.zi →
+      Honest h env m ((step.synthesize (PrimaryAdvice.userAdvice (arity := arity)) zi).ops m) →
+      ConstraintsHold env ((step.synthesize (PrimaryAdvice.userAdvice (arity := arity)) zi).ops m) ∧
+      pubIO[0].eval env =
+        (primaryIVCHashOut h.ppDigest (h.i + 1) h.z0
+          (evalShape (In := Vec arity) env
+            ((step.synthesize (PrimaryAdvice.userAdvice (arity := arity)) zi).output m))
+          (primaryNextU2 h.ppDigest h.i h.U2 h.u2 h.commT2) h.rNext).hNative)
     (hh : Honest h env n ((primaryAugmentedBody step pubIO).ops n)) :
     ConstraintsHold env ((primaryAugmentedBody step pubIO).ops n) := by
-  obtain ⟨hBase, hRec, hU2Run, hU2Lt, hu2OnC, hu2Canon, hStepPre, hStepAdv, hPub0Eq, hPub1Eq⟩ := hadv
-  simp only [evalShape_vec, Vector.getElem_map] at hPub0Eq hPub1Eq
   dsimp only [primaryAugmentedBody] at hh ⊢
   simp only [honest_scope, constraintsHold_scope] at hh ⊢
   refine bind_alloc_lin_complete hh fun ppDigest _ hpp hh => ?_
@@ -1704,26 +1731,26 @@ private theorem primaryAugmentedBody_complete_raw {step : StepCircuitWithAdvice 
     rw [hSelU2]
     unfold primaryNextU2
     by_cases hi0 : h.i = 0 <;> simp [hi0]
-  refine bind_complete_step hStep.verified_primary.implements hh
-    (by simp only [Spec.mapAdvice_pre, hzi]; exact hStepPre)
-    (by simp only [Spec.mapAdvice_advice, hzi]; exact hStepAdv)
-    fun zNext _ hStepPost hh => ?_
-  simp only [Spec.mapAdvice_post, hzi] at hStepPost
+  rw [Circuit.honest_bind_eq] at hh
+  rw [Circuit.constraintsHold_bind_eq]
+  obtain ⟨hcStep, hPub0Step⟩ := hStepHonest _ zi hzi hh.1
+  refine ⟨hcStep, ?_⟩
+  have hh' := hh.2
   refine bind_complete_step
     (vesta_ivcStateHashCompact_implements (stateArity := arity) (ioArity := 2)
       (H := PrimaryAdvice arity UserH))
-    hh trivial trivial fun hOut _ hhOut hh => ?_
+    hh' trivial trivial fun hOut _ hhOut hh => ?_
   simp only [ivcStateHashSpec, evalShape_ivcStateHashInput, evalShape_ivcHashOut,
     Lin.eval_add, Lin.eval_one, hpp, hi, hz0Map, hU2NextEq, hrNext] at hhOut
   have hOutNative : hOut.hNative.eval env =
-      (primaryIVCHashOut h.ppDigest (h.i + 1) h.z0 (evalShape (In := Vec arity) env zNext)
-        (primaryNextU2 h.ppDigest h.i h.U2 h.u2 h.commT2) h.rNext).hNative := by
-    have := congrArg IVCHashOut.hNative hhOut.1
-    exact this
+      (primaryIVCHashOut h.ppDigest (h.i + 1) h.z0
+        (evalShape (In := Vec arity) env ((step.synthesize PrimaryAdvice.userAdvice zi).output _))
+        (primaryNextU2 h.ppDigest h.i h.U2 h.u2 h.commT2) h.rNext).hNative :=
+    congrArg IVCHashOut.hNative hhOut.1
   have hPub0Prop : (assertEqSpec (F := VestaFp) (H := PrimaryAdvice arity UserH)).prop
       (evalShape (In := Pair) env (pubIO[0], hOut.hNative)) := by
     simp only [assertEqSpec, evalShape_both, evalShape_single, hOutNative]
-    exact hPub0Eq (evalShape (In := Vec arity) env zNext) hStepPost
+    exact hPub0Step
   refine bind_assert_complete
     (assertEq_complete (F := VestaFp) (H := PrimaryAdvice arity UserH) "primary output hash")
     (x := (pubIO[0], hOut.hNative)) hh trivial hPub0Prop trivial fun _ hh => ?_
@@ -1740,6 +1767,41 @@ private theorem primaryAugmentedBody_complete_raw {step : StepCircuitWithAdvice 
   exact (assertEq_complete (F := VestaFp) (H := PrimaryAdvice arity UserH)
     "secondary forwarded hash").apply (n := m) (h := h) (env := env) (x := (pubIO[1], secOut))
     trivial (by simp [assertEqSpec, hPub1Eq, hSecOutEq]) trivial hh
+
+private theorem primaryAugmentedBody_complete_raw {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    (hStep : LawfulStepCircuit step stepSpec)
+    (n : Nat) (h : PrimaryAdvice arity UserH) (env : Env VestaFp) (pubIO : Vector (Lin VestaFp) 2)
+    (hadv : primaryAugmentedAdvice stepSpec h (evalShape (In := Vec 2) env pubIO))
+    (hh : Honest h env n ((primaryAugmentedBody step pubIO).ops n)) :
+    ConstraintsHold env ((primaryAugmentedBody step pubIO).ops n) := by
+  obtain ⟨hBase, hRec, hU2Run, hU2Lt, hu2OnC, hu2Canon, hStepPre, hStepAdv, hPub0Eq, hPub1Eq⟩ := hadv
+  simp only [evalShape_vec, Vector.getElem_map] at hPub0Eq hPub1Eq
+  refine primaryAugmentedBody_complete_core n h env pubIO hBase hRec hU2Run hU2Lt hu2OnC hu2Canon
+    hPub1Eq (fun m zi hzi hhStep => ?_) hh
+  have hpre' : (stepSpec.mapAdvice (PrimaryAdvice.userAdvice (arity := arity))).pre
+      (evalShape (In := Vec arity) env zi) := by
+    simp only [Spec.mapAdvice_pre, hzi]; exact hStepPre
+  have hadv' : (stepSpec.mapAdvice (PrimaryAdvice.userAdvice (arity := arity))).advice h
+      (evalShape (In := Vec arity) env zi) := by
+    simp only [Spec.mapAdvice_advice, hzi]; exact hStepAdv
+  have hcStep := hStep.verified_primary.complete m h env zi hpre' hadv' hhStep
+  have hpost' := hStep.verified_primary.sound m env zi hpre' hcStep
+  simp only [Spec.mapAdvice_post, hzi] at hpost'
+  exact ⟨hcStep, hPub0Eq _ hpost'⟩
+
+theorem primaryAugmentedBody_complete_exact {step : StepCircuitWithAdvice arity UserH}
+    (n : Nat) (h : PrimaryAdvice arity UserH) (env : Env VestaFp) (pubIO : Vector (Lin VestaFp) 2)
+    {zNext : Vector VestaFp arity}
+    (hadv : exactPrimaryAdvice step h zNext (evalShape (In := Vec 2) env pubIO))
+    (hh : Honest h env n ((primaryAugmentedBody step pubIO).ops n)) :
+    ConstraintsHold env ((primaryAugmentedBody step pubIO).ops n) := by
+  obtain ⟨hBase, hRec, hU2Run, hU2Lt, hu2OnC, hu2Canon, hExact, hPub0Eq, hPub1Eq⟩ := hadv
+  simp only [evalShape_vec, Vector.getElem_map] at hPub0Eq hPub1Eq
+  refine primaryAugmentedBody_complete_core n h env pubIO hBase hRec hU2Run hU2Lt hu2OnC hu2Canon
+    hPub1Eq (fun m zi hzi hhStep => ?_) hh
+  obtain ⟨hcStep, hzNextEq⟩ := hExact PrimaryAdvice.userAdvice m h env zi rfl hzi hhStep
+  exact ⟨hcStep, hzNextEq.symm ▸ hPub0Eq⟩
 
 theorem primaryAugmentedBody_complete {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
@@ -1958,6 +2020,45 @@ theorem compilePrimaryAugmented_complete {step : StepCircuitWithAdvice arity Use
   exact (primaryAugmentedBody_verified hStep).compilePub_complete_isSat hcomp trivial
     (primaryAugmentedProp_of_advice hStep hadv) hadv
 
+/-- End-to-end compiled **Completeness** of `compilePrimaryAugmented` under `exactPrimaryAdvice`
+(`D78`, without requiring `StepDeterministic`). -/
+theorem compilePrimaryAugmented_complete_exact {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    (hStep : LawfulStepCircuit step stepSpec)
+    {c : Compiled VestaFp (PrimaryAdvice arity UserH)}
+    (hcomp : compilePrimaryAugmented step = .ok c)
+    {h : PrimaryAdvice arity UserH} {zNext : Vector VestaFp arity} {pubIO : Vector VestaFp 2}
+    (hadv : exactPrimaryAdvice step h zNext pubIO) :
+    c.isSat h (PubShape.encodePub (T := Vec 2) pubIO) = true := by
+  rw [compilePrimaryAugmented_eq_compileWithPubShape hStep] at hcomp
+  unfold compileWithPubShape Circuit.compile at hcomp
+  obtain ⟨_, _, hwit, _, _, _, _, _⟩ := compileOps_spec hcomp
+  let wires : Vector (Lin VestaFp) 2 := PubShape.pubWires (T := Vec 2) 0
+  let ops := (primaryAugmentedBody step wires).ops 0
+  let pub := PubShape.encodePub (T := Vec 2) pubIO
+  let aux := c.witgen h pub
+  let env := Env.ofArrays pub aux
+  have haux : aux.size = c.shape.numAux := compileOps_witgen_size hcomp h pub
+  have hpub : pub.size = PubShape.pubWidth (T := Vec 2) :=
+    LawfulPubShape.encodePub_size (T := Vec 2) pubIO
+  have hcausal : OpsCausal 0 ops :=
+    (primaryAugmentedBody_causal hStep 0 wires
+      (by intro i hi; simp [wires, PubShape.pubWires, allWires_single])).1
+  have hauxEq : aux = (extractWitness ops).foldl (runWitStep h pub) #[] := by
+    change c.witness.foldl (runWitStep h pub) #[] = _
+    rw [← Array.foldl_toList, hwit]
+  have hsteps : StepsHonest h env 0 (extractWitness ops) := by
+    have h1 := foldl_runWitStep_stepsHonest h pub (extractWitness ops) #[]
+      ((opsCausal_iff_witStepsCausal 0 ops).mp hcausal)
+    simpa [env, hauxEq] using h1
+  have hh : Honest h env 0 ops := (honest_iff_stepsHonest h env 0 ops).mpr hsteps
+  have heval : evalShape (In := Vec 2) env wires = pubIO :=
+    LawfulPubShape.evalShape_pubWires_encodePub (T := Vec 2) pubIO aux
+  have hc : ConstraintsHold env ops :=
+    primaryAugmentedBody_complete_exact 0 h env wires (heval.symm ▸ hadv) hh
+  have hsat := (compileOps_isSat_iff_constraintsHold hcomp haux hpub).mpr hc
+  simpa [Compiled.isSat, Compiled.assignment, aux, pub] using hsat
+
 /-- Base-case (`i = 0`) constructor for `primaryAugmentedAdvice` using `PrimaryAdvice.mkBase`. -/
 theorem primaryAugmentedAdvice_mkBase {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
     (userAdvice : UserH) (ppDigest : VestaFp) (z0 : Vector VestaFp arity) (rNext pub0 : VestaFp)
@@ -1982,6 +2083,29 @@ theorem primaryAugmentedAdvice_mkBase {stepSpec : Spec VestaFp UserH (Vec arity)
     exact (Nat.cast_one (R := VestaFp)).symm
   simpa [PrimaryAdvice.mkBase, primaryNextU2, ivcHashPrimary, ivcHashPrimaryOut,
     primaryIVCHashOut, h1] using hPub0 zNext hPost
+
+/-- Base-case (`i = 0`) constructor for `exactPrimaryAdvice` using `PrimaryAdvice.mkBase` (`D78`). -/
+theorem exactPrimaryAdvice_mkBase {step : StepCircuitWithAdvice arity UserH}
+    (userAdvice : UserH) (ppDigest : VestaFp) (z0 zNext : Vector VestaFp arity) (rNext pub0 : VestaFp)
+    (hExact : ExactHonestStep step userAdvice z0 zNext)
+    (hPub0 : pub0 = ivcHashPrimary ppDigest 1 z0 zNext (defaultCycleRelaxedInstance 2 4) rNext) :
+    exactPrimaryAdvice step
+      (PrimaryAdvice.mkBase userAdvice ppDigest z0 rNext) zNext #v[pub0, 0] := by
+  refine ⟨fun _ => rfl, fun hne => absurd rfl hne,
+    cycleRunningValid_default Vesta.b 64 2 4,
+    fun j hj => by
+      simp only [PrimaryAdvice.mkBase]
+      rw [limbsToNat_defaultCycleRelaxedInstance]; decide,
+    ⟨onCurve_inf Vesta.b, onCurve_inf Vesta.b⟩,
+    fun j hj => by
+      simp only [PrimaryAdvice.mkBase, defaultCycleR1CSInstance, Vector.getElem_replicate]
+      exact ⟨limbsBounded_defaultZeroLimbs 64 4, by rw [limbsToNat_defaultZeroLimbs]; decide⟩,
+    hExact, ?_, by simp [PrimaryAdvice.mkBase]⟩
+  have h1 : (0 : VestaFp) + 1 = VestaFp.ofNat 1 := by
+    rw [zero_add]
+    exact (Nat.cast_one (R := VestaFp)).symm
+  simpa [PrimaryAdvice.mkBase, primaryNextU2, ivcHashPrimary, ivcHashPrimaryOut,
+    primaryIVCHashOut, h1] using hPub0
 
 /-- Convenience corollary: end-to-end **Soundness** of `compilePrimaryAugmentedPure` for a pure
 `StepCircuit`. -/
