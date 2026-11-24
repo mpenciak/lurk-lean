@@ -29,6 +29,34 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-121] Add security audit of circuits, specifications, and cryptographic code (AUD-26–AUD-37) (2026-11-24)
+
+Documentation only: no code or proofs changed. Everything here is a claim to check or a decision to
+make.
+
+- **`AUD-26` (High) and its three options (`docs/audit-2026-11-24.md`)**: Confirm that `open`
+  returning a non-value payload (`Lurk/VM/StepCircuit.lean:153`) is a defect and not an intended
+  `lurk-beta`-style pointer semantics, then choose between constraining advice-derived pointers at
+  use (recommended), defining the semantics over pointer data, or restricting which digests may be
+  opened. The choice changes the statement of every top-level `VM/StepSoundness.lean` theorem
+  (removing `hcov`).
+- **`AUD-27` (Medium), revising `D60`**: Check the 15-line proof of `PoseidonCollision` reproduced in
+  the audit, and decide the restatement (recommended: an explicit list of hashed inputs with "no
+  collision among them", plus an honest-output lemma for `rc > 1` completeness). Until then the
+  soundness claims in `docs/README.md` rest on the proof terms, not the statements.
+- **`AUD-28` (Medium)**: Verify that `GeneratorParams.packedBases` (`Lurk/Curve/Pedersen.lean:60-67`)
+  must be bound to `gens` and pick the mechanism (normalise in `fromComponents` and check in
+  `isValid` is the smallest change).
+- **`AUD-29` (Medium)**: Decide what a Lurk "claim" is at the API level (recommended:
+  `verifyClaim pp snark numCycles expr v` recomputing `z0` and requiring a terminal `zOut`), and
+  whether `prove` should fail or return a tagged partial result when fuel runs out.
+- **Severity calls and scope**: `AUD-28` is rated Medium only because nothing loads a commitment key
+  from outside `setup` today; `AUD-33` records that `hide` gives no privacy against a holder of a
+  `RecursiveSNARK` until `E8`. Check both ratings match how the library is meant to be used.
+- **`docs/README.md` "Known defects (open)" and `docs/TODO.md` C7**: Check the new wording is the
+  status you want shown at the top of the notes. `D62` and the stale constraint/test counts listed
+  under `AUD-37` were *not* edited in this commit.
+
 ## [RG-120] Add checked commitment, MSM, witness-folding, and NIFS.prove entrypoints (AUD-21) (2026-11-24)
 
 - **Checked `Except String` entrypoints across Pallas and Vesta (preserving pure fast-path signatures with precondition docstrings)**:

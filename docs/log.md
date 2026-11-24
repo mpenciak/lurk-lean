@@ -163,3 +163,11 @@ Chronological log of sessions that changed the design.
   `proofs/LurkProofs/{Lang/BigStep,VM/StepRules,VM/StepSoundness}.lean`), cutting total benchmark
   steps `668 → 535` (`-19.9%`) and `rc = 10` proving to `8.89 s` (`27.2×` faster than the `242.1 s`
   baseline) while preserving `D55`–`D58` and the `BigStep` relation.
+- 2026-11-24. Security audit of all circuits, specifications and cryptographic implementations at
+  `ddcebe4` ([audit-2026-11-24.md](audit-2026-11-24.md), `AUD-26`–`AUD-37`, `TODO.md` C7). Arithmetic
+  (fields, curves, MSM, SHA-256, linear algebra, Fast gadgets, CEK vs. pointer VM) tested correct
+  against independent references. One High finding (`AUD-26`: `open` accepts non-value commitment
+  payloads, so false statements verify) and three Medium (`AUD-27`: `PoseidonCollision` is provable
+  and `CommitHashInjective` refutable, revisiting `D60`; `AUD-28`: `packedBases` not bound by
+  `ppDigest`; `AUD-29`: no claim-level verifier, partial runs print `VERIFIED`). `AUD-18`, `AUD-20`–
+  `AUD-23` remain open. No code was changed.

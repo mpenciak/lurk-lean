@@ -102,6 +102,13 @@ completeness) are implemented and passing `lake build --wfail`, `lake build --wf
   `Tests/LurkNovaIVC.lean`), `Tests/LurkBench.lean` + `bench/lurk_beta_compare.rs` end-to-end
   Lurk-vs-`lurk-beta` benchmarks (`lake exe bench lurk`, [benchmarks.md](benchmarks.md)), and
   `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL (`D53`–`D60`, `D65`–`D66`).
+- **Known defects (open)**: the 2026-11-24 security audit ([audit-2026-11-24.md](audit-2026-11-24.md),
+  `AUD-26`–`AUD-37` / C7 in [TODO.md](TODO.md)) found that the step circuit accepts commitment
+  payloads that are not values (`AUD-26`, High: false statements verify), that the
+  `PoseidonCollision ∨ …` soundness statements are trivially true as stated (`AUD-27`), that
+  `GeneratorParams.packedBases` is not bound by `ppDigest` (`AUD-28`), and that no verifier binds a
+  proof to "`expr` evaluates to `v`" (`AUD-29`). The soundness and completeness claims above should
+  be read with those in mind until they are fixed.
 - **Not yet built**: Nova protocol audit follow-ups ([audit-2026-11-23.md](audit-2026-11-23.md),
   `AUD-18`–`AUD-25` / C6 in [TODO.md](TODO.md)), deferred native curve/MSM optimization and
   verification (`E6`–`E7` per `D42`/`D45`), Nova `CompressedSNARK` via Spartan + IPA (`E8` per
@@ -149,5 +156,6 @@ Code layout:
 | [lurk-design.md](lurk-design.md) | Complete specification and implementation blueprint for the Lurk language, VM, step circuit, and proofs (`E5`). |
 | [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` deferred to R4. |
 | [audit-2026-11-23.md](audit-2026-11-23.md) | Full Nova protocol and security audit against the Nova paper and `microsoft/Nova` (`AUD-18`–`AUD-25`; open in `TODO.md` C6). |
+| [audit-2026-11-24.md](audit-2026-11-24.md) | Security audit of all circuits, specifications and cryptographic code at `ddcebe4` (`AUD-26`–`AUD-37`; open in `TODO.md` C7). |
 | [log.md](log.md) | Chronological log of sessions that changed the design. |
 | [TODO.md](TODO.md) | Planned work and items under consideration. |

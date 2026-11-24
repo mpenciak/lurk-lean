@@ -54,6 +54,31 @@ This is a proposal, not an agreement. (Items B1–B8, C1–C3, C5, D1–D4, and 
     `ioPatternTag`, export `DomainTag`'s registry list with a distinctness test, and apply minor
     boundary/macro cleanups in `Pedersen.lean`, `MSM.lean`, `Limbs4.lean`, and `RelaxedR1CS.lean`.
 
+- **C7. Security audit follow-ups (`AUD-26`–`AUD-37`).** From
+  [audit-2026-11-24.md](audit-2026-11-24.md), at commit `ddcebe4`. Nothing is started. `AUD-26`,
+  `AUD-27` and `AUD-29` need Matej's decision first; the audit lists the options.
+  - **`AUD-26` (High, needs decision)**: `open` / `secret` accept commitment payloads that are not
+    encodings of values, so false statements verify and commitments are not binding. Either
+    constrain advice-derived pointers where they enter the control register (`open` payload,
+    `car` / `cdr` results, lookup results), define the semantics over pointer data, or restrict
+    which digests may be opened; then restate the soundness theorems without `hcov`.
+  - **`AUD-27` (Medium, needs decision, revises `D60`)**: `PoseidonCollision` is provable and
+    `CommitHashInjective` is refutable, so the `… ∨ PoseidonCollision` theorems are trivially true,
+    `rc > 1` completeness is vacuous, and the `evalFuel` theorems are vacuous. Restate against an
+    explicit list of hashed inputs.
+  - **`AUD-28` (Medium)**: bind `GeneratorParams.packedBases` to `gens` (normalise in
+    `fromComponents`, check in `isValid`, or make the constructor private).
+  - **`AUD-29` (Medium, needs a small API decision)**: add a verifier whose inputs are the claim
+    (`expr`, `v`), make `prove` fail or tag partial runs, and stop the CLI printing `VERIFIED` for a
+    run that ended on fuel.
+  - **`AUD-30`–`AUD-36` (Low)**: `ppDigest` `UInt64` truncation and `isWellFormed` column check;
+    proof-coverage gaps (step circuit ↔ Nova composition, concrete-parameter instantiation, `sqrt`
+    family, native VM); run-time enforcement of `ShortSyms` / `Expr.WellFormed`; splitting
+    `LurkProof` into public proof and prover report; oracle tests for large MSM paths, Fast gadgets
+    and `mulHi`; Fast-gadget guards and the `I32` wording; linear `ioPatternTag`.
+  - **`AUD-37` (Info)**: documentation drift (`D62` wording, constraint and test counts,
+    `lurk-design.md` §5.3 / §7.3 / §8.2, `I34`, stale docstrings) and representation footguns.
+
 ## E. The rest of the proving stack
 
 In rough dependency order. Item E8 still needs design discussion before implementation.
