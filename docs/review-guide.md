@@ -29,6 +29,18 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-133] Verify Pasta field sqrt, sqrtCanonical, isSquare, and Tonelli-Shanks (2026-11-24)
+
+- **Tonelli-Shanks soundness, completeness & Euler's criterion (`proofs/LurkProofs/Field/Sqrt.lean`, `{PallasFp,VestaFp}.{powTMinus1Div2_eq_pow,tonelliDlog_spec,sqrt_sound,sqrt_isSome_iff,isSquare_iff,exists_sq_iff_euler}`, AUD-31)**:
+  Verify that the top-level soundness/completeness specifications match `Lurk/Field/Pasta.lean`
+  with no hidden preconditions (`PallasFp.rootOfUnity` / `VestaFp.rootOfUnity` checked via
+  `ω ^ (2^31) = -1` in `ZMod`, and both addition chains matched against `((m - 1) / 2^32 - 1) / 2`).
+- **D46 even-canonical uniqueness (`proofs/LurkProofs/Field/Sqrt.lean`, `{PallasFp,VestaFp}.{isEven_iff,sqrtCanonical_eq_some_iff}`)**:
+  Verify that `(x.toLimbs4.l0 &&& 1) == 0` is proved equivalent to `x.toNat % 2 = 0`, establishing
+  D46 even-canonical square-root uniqueness (`sqrtCanonical a = some r ↔ r * r = a ∧ r.toNat % 2 = 0`).
+- **Root proofs export (`proofs/LurkProofs.lean`)**: Verify `LurkProofs.Field.Sqrt` is exported
+  cleanly with zero warnings and standard Lean axioms only (`[propext, Classical.choice, Quot.sound]`).
+
 ## [RG-132] Verify native Relaxed R1CS algebra, fast paths, and folding (AUD-23) (2026-11-24)
 
 - **Column layout & well-formedness (`proofs/LurkProofs/Nova/RelaxedR1CS.lean`, `wireToCol_bijective`, `R1CSShape.isWellFormed_eq_true_iff`, `R1CSShape.ofCompiled_isWellFormed`)**:
