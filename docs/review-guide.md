@@ -29,6 +29,25 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-143] Replace provable PoseidonCollision with finite-query collision extraction (AUD-27) (2026-11-24)
+
+- **Finite-query collision predicate (`proofs/LurkProofs/VM/Collision.lean`, `HasLane1Collision`)**:
+  Verify `HasLane1Collision (qs : List (Vector VestaFp 5))` (restricted to the 3 active capacity
+  tags: pair, comm, sym) replaces the provable closed proposition `PoseidonCollision`; inspect
+  regression theorems `oldPoseidonCollision_provable`, `not_hasLane1Collision_nil`, and
+  `not_hasLane1Collision_singleton`.
+- **Non-vacuous step soundness & exact completeness (`proofs/LurkProofs/VM/StepSoundness.lean`, `StepOps.lean`, `StepRules.lean`)**:
+  Verify `lurkStepBody_sound_queries`, `lurkMultiStepBody_sound_queries`, `lurkStep_compile_sound`,
+  `lurkMultiStep_compile_sound`, and `lurkMultiStep_bigStep_{val,err}` extract collisions
+  exclusively over explicit finite witness-query lists, verify `lurkMultiStepBodySpec.advice` no
+  longer carries the false `rc ≤ 1 ∨ ¬ PoseidonCollision` guard (enabled by upgrading
+  `stepValCont_complete_active` to direct honest-output completeness), and inspect non-vacuity
+  regression theorems `lurkStepBodyRel_errorState_unique` and `not_lurkStepBodyRel_error_to_nil`.
+- **Big-step finite collision extraction (`proofs/LurkProofs/Lang/BigStep.lean`)**: Verify
+  `CommitHashInjective` is replaced across `evalFuel_{terminal,error}_sound`,
+  `evalFuel_{val,err}_complete`, and `recordStepComm_extends` by an explicit finite collision
+  disjunct over actual recorded commitment queries in `CommMap`.
+
 ## [RG-142] Apply AUD-37 runtime docstring and unused-constant hygiene (2026-11-24)
 
 - **Docstrings & equality caveats (`Lurk/Gadgets/NovaFold.lean`, `Lurk/Nova/AugmentedGadgets.lean`, `Lurk/Curve/Pasta.lean`)**:

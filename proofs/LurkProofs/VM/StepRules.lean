@@ -750,11 +750,24 @@ private theorem fourHop_resolve {Bad : Prop}
           · exact Or.inl hbad
       · exact Or.inl hbad
 
-/-- Soundness of `stepVarLookup` for CEK rules 3 (`Tag.var`) and 4 (`Tag.lookupCtrl`):
-if `stepVarLookup` is satisfied on an encoded well-formed non-stutter state `st` with either
+private theorem pairPermInput_mem_envQueries_of_drop {k : Nat} {sEnv : Lang.Env}
+    {v : Lang.Val} {vs : Lang.Env} (h : sEnv.drop k = v :: vs) :
+    pairPermInput (Lang.encodeVal v) (Lang.encodeEnv vs) ∈ envQueries sEnv := by
+  induction k generalizing sEnv with
+  | zero => simp only [List.drop_zero] at h; subst h; simp [envQueries]
+  | succ k ih =>
+    cases sEnv with
+    | nil => simp at h
+    | cons x xs =>
+      simp only [List.drop_succ_cons] at h
+      exact List.mem_cons_of_mem _ (List.mem_append_right _ (ih h))
+
+/-- Soundness of `stepVarLookup` for CEK rules 3 & 4: if `stepVarLookup` is satisfied on an
+encoded well-formed non-stutter state `st` with either
 `(activeVar = 1, activeLookup = 0)` on `Tag.var` or `(activeVar = 0, activeLookup = 1)` on
-`Tag.lookupCtrl`, then either `PoseidonCollision` holds or the active output `StepOut` matches
-`CEK.step? co st` (for any commitment oracle `co`). -/
+`Tag.lookupCtrl`, then either a lane-1 Poseidon collision holds among the explicit finite query list
+`stateQueries st ++ circuitPoseidonQueries env ((stepVarLookup ...).ops n)` (`AUD-27`), or the
+active output `StepOut` matches `CEK.step? co st` (for any commitment oracle `co`). -/
 theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     (activeVar activeLookup : Lin VestaFp) (ctrl envPtr cont : Ptr (Lin VestaFp))
     (co : Lang.CommOracle) (st : Lang.State)
@@ -770,33 +783,43 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
         (Lang.encodeControl st.control).tag = Tag.lookupCtrl))
     (hc : ConstraintsHold env
       ((stepVarLookup proj activeVar activeLookup ctrl envPtr cont).ops n)) :
-    PoseidonCollision ∨
+    HasLane1Collision
+        (stateQueries st ++
+          circuitPoseidonQueries env
+            ((stepVarLookup proj activeVar activeLookup ctrl envPtr cont).ops n)) ∨
       ∃ st', Lang.CEK.step? co st = some st' ∧
         (let out := evalShape (In := Both StepOut StepOut) env
           ((stepVarLookup proj activeVar activeLookup ctrl envPtr cont).output n)
          stepOutMatchesState (if activeVar.eval env = 1 then out.1 else out.2) st') := by
+  let qs := stateQueries st ++
+    circuitPoseidonQueries env
+      ((stepVarLookup proj activeVar activeLookup ctrl envPtr cont).ops n)
+  have hqs0 : ∀ q ∈ circuitPoseidonQueries env
+      ((stepVarLookup proj activeVar activeLookup ctrl envPtr cont).ops n), q ∈ qs :=
+    fun _ hq => List.mem_append_right _ hq
   have hactBool : IsBool (activeVar.eval env) ∧ IsBool (activeLookup.eval env) := by
     rcases hact with ⟨h1, h0, _⟩ | ⟨h0, h1, _⟩
     · exact ⟨Or.inr h1, Or.inl h0⟩
     · exact ⟨Or.inl h0, Or.inr h1⟩
-  dsimp only [stepVarLookup] at hc ⊢
+  dsimp only [stepVarLookup] at hc hqs0 ⊢
   simp only [constraintsHold_scope, output_scope] at hc ⊢
   let P : StepOut (Lin VestaFp) × StepOut (Lin VestaFp) → Prop := fun res =>
-    PoseidonCollision ∨
+    HasLane1Collision qs ∨
       ∃ st', Lang.CEK.step? co st = some st' ∧
         (let out := evalShape (In := Both StepOut StepOut) env res
          stepOutMatchesState (if activeVar.eval env = 1 then out.1 else out.2) st')
-  refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.lookupCont))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial
-    fun contIsLookup _ hcontIsLookup hc => ?_
-  refine bind_sound_step (P := P) (x := ctrl.hash)
-    (isZero_sound (F := VestaFp) (H := H)) hc trivial fun is0 _ his0 hc => ?_
-  refine bind_sound_step (P := P) (x := (ctrl.hash, .const (VestaFp.ofNat 1)))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun is1 _ his1 hc => ?_
-  refine bind_sound_step (P := P) (x := (ctrl.hash, .const (VestaFp.ofNat 2)))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun is2 _ his2 hc => ?_
-  refine bind_sound_step (P := P) (x := (ctrl.hash, .const (VestaFp.ofNat 3)))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun is3 _ his3 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (cont.tag, .const Tag.lookupCont))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc
+    (fun q hq => hqs0 q (mem_circuitPoseidonQueries_scope hq)) trivial
+    fun contIsLookup _ hcontIsLookup hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := ctrl.hash)
+    (isZero_sound (F := VestaFp) (H := H)) hc hqs trivial fun is0 _ his0 hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (ctrl.hash, .const (VestaFp.ofNat 1)))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc hqs trivial fun is1 _ his1 hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (ctrl.hash, .const (VestaFp.ofNat 2)))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc hqs trivial fun is2 _ his2 hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (ctrl.hash, .const (VestaFp.ofNat 3)))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc hqs trivial fun is3 _ his3 hc hqs => ?_
   simp only [isEqualSpec, isZeroSpec, evalShape_both, evalShape_single, Lin.eval_const]
     at hcontIsLookup his0 his1 his2 his3
   have hcontIsLookupB : IsBool (contIsLookup.eval env) := by rw [hcontIsLookup]; split_ifs <;> simp [IsBool]
@@ -805,9 +828,9 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   have his2B : IsBool (is2.eval env) := by rw [his2]; split_ifs <;> simp [IsBool]
   have hisLt4B : IsBool ((is0 + is1 + is2 + is3).eval env) := by
     simp only [Lin.eval_add, his0, his1, his2, his3]; exact isLt4_isBool _
-  refine bind_sound_step (P := P) (x := (activeLookup, contIsLookup))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactBool.2, hcontIsLookupB⟩
-    fun activeLookupContOk _ hactLkContOk hc => ?_
+  refine bind_sound_step_q (P := P) (x := (activeLookup, contIsLookup))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hactBool.2, hcontIsLookupB⟩
+    fun activeLookupContOk _ hactLkContOk hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactLkContOk
   have hactAnyB : IsBool ((activeVar + activeLookupContOk).eval env) := by
     simp only [Lin.eval_add, hactLkContOk]
@@ -815,109 +838,131 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     · simp [h1, h0, IsBool]
     · simp only [h0, h1, zero_add]; split_ifs <;> simp [IsBool]
   -- Hop 0
-  refine bind_sound_step (P := P) (x := (envPtr.tag, .const Tag.envCons))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun c0 _ hc0 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (envPtr.tag, .const Tag.envCons))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc hqs trivial fun c0 _ hc0 hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hc0
   have hc0B : IsBool (c0.eval env) := by rw [hc0]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (activeVar + activeLookupContOk, c0))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactAnyB, hc0B⟩ fun act0 _ hact0 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (activeVar + activeLookupContOk, c0))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hactAnyB, hc0B⟩ fun act0 m0 hact0 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hact0
-  refine bind_sound_step (P := P) (x := (act0, envPtr.hash))
-    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
-    fun ⟨v0, r0⟩ _ hp0 hc => ?_
+  refine bind_sound_step_q_self (P := P) (x := (act0, envPtr.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc hqs trivial
+    fun ⟨v0, r0⟩ _ hp0Out _ hp0Qs hp0 hc hqs => ?_
+  have hp0Mem : pairPermInput (evalShape (In := Ptr) env v0) (evalShape (In := Ptr) env r0) ∈ qs := by
+    have hm := condUnconsHash_query_mem proj m0 env act0 envPtr.hash
+    rw [← hp0Out] at hm
+    exact hp0Qs _ (by simpa [evalShape_both] using hm)
   -- Hop 1
-  refine bind_sound_step (P := P) (x := (r0.tag, .const Tag.envCons))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun c1 _ hc1 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (r0.tag, .const Tag.envCons))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc hqs trivial fun c1 _ hc1 hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hc1
   have hc1B : IsBool (c1.eval env) := by rw [hc1]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (c0, 1 - is0))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hc0B, by simpa [Lin.eval_sub, Lin.eval_one] using isBool_one_sub_var his0B⟩
-    fun need1 _ hneed1 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (c0, 1 - is0))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hc0B, by simpa [Lin.eval_sub, Lin.eval_one] using isBool_one_sub_var his0B⟩
+    fun need1 _ hneed1 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_one] at hneed1
   have hneed1B : IsBool (need1.eval env) := by rw [hneed1]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (need1, c1))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hneed1B, hc1B⟩ fun ok1 _ hok1 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (need1, c1))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hneed1B, hc1B⟩ fun ok1 _ hok1 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hok1
   have hok1B : IsBool (ok1.eval env) := by rw [hok1]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (activeVar + activeLookupContOk, ok1))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactAnyB, hok1B⟩ fun act1 _ hact1 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (activeVar + activeLookupContOk, ok1))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hactAnyB, hok1B⟩ fun act1 m1 hact1 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hact1
-  refine bind_sound_step (P := P) (x := (act1, r0.hash))
-    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
-    fun ⟨v1, r1⟩ _ hp1 hc => ?_
+  refine bind_sound_step_q_self (P := P) (x := (act1, r0.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc hqs trivial
+    fun ⟨v1, r1⟩ _ hp1Out _ hp1Qs hp1 hc hqs => ?_
+  have hp1Mem : pairPermInput (evalShape (In := Ptr) env v1) (evalShape (In := Ptr) env r1) ∈ qs := by
+    have hm := condUnconsHash_query_mem proj m1 env act1 r0.hash
+    rw [← hp1Out] at hm
+    exact hp1Qs _ (by simpa [evalShape_both] using hm)
   -- Hop 2
-  refine bind_sound_step (P := P) (x := (r1.tag, .const Tag.envCons))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun c2 _ hc2 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (r1.tag, .const Tag.envCons))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc hqs trivial fun c2 _ hc2 hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hc2
   have hc2B : IsBool (c2.eval env) := by rw [hc2]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (ok1, 1 - is1))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hok1B, by simpa [Lin.eval_sub, Lin.eval_one] using isBool_one_sub_var his1B⟩
-    fun need2 _ hneed2 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (ok1, 1 - is1))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hok1B, by simpa [Lin.eval_sub, Lin.eval_one] using isBool_one_sub_var his1B⟩
+    fun need2 _ hneed2 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_one] at hneed2
   have hneed2B : IsBool (need2.eval env) := by rw [hneed2]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (need2, c2))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hneed2B, hc2B⟩ fun ok2 _ hok2 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (need2, c2))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hneed2B, hc2B⟩ fun ok2 _ hok2 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hok2
   have hok2B : IsBool (ok2.eval env) := by rw [hok2]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (activeVar + activeLookupContOk, ok2))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactAnyB, hok2B⟩ fun act2 _ hact2 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (activeVar + activeLookupContOk, ok2))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hactAnyB, hok2B⟩ fun act2 m2 hact2 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hact2
-  refine bind_sound_step (P := P) (x := (act2, r1.hash))
-    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
-    fun ⟨v2, r2⟩ _ hp2 hc => ?_
+  refine bind_sound_step_q_self (P := P) (x := (act2, r1.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc hqs trivial
+    fun ⟨v2, r2⟩ _ hp2Out _ hp2Qs hp2 hc hqs => ?_
+  have hp2Mem : pairPermInput (evalShape (In := Ptr) env v2) (evalShape (In := Ptr) env r2) ∈ qs := by
+    have hm := condUnconsHash_query_mem proj m2 env act2 r1.hash
+    rw [← hp2Out] at hm
+    exact hp2Qs _ (by simpa [evalShape_both] using hm)
   -- Hop 3
-  refine bind_sound_step (P := P) (x := (r2.tag, .const Tag.envCons))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun c3 _ hc3 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (r2.tag, .const Tag.envCons))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc hqs trivial fun c3 _ hc3 hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hc3
   have hc3B : IsBool (c3.eval env) := by rw [hc3]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (ok2, 1 - is2))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hok2B, by simpa [Lin.eval_sub, Lin.eval_one] using isBool_one_sub_var his2B⟩
-    fun need3 _ hneed3 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (ok2, 1 - is2))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hok2B, by simpa [Lin.eval_sub, Lin.eval_one] using isBool_one_sub_var his2B⟩
+    fun need3 _ hneed3 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_one] at hneed3
   have hneed3B : IsBool (need3.eval env) := by rw [hneed3]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (need3, c3))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hneed3B, hc3B⟩ fun ok3 _ hok3 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (need3, c3))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hneed3B, hc3B⟩ fun ok3 _ hok3 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hok3
   have hok3B : IsBool (ok3.eval env) := by rw [hok3]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (activeVar + activeLookupContOk, ok3))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactAnyB, hok3B⟩ fun act3 _ hact3 hc => ?_
+  refine bind_sound_step_q (P := P) (x := (activeVar + activeLookupContOk, ok3))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hactAnyB, hok3B⟩ fun act3 m3 hact3 hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hact3
-  refine bind_sound_step (P := P) (x := (act3, r2.hash))
-    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
-    fun ⟨v3, r3⟩ _ hp3 hc => ?_
+  refine bind_sound_step_q_self (P := P) (x := (act3, r2.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc hqs trivial
+    fun ⟨v3, r3⟩ _ hp3Out _ hp3Qs hp3 hc hqs => ?_
+  have hp3Mem : pairPermInput (evalShape (In := Ptr) env v3) (evalShape (In := Ptr) env r3) ∈ qs := by
+    have hm := condUnconsHash_query_mem proj m3 env act3 r2.hash
+    rw [← hp3Out] at hm
+    exact hp3Qs _ (by simpa [evalShape_both] using hm)
   -- Validity
-  refine bind_sound_step (P := P) (x := (is0, c0))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨his0B, hc0B⟩ fun ok0 _ hok0 hc => ?_
-  refine bind_sound_step (P := P) (x := (is1, ok1))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨his1B, hok1B⟩ fun ok1Hit _ hok1Hit hc => ?_
-  refine bind_sound_step (P := P) (x := (is2, ok2))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨his2B, hok2B⟩ fun ok2Hit _ hok2Hit hc => ?_
+  refine bind_sound_step_q (P := P) (x := (is0, c0))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨his0B, hc0B⟩ fun ok0 _ hok0 hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (is1, ok1))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨his1B, hok1B⟩ fun ok1Hit _ hok1Hit hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (is2, ok2))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨his2B, hok2B⟩ fun ok2Hit _ hok2Hit hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hok0 hok1Hit hok2Hit
   have hvarOkB : IsBool ((ok0 + ok1Hit + ok2Hit + ok3).eval env) := by
     simp only [Lin.eval_add, hok0, hok1Hit, hok2Hit, hok3, hneed3, hok2, hneed2, hok1, hneed1,
       his0, his1, his2]
     exact varOk_isBool _ _ _ _ _ hc0B hc1B hc2B hc3B
-  refine bind_sound_step (P := P) (x := (contIsLookup, ok0 + ok1Hit + ok2Hit + ok3))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hcontIsLookupB, hvarOkB⟩
-    fun lookupOk _ hlookupOk hc => ?_
+  refine bind_sound_step_q (P := P) (x := (contIsLookup, ok0 + ok1Hit + ok2Hit + ok3))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hcontIsLookupB, hvarOkB⟩
+    fun lookupOk _ hlookupOk hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hlookupOk
   have hlookupOkB : IsBool (lookupOk.eval env) := by rw [hlookupOk]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (activeLookup, lookupOk))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactBool.2, hlookupOkB⟩
-    fun activeLookupOk _ hactiveLookupOk hc => ?_
+  refine bind_sound_step_q (P := P) (x := (activeLookup, lookupOk))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hactBool.2, hlookupOkB⟩
+    fun activeLookupOk _ hactiveLookupOk hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveLookupOk
   have hactiveLookupOkB : IsBool (activeLookupOk.eval env) := by
     rw [hactiveLookupOk]; split_ifs <;> simp [IsBool]
   -- Shared 5th Poseidon perm
-  refine bind_sound_step (P := P) (x := (activeLookupOk, is0 + is1 + is2 + is3))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hactiveLookupOkB, hisLt4B⟩
-    fun activeLkCont _ hactiveLkCont hc => ?_
+  refine bind_sound_step_q (P := P) (x := (activeLookupOk, is0 + is1 + is2 + is3))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc hqs ⟨hactiveLookupOkB, hisLt4B⟩
+    fun activeLkCont mLk hactiveLkCont hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveLkCont
   have hactiveLkContB : IsBool (activeLkCont.eval env) := by
     rw [hactiveLkCont]; split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (activeLkCont, cont.hash, envPtr, cont))
-    (condUnconsOrHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc
-    hactiveLkContB fun ⟨savedEnv, origCont, lkContH⟩ _ hlkPool hc => ?_
+  refine bind_sound_step_q_self (P := P) (x := (activeLkCont, cont.hash, envPtr, cont))
+    (condUnconsOrHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc hqs
+    hactiveLkContB fun ⟨savedEnv, origCont, lkContH⟩ _ hlkOut hlkHc hlkQs hlkPool hc _ => ?_
+  have hlkPoolMem : activeLkCont.eval env = 1 →
+      pairPermInput (evalShape (In := Ptr) env savedEnv) (evalShape (In := Ptr) env origCont) ∈ qs := by
+    intro halc1
+    have hm := condUnconsOrHash_query_mem proj mLk env activeLkCont cont.hash envPtr cont halc1 hlkHc
+    rw [← hlkOut] at hm
+    exact hlkQs _ (by simpa [evalShape_both] using hm)
   -- Result muxes
   refine bind_sound_step (P := P)
     (x := [(is0, v0), (is1, v1), (is2, v2), (is3, v3)])
@@ -973,13 +1018,19 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   -- Helper to extract 4-hop resolution whenever `activeAny = 1`
   have h4hop : ∀ (idx : Nat), idx < Pasta.q → ctrl.hash.eval env = VestaFp.ofNat idx →
       (activeVar + activeLookupContOk).eval env = 1 →
-      PoseidonCollision ∨
+      HasLane1Collision qs ∨
         FourHopResult idx st.env
           (is0.eval env + is1.eval env + is2.eval env + is3.eval env)
           (ok0.eval env + ok1Hit.eval env + ok2Hit.eval env + ok3.eval env)
           (evalShape (In := Ptr) env foundVal) (evalShape (In := Ptr) env r3) := by
     intro idx hlt hx hactAny1
-    exact fourHop_resolve (Bad := PoseidonCollision) hlt st.env
+    have hEnvMem : ∀ {k : Nat} {v : Lang.Val} {vs : Lang.Env},
+        st.env.drop k = v :: vs →
+        pairPermInput (Lang.encodeVal v) (Lang.encodeEnv vs) ∈ qs := fun hd =>
+      List.mem_append_left _ (by
+        simp only [stateQueries, List.mem_append]
+        exact Or.inl (Or.inr (pairPermInput_mem_envQueries_of_drop hd)))
+    exact fourHop_resolve (Bad := HasLane1Collision qs) hlt st.env
       (v0 := evalShape (In := Ptr) env v0) (r0 := evalShape (In := Ptr) env r0)
       (v1 := evalShape (In := Ptr) env v1) (r1 := evalShape (In := Ptr) env r1)
       (v2 := evalShape (In := Ptr) env v2) (r2 := evalShape (In := Ptr) env r2)
@@ -997,28 +1048,36 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
         have hp := hp0 ha
         rw [henvHash, hs] at hp
         simp only [Lang.encodeEnv] at hp
-        simpa [evalShape_ptr] using hashPair_eq_imp_eq_or_collision hp)
-      (fun h1 v vs _ hr => by
+        rcases hashPair_eq_imp_eq_or_collision hp with heq | hcol
+        · exact Or.inl (by simpa [evalShape_ptr] using heq)
+        · exact Or.inr (HasLane1Collision.of_two hp0Mem (hEnvMem (k := 0) hs) hcol))
+      (fun h1 v vs hd hr => by
         have ha : act1.eval env = 1 := by simp [hact1, hactAny1, h1]
         have hp := hp1 ha
         have hhash : r0.hash.eval env = (Lang.encodeEnv (v :: vs)).hash := congrArg Ptr.hash hr
         rw [hhash] at hp
         simp only [Lang.encodeEnv] at hp
-        simpa [evalShape_ptr] using hashPair_eq_imp_eq_or_collision hp)
-      (fun h2 v vs _ hr => by
+        rcases hashPair_eq_imp_eq_or_collision hp with heq | hcol
+        · exact Or.inl (by simpa [evalShape_ptr] using heq)
+        · exact Or.inr (HasLane1Collision.of_two hp1Mem (hEnvMem (k := 1) hd) hcol))
+      (fun h2 v vs hd hr => by
         have ha : act2.eval env = 1 := by simp [hact2, hactAny1, h2]
         have hp := hp2 ha
         have hhash : r1.hash.eval env = (Lang.encodeEnv (v :: vs)).hash := congrArg Ptr.hash hr
         rw [hhash] at hp
         simp only [Lang.encodeEnv] at hp
-        simpa [evalShape_ptr] using hashPair_eq_imp_eq_or_collision hp)
-      (fun h3 v vs _ hr => by
+        rcases hashPair_eq_imp_eq_or_collision hp with heq | hcol
+        · exact Or.inl (by simpa [evalShape_ptr] using heq)
+        · exact Or.inr (HasLane1Collision.of_two hp2Mem (hEnvMem (k := 2) hd) hcol))
+      (fun h3 v vs hd hr => by
         have ha : act3.eval env = 1 := by simp [hact3, hactAny1, h3]
         have hp := hp3 ha
         have hhash : r2.hash.eval env = (Lang.encodeEnv (v :: vs)).hash := congrArg Ptr.hash hr
         rw [hhash] at hp
         simp only [Lang.encodeEnv] at hp
-        simpa [evalShape_ptr] using hashPair_eq_imp_eq_or_collision hp)
+        rcases hashPair_eq_imp_eq_or_collision hp with heq | hcol
+        · exact Or.inl (by simpa [evalShape_ptr] using heq)
+        · exact Or.inr (HasLane1Collision.of_two hp3Mem (hEnvMem (k := 3) hd) hcol))
   cases st with
   | mk sCtrl sEnv sCont =>
     simp only at hwf hcont_ne hctrl henv hcont hact hctrlHash henvTag henvHash hcontTag hcontHash h4hop
@@ -1115,7 +1174,7 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
               (is0.eval env + is1.eval env + is2.eval env + is3.eval env) = 1 →
               (ok0.eval env + ok1Hit.eval env + ok2Hit.eval env + ok3.eval env) = 1 →
               evalShape (In := Ptr) env foundVal = Lang.encodeVal v →
-              PoseidonCollision ∨
+              HasLane1Collision qs ∨
                 stepOutMatchesState
                   ⟨evalShape (In := Ptr) env varCtrl, evalShape (In := Ptr) env lkEnv,
                     evalShape (In := Ptr) env lkCont, 1 - lookupOk.eval env⟩
@@ -1134,7 +1193,8 @@ theorem stepVarLookup_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
               · simpa [hvarCtrl, hlt1, evalShape_ptr, Lang.encodeControl, Lang.encodeExpr] using hf
               · simpa [hlkEnv, hlt1, evalShape_ptr] using hsaved_eq
               · simpa [hlkCont, hlt1, evalShape_ptr] using horig_eq
-            · exact Or.inl hcol
+            · refine Or.inl (HasLane1Collision.of_two (hlkPoolMem halc1) ?_ hcol)
+              exact List.mem_append_left _ (by simp [stateQueries, contQueries])
           have hlkErr :
               (ok0.eval env + ok1Hit.eval env + ok2Hit.eval env + ok3.eval env) = 0 →
               stepOutMatchesState
@@ -2290,8 +2350,10 @@ private theorem compoundSelActive_bools {sLam sLetrec sApp sLet sIf sUnop sBinop
 
 /-- Soundness of `stepCompoundExpr` for CEK rule 5 (all 7 compound expressions):
 if `stepCompoundExpr` is satisfied on an encoded non-stutter state `st` with `st.control = .expr e`
-and `CompoundSelActive` matching `e`, then either `PoseidonCollision` holds or the matching
-`StepOut` has `isErr = 0` and matches `CEK.step? co st` (for any commitment oracle `co`). -/
+and `CompoundSelActive` matching `e`, then either a lane-1 Poseidon collision holds among the
+explicit finite query list `stateQueries st ++ circuitPoseidonQueries env ((stepCompoundExpr ...).ops n)`
+(`AUD-27`), or the matching `StepOut` has `isErr = 0` and matches `CEK.step? co st` (for any
+commitment oracle `co`). -/
 theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     (activeLam activeLetrec activeApp activeLet activeIf activeUnop activeBinop : Lin VestaFp)
     (ctrl envPtr cont : Ptr (Lin VestaFp))
@@ -2307,29 +2369,51 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
     (hc : ConstraintsHold env
       ((stepCompoundExpr proj activeLam activeLetrec activeApp activeLet activeIf activeUnop
         activeBinop ctrl envPtr cont).ops n)) :
-    PoseidonCollision ∨
+    HasLane1Collision
+        (stateQueries st ++
+          circuitPoseidonQueries env
+            ((stepCompoundExpr proj activeLam activeLetrec activeApp activeLet activeIf activeUnop
+              activeBinop ctrl envPtr cont).ops n)) ∨
       ∃ st', Lang.CEK.step? co st = some st' ∧
         (let out := compoundOutForExpr (evalShape (In := CompoundOuts) env
           ((stepCompoundExpr proj activeLam activeLetrec activeApp activeLet activeIf activeUnop
             activeBinop ctrl envPtr cont).output n)) e
          out.isErr = 0 ∧ stepOutMatchesState out st') := by
+  let qs := stateQueries st ++
+    circuitPoseidonQueries env
+      ((stepCompoundExpr proj activeLam activeLetrec activeApp activeLet activeIf activeUnop
+        activeBinop ctrl envPtr cont).ops n)
+  have hqs0 : ∀ q ∈ circuitPoseidonQueries env
+      ((stepCompoundExpr proj activeLam activeLetrec activeApp activeLet activeIf activeUnop
+        activeBinop ctrl envPtr cont).ops n), q ∈ qs :=
+    fun _ hq => List.mem_append_right _ hq
   have ⟨hSum1, hB_ali, hB_unop, hB_binop, hB_letrec⟩ := compoundSelActive_bools hsel
-  dsimp only [stepCompoundExpr] at hc ⊢
+  dsimp only [stepCompoundExpr] at hc hqs0 ⊢
   simp only [constraintsHold_scope, output_scope] at hc ⊢
   let P : CompoundOuts (Lin VestaFp) → Prop := fun res =>
-    PoseidonCollision ∨
+    HasLane1Collision qs ∨
       ∃ st', Lang.CEK.step? co st = some st' ∧
         (let out := compoundOutForExpr (evalShape (In := CompoundOuts) env res) e
          out.isErr = 0 ∧ stepOutMatchesState out st')
   -- Shared opening #1: ctrl
-  refine bind_sound_step (P := P)
+  refine bind_sound_step_q_self (P := P)
     (x := (activeLam + activeLetrec + activeApp + activeLet + activeIf + activeUnop + activeBinop, ctrl.hash))
-    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
-    fun cPair _ hcPair hc => ?_
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc
+    (fun q hq => hqs0 q (mem_circuitPoseidonQueries_scope hq)) trivial
+    fun cPair m1 hcPairOut _ hcPairQs hcPair hc hqs => ?_
+  have hcPairMem : pairPermInput (evalShape (In := Ptr) env cPair.1) (evalShape (In := Ptr) env cPair.2) ∈ qs := by
+    have hm := condUnconsHash_query_mem proj n env
+      (activeLam + activeLetrec + activeApp + activeLet + activeIf + activeUnop + activeBinop) ctrl.hash
+    rw [← hcPairOut] at hm
+    exact hcPairQs _ (by simpa [evalShape_both] using hm)
   -- Shared opening #2: binopExpr bArgs
-  refine bind_sound_step (P := P) (x := (activeBinop, cPair.2))
-    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc trivial
-    fun bArgsPair _ hbArgsPair hc => ?_
+  refine bind_sound_step_q_self (P := P) (x := (activeBinop, cPair.2))
+    (condUnconsPair_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params Tag.pair) hc hqs trivial
+    fun bArgsPair _ hbArgsOut _ hbArgsQs hbArgsPair hc _ => ?_
+  have hbArgsMem : pairPermInput (evalShape (In := Ptr) env bArgsPair.1) (evalShape (In := Ptr) env bArgsPair.2) ∈ qs := by
+    have hm := condUnconsPair_query_mem proj m1 env activeBinop Tag.pair cPair.2
+    rw [← hbArgsOut] at hm
+    exact hbArgsQs _ (by simpa [evalShape_both] using hm)
   -- Shared hash #1
   refine bind_sound_step (P := P) (x := (activeApp + activeLet + activeIf, cPair.2, cPair.1))
     (selectPtr_sound (H := H)) hc
@@ -2398,7 +2482,8 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
         · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh1, hh1A, hh1B, hh1B0,
             hApp0, hLet0, hIf0, hUnop0, hBinop0, add_zero, hbody, henv', hcont',
             Lang.encodeControl, Lang.encodeExpr, Lang.encodeVal, Lang.hashPair, and_self]
-      · exact Or.inl hcol
+      · exact Or.inl (HasLane1Collision.of_two hcPairMem
+          (List.mem_append_left _ (by simp [stateQueries, controlQueries, exprQueries])) hcol)
     | letrec fnBody body =>
       rcases hsel with ⟨hLam0, hLr1, hApp0, hLet0, hIf0, hUnop0, hBinop0⟩
       simp only [Lang.encodeExpr] at hcPair'
@@ -2413,7 +2498,8 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
             hh1B, hh1B0, hLr1, hApp0, hLet0, hIf0, hUnop0, hBinop0, add_zero, htag, hfn, hbody,
             henv', hcont', Lang.encodeControl, Lang.encodeEnv, Lang.encodeVal, Lang.hashPair,
             and_self]
-      · exact Or.inl hcol
+      · exact Or.inl (HasLane1Collision.of_two hcPairMem
+          (List.mem_append_left _ (by simp [stateQueries, controlQueries, exprQueries])) hcol)
     | app fn arg =>
       rcases hsel with ⟨hLam0, hLr0, hApp1, hLet0, hIf0, hUnop0, hBinop0⟩
       simp only [Lang.encodeExpr] at hcPair'
@@ -2427,7 +2513,8 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
             hh1B, hh1B0, hLr0, hApp1, hLet0, hIf0, hUnop0, hBinop0, add_zero, mul_zero, sub_zero,
             hfn, harg, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair,
             Lang.hashPair, and_self]
-      · exact Or.inl hcol
+      · exact Or.inl (HasLane1Collision.of_two hcPairMem
+          (List.mem_append_left _ (by simp [stateQueries, controlQueries, exprQueries])) hcol)
     | let_ rhs body =>
       rcases hsel with ⟨hLam0, hLr0, hApp0, hLet1, hIf0, hUnop0, hBinop0⟩
       simp only [Lang.encodeExpr] at hcPair'
@@ -2441,7 +2528,8 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
             hh1B, hh1B0, hLr0, hApp0, hLet1, hIf0, hUnop0, hBinop0, zero_add, add_zero, mul_zero,
             sub_zero, hrhs, hbody, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair,
             Lang.hashPair, and_self]
-      · exact Or.inl hcol
+      · exact Or.inl (HasLane1Collision.of_two hcPairMem
+          (List.mem_append_left _ (by simp [stateQueries, controlQueries, exprQueries])) hcol)
     | if_ c t el =>
       rcases hsel with ⟨hLam0, hLr0, hApp0, hLet0, hIf1, hUnop0, hBinop0⟩
       simp only [Lang.encodeExpr] at hcPair'
@@ -2455,7 +2543,8 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
             hh1B, hh1B0, hLr0, hApp0, hLet0, hIf1, hUnop0, hBinop0, zero_add, add_zero, mul_zero,
             sub_zero, hcE, hbr, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair,
             Lang.hashPair, and_self]
-      · exact Or.inl hcol
+      · exact Or.inl (HasLane1Collision.of_two hcPairMem
+          (List.mem_append_left _ (by simp [stateQueries, controlQueries, exprQueries])) hcol)
     | unop op arg =>
       rcases hsel with ⟨hLam0, hLr0, hApp0, hLet0, hIf0, hUnop1, hBinop0⟩
       simp only [Lang.encodeExpr] at hcPair'
@@ -2468,7 +2557,8 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
         · simp only [compoundOutForExpr, zero_ne_one, ↓reduceIte, hh1, hh1A, hh1B, hh1B0,
             hApp0, hLet0, hIf0, hUnop1, hBinop0, add_zero, hop, harg, henv', hcont',
             Lang.encodeControl, Lang.encodeCont, Lang.hashPair, and_self]
-      · exact Or.inl hcol
+      · exact Or.inl (HasLane1Collision.of_two hcPairMem
+          (List.mem_append_left _ (by simp [stateQueries, controlQueries, exprQueries])) hcol)
     | binop op a1 a2 =>
       rcases hsel with ⟨hLam0, hLr0, hApp0, hLet0, hIf0, hUnop0, hBinop1⟩
       simp only [Lang.encodeExpr] at hcPair'
@@ -2489,8 +2579,10 @@ theorem stepCompoundExpr_sound (proj : H → Store) (n : Nat) (env : Env VestaFp
               hh1, hh1A, hh1B, hLr0, hApp0, hLet0, hIf0, hBinop1, add_zero,
               hop, ha1, ha2, henv', hcont', Lang.encodeControl, Lang.encodeCont, Lang.mkPair,
               Lang.hashPair, and_self]
-        · exact Or.inl hcol
-      · exact Or.inl hcol
+        · exact Or.inl (HasLane1Collision.of_two hbArgsMem
+            (List.mem_append_left _ (by simp [stateQueries, controlQueries, exprQueries])) hcol)
+      · exact Or.inl (HasLane1Collision.of_two hcPairMem
+          (List.mem_append_left _ (by simp [stateQueries, controlQueries, exprQueries])) hcol)
 
 /-- Inactive-branch completeness of `stepCompoundExpr`: whenever all 7 selectors are `0`, an
 honest witness ALWAYS satisfies all constraints, for arbitrary inputs and any `h : H`. -/

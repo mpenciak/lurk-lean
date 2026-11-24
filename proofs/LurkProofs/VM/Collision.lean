@@ -4,11 +4,12 @@ public import Lurk.Lang.CEK
 public import LurkProofs.PastaField
 
 /-!
-# Unified Poseidon Collision Extraction and Tree-Encoding Injectivity (`LurkProofs.VM.Collision`)
+# Explicit Finite-Query Poseidon Collision Extraction and Tree-Encoding Injectivity (`LurkProofs.VM.Collision`)
 
-Defines the unified width-5 Neptune Poseidon lane-1 collision proposition `PoseidonCollision` over
-`VestaFp` (`docs/lurk-design.md` Section 8.1, decision `D60`) and proves injectivity-up-to-collision
-for:
+Defines the explicit, choice-free finite-query lane-1 collision predicate `HasLane1Collision qs`
+over width-5 Neptune Poseidon (`Lang.poseidonT5Params`, `AUD-27`, revising `D60`), restricted to
+the three active Lurk VM capacity domain tags (`merkleArity4`, `lurkCommTag`, `lurkSymTag`),
+and proves injectivity-up-to-finite-query-collision for:
 
 - `hashPair`, `mkPair`, `poseidonCommHash`, `hashSymStep`,
 - `hashSym` (for equal-block-count symbols with `utf8ByteSize < Pasta.q`, and unconditionally for
@@ -16,7 +17,10 @@ for:
 - mutual structural tree encodings `encodeVal`, `encodeExpr`, `encodeEnv`,
 - `encodeControl`, `encodeCont`, `encodeState`, and `commitHash`,
 
-together with disjoint tag range and tag-inversion helper lemmas for `StepSoundness.lean`.
+together with disjoint tag range, tag-inversion, executable `isWellFormed`/`hasShortSyms` bridge
+theorems (`AUD-32`), pointer value well-formedness (`AUD-26`), and a regression check proving why
+the old closed `PoseidonCollision` proposition was provable while `HasLane1Collision` over finite
+query lists is non-trivial.
 -/
 
 @[expose] public section
@@ -25,13 +29,126 @@ namespace LurkProofs.VM
 
 open Lurk Lurk.Lang Lurk.VM
 
-/-! ## Unified Poseidon Collision Proposition (Section 8.1) -/
+/-! ## Explicit Finite-Query Poseidon Collision Predicate (`AUD-27`, revising `D60`) -/
 
-/-- An explicit second-preimage / collision witness on lane 1 of `Lang.poseidonT5Params`
-(Neptune width-5 Poseidon over `VestaFp`). -/
-def PoseidonCollision : Prop :=
-  ∃ x y : Vector VestaFp 5,
+/-- Width-5 Neptune Poseidon permutation input for `Lang.hashPair a b`
+(capacity lane 0 = `DomainTag.merkleArity4`). -/
+def pairPermInput (a b : Ptr VestaFp) : Vector VestaFp 5 :=
+  #v[((DomainTag.merkleArity4 : Nat) : VestaFp), a.tag, a.hash, b.tag, b.hash]
+
+/-- Width-5 Neptune Poseidon permutation input for `Lang.poseidonCommHash s p`
+(capacity lane 0 = `DomainTag.lurkCommTag`). -/
+def commPermInput (s : VestaFp) (p : Ptr VestaFp) : Vector VestaFp 5 :=
+  #v[((DomainTag.lurkCommTag : Nat) : VestaFp), s, p.tag, p.hash, 0]
+
+/-- Width-5 Neptune Poseidon permutation input for `Lang.hashSymStep acc b`
+(capacity lane 0 = `DomainTag.lurkSymTag`). -/
+def symPermInput (acc : VestaFp) (b : Vector VestaFp 3) : Vector VestaFp 5 :=
+  #v[((DomainTag.lurkSymTag : Nat) : VestaFp), acc, b[0], b[1], b[2]]
+
+/-- The three active Poseidon capacity domain tags used by Lurk VM encodings and circuits. -/
+def IsActiveDomainTag (t : VestaFp) : Prop :=
+  t = ((DomainTag.merkleArity4 : Nat) : VestaFp) ∨
+  t = ((DomainTag.lurkCommTag : Nat) : VestaFp) ∨
+  t = ((DomainTag.lurkSymTag : Nat) : VestaFp)
+
+/-- Every width-5 query in `qs` carries one of the three active Lurk VM capacity domain tags. -/
+def AllActiveDomainTags (qs : List (Vector VestaFp 5)) : Prop :=
+  ∀ q ∈ qs, IsActiveDomainTag q[0]
+
+theorem isActiveDomainTag_pair (a b : Ptr VestaFp) :
+    IsActiveDomainTag (pairPermInput a b)[0] := Or.inl rfl
+
+theorem isActiveDomainTag_comm (s : VestaFp) (p : Ptr VestaFp) :
+    IsActiveDomainTag (commPermInput s p)[0] := Or.inr (Or.inl rfl)
+
+theorem isActiveDomainTag_sym (acc : VestaFp) (b : Vector VestaFp 3) :
+    IsActiveDomainTag (symPermInput acc b)[0] := Or.inr (Or.inr rfl)
+
+theorem allActiveDomainTags_nil : AllActiveDomainTags [] := fun _ h => by cases h
+
+theorem allActiveDomainTags_cons {q : Vector VestaFp 5} {qs : List (Vector VestaFp 5)}
+    (hq : IsActiveDomainTag q[0]) (hqs : AllActiveDomainTags qs) :
+    AllActiveDomainTags (q :: qs) := by
+  intro x hx
+  rcases List.mem_cons.mp hx with rfl | hx'
+  · exact hq
+  · exact hqs x hx'
+
+theorem allActiveDomainTags_append {qs1 qs2 : List (Vector VestaFp 5)}
+    (h1 : AllActiveDomainTags qs1) (h2 : AllActiveDomainTags qs2) :
+    AllActiveDomainTags (qs1 ++ qs2) := by
+  intro x hx
+  rcases List.mem_append.mp hx with hx1 | hx2
+  · exact h1 x hx1
+  · exact h2 x hx2
+
+/-- Explicit finite-query lane-1 collision predicate on `Lang.poseidonT5Params` (`AUD-27`,
+revising `D60`): two distinct width-5 permutation inputs in the finite query list `qs` produce
+equal lane-1 outputs under `poseidonPerm Lang.poseidonT5Params`. -/
+def HasLane1Collision (qs : List (Vector VestaFp 5)) : Prop :=
+  ∃ x ∈ qs, ∃ y ∈ qs,
     x ≠ y ∧ (poseidonPerm Lang.poseidonT5Params x)[1] = (poseidonPerm Lang.poseidonT5Params y)[1]
+
+theorem HasLane1Collision.mono {qs1 qs2 : List (Vector VestaFp 5)}
+    (hsub : ∀ q ∈ qs1, q ∈ qs2) (h : HasLane1Collision qs1) : HasLane1Collision qs2 := by
+  rcases h with ⟨x, hx, y, hy, hne, heq⟩
+  exact ⟨x, hsub x hx, y, hsub y hy, hne, heq⟩
+
+theorem HasLane1Collision.append_left {qs1 qs2 : List (Vector VestaFp 5)}
+    (h : HasLane1Collision qs1) : HasLane1Collision (qs1 ++ qs2) :=
+  h.mono fun _ hq => List.mem_append_left qs2 hq
+
+theorem HasLane1Collision.append_right {qs1 qs2 : List (Vector VestaFp 5)}
+    (h : HasLane1Collision qs2) : HasLane1Collision (qs1 ++ qs2) :=
+  h.mono fun _ hq => List.mem_append_right qs1 hq
+
+theorem HasLane1Collision.of_pair {qs : List (Vector VestaFp 5)} {x y : Vector VestaFp 5}
+    (hx : x ∈ qs) (hy : y ∈ qs) (hne : x ≠ y)
+    (heq : (poseidonPerm Lang.poseidonT5Params x)[1] = (poseidonPerm Lang.poseidonT5Params y)[1]) :
+    HasLane1Collision qs :=
+  ⟨x, hx, y, hy, hne, heq⟩
+
+theorem HasLane1Collision.of_two {qs : List (Vector VestaFp 5)} {x y : Vector VestaFp 5}
+    (hx : x ∈ qs) (hy : y ∈ qs) (h : HasLane1Collision [x, y]) : HasLane1Collision qs :=
+  h.mono fun q hq => by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl | rfl
+    · exact hx
+    · exact hy
+
+/-! ### Regression Check (`AUD-27`): Old Closed `PoseidonCollision` vs Finite `HasLane1Collision`
+
+The previous closed existential `∃ x y : Vector VestaFp 5, x ≠ y ∧ (poseidonPerm … x)[1] = (poseidonPerm … y)[1]`
+was unconditionally provable via `Lurk.neptuneVestaFpT5_bijective` (preimages of `#v[0,0,0,0,0]`
+and `#v[1,0,0,0,0]`), rendering every theorem of the form `PoseidonCollision ∨ …` vacuously true.
+By contrast, `HasLane1Collision qs` is NOT provable for arbitrary finite `qs` (e.g. `[]` or `[x]`). -/
+
+/-- Regression witness (`AUD-27`): the old unconstrained closed existential on lane 1 of
+`poseidonPerm Lang.poseidonT5Params` is unconditionally provable from permutation bijectivity. -/
+theorem oldPoseidonCollision_provable :
+    ∃ x y : Vector VestaFp 5,
+      x ≠ y ∧ (poseidonPerm Lang.poseidonT5Params x)[1] = (poseidonPerm Lang.poseidonT5Params y)[1] := by
+  have hbij : Function.Bijective (poseidonPerm Lang.poseidonT5Params) :=
+    Lurk.neptuneVestaFpT5_bijective
+  obtain ⟨x, hx⟩ := hbij.surjective (#v[0, 0, 0, 0, 0] : Vector VestaFp 5)
+  obtain ⟨y, hy⟩ := hbij.surjective (#v[1, 0, 0, 0, 0] : Vector VestaFp 5)
+  refine ⟨x, y, ?_, ?_⟩
+  · intro hxy
+    rw [hxy, hy] at hx
+    have h0 := congrArg (fun v : Vector VestaFp 5 => v[0]) hx
+    revert h0; decide
+  · rw [hx, hy]; rfl
+
+/-- `HasLane1Collision` is false on the empty query list (non-vacuity sanity check, `AUD-27`). -/
+theorem not_hasLane1Collision_nil : ¬ HasLane1Collision [] := by
+  rintro ⟨_, hx, _⟩; cases hx
+
+/-- `HasLane1Collision` is false on any singleton query list (non-vacuity sanity check, `AUD-27`). -/
+theorem not_hasLane1Collision_singleton (q : Vector VestaFp 5) : ¬ HasLane1Collision [q] := by
+  rintro ⟨x, hx, y, hy, hne, _⟩
+  simp only [List.mem_singleton] at hx hy
+  exact hne (hx.trans hy.symm)
 
 /-! ## `VestaFp.ofNat`, Tag, and Operator Injectivity -/
 
@@ -126,17 +243,15 @@ private theorem tag_toNat_eq {n : Nat} (hn : n < 100) :
 
 /-! ## Primitive Poseidon Collision Extraction -/
 
-/-- Equal `hashPair` digests imply either identical child pointers or a `PoseidonCollision`. -/
+/-- Equal `hashPair` digests imply either identical child pointers or a lane-1 collision between
+their two `pairPermInput` queries. -/
 theorem hashPair_eq_imp_eq_or_collision {a1 b1 a2 b2 : Ptr VestaFp}
     (h : hashPair a1 b1 = hashPair a2 b2) :
-    (a1 = a2 ∧ b1 = b2) ∨ PoseidonCollision := by
+    (a1 = a2 ∧ b1 = b2) ∨ HasLane1Collision [pairPermInput a1 b1, pairPermInput a2 b2] := by
   by_cases heq : a1 = a2 ∧ b1 = b2
   · exact Or.inl heq
   · unfold hashPair poseidonHashPtrs poseidonHash4 at h
-    refine Or.inr ⟨
-      #v[((DomainTag.merkleArity4 : Nat) : VestaFp), a1.tag, a1.hash, b1.tag, b1.hash],
-      #v[((DomainTag.merkleArity4 : Nat) : VestaFp), a2.tag, a2.hash, b2.tag, b2.hash],
-      ?_, h⟩
+    refine Or.inr ⟨pairPermInput a1 b1, by simp, pairPermInput a2 b2, by simp, ?_, h⟩
     intro hvec
     apply heq
     have h1 : a1.tag = a2.tag := congrArg (fun v : Vector VestaFp 5 => v[1]) hvec
@@ -148,26 +263,24 @@ theorem hashPair_eq_imp_eq_or_collision {a1 b1 a2 b2 : Ptr VestaFp}
     subst h1; subst h2; subst h3; subst h4
     exact ⟨rfl, rfl⟩
 
-/-- Equal `mkPair` pointers imply either identical child pointers or a `PoseidonCollision`. -/
+/-- Equal `mkPair` pointers imply either identical child pointers or a lane-1 collision between
+their two `pairPermInput` queries. -/
 theorem mkPair_eq_imp_eq_or_collision {a1 b1 a2 b2 : Ptr VestaFp}
     (h : mkPair a1 b1 = mkPair a2 b2) :
-    (a1 = a2 ∧ b1 = b2) ∨ PoseidonCollision := by
+    (a1 = a2 ∧ b1 = b2) ∨ HasLane1Collision [pairPermInput a1 b1, pairPermInput a2 b2] := by
   unfold mkPair at h
   injection h with _ hh
   exact hashPair_eq_imp_eq_or_collision hh
 
-/-- Equal `poseidonCommHash` digests imply either identical `(secret, payload)` or a
-`PoseidonCollision`. -/
+/-- Equal `poseidonCommHash` digests imply either identical `(secret, payload)` or a lane-1
+collision between their two `commPermInput` queries. -/
 theorem poseidonCommHash_eq_imp_eq_or_collision {s1 s2 : VestaFp} {p1 p2 : Ptr VestaFp}
     (h : poseidonCommHash s1 p1 = poseidonCommHash s2 p2) :
-    (s1 = s2 ∧ p1 = p2) ∨ PoseidonCollision := by
+    (s1 = s2 ∧ p1 = p2) ∨ HasLane1Collision [commPermInput s1 p1, commPermInput s2 p2] := by
   by_cases heq : s1 = s2 ∧ p1 = p2
   · exact Or.inl heq
   · unfold poseidonCommHash at h
-    refine Or.inr ⟨
-      #v[((DomainTag.lurkCommTag : Nat) : VestaFp), s1, p1.tag, p1.hash, 0],
-      #v[((DomainTag.lurkCommTag : Nat) : VestaFp), s2, p2.tag, p2.hash, 0],
-      ?_, h⟩
+    refine Or.inr ⟨commPermInput s1 p1, by simp, commPermInput s2 p2, by simp, ?_, h⟩
     intro hvec
     apply heq
     have h1 : s1 = s2 := congrArg (fun v : Vector VestaFp 5 => v[1]) hvec
@@ -178,17 +291,15 @@ theorem poseidonCommHash_eq_imp_eq_or_collision {s1 s2 : VestaFp} {p1 p2 : Ptr V
     subst h1; subst h2; subst h3
     exact ⟨rfl, rfl⟩
 
-/-- Equal `hashSymStep` outputs imply either identical `(acc, block)` or a `PoseidonCollision`. -/
+/-- Equal `hashSymStep` outputs imply either identical `(acc, block)` or a lane-1 collision
+between their two `symPermInput` queries. -/
 theorem hashSymStep_eq_imp_eq_or_collision {acc1 acc2 : VestaFp} {b1 b2 : Vector VestaFp 3}
     (h : hashSymStep acc1 b1 = hashSymStep acc2 b2) :
-    (acc1 = acc2 ∧ b1 = b2) ∨ PoseidonCollision := by
+    (acc1 = acc2 ∧ b1 = b2) ∨ HasLane1Collision [symPermInput acc1 b1, symPermInput acc2 b2] := by
   by_cases heq : acc1 = acc2 ∧ b1 = b2
   · exact Or.inl heq
   · unfold hashSymStep at h
-    refine Or.inr ⟨
-      #v[((DomainTag.lurkSymTag : Nat) : VestaFp), acc1, b1[0], b1[1], b1[2]],
-      #v[((DomainTag.lurkSymTag : Nat) : VestaFp), acc2, b2[0], b2[1], b2[2]],
-      ?_, h⟩
+    refine Or.inr ⟨symPermInput acc1 b1, by simp, symPermInput acc2 b2, by simp, ?_, h⟩
     intro hvec
     apply heq
     have h1 : acc1 = acc2 := congrArg (fun v : Vector VestaFp 5 => v[1]) hvec
@@ -340,11 +451,45 @@ theorem limbsToBlocks_inj_of_length_eq {l1 l2 : List VestaFp}
     | [_, _], _ :: _ :: _ :: _ | _ :: _ :: _ :: _, [_, _] =>
       simp at hlen
 
+/-- Explicit list of width-5 Poseidon queries executed by `bs.foldl hashSymStep acc`. -/
+def symFoldQueries (acc : VestaFp) : List (Vector VestaFp 3) → List (Vector VestaFp 5)
+  | [] => []
+  | b :: bs => symPermInput acc b :: symFoldQueries (hashSymStep acc b) bs
+
+theorem symFoldQueries_append (acc : VestaFp) (bs1 bs2 : List (Vector VestaFp 3)) :
+    symFoldQueries acc (bs1 ++ bs2) =
+      symFoldQueries acc bs1 ++ symFoldQueries (bs1.foldl hashSymStep acc) bs2 := by
+  induction bs1 generalizing acc with
+  | nil => rfl
+  | cons b bs1 ih =>
+    simp only [List.cons_append, symFoldQueries, List.foldl_cons, ih]
+
+theorem allActiveDomainTags_symFoldQueries (acc : VestaFp) (bs : List (Vector VestaFp 3)) :
+    AllActiveDomainTags (symFoldQueries acc bs) := by
+  induction bs generalizing acc with
+  | nil => exact allActiveDomainTags_nil
+  | cons b bs ih => exact allActiveDomainTags_cons (isActiveDomainTag_sym acc b) (ih _)
+
+/-- Explicit list of width-5 Poseidon queries executed by `hashSym s`. -/
+def symQueries (s : String) : List (Vector VestaFp 5) :=
+  let acc0 := VestaFp.ofNat s.utf8ByteSize
+  match limbsToBlocks (symToLimbs s) with
+  | [] => [symPermInput acc0 #v[0, 0, 0]]
+  | blocks => symFoldQueries acc0 blocks
+
+theorem allActiveDomainTags_symQueries (s : String) :
+    AllActiveDomainTags (symQueries s) := by
+  unfold symQueries
+  cases limbsToBlocks (symToLimbs s) with
+  | nil => exact allActiveDomainTags_cons (isActiveDomainTag_sym _ _) allActiveDomainTags_nil
+  | cons b bs => exact allActiveDomainTags_symFoldQueries _ (b :: bs)
+
 private theorem foldl_hashSymStep_eq_imp_eq_or_collision
     {acc1 acc2 : VestaFp} {bs1 bs2 : List (Vector VestaFp 3)}
     (hlen : bs1.length = bs2.length)
     (h : bs1.foldl hashSymStep acc1 = bs2.foldl hashSymStep acc2) :
-    (acc1 = acc2 ∧ bs1 = bs2) ∨ PoseidonCollision := by
+    (acc1 = acc2 ∧ bs1 = bs2) ∨
+      HasLane1Collision (symFoldQueries acc1 bs1 ++ symFoldQueries acc2 bs2) := by
   induction bs1 using List.reverseRecOn generalizing bs2 with
   | nil =>
     cases bs2 with
@@ -359,8 +504,15 @@ private theorem foldl_hashSymStep_eq_imp_eq_or_collision
       · have hlen' : init1.length = init2.length := by simpa using hlen
         rcases ih hlen' hacc with ⟨hacc0, hinit⟩ | hcol
         · exact Or.inl ⟨hacc0, by rw [hinit, hlast]⟩
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+        · refine Or.inr (hcol.mono fun q hq => ?_)
+          rw [symFoldQueries_append, symFoldQueries_append]
+          simp only [List.mem_append] at hq ⊢
+          rcases hq with h1 | h2
+          · exact Or.inl (Or.inl h1)
+          · exact Or.inr (Or.inl h2)
+      · refine Or.inr (HasLane1Collision.of_two ?_ ?_ hcol)
+        · simp [symFoldQueries_append, symFoldQueries]
+        · simp [symFoldQueries_append, symFoldQueries]
 
 private theorem byteArray_toList_loop_eq (bs : ByteArray) (i : Nat) (r : List UInt8) :
     ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i := by
@@ -470,12 +622,12 @@ private theorem limbsToBlocks_length_eq_one_of_pos_le_3 {l : List VestaFp}
   | _ :: _ :: _ :: _ :: _ => simp at hle; omega
 
 /-- Equal `hashSym` digests for two strings with the same number of 3-limb blocks (and byte length
-`< Pasta.q`) imply either string equality or a `PoseidonCollision`. -/
+`< Pasta.q`) imply either string equality or a lane-1 collision among `symQueries s1 ++ symQueries s2`. -/
 theorem hashSym_eq_imp_eq_or_collision_of_same_blocks {s1 s2 : String}
     (h1 : s1.utf8ByteSize < Pasta.q) (h2 : s2.utf8ByteSize < Pasta.q)
     (hblks : (limbsToBlocks (symToLimbs s1)).length = (limbsToBlocks (symToLimbs s2)).length)
     (h : hashSym s1 = hashSym s2) :
-    s1 = s2 ∨ PoseidonCollision := by
+    s1 = s2 ∨ HasLane1Collision (symQueries s1 ++ symQueries s2) := by
   unfold hashSym at h
   cases hb1 : limbsToBlocks (symToLimbs s1) with
   | nil =>
@@ -511,14 +663,15 @@ theorem hashSym_eq_imp_eq_or_collision_of_same_blocks {s1 s2 : String}
         have hbytes_eq : s1.toUTF8.toList = s2.toUTF8.toList :=
           chunkList_map_bytesToNatLE_inj (by omega) (by omega) hbytes_len hlimbs_eq
         exact Or.inl (string_eq_of_toUTF8_toList_eq hbytes_eq)
-      · exact Or.inr hcol
+      · exact Or.inr (by unfold symQueries; rw [hb1, hb2]; exact hcol)
 
 /-- Equal `hashSym` digests for any two single-block symbols (`utf8ByteSize ≤ 93`) imply either
-string equality or a `PoseidonCollision` (with no equal-block-count assumption). -/
+string equality or a lane-1 collision among `symQueries s1 ++ symQueries s2` (with no
+equal-block-count assumption). -/
 theorem hashSym_eq_imp_eq_or_collision {s1 s2 : String}
     (h1 : s1.utf8ByteSize ≤ 93) (h2 : s2.utf8ByteSize ≤ 93)
     (h : hashSym s1 = hashSym s2) :
-    s1 = s2 ∨ PoseidonCollision := by
+    s1 = s2 ∨ HasLane1Collision (symQueries s1 ++ symQueries s2) := by
   have h1q : s1.utf8ByteSize < Pasta.q := lt_trans (by omega : s1.utf8ByteSize < 100) hundred_lt_pasta_q
   have h2q : s2.utf8ByteSize < Pasta.q := lt_trans (by omega : s2.utf8ByteSize < 100) hundred_lt_pasta_q
   by_cases hz1 : s1.utf8ByteSize = 0
@@ -556,7 +709,7 @@ theorem hashSym_eq_imp_eq_or_collision {s1 s2 : String}
         rcases hashSymStep_eq_imp_eq_or_collision h with ⟨hacc, _⟩ | hcol
         · exfalso
           exact hz2 ((vestaFp_ofNat_inj_of_lt h1q h2q hacc).symm.trans hz1)
-        · exact Or.inr hcol
+        · exact Or.inr (by unfold symQueries; rw [hb1, hb2]; simpa [symFoldQueries] using hcol)
   · by_cases hz2 : s2.utf8ByteSize = 0
     · have hb2 : limbsToBlocks (symToLimbs s2) = [] := by
         have hu2 : s2.toUTF8.toList = [] :=
@@ -586,7 +739,7 @@ theorem hashSym_eq_imp_eq_or_collision {s1 s2 : String}
         rcases hashSymStep_eq_imp_eq_or_collision h with ⟨hacc, _⟩ | hcol
         · exfalso
           exact hz1 ((vestaFp_ofNat_inj_of_lt h1q h2q hacc).trans hz2)
-        · exact Or.inr hcol
+        · exact Or.inr (by unfold symQueries; rw [hb1, hb2]; simpa [symFoldQueries] using hcol)
     · have hl1_ne : symToLimbs s1 ≠ [] := by
         intro hemp
         have hc1 : chunkList 31 (by omega) s1.toUTF8.toList = [] := by
@@ -1138,17 +1291,222 @@ theorem encodeCont_eq_binop2 {k : Cont} {h : VestaFp}
   | binop2 op v1 k' => exact ⟨op, v1, k', rfl, (congrArg Ptr.hash heq).symm⟩
   | _ => contra_tag heq
 
+/-! ## Explicit Choice-Free Poseidon Query Extractors for AST & VM States (`AUD-27`) -/
+
+mutual
+  /-- Explicit list of width-5 Poseidon inputs hashed while encoding `v : Val`. -/
+  def valQueries : Val → List (Vector VestaFp 5)
+    | .nil => []
+    | .cons a d =>
+        pairPermInput (encodeVal a) (encodeVal d) :: (valQueries a ++ valQueries d)
+    | .sym name => symQueries name
+    | .num _ => []
+    | .u64 _ => []
+    | .comm _ => []
+    | .closure body env =>
+        pairPermInput (encodeExpr body) (encodeEnv env) :: (exprQueries body ++ envQueries env)
+    | .recClosure fnBody env =>
+        pairPermInput (encodeExpr fnBody) (encodeEnv env) :: (exprQueries fnBody ++ envQueries env)
+
+  /-- Explicit list of width-5 Poseidon inputs hashed while encoding `e : Expr`. -/
+  def exprQueries : Expr → List (Vector VestaFp 5)
+    | .val v => valQueries v
+    | .var _ => []
+    | .lam body =>
+        pairPermInput (encodeExpr body) VM.nilPtr :: exprQueries body
+    | .app fn arg =>
+        pairPermInput (encodeExpr fn) (encodeExpr arg) :: (exprQueries fn ++ exprQueries arg)
+    | .let_ rhs body =>
+        pairPermInput (encodeExpr rhs) (encodeExpr body) :: (exprQueries rhs ++ exprQueries body)
+    | .letrec fnBody body =>
+        pairPermInput (encodeExpr fnBody) (encodeExpr body) :: (exprQueries fnBody ++ exprQueries body)
+    | .if_ c t el =>
+        pairPermInput (encodeExpr c) (mkPair (encodeExpr t) (encodeExpr el)) ::
+        pairPermInput (encodeExpr t) (encodeExpr el) ::
+        (exprQueries c ++ exprQueries t ++ exprQueries el)
+    | .unop op arg =>
+        pairPermInput (VM.op1Ptr op) (encodeExpr arg) :: exprQueries arg
+    | .binop op a1 a2 =>
+        pairPermInput (VM.op2Ptr op) (mkPair (encodeExpr a1) (encodeExpr a2)) ::
+        pairPermInput (encodeExpr a1) (encodeExpr a2) ::
+        (exprQueries a1 ++ exprQueries a2)
+
+  /-- Explicit list of width-5 Poseidon inputs hashed while encoding `env : Env`. -/
+  def envQueries : Env → List (Vector VestaFp 5)
+    | [] => []
+    | v :: vs =>
+        pairPermInput (encodeVal v) (encodeEnv vs) :: (valQueries v ++ envQueries vs)
+end
+
+/-- Explicit list of width-5 Poseidon inputs hashed while encoding `c : Control`. -/
+def controlQueries : Control → List (Vector VestaFp 5)
+  | .expr e => exprQueries e
+  | .lookup _ => []
+
+/-- Explicit list of width-5 Poseidon inputs hashed while encoding `k : Cont`. -/
+def contQueries : Cont → List (Vector VestaFp 5)
+  | .outermost => []
+  | .terminal => []
+  | .error => []
+  | .lookup savedEnv k =>
+      pairPermInput (encodeEnv savedEnv) (encodeCont k) :: (envQueries savedEnv ++ contQueries k)
+  | .arg a savedEnv k =>
+      pairPermInput (mkPair (encodeExpr a) (encodeEnv savedEnv)) (encodeCont k) ::
+      pairPermInput (encodeExpr a) (encodeEnv savedEnv) ::
+      (exprQueries a ++ envQueries savedEnv ++ contQueries k)
+  | .func fnVal k =>
+      pairPermInput (encodeVal fnVal) (encodeCont k) :: (valQueries fnVal ++ contQueries k)
+  | .let_ body savedEnv k =>
+      pairPermInput (mkPair (encodeExpr body) (encodeEnv savedEnv)) (encodeCont k) ::
+      pairPermInput (encodeExpr body) (encodeEnv savedEnv) ::
+      (exprQueries body ++ envQueries savedEnv ++ contQueries k)
+  | .if_ t el savedEnv k =>
+      pairPermInput
+        (mkPair (mkPair (encodeExpr t) (encodeExpr el)) (encodeEnv savedEnv)) (encodeCont k) ::
+      pairPermInput (mkPair (encodeExpr t) (encodeExpr el)) (encodeEnv savedEnv) ::
+      pairPermInput (encodeExpr t) (encodeExpr el) ::
+      (exprQueries t ++ exprQueries el ++ envQueries savedEnv ++ contQueries k)
+  | .unop op k =>
+      pairPermInput (VM.op1Ptr op) (encodeCont k) :: contQueries k
+  | .binop1 op a2 savedEnv k =>
+      pairPermInput (mkPair (VM.op2Ptr op) (encodeExpr a2))
+        (mkPair (encodeEnv savedEnv) (encodeCont k)) ::
+      pairPermInput (VM.op2Ptr op) (encodeExpr a2) ::
+      pairPermInput (encodeEnv savedEnv) (encodeCont k) ::
+      (exprQueries a2 ++ envQueries savedEnv ++ contQueries k)
+  | .binop2 op v1 k =>
+      pairPermInput (mkPair (VM.op2Ptr op) (encodeVal v1)) (encodeCont k) ::
+      pairPermInput (VM.op2Ptr op) (encodeVal v1) ::
+      (valQueries v1 ++ contQueries k)
+
+/-- Explicit list of width-5 Poseidon inputs hashed while encoding `st : State`. -/
+def stateQueries (st : State) : List (Vector VestaFp 5) :=
+  controlQueries st.control ++ envQueries st.env ++ contQueries st.cont
+
+/-- Explicit list of width-5 Poseidon inputs hashed while computing `commitHash s v`. -/
+def commitQueries (s : VestaFp) (v : Val) : List (Vector VestaFp 5) :=
+  commPermInput s (encodeVal v) :: valQueries v
+
+mutual
+  theorem allActiveDomainTags_valQueries : ∀ v : Val, AllActiveDomainTags (valQueries v)
+    | .nil => allActiveDomainTags_nil
+    | .cons a d =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append (allActiveDomainTags_valQueries a) (allActiveDomainTags_valQueries d))
+    | .sym name => allActiveDomainTags_symQueries name
+    | .num _ => allActiveDomainTags_nil
+    | .u64 _ => allActiveDomainTags_nil
+    | .comm _ => allActiveDomainTags_nil
+    | .closure body env =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append (allActiveDomainTags_exprQueries body) (allActiveDomainTags_envQueries env))
+    | .recClosure fnBody env =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append (allActiveDomainTags_exprQueries fnBody) (allActiveDomainTags_envQueries env))
+
+  theorem allActiveDomainTags_exprQueries : ∀ e : Expr, AllActiveDomainTags (exprQueries e)
+    | .val v => allActiveDomainTags_valQueries v
+    | .var _ => allActiveDomainTags_nil
+    | .lam body =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _) (allActiveDomainTags_exprQueries body)
+    | .app fn arg =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append (allActiveDomainTags_exprQueries fn) (allActiveDomainTags_exprQueries arg))
+    | .let_ rhs body =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append (allActiveDomainTags_exprQueries rhs) (allActiveDomainTags_exprQueries body))
+    | .letrec fnBody body =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append (allActiveDomainTags_exprQueries fnBody) (allActiveDomainTags_exprQueries body))
+    | .if_ c t el =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+            (allActiveDomainTags_append
+              (allActiveDomainTags_append (allActiveDomainTags_exprQueries c) (allActiveDomainTags_exprQueries t))
+              (allActiveDomainTags_exprQueries el)))
+    | .unop _ arg =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _) (allActiveDomainTags_exprQueries arg)
+    | .binop _ a1 a2 =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+            (allActiveDomainTags_append (allActiveDomainTags_exprQueries a1) (allActiveDomainTags_exprQueries a2)))
+
+  theorem allActiveDomainTags_envQueries : ∀ env : Env, AllActiveDomainTags (envQueries env)
+    | [] => allActiveDomainTags_nil
+    | v :: vs =>
+        allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append (allActiveDomainTags_valQueries v) (allActiveDomainTags_envQueries vs))
+end
+
+theorem allActiveDomainTags_controlQueries : ∀ c : Control, AllActiveDomainTags (controlQueries c)
+  | .expr e => allActiveDomainTags_exprQueries e
+  | .lookup _ => allActiveDomainTags_nil
+
+theorem allActiveDomainTags_contQueries : ∀ k : Cont, AllActiveDomainTags (contQueries k)
+  | .outermost => allActiveDomainTags_nil
+  | .terminal => allActiveDomainTags_nil
+  | .error => allActiveDomainTags_nil
+  | .lookup savedEnv k =>
+      allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+        (allActiveDomainTags_append (allActiveDomainTags_envQueries savedEnv) (allActiveDomainTags_contQueries k))
+  | .arg a savedEnv k =>
+      allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+        (allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append
+            (allActiveDomainTags_append (allActiveDomainTags_exprQueries a) (allActiveDomainTags_envQueries savedEnv))
+            (allActiveDomainTags_contQueries k)))
+  | .func fnVal k =>
+      allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+        (allActiveDomainTags_append (allActiveDomainTags_valQueries fnVal) (allActiveDomainTags_contQueries k))
+  | .let_ body savedEnv k =>
+      allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+        (allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append
+            (allActiveDomainTags_append (allActiveDomainTags_exprQueries body) (allActiveDomainTags_envQueries savedEnv))
+            (allActiveDomainTags_contQueries k)))
+  | .if_ t el savedEnv k =>
+      allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+        (allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+            (allActiveDomainTags_append
+              (allActiveDomainTags_append
+                (allActiveDomainTags_append (allActiveDomainTags_exprQueries t) (allActiveDomainTags_exprQueries el))
+                (allActiveDomainTags_envQueries savedEnv))
+              (allActiveDomainTags_contQueries k))))
+  | .unop _ k =>
+      allActiveDomainTags_cons (isActiveDomainTag_pair _ _) (allActiveDomainTags_contQueries k)
+  | .binop1 _ a2 savedEnv k =>
+      allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+        (allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+            (allActiveDomainTags_append
+              (allActiveDomainTags_append (allActiveDomainTags_exprQueries a2) (allActiveDomainTags_envQueries savedEnv))
+              (allActiveDomainTags_contQueries k))))
+  | .binop2 _ v1 k =>
+      allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+        (allActiveDomainTags_cons (isActiveDomainTag_pair _ _)
+          (allActiveDomainTags_append (allActiveDomainTags_valQueries v1) (allActiveDomainTags_contQueries k)))
+
+theorem allActiveDomainTags_stateQueries (st : State) : AllActiveDomainTags (stateQueries st) :=
+  allActiveDomainTags_append
+    (allActiveDomainTags_append (allActiveDomainTags_controlQueries st.control) (allActiveDomainTags_envQueries st.env))
+    (allActiveDomainTags_contQueries st.cont)
+
+theorem allActiveDomainTags_commitQueries (s : VestaFp) (v : Val) :
+    AllActiveDomainTags (commitQueries s v) :=
+  allActiveDomainTags_cons (isActiveDomainTag_comm s (encodeVal v)) (allActiveDomainTags_valQueries v)
+
 /-! ## Mutual Structural Tree-Encoding Injectivity Theorems -/
 
 mutual
   /-- Equal `encodeVal` pointers on well-formed single-block-symbol values imply either value
-  equality or a `PoseidonCollision`. -/
+  equality or a lane-1 collision among `valQueries v1 ++ valQueries v2`. -/
   theorem encodeVal_eq_imp_eq_or_collision :
       ∀ {v1 v2 : Val},
         Val.WellFormed v1 → Val.WellFormed v2 →
         Val.ShortSyms v1 → Val.ShortSyms v2 →
         encodeVal v1 = encodeVal v2 →
-        v1 = v2 ∨ PoseidonCollision
+        v1 = v2 ∨ HasLane1Collision (valQueries v1 ++ valQueries v2)
     | .nil, v2, _, _, _, _, heq => by
       obtain ⟨rfl, _⟩ := encodeVal_eq_nil heq.symm
       exact Or.inl rfl
@@ -1160,9 +1518,9 @@ mutual
       · rcases encodeVal_eq_imp_eq_or_collision hwa1 hwa2 hsa1 hsa2 ha with rfl | hcol
         · rcases encodeVal_eq_imp_eq_or_collision hwd1 hwd2 hsd1 hsd2 hd with rfl | hcol
           · exact Or.inl rfl
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+          · exact Or.inr (hcol.mono fun q hq => by simp only [valQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+        · exact Or.inr (hcol.mono fun q hq => by simp only [valQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+      · exact Or.inr (hcol.mono fun q hq => by simp only [valQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
     | .sym n1, v2, _, _, hs1, hs2, heq => by
       obtain ⟨n2, rfl, hh⟩ := encodeVal_eq_sym heq.symm
       rcases hashSym_eq_imp_eq_or_collision hs1 hs2 hh with rfl | hcol
@@ -1185,9 +1543,9 @@ mutual
       · rcases encodeExpr_eq_imp_eq_or_collision hwb1 hwb2 hsb1 hsb2 hb with rfl | hcol
         · rcases encodeEnv_eq_imp_eq_or_collision hwe1 hwe2 hse1 hse2 he with rfl | hcol
           · exact Or.inl rfl
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+          · exact Or.inr (hcol.mono fun q hq => by simp only [valQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+        · exact Or.inr (hcol.mono fun q hq => by simp only [valQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+      · exact Or.inr (hcol.mono fun q hq => by simp only [valQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
     | .recClosure b1 e1, v2, ⟨hwb1, hwe1⟩, hw2, ⟨hsb1, hse1⟩, hs2, heq => by
       obtain ⟨b2, e2, rfl, hh⟩ := encodeVal_eq_recClosure heq.symm
       obtain ⟨hwb2, hwe2⟩ := hw2
@@ -1196,18 +1554,18 @@ mutual
       · rcases encodeExpr_eq_imp_eq_or_collision hwb1 hwb2 hsb1 hsb2 hb with rfl | hcol
         · rcases encodeEnv_eq_imp_eq_or_collision hwe1 hwe2 hse1 hse2 he with rfl | hcol
           · exact Or.inl rfl
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+          · exact Or.inr (hcol.mono fun q hq => by simp only [valQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+        · exact Or.inr (hcol.mono fun q hq => by simp only [valQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+      · exact Or.inr (hcol.mono fun q hq => by simp only [valQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
 
   /-- Equal `encodeExpr` pointers on well-formed single-block-symbol expressions imply either
-  expression equality or a `PoseidonCollision`. -/
+  expression equality or a lane-1 collision among `exprQueries e1 ++ exprQueries e2`. -/
   theorem encodeExpr_eq_imp_eq_or_collision :
       ∀ {e1 e2 : Expr},
         Expr.WellFormed e1 → Expr.WellFormed e2 →
         Expr.ShortSyms e1 → Expr.ShortSyms e2 →
         encodeExpr e1 = encodeExpr e2 →
-        e1 = e2 ∨ PoseidonCollision
+        e1 = e2 ∨ HasLane1Collision (exprQueries e1 ++ exprQueries e2)
     | .val v1, e2, hw1, hw2, hs1, hs2, heq => by
       have ht : (encodeExpr e2).tag.toNat ≤ 7 := by
         rw [← heq]; exact encodeVal_tag_le_7 v1
@@ -1223,8 +1581,8 @@ mutual
       rcases hashPair_eq_imp_eq_or_collision hh with ⟨hb, _⟩ | hcol
       · rcases encodeExpr_eq_imp_eq_or_collision (e1 := b1) (e2 := b2) hwb1 hw2 hsb1 hs2 hb with rfl | hcol
         · exact Or.inl rfl
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+        · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+      · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
     | .app f1 a1, e2, ⟨hwf1, hwa1⟩, hw2, ⟨hsf1, hsa1⟩, hs2, heq => by
       obtain ⟨f2, a2, rfl, hh⟩ := encodeExpr_eq_app heq.symm
       obtain ⟨hwf2, hwa2⟩ := hw2
@@ -1233,9 +1591,9 @@ mutual
       · rcases encodeExpr_eq_imp_eq_or_collision hwf1 hwf2 hsf1 hsf2 hf with rfl | hcol
         · rcases encodeExpr_eq_imp_eq_or_collision hwa1 hwa2 hsa1 hsa2 ha with rfl | hcol
           · exact Or.inl rfl
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+          · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+        · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+      · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
     | .let_ r1 b1, e2, ⟨hwr1, hwb1⟩, hw2, ⟨hsr1, hsb1⟩, hs2, heq => by
       obtain ⟨r2, b2, rfl, hh⟩ := encodeExpr_eq_let heq.symm
       obtain ⟨hwr2, hwb2⟩ := hw2
@@ -1244,9 +1602,9 @@ mutual
       · rcases encodeExpr_eq_imp_eq_or_collision hwr1 hwr2 hsr1 hsr2 hr with rfl | hcol
         · rcases encodeExpr_eq_imp_eq_or_collision hwb1 hwb2 hsb1 hsb2 hb with rfl | hcol
           · exact Or.inl rfl
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+          · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+        · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+      · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
     | .letrec f1 b1, e2, ⟨hwf1, hwb1⟩, hw2, ⟨hsf1, hsb1⟩, hs2, heq => by
       obtain ⟨f2, b2, rfl, hh⟩ := encodeExpr_eq_letrec heq.symm
       obtain ⟨hwf2, hwb2⟩ := hw2
@@ -1255,9 +1613,9 @@ mutual
       · rcases encodeExpr_eq_imp_eq_or_collision hwf1 hwf2 hsf1 hsf2 hf with rfl | hcol
         · rcases encodeExpr_eq_imp_eq_or_collision hwb1 hwb2 hsb1 hsb2 hb with rfl | hcol
           · exact Or.inl rfl
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+          · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+        · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+      · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
     | .if_ c1 t1 el1, e2, ⟨hwc1, hwt1, hwel1⟩, hw2, ⟨hsc1, hst1, hsel1⟩, hs2, heq => by
       obtain ⟨c2, t2, el2, rfl, hh⟩ := encodeExpr_eq_if heq.symm
       obtain ⟨hwc2, hwt2, hwel2⟩ := hw2
@@ -1268,19 +1626,20 @@ mutual
           · rcases encodeExpr_eq_imp_eq_or_collision hwt1 hwt2 hst1 hst2 ht with rfl | hcol
             · rcases encodeExpr_eq_imp_eq_or_collision hwel1 hwel2 hsel1 hsel2 hel with rfl | hcol
               · exact Or.inl rfl
-              · exact Or.inr hcol
-            · exact Or.inr hcol
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+              · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+            · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+          · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+        · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
+      · exact Or.inr (hcol.mono fun q hq => by simp only [exprQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
     | .unop op1 a1, e2, hwa1, hw2, hsa1, hs2, heq => by
       obtain ⟨op2, a2, rfl, hh⟩ := encodeExpr_eq_unop heq.symm
       rcases hashPair_eq_imp_eq_or_collision hh with ⟨hop, ha⟩ | hcol
       · cases op1Ptr_inj hop
         rcases encodeExpr_eq_imp_eq_or_collision (e1 := a1) (e2 := a2) hwa1 hw2 hsa1 hs2 ha with rfl | hcol
         · exact Or.inl rfl
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+        · exact Or.inr (hcol.mono fun q hq => by
+            rcases List.mem_append.mp hq with hq | hq <;> simp [exprQueries, hq])
+      · exact Or.inr (HasLane1Collision.of_two (by simp [exprQueries]) (by simp [exprQueries]) hcol)
     | .binop op1 a1 b1, e2, ⟨hwa1, hwb1⟩, hw2, ⟨hsa1, hsb1⟩, hs2, heq => by
       obtain ⟨op2, a2, b2, rfl, hh⟩ := encodeExpr_eq_binop heq.symm
       obtain ⟨hwa2, hwb2⟩ := hw2
@@ -1291,19 +1650,21 @@ mutual
         · rcases encodeExpr_eq_imp_eq_or_collision hwa1 hwa2 hsa1 hsa2 ha with rfl | hcol
           · rcases encodeExpr_eq_imp_eq_or_collision hwb1 hwb2 hsb1 hsb2 hb with rfl | hcol
             · exact Or.inl rfl
-            · exact Or.inr hcol
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+            · exact Or.inr (hcol.mono fun q hq => by
+                rcases List.mem_append.mp hq with hq | hq <;> simp [exprQueries, hq])
+          · exact Or.inr (hcol.mono fun q hq => by
+              rcases List.mem_append.mp hq with hq | hq <;> simp [exprQueries, hq])
+        · exact Or.inr (HasLane1Collision.of_two (by simp [exprQueries]) (by simp [exprQueries]) hcol)
+      · exact Or.inr (HasLane1Collision.of_two (by simp [exprQueries]) (by simp [exprQueries]) hcol)
 
   /-- Equal `encodeEnv` pointers on well-formed single-block-symbol environments imply either
-  environment equality or a `PoseidonCollision`. -/
+  environment equality or a lane-1 collision among `envQueries env1 ++ envQueries env2`. -/
   theorem encodeEnv_eq_imp_eq_or_collision :
       ∀ {env1 env2 : Env},
         EnvWellFormed env1 → EnvWellFormed env2 →
         EnvShortSyms env1 → EnvShortSyms env2 →
         encodeEnv env1 = encodeEnv env2 →
-        env1 = env2 ∨ PoseidonCollision
+        env1 = env2 ∨ HasLane1Collision (envQueries env1 ++ envQueries env2)
     | [], env2, _, _, _, _, heq => by
       obtain ⟨rfl, _⟩ := encodeEnv_eq_empty heq.symm
       exact Or.inl rfl
@@ -1315,20 +1676,20 @@ mutual
       · rcases encodeVal_eq_imp_eq_or_collision hwv1 hwv2 hsv1 hsv2 hv with rfl | hcol
         · rcases encodeEnv_eq_imp_eq_or_collision hwvs1 hwvs2 hsvs1 hsvs2 hvs with rfl | hcol
           · exact Or.inl rfl
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
+          · exact Or.inr (hcol.mono fun q hq => by simp only [envQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+        · exact Or.inr (hcol.mono fun q hq => by simp only [envQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+      · exact Or.inr (hcol.mono fun q hq => by simp only [envQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
 end
 
 /-! ## `encodeControl`, `encodeCont`, `encodeState`, and `commitHash` Injectivity -/
 
 /-- Equal `encodeControl` pointers on well-formed single-block-symbol controls imply either
-control equality or a `PoseidonCollision`. -/
+control equality or a lane-1 collision among `controlQueries c1 ++ controlQueries c2`. -/
 theorem encodeControl_eq_imp_eq_or_collision {c1 c2 : Control}
     (hw1 : Control.WellFormed c1) (hw2 : Control.WellFormed c2)
     (hs1 : Control.ShortSyms c1) (hs2 : Control.ShortSyms c2)
     (heq : encodeControl c1 = encodeControl c2) :
-    c1 = c2 ∨ PoseidonCollision := by
+    c1 = c2 ∨ HasLane1Collision (controlQueries c1 ++ controlQueries c2) := by
   cases c1 with
   | lookup i1 =>
     obtain ⟨i2, rfl, hh⟩ := encodeControl_eq_lookup heq.symm
@@ -1347,12 +1708,12 @@ theorem encodeControl_eq_imp_eq_or_collision {c1 c2 : Control}
     · exact Or.inr hcol
 
 /-- Equal `encodeCont` pointers on well-formed single-block-symbol continuations imply either
-continuation equality or a `PoseidonCollision`. -/
+continuation equality or a lane-1 collision among `contQueries k1 ++ contQueries k2`. -/
 theorem encodeCont_eq_imp_eq_or_collision {k1 k2 : Cont}
     (hw1 : Cont.WellFormed k1) (hw2 : Cont.WellFormed k2)
     (hs1 : Cont.ShortSyms k1) (hs2 : Cont.ShortSyms k2)
     (heq : encodeCont k1 = encodeCont k2) :
-    k1 = k2 ∨ PoseidonCollision := by
+    k1 = k2 ∨ HasLane1Collision (contQueries k1 ++ contQueries k2) := by
   induction k1 generalizing k2 with
   | outermost =>
     obtain ⟨rfl, _⟩ := encodeCont_eq_outermost heq.symm
@@ -1373,9 +1734,11 @@ theorem encodeCont_eq_imp_eq_or_collision {k1 k2 : Cont}
     · rcases encodeEnv_eq_imp_eq_or_collision hwe1 hwe2 hse1 hse2 henv with rfl | hcol
       · rcases ih hwk1 hwk2 hsk1 hsk2 hk with rfl | hcol
         · exact Or.inl rfl
-        · exact Or.inr hcol
-      · exact Or.inr hcol
-    · exact Or.inr hcol
+        · exact Or.inr (hcol.mono fun q hq => by
+            rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+      · exact Or.inr (hcol.mono fun q hq => by
+          rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+    · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
   | arg a1 env1 k1' ih =>
     obtain ⟨a2, env2, k2', rfl, hh⟩ := encodeCont_eq_arg heq.symm
     obtain ⟨hwa1, hwe1, hwk1⟩ := hw1
@@ -1388,11 +1751,14 @@ theorem encodeCont_eq_imp_eq_or_collision {k1 k2 : Cont}
         · rcases encodeEnv_eq_imp_eq_or_collision hwe1 hwe2 hse1 hse2 henv with rfl | hcol
           · rcases ih hwk1 hwk2 hsk1 hsk2 hk with rfl | hcol
             · exact Or.inl rfl
-            · exact Or.inr hcol
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
-    · exact Or.inr hcol
+            · exact Or.inr (hcol.mono fun q hq => by
+                rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+          · exact Or.inr (hcol.mono fun q hq => by
+              rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+        · exact Or.inr (hcol.mono fun q hq => by
+            rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+      · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
+    · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
   | func v1 k1' ih =>
     obtain ⟨v2, k2', rfl, hh⟩ := encodeCont_eq_func heq.symm
     obtain ⟨hwv1, hwk1⟩ := hw1
@@ -1403,9 +1769,11 @@ theorem encodeCont_eq_imp_eq_or_collision {k1 k2 : Cont}
     · rcases encodeVal_eq_imp_eq_or_collision hwv1 hwv2 hsv1 hsv2 hv with rfl | hcol
       · rcases ih hwk1 hwk2 hsk1 hsk2 hk with rfl | hcol
         · exact Or.inl rfl
-        · exact Or.inr hcol
-      · exact Or.inr hcol
-    · exact Or.inr hcol
+        · exact Or.inr (hcol.mono fun q hq => by
+            rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+      · exact Or.inr (hcol.mono fun q hq => by
+          rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+    · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
   | let_ b1 env1 k1' ih =>
     obtain ⟨b2, env2, k2', rfl, hh⟩ := encodeCont_eq_let heq.symm
     obtain ⟨hwb1, hwe1, hwk1⟩ := hw1
@@ -1418,11 +1786,14 @@ theorem encodeCont_eq_imp_eq_or_collision {k1 k2 : Cont}
         · rcases encodeEnv_eq_imp_eq_or_collision hwe1 hwe2 hse1 hse2 henv with rfl | hcol
           · rcases ih hwk1 hwk2 hsk1 hsk2 hk with rfl | hcol
             · exact Or.inl rfl
-            · exact Or.inr hcol
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
-    · exact Or.inr hcol
+            · exact Or.inr (hcol.mono fun q hq => by
+                rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+          · exact Or.inr (hcol.mono fun q hq => by
+              rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+        · exact Or.inr (hcol.mono fun q hq => by
+            rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+      · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
+    · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
   | if_ t1 el1 env1 k1' ih =>
     obtain ⟨t2, el2, env2, k2', rfl, hh⟩ := encodeCont_eq_if heq.symm
     obtain ⟨hwt1, hwel1, hwe1, hwk1⟩ := hw1
@@ -1437,21 +1808,26 @@ theorem encodeCont_eq_imp_eq_or_collision {k1 k2 : Cont}
             · rcases encodeEnv_eq_imp_eq_or_collision hwe1 hwe2 hse1 hse2 henv with rfl | hcol
               · rcases ih hwk1 hwk2 hsk1 hsk2 hk with rfl | hcol
                 · exact Or.inl rfl
-                · exact Or.inr hcol
-              · exact Or.inr hcol
-            · exact Or.inr hcol
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
-    · exact Or.inr hcol
+                · exact Or.inr (hcol.mono fun q hq => by
+                    rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+              · exact Or.inr (hcol.mono fun q hq => by
+                  rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+            · exact Or.inr (hcol.mono fun q hq => by
+                rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+          · exact Or.inr (hcol.mono fun q hq => by
+              rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+        · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
+      · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
+    · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
   | unop op1 k1' ih =>
     obtain ⟨op2, k2', rfl, hh⟩ := encodeCont_eq_unop heq.symm
     rcases hashPair_eq_imp_eq_or_collision hh with ⟨hop, hk⟩ | hcol
     · cases op1Ptr_inj hop
       rcases ih (k2 := k2') hw1 hw2 hs1 hs2 hk with rfl | hcol
       · exact Or.inl rfl
-      · exact Or.inr hcol
-    · exact Or.inr hcol
+      · exact Or.inr (hcol.mono fun q hq => by
+          rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+    · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
   | binop1 op1 a1 env1 k1' ih =>
     obtain ⟨op2, a2, env2, k2', rfl, hh⟩ := encodeCont_eq_binop1 heq.symm
     obtain ⟨hwa1, hwe1, hwk1⟩ := hw1
@@ -1466,12 +1842,15 @@ theorem encodeCont_eq_imp_eq_or_collision {k1 k2 : Cont}
           · rcases encodeEnv_eq_imp_eq_or_collision hwe1 hwe2 hse1 hse2 henv with rfl | hcol
             · rcases ih hwk1 hwk2 hsk1 hsk2 hk with rfl | hcol
               · exact Or.inl rfl
-              · exact Or.inr hcol
-            · exact Or.inr hcol
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
-    · exact Or.inr hcol
+              · exact Or.inr (hcol.mono fun q hq => by
+                  rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+            · exact Or.inr (hcol.mono fun q hq => by
+                rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+          · exact Or.inr (hcol.mono fun q hq => by
+              rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+        · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
+      · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
+    · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
   | binop2 op1 v1 k1' ih =>
     obtain ⟨op2, v2, k2', rfl, hh⟩ := encodeCont_eq_binop2 heq.symm
     obtain ⟨hwv1, hwk1⟩ := hw1
@@ -1484,18 +1863,20 @@ theorem encodeCont_eq_imp_eq_or_collision {k1 k2 : Cont}
         rcases encodeVal_eq_imp_eq_or_collision hwv1 hwv2 hsv1 hsv2 hv with rfl | hcol
         · rcases ih hwk1 hwk2 hsk1 hsk2 hk with rfl | hcol
           · exact Or.inl rfl
-          · exact Or.inr hcol
-        · exact Or.inr hcol
-      · exact Or.inr hcol
-    · exact Or.inr hcol
+          · exact Or.inr (hcol.mono fun q hq => by
+              rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+        · exact Or.inr (hcol.mono fun q hq => by
+            rcases List.mem_append.mp hq with hq | hq <;> simp [contQueries, hq])
+      · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
+    · exact Or.inr (HasLane1Collision.of_two (by simp [contQueries]) (by simp [contQueries]) hcol)
 
 /-- Equal `encodeState` 6-wire vectors on well-formed single-block-symbol states imply either
-state equality or a `PoseidonCollision`. -/
+state equality or a lane-1 collision among `stateQueries st1 ++ stateQueries st2`. -/
 theorem encodeState_eq_imp_eq_or_collision {st1 st2 : State}
     (hw1 : State.WellFormed st1) (hw2 : State.WellFormed st2)
     (hs1 : State.ShortSyms st1) (hs2 : State.ShortSyms st2)
     (heq : encodeState st1 = encodeState st2) :
-    st1 = st2 ∨ PoseidonCollision := by
+    st1 = st2 ∨ HasLane1Collision (stateQueries st1 ++ stateQueries st2) := by
   have hc : encodeControl st1.control = encodeControl st2.control := by
     have h0 := congrArg (fun v : Vector VestaFp 6 => v[0]) heq
     have h1 := congrArg (fun v : Vector VestaFp 6 => v[1]) heq
@@ -1524,22 +1905,22 @@ theorem encodeState_eq_imp_eq_or_collision {st1 st2 : State}
         simp only at hctrl henv hcont
         subst hctrl; subst henv; subst hcont
         exact Or.inl rfl
-      · exact Or.inr hcol
-    · exact Or.inr hcol
-  · exact Or.inr hcol
+      · exact Or.inr (hcol.mono fun q hq => by simp only [stateQueries, List.mem_append] at hq ⊢; tauto)
+    · exact Or.inr (hcol.mono fun q hq => by simp only [stateQueries, List.mem_append] at hq ⊢; tauto)
+  · exact Or.inr (hcol.mono fun q hq => by simp only [stateQueries, List.mem_append] at hq ⊢; tauto)
 
 /-- Equal `commitHash` digests on well-formed single-block-symbol values imply either identical
-`(secret, value)` pairs or a `PoseidonCollision`. -/
+`(secret, value)` pairs or a lane-1 collision among `commitQueries s1 v1 ++ commitQueries s2 v2`. -/
 theorem commitHash_eq_imp_eq_or_collision {s1 s2 : VestaFp} {v1 v2 : Val}
     (hw1 : Val.WellFormed v1) (hw2 : Val.WellFormed v2)
     (hs1 : Val.ShortSyms v1) (hs2 : Val.ShortSyms v2)
     (heq : commitHash s1 v1 = commitHash s2 v2) :
-    (s1 = s2 ∧ v1 = v2) ∨ PoseidonCollision := by
+    (s1 = s2 ∧ v1 = v2) ∨ HasLane1Collision (commitQueries s1 v1 ++ commitQueries s2 v2) := by
   rcases poseidonCommHash_eq_imp_eq_or_collision heq with ⟨hs, hv⟩ | hcol
   · rcases encodeVal_eq_imp_eq_or_collision hw1 hw2 hs1 hs2 hv with rfl | hcol
     · exact Or.inl ⟨hs, rfl⟩
-    · exact Or.inr hcol
-  · exact Or.inr hcol
+    · exact Or.inr (hcol.mono fun q hq => by simp only [commitQueries, List.mem_append, List.mem_cons] at hq ⊢; tauto)
+  · exact Or.inr (hcol.mono fun q hq => by simp only [commitQueries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hq ⊢; tauto)
 
 /-! ## Pointer Value Well-Formedness (`AUD-26`) -/
 
@@ -1652,5 +2033,278 @@ theorem wellFormedVal_decodes_or_undecodedCompound {p : Ptr VestaFp} (hwf : Ptr.
     · exact Or.inl hdec
     · push Not at hdec
       exact Or.inr ⟨hwf, Or.inr (Or.inr (Or.inr rfl)), hdec⟩
+
+/-! ## `CommOracle.WellFormed` and `CEK.step?` Preservation of `WellFormed` / `ShortSyms` -/
+
+/-- A commitment oracle is well-formed when it is `Valid` (every entry hashes to its key) and
+every stored value is `WellFormed` and `ShortSyms`. -/
+def CommOracle.WellFormed (co : Lang.CommOracle) : Prop :=
+  co.Valid ∧ ∀ h s v, co h = some (s, v) → Lang.Val.WellFormed v ∧ Val.ShortSyms v
+
+private theorem val_ofBool_wf_ss (b : Bool) :
+    Lang.Val.WellFormed (Lang.Val.ofBool b) ∧ Val.ShortSyms (Lang.Val.ofBool b) := by
+  cases b with
+  | false => exact ⟨trivial, trivial⟩
+  | true =>
+    constructor
+    · simp [Lang.Val.ofBool, Lang.Val.WellFormed]
+    · change "t".utf8ByteSize ≤ 93; decide
+
+theorem evalOp1_preserves_wf_shortSyms {co : Lang.CommOracle} (hCoWF : CommOracle.WellFormed co)
+    {op : Lang.Op1} {v v' : Lang.Val}
+    (hw : Lang.Val.WellFormed v) (hs : Val.ShortSyms v)
+    (h : Lang.evalOp1 co op v = .ok v') :
+    Lang.Val.WellFormed v' ∧ Val.ShortSyms v' := by
+  cases op with
+  | car =>
+    cases v with
+    | nil => cases h; exact ⟨trivial, trivial⟩
+    | cons a d => cases h; exact ⟨hw.1, hs.1⟩
+    | _ => cases h
+  | cdr =>
+    cases v with
+    | nil => cases h; exact ⟨trivial, trivial⟩
+    | cons a d => cases h; exact ⟨hw.2, hs.2⟩
+    | _ => cases h
+  | atom =>
+    cases v with
+    | cons _ _ => cases h; exact ⟨trivial, trivial⟩
+    | _ =>
+      cases h
+      simpa [Lang.Val.ofBool] using val_ofBool_wf_ss true
+  | commit =>
+    cases h; exact ⟨trivial, trivial⟩
+  | open_ =>
+    cases v with
+    | comm d | num d =>
+      simp only [Lang.evalOp1] at h
+      cases hco : co d with
+      | none => rw [hco] at h; cases h
+      | some p =>
+        rw [hco] at h; cases h
+        exact hCoWF.2 d p.1 p.2 hco
+    | _ => cases h
+  | secret =>
+    cases v with
+    | comm d | num d =>
+      simp only [Lang.evalOp1] at h
+      cases hco : co d with
+      | none => rw [hco] at h; cases h
+      | some p => rw [hco] at h; cases h; exact ⟨trivial, trivial⟩
+    | _ => cases h
+  | num =>
+    cases v <;> cases h <;> exact ⟨trivial, trivial⟩
+  | u64 =>
+    cases v <;> cases h <;> exact ⟨trivial, trivial⟩
+  | comm =>
+    cases v <;> cases h <;> exact ⟨trivial, trivial⟩
+
+theorem evalOp2_preserves_wf_shortSyms {op : Lang.Op2} {v1 v2 v' : Lang.Val}
+    (hw1 : Lang.Val.WellFormed v1) (hw2 : Lang.Val.WellFormed v2)
+    (hs1 : Val.ShortSyms v1) (hs2 : Val.ShortSyms v2)
+    (h : Lang.evalOp2 op v1 v2 = .ok v') :
+    Lang.Val.WellFormed v' ∧ Val.ShortSyms v' := by
+  cases op with
+  | cons => cases h; exact ⟨⟨hw1, hw2⟩, ⟨hs1, hs2⟩⟩
+  | hide => cases v1 <;> cases h; exact ⟨trivial, trivial⟩
+  | eq => cases h; exact val_ofBool_wf_ss _
+  | numEq =>
+    cases v1 <;> cases v2 <;> simp only [Lang.evalOp2] at h <;> cases h
+    · exact val_ofBool_wf_ss _
+    · exact val_ofBool_wf_ss _
+  | add | sub | mul =>
+    cases v1 <;> cases v2 <;> cases h <;> exact ⟨trivial, trivial⟩
+  | div =>
+    cases v1 <;> cases v2 <;> simp only [Lang.evalOp2] at h <;>
+      first | cases h | (split at h <;> cases h; exact ⟨trivial, trivial⟩)
+  | mod =>
+    cases v1 <;> cases v2 <;> simp only [Lang.evalOp2] at h <;>
+      first | cases h | (split at h <;> cases h; exact ⟨trivial, trivial⟩)
+  | lt | le | gt | ge =>
+    cases v1 <;> cases v2 <;> cases h; exact val_ofBool_wf_ss _
+
+theorem state_errorState_wf : State.WellFormed Lang.State.errorState :=
+  ⟨trivial, trivial, trivial⟩
+
+theorem state_errorState_ss : State.ShortSyms Lang.State.errorState :=
+  ⟨trivial, trivial, trivial⟩
+
+theorem cek_step?_preserves_wf_shortSyms {co : Lang.CommOracle} (hCoWF : CommOracle.WellFormed co)
+    {st st' : Lang.State}
+    (hw : State.WellFormed st) (hs : State.ShortSyms st)
+    (hstep : Lang.CEK.step? co st = some st') :
+    State.WellFormed st' ∧ State.ShortSyms st' := by
+  rcases st with ⟨ctrl, sEnv, k⟩
+  rcases hw with ⟨hwCtrl, hwEnv, hwK⟩
+  rcases hs with ⟨hsCtrl, hsEnv, hsK⟩
+  by_cases hstop : k = .terminal ∨ k = .error
+  · rcases hstop with rfl | rfl <;>
+      · simp [Lang.CEK.step?] at hstep; subst hstep
+        exact ⟨⟨hwCtrl, hwEnv, hwK⟩, ⟨hsCtrl, hsEnv, hsK⟩⟩
+  · push Not at hstop
+    cases ctrl with
+    | lookup idx =>
+      cases k with
+      | terminal => exact absurd rfl hstop.1
+      | error => exact absurd rfl hstop.2
+      | lookup savedEnv origCont =>
+        simp only [Lang.CEK.step?] at hstep
+        split at hstep <;> cases hstep
+        · exact ⟨⟨hwEnv.1, hwK.1, hwK.2⟩, ⟨hsEnv.1, hsK.1, hsK.2⟩⟩
+        · exact ⟨⟨hwEnv.2.1, hwK.1, hwK.2⟩, ⟨hsEnv.2.1, hsK.1, hsK.2⟩⟩
+        · exact ⟨⟨hwEnv.2.2.1, hwK.1, hwK.2⟩, ⟨hsEnv.2.2.1, hsK.1, hsK.2⟩⟩
+        · exact ⟨⟨hwEnv.2.2.2.1, hwK.1, hwK.2⟩, ⟨hsEnv.2.2.2.1, hsK.1, hsK.2⟩⟩
+        · exact ⟨⟨Nat.lt_trans (by omega) hwCtrl, hwEnv.2.2.2.2, hwK⟩, ⟨trivial, hsEnv.2.2.2.2, hsK⟩⟩
+        · exact ⟨state_errorState_wf, state_errorState_ss⟩
+      | _ =>
+        simp only [Lang.CEK.step?] at hstep
+        cases hstep
+        exact ⟨state_errorState_wf, state_errorState_ss⟩
+    | expr e =>
+      cases e with
+      | val v =>
+        cases k with
+        | terminal => exact absurd rfl hstop.1
+        | error => exact absurd rfl hstop.2
+        | outermost =>
+          simp only [Lang.CEK.step?] at hstep; cases hstep
+          exact ⟨⟨hwCtrl, trivial, trivial⟩, ⟨hsCtrl, trivial, trivial⟩⟩
+        | arg argE savedEnv k' =>
+          simp only [Lang.CEK.step?] at hstep; cases hstep
+          exact ⟨⟨hwK.1, hwK.2.1, hwCtrl, hwK.2.2⟩, ⟨hsK.1, hsK.2.1, hsCtrl, hsK.2.2⟩⟩
+        | func fnVal k' =>
+          cases fnVal with
+          | closure body cEnv =>
+            simp only [Lang.CEK.step?] at hstep; cases hstep
+            exact ⟨⟨hwK.1.1, ⟨hwCtrl, hwK.1.2⟩, hwK.2⟩, ⟨hsK.1.1, ⟨hsCtrl, hsK.1.2⟩, hsK.2⟩⟩
+          | recClosure fnBody cEnv =>
+            simp only [Lang.CEK.step?] at hstep; cases hstep
+            exact ⟨⟨hwK.1.1, ⟨hwCtrl, hwK.1, hwK.1.2⟩, hwK.2⟩,
+              ⟨hsK.1.1, ⟨hsCtrl, hsK.1, hsK.1.2⟩, hsK.2⟩⟩
+          | _ =>
+            simp only [Lang.CEK.step?] at hstep; cases hstep
+            exact ⟨state_errorState_wf, state_errorState_ss⟩
+        | let_ body savedEnv k' =>
+          simp only [Lang.CEK.step?] at hstep; cases hstep
+          exact ⟨⟨hwK.1, ⟨hwCtrl, hwK.2.1⟩, hwK.2.2⟩, ⟨hsK.1, ⟨hsCtrl, hsK.2.1⟩, hsK.2.2⟩⟩
+        | if_ t e' savedEnv k' =>
+          simp only [Lang.CEK.step?] at hstep
+          split at hstep <;> cases hstep
+          · exact ⟨⟨hwK.2.1, hwK.2.2.1, hwK.2.2.2⟩, ⟨hsK.2.1, hsK.2.2.1, hsK.2.2.2⟩⟩
+          · exact ⟨⟨hwK.1, hwK.2.2.1, hwK.2.2.2⟩, ⟨hsK.1, hsK.2.2.1, hsK.2.2.2⟩⟩
+        | unop op k' =>
+          simp only [Lang.CEK.step?] at hstep
+          cases hop : Lang.evalOp1 co op v with
+          | ok v' =>
+            rw [hop] at hstep; cases hstep
+            have ⟨hw', hs'⟩ := evalOp1_preserves_wf_shortSyms hCoWF hwCtrl hsCtrl hop
+            exact ⟨⟨hw', hwEnv, hwK⟩, ⟨hs', hsEnv, hsK⟩⟩
+          | typeError =>
+            rw [hop] at hstep; cases hstep
+            exact ⟨state_errorState_wf, state_errorState_ss⟩
+          | missingPreimage =>
+            rw [hop] at hstep; cases hstep
+        | binop1 op a2 savedEnv k' =>
+          simp only [Lang.CEK.step?] at hstep; cases hstep
+          exact ⟨⟨hwK.1, hwK.2.1, hwCtrl, hwK.2.2⟩, ⟨hsK.1, hsK.2.1, hsCtrl, hsK.2.2⟩⟩
+        | binop2 op v1 k' =>
+          simp only [Lang.CEK.step?] at hstep
+          cases hop : Lang.evalOp2 op v1 v with
+          | ok v' =>
+            rw [hop] at hstep; cases hstep
+            have ⟨hw', hs'⟩ := evalOp2_preserves_wf_shortSyms hwK.1 hwCtrl hsK.1 hsCtrl hop
+            exact ⟨⟨hw', hwEnv, hwK.2⟩, ⟨hs', hsEnv, hsK.2⟩⟩
+          | error =>
+            rw [hop] at hstep; cases hstep
+            exact ⟨state_errorState_wf, state_errorState_ss⟩
+        | lookup _ _ =>
+          simp only [Lang.CEK.step?] at hstep; cases hstep
+          exact ⟨state_errorState_wf, state_errorState_ss⟩
+      | var idx =>
+        have hstep' : Lang.CEK.step? co ⟨.expr (.var idx), sEnv, k⟩ =
+            match (generalizing := false) idx, sEnv with
+            | 0, v0 :: _ => some ⟨.expr (.val v0), sEnv, k⟩
+            | 1, _ :: v1 :: _ => some ⟨.expr (.val v1), sEnv, k⟩
+            | 2, _ :: _ :: v2 :: _ => some ⟨.expr (.val v2), sEnv, k⟩
+            | 3, _ :: _ :: _ :: v3 :: _ => some ⟨.expr (.val v3), sEnv, k⟩
+            | idx' + 4, _ :: _ :: _ :: _ :: rest4 => some ⟨.lookup idx', rest4, .lookup sEnv k⟩
+            | _, _ => some Lang.State.errorState := by
+          cases k with
+          | terminal => exact absurd rfl hstop.1
+          | error => exact absurd rfl hstop.2
+          | _ => rfl
+        rw [hstep'] at hstep
+        split at hstep <;> cases hstep
+        · exact ⟨⟨hwEnv.1, hwEnv, hwK⟩, ⟨hsEnv.1, hsEnv, hsK⟩⟩
+        · exact ⟨⟨hwEnv.2.1, hwEnv, hwK⟩, ⟨hsEnv.2.1, hsEnv, hsK⟩⟩
+        · exact ⟨⟨hwEnv.2.2.1, hwEnv, hwK⟩, ⟨hsEnv.2.2.1, hsEnv, hsK⟩⟩
+        · exact ⟨⟨hwEnv.2.2.2.1, hwEnv, hwK⟩, ⟨hsEnv.2.2.2.1, hsEnv, hsK⟩⟩
+        · exact ⟨⟨Nat.lt_trans (by omega) hwCtrl, hwEnv.2.2.2.2, hwEnv, hwK⟩, ⟨trivial, hsEnv.2.2.2.2, hsEnv, hsK⟩⟩
+        · exact ⟨state_errorState_wf, state_errorState_ss⟩
+      | lam body =>
+        have hstep' : Lang.CEK.step? co ⟨.expr (.lam body), sEnv, k⟩ =
+            some ⟨.expr (.val (.closure body sEnv)), sEnv, k⟩ := by
+          cases k with
+          | terminal => exact absurd rfl hstop.1
+          | error => exact absurd rfl hstop.2
+          | _ => rfl
+        rw [hstep'] at hstep; cases hstep
+        exact ⟨⟨⟨hwCtrl, hwEnv⟩, hwEnv, hwK⟩, ⟨⟨hsCtrl, hsEnv⟩, hsEnv, hsK⟩⟩
+      | letrec fnBody body =>
+        have hstep' : Lang.CEK.step? co ⟨.expr (.letrec fnBody body), sEnv, k⟩ =
+            some ⟨.expr body, .recClosure fnBody sEnv :: sEnv, k⟩ := by
+          cases k with
+          | terminal => exact absurd rfl hstop.1
+          | error => exact absurd rfl hstop.2
+          | _ => rfl
+        rw [hstep'] at hstep; cases hstep
+        exact ⟨⟨hwCtrl.2, ⟨⟨hwCtrl.1, hwEnv⟩, hwEnv⟩, hwK⟩,
+          ⟨hsCtrl.2, ⟨⟨hsCtrl.1, hsEnv⟩, hsEnv⟩, hsK⟩⟩
+      | app fnE argE =>
+        have hstep' : Lang.CEK.step? co ⟨.expr (.app fnE argE), sEnv, k⟩ =
+            some ⟨.expr fnE, sEnv, .arg argE sEnv k⟩ := by
+          cases k with
+          | terminal => exact absurd rfl hstop.1
+          | error => exact absurd rfl hstop.2
+          | _ => rfl
+        rw [hstep'] at hstep; cases hstep
+        exact ⟨⟨hwCtrl.1, hwEnv, hwCtrl.2, hwEnv, hwK⟩, ⟨hsCtrl.1, hsEnv, hsCtrl.2, hsEnv, hsK⟩⟩
+      | let_ rhs body =>
+        have hstep' : Lang.CEK.step? co ⟨.expr (.let_ rhs body), sEnv, k⟩ =
+            some ⟨.expr rhs, sEnv, .let_ body sEnv k⟩ := by
+          cases k with
+          | terminal => exact absurd rfl hstop.1
+          | error => exact absurd rfl hstop.2
+          | _ => rfl
+        rw [hstep'] at hstep; cases hstep
+        exact ⟨⟨hwCtrl.1, hwEnv, hwCtrl.2, hwEnv, hwK⟩, ⟨hsCtrl.1, hsEnv, hsCtrl.2, hsEnv, hsK⟩⟩
+      | if_ c t el =>
+        have hstep' : Lang.CEK.step? co ⟨.expr (.if_ c t el), sEnv, k⟩ =
+            some ⟨.expr c, sEnv, .if_ t el sEnv k⟩ := by
+          cases k with
+          | terminal => exact absurd rfl hstop.1
+          | error => exact absurd rfl hstop.2
+          | _ => rfl
+        rw [hstep'] at hstep; cases hstep
+        exact ⟨⟨hwCtrl.1, hwEnv, hwCtrl.2.1, hwCtrl.2.2, hwEnv, hwK⟩,
+          ⟨hsCtrl.1, hsEnv, hsCtrl.2.1, hsCtrl.2.2, hsEnv, hsK⟩⟩
+      | unop op argE =>
+        have hstep' : Lang.CEK.step? co ⟨.expr (.unop op argE), sEnv, k⟩ =
+            some ⟨.expr argE, sEnv, .unop op k⟩ := by
+          cases k with
+          | terminal => exact absurd rfl hstop.1
+          | error => exact absurd rfl hstop.2
+          | _ => rfl
+        rw [hstep'] at hstep; cases hstep
+        exact ⟨⟨hwCtrl, hwEnv, hwK⟩, ⟨hsCtrl, hsEnv, hsK⟩⟩
+      | binop op a1 a2 =>
+        have hstep' : Lang.CEK.step? co ⟨.expr (.binop op a1 a2), sEnv, k⟩ =
+            some ⟨.expr a1, sEnv, .binop1 op a2 sEnv k⟩ := by
+          cases k with
+          | terminal => exact absurd rfl hstop.1
+          | error => exact absurd rfl hstop.2
+          | _ => rfl
+        rw [hstep'] at hstep; cases hstep
+        exact ⟨⟨hwCtrl.1, hwEnv, hwCtrl.2, hwEnv, hwK⟩, ⟨hsCtrl.1, hsEnv, hsCtrl.2, hsEnv, hsK⟩⟩
 
 end LurkProofs.VM

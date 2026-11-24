@@ -1,6 +1,7 @@
 module
 
 public import Lurk.Lang.CEK
+public import LurkProofs.VM.Collision
 public import Std.Data.HashMap.Lemmas
 
 /-!
@@ -425,7 +426,7 @@ private theorem lookup_err_steps {co : CommOracle} {idx : Nat} {env savedEnv : E
       exact ⟨n + 1, CEK.Steps.step rfl hn⟩
     | _, [] | _ + 1, [_] | _ + 2, [_, _] | _ + 3, [_, _, _] =>
       refine ⟨1, CEK.Steps.single ?_⟩
-      simp only [CEK.step?]; try (split <;> first | rfl | omega | (exfalso; simp_all))
+      simp only [CEK.step?]
 
 /-- Generalized forward adequacy over any non-terminal, non-error continuation `k`. -/
 theorem BigStep.toCEK_cont {co : CommOracle} {env : Env} {e : Expr} {r : Result}
@@ -479,7 +480,7 @@ theorem BigStep.toCEK_cont {co : CommOracle} {env : Env} {e : Expr} {r : Result}
     | _, [] | _ + 1, [_] | _ + 2, [_, _] | _ + 3, [_, _, _] =>
       refine ⟨1, CEK.Steps.single ?_⟩
       rw [step?_nonStop_expr co _ _ k hk1 hk2]
-      dsimp only; try (split <;> first | rfl | omega | (exfalso; simp_all))
+      dsimp only; split <;> first | rfl | omega | (exfalso; simp_all)
   | lam env body =>
     intro k hk1 hk2
     refine ⟨1, env, CEK.Steps.single ?_⟩
@@ -1286,10 +1287,126 @@ theorem BigStep.mono {co₁ co₂ : CommOracle} (hext : OracleExtends co₁ co�
 
 /-! ## Soundness and Completeness of `evalFuel` -/
 
-/-- Collision-freeness hypothesis for `commitHash`: distinct `(secret, payload)` pairs produce
-distinct commitment digests. -/
-def CommitHashInjective : Prop :=
-  ∀ s1 v1 s2 v2, commitHash s1 v1 = commitHash s2 v2 → s1 = s2 ∧ v1 = v2
+/-- A commitment map is well-formed when its induced oracle is valid and every stored value is
+well-formed (`Val.WellFormed`) and has single-block symbols (`Val.ShortSyms`). -/
+def CommMap.WellFormed (comms : CommMap) : Prop :=
+  LurkProofs.VM.CommOracle.WellFormed (CommMap.toOracle comms)
+
+/-- All Poseidon permutation inputs used to hash every commitment currently in `comms`. -/
+def commMapQueries (comms : CommMap) : List (Vector VestaFp 5) :=
+  comms.toList.flatMap fun (_, (sec, v)) => LurkProofs.VM.commitQueries sec v
+
+/-- All Poseidon permutation inputs used to hash the commitment created at state `s` (if any). -/
+def stepCommQueries (s : State) : List (Vector VestaFp 5) :=
+  match s with
+  | ⟨.expr (.val v), _, .unop .commit _⟩ => LurkProofs.VM.commitQueries 0 v
+  | ⟨.expr (.val v), _, .binop2 .hide (.num sec) _⟩ => LurkProofs.VM.commitQueries sec v
+  | _ => []
+
+/-- Explicit, choice-free finite list of Poseidon permutation inputs encountered across the
+commitment-map checks of `evalFuel.go remFuel _ s comms` (`AUD-27`). -/
+def evalFuelGoQueries : Nat → State → CommMap → List (Vector VestaFp 5)
+  | 0, _, _ => []
+  | remFuel + 1, s, comms =>
+    match s.cont with
+    | .terminal | .error => []
+    | _ =>
+      match CEK.step? (CommMap.toOracle comms) s with
+      | none => []
+      | some s' =>
+        commMapQueries comms ++ stepCommQueries s ++
+          evalFuelGoQueries remFuel s' (recordStepComm s comms)
+
+/-- Explicit, choice-free finite list of Poseidon permutation inputs encountered during
+`evalFuel fuel e initComms` (`AUD-27`). -/
+def evalFuelQueries (fuel : Nat) (e : Expr) (initComms : CommMap) : List (Vector VestaFp 5) :=
+  evalFuelGoQueries fuel (State.init e) initComms
+
+theorem allActiveDomainTags_commMapQueries (comms : CommMap) :
+    LurkProofs.VM.AllActiveDomainTags (commMapQueries comms) := by
+  intro q hq
+  simp only [commMapQueries, List.mem_flatMap] at hq
+  obtain ⟨⟨_, sec, v⟩, _, hq'⟩ := hq
+  exact LurkProofs.VM.allActiveDomainTags_commitQueries sec v q hq'
+
+theorem allActiveDomainTags_stepCommQueries (s : State) :
+    LurkProofs.VM.AllActiveDomainTags (stepCommQueries s) := by
+  rcases s with ⟨ctrl, env, k⟩
+  cases ctrl with
+  | lookup _ => exact LurkProofs.VM.allActiveDomainTags_nil
+  | expr e =>
+    cases e with
+    | val v =>
+      cases k with
+      | unop op _ =>
+        cases op with
+        | commit => exact LurkProofs.VM.allActiveDomainTags_commitQueries 0 v
+        | _ => exact LurkProofs.VM.allActiveDomainTags_nil
+      | binop2 op v1 _ =>
+        cases op with
+        | hide =>
+          cases v1 with
+          | num sec => exact LurkProofs.VM.allActiveDomainTags_commitQueries sec v
+          | _ => exact LurkProofs.VM.allActiveDomainTags_nil
+        | _ => exact LurkProofs.VM.allActiveDomainTags_nil
+      | _ => exact LurkProofs.VM.allActiveDomainTags_nil
+    | _ => exact LurkProofs.VM.allActiveDomainTags_nil
+
+theorem allActiveDomainTags_evalFuelGoQueries (remFuel : Nat) (s : State) (comms : CommMap) :
+    LurkProofs.VM.AllActiveDomainTags (evalFuelGoQueries remFuel s comms) := by
+  induction remFuel generalizing s comms with
+  | zero => exact LurkProofs.VM.allActiveDomainTags_nil
+  | succ remFuel' ih =>
+    unfold evalFuelGoQueries
+    cases s.cont <;> try exact LurkProofs.VM.allActiveDomainTags_nil
+    all_goals
+      cases CEK.step? (CommMap.toOracle comms) s with
+      | none => exact LurkProofs.VM.allActiveDomainTags_nil
+      | some s' =>
+        exact LurkProofs.VM.allActiveDomainTags_append
+          (LurkProofs.VM.allActiveDomainTags_append
+            (allActiveDomainTags_commMapQueries comms)
+            (allActiveDomainTags_stepCommQueries s))
+          (ih s' (recordStepComm s comms))
+
+theorem allActiveDomainTags_evalFuelQueries (fuel : Nat) (e : Expr) (initComms : CommMap) :
+    LurkProofs.VM.AllActiveDomainTags (evalFuelQueries fuel e initComms) :=
+  allActiveDomainTags_evalFuelGoQueries fuel (State.init e) initComms
+
+private theorem evalFuelGoQueries_step {k : Nat} {s s' : State} {comms : CommMap}
+    (hk1 : s.cont ≠ .terminal) (hk2 : s.cont ≠ .error)
+    (hstep : CEK.step? (CommMap.toOracle comms) s = some s') :
+    evalFuelGoQueries (k + 1) s comms =
+      commMapQueries comms ++ stepCommQueries s ++
+        evalFuelGoQueries k s' (recordStepComm s comms) := by
+  cases h : s.cont with
+  | terminal => exact absurd h hk1
+  | error => exact absurd h hk2
+  | _ => simp [evalFuelGoQueries, h, hstep]
+
+/-- Non-vacuity regression check (`AUD-27`): evaluating `nil` with an empty commitment map
+generates no commitment queries, so `∃ m, HasLane1Collision (evalFuelQueries m (.val .nil) {})`
+is provably false. -/
+theorem not_exists_evalFuelQueries_nil :
+    ¬ ∃ m, LurkProofs.VM.HasLane1Collision (evalFuelQueries m (.val .nil) {}) := by
+  rintro ⟨m, hcol⟩
+  have hEmpty : commMapQueries ({} : CommMap) = [] := by
+    simp [commMapQueries]
+  have hnil : evalFuelQueries m (.val .nil) {} = [] := by
+    cases m with
+    | zero => rfl
+    | succ m' =>
+      have h1 : evalFuelQueries (m' + 1) (.val .nil) {} =
+          commMapQueries ({} : CommMap) ++ stepCommQueries (State.init (.val .nil)) ++
+            evalFuelGoQueries m' ⟨.expr (.val .nil), [], .terminal⟩ ({} : CommMap) := by
+        simpa [evalFuelQueries, recordStepComm, State.init] using
+          (evalFuelGoQueries_step (k := m') (s := State.init (.val .nil))
+            (s' := ⟨.expr (.val .nil), [], .terminal⟩) (comms := ({} : CommMap))
+            (by simp [State.init]) (by simp [State.init]) rfl)
+      rw [h1, hEmpty]
+      cases m' <;> simp [stepCommQueries, State.init, evalFuelGoQueries]
+  rw [hnil] at hcol
+  exact LurkProofs.VM.not_hasLane1Collision_nil hcol
 
 theorem recordStepComm_valid {s : State} {comms : CommMap}
     (hValid : CommOracle.Valid (CommMap.toOracle comms)) :
@@ -1313,29 +1430,91 @@ theorem recordStepComm_valid {s : State} {comms : CommMap}
   · exact hIns _ _ hget
   · exact hValid h sec v hget
 
-theorem recordStepComm_extends {s : State} {comms : CommMap}
-    (hValid : CommOracle.Valid (CommMap.toOracle comms)) (hInj : CommitHashInjective) :
-    OracleExtends (CommMap.toOracle comms) (CommMap.toOracle (recordStepComm s comms)) := by
-  intro h p hp
-  unfold recordStepComm
-  rcases s with ⟨ctrl, env, k⟩
-  dsimp only
+theorem recordStepComm_wf {s : State} {comms : CommMap}
+    (hWF : CommMap.WellFormed comms)
+    (hsWF : LurkProofs.VM.State.WellFormed s)
+    (hsSS : LurkProofs.VM.State.ShortSyms s) :
+    CommMap.WellFormed (recordStepComm s comms) := by
+  refine ⟨recordStepComm_valid hWF.1, ?_⟩
+  intro h sec v hget
   have hIns : ∀ (sec0 : VestaFp) (v0 : Val),
-      CommMap.toOracle (comms.insert (commitHash sec0 v0) (sec0, v0)) h = some p := by
-    intro sec0 v0
-    simp only [CommMap.toOracle, Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert]
-    split
-    · rename_i heq
-      have hkh : commitHash sec0 v0 = h := beq_iff_eq.mp heq
-      rcases p with ⟨sec1, v1⟩
-      have h1 : commitHash sec1 v1 = h := hValid h sec1 v1 hp
-      have ⟨hs, hv⟩ := hInj sec0 v0 sec1 v1 (hkh.trans h1.symm)
-      subst hs; subst hv; rfl
-    · simpa [CommMap.toOracle, Std.HashMap.get?_eq_getElem?] using hp
-  split
-  · exact hIns 0 _
-  · exact hIns _ _
-  · exact hp
+      Val.WellFormed v0 → LurkProofs.VM.Val.ShortSyms v0 →
+      CommMap.toOracle (comms.insert (commitHash sec0 v0) (sec0, v0)) h = some (sec, v) →
+      Val.WellFormed v ∧ LurkProofs.VM.Val.ShortSyms v := by
+    intro sec0 v0 hw0 hs0 hInsGet
+    simp only [CommMap.toOracle, Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert] at hInsGet
+    split at hInsGet
+    · cases hInsGet; exact ⟨hw0, hs0⟩
+    · exact hWF.2 h sec v (by simpa [CommMap.toOracle, Std.HashMap.get?_eq_getElem?] using hInsGet)
+  rcases s with ⟨ctrl, env, k⟩
+  unfold recordStepComm at hget
+  dsimp only at hget
+  split at hget
+  · exact hIns 0 _ hsWF.1 hsSS.1 hget
+  · exact hIns _ _ hsWF.1 hsSS.1 hget
+  · exact hWF.2 h sec v hget
+
+theorem recordStepComm_extends {s : State} {comms : CommMap}
+    (hWF : CommMap.WellFormed comms)
+    (hsWF : LurkProofs.VM.State.WellFormed s)
+    (hsSS : LurkProofs.VM.State.ShortSyms s) :
+    OracleExtends (CommMap.toOracle comms) (CommMap.toOracle (recordStepComm s comms)) ∨
+      LurkProofs.VM.HasLane1Collision (commMapQueries comms ++ stepCommQueries s) := by
+  by_cases hExt : OracleExtends (CommMap.toOracle comms) (CommMap.toOracle (recordStepComm s comms))
+  · exact Or.inl hExt
+  · right
+    unfold OracleExtends at hExt
+    push Not at hExt
+    obtain ⟨h, ⟨sec1, v1⟩, hp, hne⟩ := hExt
+    have h1 : commitHash sec1 v1 = h := hWF.1 h sec1 v1 hp
+    have ⟨hw1, hs1⟩ := hWF.2 h sec1 v1 hp
+    have hMemList : (h, (sec1, v1)) ∈ comms.toList := by
+      rw [Std.HashMap.mem_toList_iff_getElem?_eq_some]
+      simpa [CommMap.toOracle, Std.HashMap.get?_eq_getElem?] using hp
+    have hSub1 : ∀ q ∈ LurkProofs.VM.commitQueries sec1 v1, q ∈ commMapQueries comms := by
+      intro q hq
+      simp only [commMapQueries, List.mem_flatMap]
+      exact ⟨(h, (sec1, v1)), hMemList, hq⟩
+    have hIns : ∀ (sec0 : VestaFp) (v0 : Val),
+        Val.WellFormed v0 → LurkProofs.VM.Val.ShortSyms v0 →
+        stepCommQueries s = LurkProofs.VM.commitQueries sec0 v0 →
+        CommMap.toOracle (comms.insert (commitHash sec0 v0) (sec0, v0)) h ≠ some (sec1, v1) →
+        LurkProofs.VM.HasLane1Collision (commMapQueries comms ++ stepCommQueries s) := by
+      intro sec0 v0 hw0 hs0 hsq hneIns
+      simp only [CommMap.toOracle, Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert] at hneIns
+      split at hneIns
+      · rename_i heq
+        have hkh : commitHash sec0 v0 = h := beq_iff_eq.mp heq
+        rcases LurkProofs.VM.commitHash_eq_imp_eq_or_collision hw0 hw1 hs0 hs1 (hkh.trans h1.symm) with
+          ⟨rfl, rfl⟩ | hcol
+        · exact absurd rfl hneIns
+        · refine hcol.mono fun q hq => ?_
+          rw [hsq]
+          rcases List.mem_append.mp hq with hq0 | hq1
+          · exact List.mem_append_right _ hq0
+          · exact List.mem_append_left _ (hSub1 q hq1)
+      · exact absurd (by simpa [CommMap.toOracle, Std.HashMap.get?_eq_getElem?] using hp) hneIns
+    rcases s with ⟨ctrl, env, k⟩
+    cases ctrl with
+    | lookup _ =>
+      exact absurd hp hne
+    | expr e =>
+      cases e with
+      | val v0 =>
+        cases k with
+        | unop op k' =>
+          cases op with
+          | commit => exact hIns 0 v0 hsWF.1 hsSS.1 rfl hne
+          | _ => exact absurd hp hne
+        | binop2 op v1' k' =>
+          cases op with
+          | hide =>
+            cases v1' with
+            | num sec0 => exact hIns sec0 v0 hsWF.1 hsSS.1 rfl hne
+            | _ => exact absurd hp hne
+          | _ => exact absurd hp hne
+        | _ => exact absurd hp hne
+      | _ => exact absurd hp hne
 
 /-- `evalFuel.go` preserves `CommOracle.Valid` unconditionally (no collision assumption needed). -/
 theorem evalFuel_go_preserves_valid {remFuel steps totalSteps : Nat} {s : State}
@@ -1389,15 +1568,17 @@ theorem evalFuel_preserves_valid {fuel steps : Nat} {e : Expr}
 
 private theorem evalFuel_go_terminal_sound {remFuel steps totalSteps : Nat} {s : State}
     {comms finalComms : CommMap} {v : Val}
-    (hValid : CommOracle.Valid (CommMap.toOracle comms))
-    (hInj : CommitHashInjective)
+    (hWF : CommMap.WellFormed comms)
+    (hsWF : LurkProofs.VM.State.WellFormed s)
+    (hsSS : LurkProofs.VM.State.ShortSyms s)
     (hEval : evalFuel.go remFuel steps s comms = .terminal v totalSteps finalComms) :
-    ∃ env',
+    (∃ env',
       steps ≤ totalSteps ∧
       OracleExtends (CommMap.toOracle comms) (CommMap.toOracle finalComms) ∧
       CommOracle.Valid (CommMap.toOracle finalComms) ∧
       CEK.Steps (CommMap.toOracle finalComms) (totalSteps - steps) s
-        ⟨.expr (.val v), env', .terminal⟩ := by
+        ⟨.expr (.val v), env', .terminal⟩) ∨
+      LurkProofs.VM.HasLane1Collision (evalFuelGoQueries remFuel s comms) := by
   induction remFuel generalizing steps s comms with
   | zero =>
     unfold evalFuel.go at hEval
@@ -1410,7 +1591,8 @@ private theorem evalFuel_go_terminal_sound {remFuel steps totalSteps : Nat} {s :
         cases e with
         | val v' =>
           cases hEval
-          refine ⟨s.env, Nat.le_refl _, OracleExtends.refl _, hValid, ?_⟩
+          left
+          refine ⟨s.env, Nat.le_refl _, OracleExtends.refl _, hWF.1, ?_⟩
           rw [Nat.sub_self]
           rcases s with ⟨_, env, _⟩
           simp only at hc hk
@@ -1431,7 +1613,8 @@ private theorem evalFuel_go_terminal_sound {remFuel steps totalSteps : Nat} {s :
         cases e with
         | val v' =>
           cases hEval
-          refine ⟨s.env, Nat.le_refl _, OracleExtends.refl _, hValid, ?_⟩
+          left
+          refine ⟨s.env, Nat.le_refl _, OracleExtends.refl _, hWF.1, ?_⟩
           rw [Nat.sub_self]
           rcases s with ⟨_, env, _⟩
           simp only at hc hk
@@ -1446,15 +1629,27 @@ private theorem evalFuel_go_terminal_sound {remFuel steps totalSteps : Nat} {s :
       | none => rw [hstep] at hEval; cases hEval
       | some s' =>
         rw [hstep] at hEval
-        have hExt1 := recordStepComm_extends (s := s) hValid hInj
-        have hVal1 := recordStepComm_valid (s := s) hValid
-        obtain ⟨env', hle, hExt2, hVal2, hSteps⟩ := ih hVal1 hEval
-        have hExt := OracleExtends.trans hExt1 hExt2
-        have hstep' := CEK.step?_mono hExt hstep
-        refine ⟨env', Nat.le_of_succ_le hle, hExt, hVal2, ?_⟩
-        have hsub : totalSteps - steps = (totalSteps - (steps + 1)) + 1 := by omega
-        rw [hsub]
-        exact CEK.Steps.step hstep' hSteps
+        have hqEq : evalFuelGoQueries (remFuel' + 1) s comms =
+            commMapQueries comms ++ stepCommQueries s ++
+              evalFuelGoQueries remFuel' s' (recordStepComm s comms) :=
+          evalFuelGoQueries_step (by simp [hk]) (by simp [hk]) hstep
+        rcases recordStepComm_extends hWF hsWF hsSS with hExt1 | hCol1
+        · have hWF1 := recordStepComm_wf hWF hsWF hsSS
+          have ⟨hsWF', hsSS'⟩ := LurkProofs.VM.cek_step?_preserves_wf_shortSyms hWF hsWF hsSS hstep
+          rcases ih hWF1 hsWF' hsSS' hEval with ⟨env', hle, hExt2, hVal2, hSteps⟩ | hCol2
+          · left
+            have hExt := OracleExtends.trans hExt1 hExt2
+            have hstep' := CEK.step?_mono hExt hstep
+            refine ⟨env', Nat.le_of_succ_le hle, hExt, hVal2, ?_⟩
+            have hsub : totalSteps - steps = (totalSteps - (steps + 1)) + 1 := by omega
+            rw [hsub]
+            exact CEK.Steps.step hstep' hSteps
+          · right
+            rw [hqEq]
+            exact hCol2.append_right
+        · right
+          rw [hqEq]
+          exact hCol1.append_left
 
 private theorem step?_terminal_has_val {co : CommOracle} {s1 s2 : State}
     (hvalid : ContValid s1.cont)
@@ -1532,16 +1727,18 @@ private theorem step?_terminal_has_val {co : CommOracle} {s1 s2 : State}
 
 private theorem evalFuel_go_error_sound {remFuel steps totalSteps : Nat} {s : State}
     {comms : CommMap}
-    (hValid : CommOracle.Valid (CommMap.toOracle comms))
-    (hInj : CommitHashInjective)
+    (hWF : CommMap.WellFormed comms)
+    (hsWF : LurkProofs.VM.State.WellFormed s)
+    (hsSS : LurkProofs.VM.State.ShortSyms s)
     (hContValid : ContValid s.cont)
     (hTerm : s.cont = .terminal → ∃ v, s.control = .expr (.val v))
     (hEval : evalFuel.go remFuel steps s comms = .error totalSteps) :
-    ∃ finalComms c env',
+    (∃ finalComms c env',
       steps ≤ totalSteps ∧
       OracleExtends (CommMap.toOracle comms) (CommMap.toOracle finalComms) ∧
       CommOracle.Valid (CommMap.toOracle finalComms) ∧
-      CEK.Steps (CommMap.toOracle finalComms) (totalSteps - steps) s ⟨c, env', .error⟩ := by
+      CEK.Steps (CommMap.toOracle finalComms) (totalSteps - steps) s ⟨c, env', .error⟩) ∨
+      LurkProofs.VM.HasLane1Collision (evalFuelGoQueries remFuel s comms) := by
   induction remFuel generalizing steps s comms with
   | zero =>
     unfold evalFuel.go at hEval
@@ -1551,7 +1748,8 @@ private theorem evalFuel_go_error_sound {remFuel steps totalSteps : Nat} {s : St
       rw [hk, hv] at hEval; cases hEval
     | error =>
       rw [hk] at hEval; cases hEval
-      refine ⟨comms, s.control, s.env, Nat.le_refl _, OracleExtends.refl _, hValid, ?_⟩
+      left
+      refine ⟨comms, s.control, s.env, Nat.le_refl _, OracleExtends.refl _, hWF.1, ?_⟩
       rw [Nat.sub_self]
       rcases s with ⟨c, env, _⟩
       simp only at hk; subst hk
@@ -1565,7 +1763,8 @@ private theorem evalFuel_go_error_sound {remFuel steps totalSteps : Nat} {s : St
       rw [hk, hv] at hEval; cases hEval
     | error =>
       rw [hk] at hEval; cases hEval
-      refine ⟨comms, s.control, s.env, Nat.le_refl _, OracleExtends.refl _, hValid, ?_⟩
+      left
+      refine ⟨comms, s.control, s.env, Nat.le_refl _, OracleExtends.refl _, hWF.1, ?_⟩
       rw [Nat.sub_self]
       rcases s with ⟨c, env, _⟩
       simp only at hk; subst hk
@@ -1576,75 +1775,109 @@ private theorem evalFuel_go_error_sound {remFuel steps totalSteps : Nat} {s : St
       | none => rw [hstep] at hEval; cases hEval
       | some s' =>
         rw [hstep] at hEval
-        have hExt1 := recordStepComm_extends (s := s) hValid hInj
-        have hVal1 := recordStepComm_valid (s := s) hValid
-        have hContValid' := CEK.step?_preserves_valid hContValid hstep
-        have hTerm' : s'.cont = .terminal → ∃ v, s'.control = .expr (.val v) :=
-          step?_terminal_has_val hContValid hTerm hstep
-        obtain ⟨finalComms, c, env', hle, hExt2, hVal2, hSteps⟩ :=
-          ih hVal1 hContValid' hTerm' hEval
-        have hExt := OracleExtends.trans hExt1 hExt2
-        have hstep' := CEK.step?_mono hExt hstep
-        refine ⟨finalComms, c, env', Nat.le_of_succ_le hle, hExt, hVal2, ?_⟩
-        have hsub : totalSteps - steps = (totalSteps - (steps + 1)) + 1 := by omega
-        rw [hsub]
-        exact CEK.Steps.step hstep' hSteps
+        have hqEq : evalFuelGoQueries (remFuel' + 1) s comms =
+            commMapQueries comms ++ stepCommQueries s ++
+              evalFuelGoQueries remFuel' s' (recordStepComm s comms) :=
+          evalFuelGoQueries_step (by simp [hk]) (by simp [hk]) hstep
+        rcases recordStepComm_extends hWF hsWF hsSS with hExt1 | hCol1
+        · have hWF1 := recordStepComm_wf hWF hsWF hsSS
+          have ⟨hsWF', hsSS'⟩ := LurkProofs.VM.cek_step?_preserves_wf_shortSyms hWF hsWF hsSS hstep
+          have hContValid' := CEK.step?_preserves_valid hContValid hstep
+          have hTerm' : s'.cont = .terminal → ∃ v, s'.control = .expr (.val v) :=
+            step?_terminal_has_val hContValid hTerm hstep
+          rcases ih hWF1 hsWF' hsSS' hContValid' hTerm' hEval with
+            ⟨finalComms, c, env', hle, hExt2, hVal2, hSteps⟩ | hCol2
+          · left
+            have hExt := OracleExtends.trans hExt1 hExt2
+            have hstep' := CEK.step?_mono hExt hstep
+            refine ⟨finalComms, c, env', Nat.le_of_succ_le hle, hExt, hVal2, ?_⟩
+            have hsub : totalSteps - steps = (totalSteps - (steps + 1)) + 1 := by omega
+            rw [hsub]
+            exact CEK.Steps.step hstep' hSteps
+          · right
+            rw [hqEq]
+            exact hCol2.append_right
+        · right
+          rw [hqEq]
+          exact hCol1.append_left
 
-/-- Soundness of `evalFuel` for terminal values: if `evalFuel` returns `.terminal v steps comms`,
-then `BigStep comms.toOracle [] e (.val v)` holds (and `comms` validly extends `initComms`). -/
+/-- Soundness of `evalFuel` for terminal values: if `evalFuel` returns `.terminal v steps comms`
+on a well-formed short-symbol expression and commitment map, then either
+`BigStep comms.toOracle [] e (.val v)` holds (with `comms` validly extending `initComms`) or the
+explicit finite commitment queries `evalFuelQueries fuel e initComms` contain a lane-1 Poseidon
+collision (`AUD-27`). -/
 theorem evalFuel_terminal_sound {fuel steps : Nat} {e : Expr}
     {initComms finalComms : CommMap} {v : Val}
-    (hValid : CommOracle.Valid (CommMap.toOracle initComms))
-    (hInj : CommitHashInjective)
+    (hWF : CommMap.WellFormed initComms)
+    (heWF : Expr.WellFormed e)
+    (heSS : LurkProofs.VM.Expr.ShortSyms e)
     (hEval : evalFuel fuel e initComms = .terminal v steps finalComms) :
-    BigStep (CommMap.toOracle finalComms) [] e (.val v) ∧
+    (BigStep (CommMap.toOracle finalComms) [] e (.val v) ∧
       OracleExtends (CommMap.toOracle initComms) (CommMap.toOracle finalComms) ∧
-      CommOracle.Valid (CommMap.toOracle finalComms) := by
-  obtain ⟨env', _, hExt, hVal, hSteps⟩ := evalFuel_go_terminal_sound hValid hInj hEval
-  have hs : StateBigStep (CommMap.toOracle finalComms) (State.init e) (.val v) :=
-    StateBigStep.of_steps (Or.inr (Or.inr trivial)) hSteps rfl
-  obtain ⟨rMid, hBig, hOut⟩ := hs
-  cases hOut
-  exact ⟨hBig, hExt, hVal⟩
+      CommOracle.Valid (CommMap.toOracle finalComms)) ∨
+      LurkProofs.VM.HasLane1Collision (evalFuelQueries fuel e initComms) := by
+  have hsWF : LurkProofs.VM.State.WellFormed (State.init e) := ⟨heWF, trivial, trivial⟩
+  have hsSS : LurkProofs.VM.State.ShortSyms (State.init e) := ⟨heSS, trivial, trivial⟩
+  rcases evalFuel_go_terminal_sound hWF hsWF hsSS hEval with
+    ⟨env', _, hExt, hVal, hSteps⟩ | hCol
+  · left
+    have hs : StateBigStep (CommMap.toOracle finalComms) (State.init e) (.val v) :=
+      StateBigStep.of_steps (Or.inr (Or.inr trivial)) hSteps rfl
+    obtain ⟨rMid, hBig, hOut⟩ := hs
+    cases hOut
+    exact ⟨hBig, hExt, hVal⟩
+  · exact Or.inr hCol
 
-/-- Soundness of `evalFuel` for deterministic errors: if `evalFuel` returns `.error steps`,
-then there is a valid oracle extension `finalComms` under which
-`BigStep finalComms.toOracle [] e .err`. -/
+/-- Soundness of `evalFuel` for deterministic errors: if `evalFuel` returns `.error steps` on a
+well-formed short-symbol expression and commitment map, then either there is a valid oracle
+extension `finalComms` under which `BigStep finalComms.toOracle [] e .err` or the explicit finite
+commitment queries `evalFuelQueries fuel e initComms` contain a lane-1 Poseidon collision
+(`AUD-27`). -/
 theorem evalFuel_error_sound {fuel steps : Nat} {e : Expr} {initComms : CommMap}
-    (hValid : CommOracle.Valid (CommMap.toOracle initComms))
-    (hInj : CommitHashInjective)
+    (hWF : CommMap.WellFormed initComms)
+    (heWF : Expr.WellFormed e)
+    (heSS : LurkProofs.VM.Expr.ShortSyms e)
     (hEval : evalFuel fuel e initComms = .error steps) :
-    ∃ finalComms : CommMap,
+    (∃ finalComms : CommMap,
       OracleExtends (CommMap.toOracle initComms) (CommMap.toOracle finalComms) ∧
       CommOracle.Valid (CommMap.toOracle finalComms) ∧
-      BigStep (CommMap.toOracle finalComms) [] e .err := by
+      BigStep (CommMap.toOracle finalComms) [] e .err) ∨
+      LurkProofs.VM.HasLane1Collision (evalFuelQueries fuel e initComms) := by
+  have hsWF : LurkProofs.VM.State.WellFormed (State.init e) := ⟨heWF, trivial, trivial⟩
+  have hsSS : LurkProofs.VM.State.ShortSyms (State.init e) := ⟨heSS, trivial, trivial⟩
   have hTerm0 : (State.init e).cont = .terminal → ∃ v, (State.init e).control = .expr (.val v) := by
     intro h; cases h
   have hvalid0 : ContValid (State.init e).cont := Or.inr (Or.inr trivial)
-  obtain ⟨finalComms, c, env', _, hExt, hVal, hSteps⟩ :=
-    evalFuel_go_error_sound hValid hInj hvalid0 hTerm0 hEval
-  have hs : StateBigStep (CommMap.toOracle finalComms) (State.init e) .err :=
-    StateBigStep.of_steps hvalid0 hSteps rfl
-  obtain ⟨rMid, hBig, hOut⟩ := hs
-  cases hOut
-  exact ⟨finalComms, hExt, hVal, hBig⟩
+  rcases evalFuel_go_error_sound hWF hsWF hsSS hvalid0 hTerm0 hEval with
+    ⟨finalComms, c, env', _, hExt, hVal, hSteps⟩ | hCol
+  · left
+    have hs : StateBigStep (CommMap.toOracle finalComms) (State.init e) .err :=
+      StateBigStep.of_steps hvalid0 hSteps rfl
+    obtain ⟨rMid, hBig, hOut⟩ := hs
+    cases hOut
+    exact ⟨finalComms, hExt, hVal, hBig⟩
+  · exact Or.inr hCol
 
 private theorem evalFuel_go_val_complete {n : Nat} {s : State} {v : Val}
     {comms : CommMap}
-    (hValid : CommOracle.Valid (CommMap.toOracle comms))
-    (hInj : CommitHashInjective)
+    (hWF : CommMap.WellFormed comms)
+    (hsWF : LurkProofs.VM.State.WellFormed s)
+    (hsSS : LurkProofs.VM.State.ShortSyms s)
     (hSteps : CEK.Steps (CommMap.toOracle comms) n s ⟨.expr (.val v), [], .terminal⟩) :
-    ∀ steps, ∃ m finalComms,
-      m ≤ n ∧
-      OracleExtends (CommMap.toOracle comms) (CommMap.toOracle finalComms) ∧
-      CommOracle.Valid (CommMap.toOracle finalComms) ∧
-      ∀ remFuel, m ≤ remFuel →
-        evalFuel.go remFuel steps s comms = .terminal v (steps + m) finalComms := by
+    ∀ steps,
+      (∃ m finalComms,
+        m ≤ n ∧
+        OracleExtends (CommMap.toOracle comms) (CommMap.toOracle finalComms) ∧
+        CommOracle.Valid (CommMap.toOracle finalComms) ∧
+        ∀ remFuel, m ≤ remFuel →
+          evalFuel.go remFuel steps s comms = .terminal v (steps + m) finalComms) ∨
+      (∃ m, m ≤ n ∧ LurkProofs.VM.HasLane1Collision (evalFuelGoQueries m s comms)) := by
   induction n generalizing s comms with
   | zero =>
     cases hSteps
     intro steps
-    refine ⟨0, comms, Nat.le_refl _, OracleExtends.refl _, hValid, ?_⟩
+    left
+    refine ⟨0, comms, Nat.le_refl _, OracleExtends.refl _, hWF.1, ?_⟩
     intro remFuel _
     unfold evalFuel.go
     rfl
@@ -1656,7 +1889,8 @@ private theorem evalFuel_go_val_complete {n : Nat} {s : State} {v : Val}
       simp only at hk; subst hk
       have heq := CEK.Steps.terminal_eq hSteps
       cases heq
-      refine ⟨0, comms, Nat.zero_le _, OracleExtends.refl _, hValid, ?_⟩
+      left
+      refine ⟨0, comms, Nat.zero_le _, OracleExtends.refl _, hWF.1, ?_⟩
       intro remFuel _
       unfold evalFuel.go
       rfl
@@ -1667,34 +1901,53 @@ private theorem evalFuel_go_val_complete {n : Nat} {s : State} {v : Val}
       cases heq
     | _ =>
       cases hSteps with
-      | step hstep hrest =>
-        have hExt1 := recordStepComm_extends (s := s) hValid hInj
-        have hVal1 := recordStepComm_valid (s := s) hValid
-        have hrest' := CEK.Steps.mono hExt1 hrest
-        obtain ⟨m, finalComms, hm, hExt2, hVal2, hgo⟩ := ih hVal1 hrest' (steps + 1)
-        refine ⟨m + 1, finalComms, Nat.succ_le_succ hm, OracleExtends.trans hExt1 hExt2, hVal2, ?_⟩
-        intro remFuel hrem
-        cases remFuel with
-        | zero => omega
-        | succ remFuel' =>
-          unfold evalFuel.go
-          rw [hk, hstep]
-          simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using
-            hgo remFuel' (Nat.le_of_succ_le_succ hrem)
+      | @step _ _ s' _ hstep hrest =>
+        have hqEq : ∀ k, evalFuelGoQueries (k + 1) s comms =
+            commMapQueries comms ++ stepCommQueries s ++
+              evalFuelGoQueries k s' (recordStepComm s comms) :=
+          fun k => evalFuelGoQueries_step (by simp [hk]) (by simp [hk]) hstep
+        rcases recordStepComm_extends hWF hsWF hsSS with hExt1 | hCol1
+        · have hWF1 := recordStepComm_wf hWF hsWF hsSS
+          have ⟨hsWF', hsSS'⟩ := LurkProofs.VM.cek_step?_preserves_wf_shortSyms hWF hsWF hsSS hstep
+          have hrest' := CEK.Steps.mono hExt1 hrest
+          rcases ih hWF1 hsWF' hsSS' hrest' (steps + 1) with
+            ⟨m, finalComms, hm, hExt2, hVal2, hgo⟩ | ⟨m, hm, hCol2⟩
+          · left
+            refine ⟨m + 1, finalComms, Nat.succ_le_succ hm, OracleExtends.trans hExt1 hExt2, hVal2, ?_⟩
+            intro remFuel hrem
+            cases remFuel with
+            | zero => omega
+            | succ remFuel' =>
+              unfold evalFuel.go
+              rw [hk, hstep]
+              simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using
+                hgo remFuel' (Nat.le_of_succ_le_succ hrem)
+          · right
+            refine ⟨m + 1, Nat.succ_le_succ hm, ?_⟩
+            rw [hqEq m]
+            exact hCol2.append_right
+        · right
+          refine ⟨1, Nat.succ_le_succ (Nat.zero_le _), ?_⟩
+          rw [hqEq 0]
+          exact hCol1.append_left
 
 private theorem evalFuel_go_err_complete {n : Nat} {s : State}
     {comms : CommMap}
-    (hValid : CommOracle.Valid (CommMap.toOracle comms))
-    (hInj : CommitHashInjective)
+    (hWF : CommMap.WellFormed comms)
+    (hsWF : LurkProofs.VM.State.WellFormed s)
+    (hsSS : LurkProofs.VM.State.ShortSyms s)
     (hSteps : CEK.Steps (CommMap.toOracle comms) n s State.errorState) :
-    ∀ steps, ∃ m,
-      m ≤ n ∧
-      ∀ remFuel, m ≤ remFuel →
-        evalFuel.go remFuel steps s comms = .error (steps + m) := by
+    ∀ steps,
+      (∃ m,
+        m ≤ n ∧
+        ∀ remFuel, m ≤ remFuel →
+          evalFuel.go remFuel steps s comms = .error (steps + m)) ∨
+      (∃ m, m ≤ n ∧ LurkProofs.VM.HasLane1Collision (evalFuelGoQueries m s comms)) := by
   induction n generalizing s comms with
   | zero =>
     cases hSteps
     intro steps
+    left
     refine ⟨0, Nat.le_refl _, ?_⟩
     intro remFuel _
     unfold evalFuel.go
@@ -1708,6 +1961,7 @@ private theorem evalFuel_go_err_complete {n : Nat} {s : State}
       have heq := CEK.Steps.terminal_eq hSteps
       cases heq
     | error =>
+      left
       refine ⟨0, Nat.zero_le _, ?_⟩
       intro remFuel _
       unfold evalFuel.go
@@ -1715,47 +1969,79 @@ private theorem evalFuel_go_err_complete {n : Nat} {s : State}
       simp
     | _ =>
       cases hSteps with
-      | step hstep hrest =>
-        have hExt1 := recordStepComm_extends (s := s) hValid hInj
-        have hVal1 := recordStepComm_valid (s := s) hValid
-        have hrest' := CEK.Steps.mono hExt1 hrest
-        obtain ⟨m, hm, hgo⟩ := ih hVal1 hrest' (steps + 1)
-        refine ⟨m + 1, Nat.succ_le_succ hm, ?_⟩
-        intro remFuel hrem
-        cases remFuel with
-        | zero => omega
-        | succ remFuel' =>
-          unfold evalFuel.go
-          rw [hk, hstep]
-          simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using
-            hgo remFuel' (Nat.le_of_succ_le_succ hrem)
+      | @step _ _ s' _ hstep hrest =>
+        have hqEq : ∀ k, evalFuelGoQueries (k + 1) s comms =
+            commMapQueries comms ++ stepCommQueries s ++
+              evalFuelGoQueries k s' (recordStepComm s comms) :=
+          fun k => evalFuelGoQueries_step (by simp [hk]) (by simp [hk]) hstep
+        rcases recordStepComm_extends hWF hsWF hsSS with hExt1 | hCol1
+        · have hWF1 := recordStepComm_wf hWF hsWF hsSS
+          have ⟨hsWF', hsSS'⟩ := LurkProofs.VM.cek_step?_preserves_wf_shortSyms hWF hsWF hsSS hstep
+          have hrest' := CEK.Steps.mono hExt1 hrest
+          rcases ih hWF1 hsWF' hsSS' hrest' (steps + 1) with
+            ⟨m, hm, hgo⟩ | ⟨m, hm, hCol2⟩
+          · left
+            refine ⟨m + 1, Nat.succ_le_succ hm, ?_⟩
+            intro remFuel hrem
+            cases remFuel with
+            | zero => omega
+            | succ remFuel' =>
+              unfold evalFuel.go
+              rw [hk, hstep]
+              simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using
+                hgo remFuel' (Nat.le_of_succ_le_succ hrem)
+          · right
+            refine ⟨m + 1, Nat.succ_le_succ hm, ?_⟩
+            rw [hqEq m]
+            exact hCol2.append_right
+        · right
+          refine ⟨1, Nat.succ_le_succ (Nat.zero_le _), ?_⟩
+          rw [hqEq 0]
+          exact hCol1.append_left
 
-/-- Completeness of `evalFuel` for terminating values: if `BigStep initComms.toOracle [] e (.val v)`,
-then for all sufficiently large `fuel`, `evalFuel fuel e initComms` returns `.terminal v m finalComms`
-with `finalComms` validly extending `initComms`. -/
+/-- Completeness of `evalFuel` for terminating values: if `BigStep initComms.toOracle [] e (.val v)`
+on a well-formed short-symbol expression and commitment map, then either for all sufficiently large
+`fuel`, `evalFuel fuel e initComms` returns `.terminal v m finalComms` (with `finalComms` validly
+extending `initComms`), or some finite prefix `evalFuelQueries m e initComms` contains a lane-1
+Poseidon collision (`AUD-27`). -/
 theorem evalFuel_val_complete {e : Expr} {v : Val} {initComms : CommMap}
-    (hValid : CommOracle.Valid (CommMap.toOracle initComms))
-    (hInj : CommitHashInjective)
+    (hWF : CommMap.WellFormed initComms)
+    (heWF : Expr.WellFormed e)
+    (heSS : LurkProofs.VM.Expr.ShortSyms e)
     (hBig : BigStep (CommMap.toOracle initComms) [] e (.val v)) :
-    ∃ m finalComms,
+    (∃ m finalComms,
       OracleExtends (CommMap.toOracle initComms) (CommMap.toOracle finalComms) ∧
       CommOracle.Valid (CommMap.toOracle finalComms) ∧
-      ∀ fuel, m ≤ fuel → evalFuel fuel e initComms = .terminal v m finalComms := by
+      ∀ fuel, m ≤ fuel → evalFuel fuel e initComms = .terminal v m finalComms) ∨
+      ∃ m, LurkProofs.VM.HasLane1Collision (evalFuelQueries m e initComms) := by
   obtain ⟨n, hn⟩ := hBig.toCEK_val
-  obtain ⟨m, finalComms, _, hExt, hVal, hgo⟩ := evalFuel_go_val_complete hValid hInj hn 0
-  refine ⟨m, finalComms, hExt, hVal, fun fuel hfuel => ?_⟩
-  simpa [evalFuel] using hgo fuel hfuel
+  have hsWF : LurkProofs.VM.State.WellFormed (State.init e) := ⟨heWF, trivial, trivial⟩
+  have hsSS : LurkProofs.VM.State.ShortSyms (State.init e) := ⟨heSS, trivial, trivial⟩
+  rcases evalFuel_go_val_complete hWF hsWF hsSS hn 0 with
+    ⟨m, finalComms, _, hExt, hVal, hgo⟩ | ⟨m, _, hCol⟩
+  · left
+    refine ⟨m, finalComms, hExt, hVal, fun fuel hfuel => ?_⟩
+    simpa [evalFuel] using hgo fuel hfuel
+  · exact Or.inr ⟨m, hCol⟩
 
-/-- Completeness of `evalFuel` for deterministic errors: if `BigStep initComms.toOracle [] e .err`,
-then for all sufficiently large `fuel`, `evalFuel fuel e initComms` returns `.error m`. -/
+/-- Completeness of `evalFuel` for deterministic errors: if `BigStep initComms.toOracle [] e .err`
+on a well-formed short-symbol expression and commitment map, then either for all sufficiently large
+`fuel`, `evalFuel fuel e initComms` returns `.error m`, or some finite prefix
+`evalFuelQueries m e initComms` contains a lane-1 Poseidon collision (`AUD-27`). -/
 theorem evalFuel_err_complete {e : Expr} {initComms : CommMap}
-    (hValid : CommOracle.Valid (CommMap.toOracle initComms))
-    (hInj : CommitHashInjective)
+    (hWF : CommMap.WellFormed initComms)
+    (heWF : Expr.WellFormed e)
+    (heSS : LurkProofs.VM.Expr.ShortSyms e)
     (hBig : BigStep (CommMap.toOracle initComms) [] e .err) :
-    ∃ m, ∀ fuel, m ≤ fuel → evalFuel fuel e initComms = .error m := by
+    (∃ m, ∀ fuel, m ≤ fuel → evalFuel fuel e initComms = .error m) ∨
+      ∃ m, LurkProofs.VM.HasLane1Collision (evalFuelQueries m e initComms) := by
   obtain ⟨n, hn⟩ := hBig.toCEK_err
-  obtain ⟨m, _, hgo⟩ := evalFuel_go_err_complete hValid hInj hn 0
-  refine ⟨m, fun fuel hfuel => ?_⟩
-  simpa [evalFuel] using hgo fuel hfuel
+  have hsWF : LurkProofs.VM.State.WellFormed (State.init e) := ⟨heWF, trivial, trivial⟩
+  have hsSS : LurkProofs.VM.State.ShortSyms (State.init e) := ⟨heSS, trivial, trivial⟩
+  rcases evalFuel_go_err_complete hWF hsWF hsSS hn 0 with ⟨m, _, hgo⟩ | ⟨m, _, hCol⟩
+  · left
+    refine ⟨m, fun fuel hfuel => ?_⟩
+    simpa [evalFuel] using hgo fuel hfuel
+  · exact Or.inr ⟨m, hCol⟩
 
 end LurkProofs.Lang

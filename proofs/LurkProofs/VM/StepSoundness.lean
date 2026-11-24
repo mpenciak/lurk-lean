@@ -47,11 +47,6 @@ def Store.Consistent (store : Store) : Prop :=
     ∃ v : Lang.Val, Lang.Val.WellFormed v ∧ Val.ShortSyms v ∧
       Lang.encodeVal v = p ∧ Lang.commitHash s v = h)
 
-/-- A commitment oracle is well-formed when it is `Valid` (every entry hashes to its key) and
-every stored value is `WellFormed` and `ShortSyms`. -/
-def CommOracle.WellFormed (co : Lang.CommOracle) : Prop :=
-  co.Valid ∧ ∀ h s v, co h = some (s, v) → Lang.Val.WellFormed v ∧ Val.ShortSyms v
-
 /-- `store` agrees with `co` on every commitment entry present in `co`. -/
 def Store.MatchesOracle (store : Store) (co : Lang.CommOracle) : Prop :=
   ∀ h s v, co h = some (s, v) → store.comms[h]? = some (s, Lang.encodeVal v)
@@ -209,273 +204,102 @@ def StepStoreReady (store : Store) (co : Lang.CommOracle) (st : Lang.State) : Pr
     | .expr (.var _) | .lookup _ => VarLookupStoreReady store st
     | .expr e => CompoundStoreReady store e
 
-/-! ### Preservation of `WellFormed` and `ShortSyms` under `CEK.step?` -/
+/-! ### Explicit Finite Poseidon Query Lists for Step Transitions (`AUD-27`) -/
 
-private theorem val_ofBool_wf_ss (b : Bool) :
-    Lang.Val.WellFormed (Lang.Val.ofBool b) ∧ Val.ShortSyms (Lang.Val.ofBool b) := by
-  cases b with
-  | false => exact ⟨trivial, trivial⟩
-  | true =>
-    constructor
-    · simp [Lang.Val.ofBool, Lang.Val.WellFormed]
-    · change "t".utf8ByteSize ≤ 93; decide
+/-- Explicit finite Poseidon query list for the commitment oracle entry consulted by a single
+`CEK.step?` on `st`: `[commPermInput s (encodeVal v)]` when `st` runs `open`/`secret` on a digest
+`d` with `co d = some (s, v)`, and `[]` for all other steps (`AUD-27`). -/
+def oracleStepQueries (co : Lang.CommOracle) (st : Lang.State) : List (Vector VestaFp 5) :=
+  match st.control, st.cont with
+  | .expr (.val (.comm d)), .unop .open_ _
+  | .expr (.val (.num d)), .unop .open_ _
+  | .expr (.val (.comm d)), .unop .secret _
+  | .expr (.val (.num d)), .unop .secret _ =>
+    match co d with
+    | some (s, v) => [commPermInput s (Lang.encodeVal v)]
+    | none => []
+  | _, _ => []
 
-theorem evalOp1_preserves_wf_shortSyms {co : Lang.CommOracle} (hCoWF : CommOracle.WellFormed co)
-    {op : Lang.Op1} {v v' : Lang.Val}
-    (hw : Lang.Val.WellFormed v) (hs : Val.ShortSyms v)
-    (h : Lang.evalOp1 co op v = .ok v') :
-    Lang.Val.WellFormed v' ∧ Val.ShortSyms v' := by
-  cases op with
-  | car =>
-    cases v with
-    | nil => cases h; exact ⟨trivial, trivial⟩
-    | cons a d => cases h; exact ⟨hw.1, hs.1⟩
-    | _ => cases h
-  | cdr =>
-    cases v with
-    | nil => cases h; exact ⟨trivial, trivial⟩
-    | cons a d => cases h; exact ⟨hw.2, hs.2⟩
-    | _ => cases h
-  | atom =>
-    cases v with
-    | cons _ _ => cases h; exact ⟨trivial, trivial⟩
-    | _ =>
-      cases h
-      simpa [Lang.Val.ofBool] using val_ofBool_wf_ss true
-  | commit =>
-    cases h; exact ⟨trivial, trivial⟩
-  | open_ =>
-    cases v with
-    | comm d | num d =>
-      simp only [Lang.evalOp1] at h
-      cases hco : co d with
-      | none => rw [hco] at h; cases h
-      | some p =>
-        rw [hco] at h; cases h
-        exact hCoWF.2 d p.1 p.2 hco
-    | _ => cases h
-  | secret =>
-    cases v with
-    | comm d | num d =>
-      simp only [Lang.evalOp1] at h
-      cases hco : co d with
-      | none => rw [hco] at h; cases h
-      | some p => rw [hco] at h; cases h; exact ⟨trivial, trivial⟩
-    | _ => cases h
-  | num =>
-    cases v <;> cases h <;> exact ⟨trivial, trivial⟩
-  | u64 =>
-    cases v <;> cases h <;> exact ⟨trivial, trivial⟩
-  | comm =>
-    cases v <;> cases h <;> exact ⟨trivial, trivial⟩
-
-theorem evalOp2_preserves_wf_shortSyms {op : Lang.Op2} {v1 v2 v' : Lang.Val}
-    (hw1 : Lang.Val.WellFormed v1) (hw2 : Lang.Val.WellFormed v2)
-    (hs1 : Val.ShortSyms v1) (hs2 : Val.ShortSyms v2)
-    (h : Lang.evalOp2 op v1 v2 = .ok v') :
-    Lang.Val.WellFormed v' ∧ Val.ShortSyms v' := by
-  cases op with
-  | cons => cases h; exact ⟨⟨hw1, hw2⟩, ⟨hs1, hs2⟩⟩
-  | hide => cases v1 <;> cases h; exact ⟨trivial, trivial⟩
-  | eq => cases h; exact val_ofBool_wf_ss _
-  | numEq =>
-    cases v1 <;> cases v2 <;> simp only [Lang.evalOp2] at h <;> cases h
-    · exact val_ofBool_wf_ss _
-    · exact val_ofBool_wf_ss _
-  | add | sub | mul =>
-    cases v1 <;> cases v2 <;> cases h <;> exact ⟨trivial, trivial⟩
-  | div =>
-    cases v1 <;> cases v2 <;> simp only [Lang.evalOp2] at h <;>
-      first | cases h | (split at h <;> cases h; exact ⟨trivial, trivial⟩)
-  | mod =>
-    cases v1 <;> cases v2 <;> simp only [Lang.evalOp2] at h <;>
-      first | cases h | (split at h <;> cases h; exact ⟨trivial, trivial⟩)
-  | lt | le | gt | ge =>
-    cases v1 <;> cases v2 <;> cases h; exact val_ofBool_wf_ss _
-
-theorem state_errorState_wf : State.WellFormed Lang.State.errorState :=
-  ⟨trivial, trivial, trivial⟩
-
-theorem state_errorState_ss : State.ShortSyms Lang.State.errorState :=
-  ⟨trivial, trivial, trivial⟩
-
-theorem cek_step?_preserves_wf_shortSyms {co : Lang.CommOracle} (hCoWF : CommOracle.WellFormed co)
-    {st st' : Lang.State}
-    (hw : State.WellFormed st) (hs : State.ShortSyms st)
-    (hstep : Lang.CEK.step? co st = some st') :
-    State.WellFormed st' ∧ State.ShortSyms st' := by
+theorem allActiveDomainTags_oracleStepQueries (co : Lang.CommOracle) (st : Lang.State) :
+    AllActiveDomainTags (oracleStepQueries co st) := by
   rcases st with ⟨ctrl, sEnv, k⟩
-  rcases hw with ⟨hwCtrl, hwEnv, hwK⟩
-  rcases hs with ⟨hsCtrl, hsEnv, hsK⟩
-  by_cases hstop : k = .terminal ∨ k = .error
-  · rcases hstop with rfl | rfl <;>
-      · simp [Lang.CEK.step?] at hstep; subst hstep
-        exact ⟨⟨hwCtrl, hwEnv, hwK⟩, ⟨hsCtrl, hsEnv, hsK⟩⟩
-  · push Not at hstop
-    cases ctrl with
-    | lookup idx =>
-      cases k with
-      | terminal => exact absurd rfl hstop.1
-      | error => exact absurd rfl hstop.2
-      | lookup savedEnv origCont =>
-        simp only [Lang.CEK.step?] at hstep
-        split at hstep <;> cases hstep
-        · exact ⟨⟨hwEnv.1, hwK.1, hwK.2⟩, ⟨hsEnv.1, hsK.1, hsK.2⟩⟩
-        · exact ⟨⟨hwEnv.2.1, hwK.1, hwK.2⟩, ⟨hsEnv.2.1, hsK.1, hsK.2⟩⟩
-        · exact ⟨⟨hwEnv.2.2.1, hwK.1, hwK.2⟩, ⟨hsEnv.2.2.1, hsK.1, hsK.2⟩⟩
-        · exact ⟨⟨hwEnv.2.2.2.1, hwK.1, hwK.2⟩, ⟨hsEnv.2.2.2.1, hsK.1, hsK.2⟩⟩
-        · exact ⟨⟨Nat.lt_trans (by omega) hwCtrl, hwEnv.2.2.2.2, hwK⟩, ⟨trivial, hsEnv.2.2.2.2, hsK⟩⟩
-        · exact ⟨state_errorState_wf, state_errorState_ss⟩
-      | _ =>
-        simp only [Lang.CEK.step?] at hstep
-        cases hstep
-        exact ⟨state_errorState_wf, state_errorState_ss⟩
-    | expr e =>
-      cases e with
-      | val v =>
+  cases ctrl with
+  | lookup _ => exact allActiveDomainTags_nil
+  | expr e =>
+    cases e with
+    | val v =>
+      cases v with
+      | comm d | num d =>
         cases k with
-        | terminal => exact absurd rfl hstop.1
-        | error => exact absurd rfl hstop.2
-        | outermost =>
-          simp only [Lang.CEK.step?] at hstep; cases hstep
-          exact ⟨⟨hwCtrl, trivial, trivial⟩, ⟨hsCtrl, trivial, trivial⟩⟩
-        | arg argE savedEnv k' =>
-          simp only [Lang.CEK.step?] at hstep; cases hstep
-          exact ⟨⟨hwK.1, hwK.2.1, hwCtrl, hwK.2.2⟩, ⟨hsK.1, hsK.2.1, hsCtrl, hsK.2.2⟩⟩
-        | func fnVal k' =>
-          cases fnVal with
-          | closure body cEnv =>
-            simp only [Lang.CEK.step?] at hstep; cases hstep
-            exact ⟨⟨hwK.1.1, ⟨hwCtrl, hwK.1.2⟩, hwK.2⟩, ⟨hsK.1.1, ⟨hsCtrl, hsK.1.2⟩, hsK.2⟩⟩
-          | recClosure fnBody cEnv =>
-            simp only [Lang.CEK.step?] at hstep; cases hstep
-            exact ⟨⟨hwK.1.1, ⟨hwCtrl, hwK.1, hwK.1.2⟩, hwK.2⟩,
-              ⟨hsK.1.1, ⟨hsCtrl, hsK.1, hsK.1.2⟩, hsK.2⟩⟩
-          | _ =>
-            simp only [Lang.CEK.step?] at hstep; cases hstep
-            exact ⟨state_errorState_wf, state_errorState_ss⟩
-        | let_ body savedEnv k' =>
-          simp only [Lang.CEK.step?] at hstep; cases hstep
-          exact ⟨⟨hwK.1, ⟨hwCtrl, hwK.2.1⟩, hwK.2.2⟩, ⟨hsK.1, ⟨hsCtrl, hsK.2.1⟩, hsK.2.2⟩⟩
-        | if_ t e' savedEnv k' =>
-          simp only [Lang.CEK.step?] at hstep
-          split at hstep <;> cases hstep
-          · exact ⟨⟨hwK.2.1, hwK.2.2.1, hwK.2.2.2⟩, ⟨hsK.2.1, hsK.2.2.1, hsK.2.2.2⟩⟩
-          · exact ⟨⟨hwK.1, hwK.2.2.1, hwK.2.2.2⟩, ⟨hsK.1, hsK.2.2.1, hsK.2.2.2⟩⟩
-        | unop op k' =>
-          simp only [Lang.CEK.step?] at hstep
-          cases hop : Lang.evalOp1 co op v with
-          | ok v' =>
-            rw [hop] at hstep; cases hstep
-            have ⟨hw', hs'⟩ := evalOp1_preserves_wf_shortSyms hCoWF hwCtrl hsCtrl hop
-            exact ⟨⟨hw', hwEnv, hwK⟩, ⟨hs', hsEnv, hsK⟩⟩
-          | typeError =>
-            rw [hop] at hstep; cases hstep
-            exact ⟨state_errorState_wf, state_errorState_ss⟩
-          | missingPreimage =>
-            rw [hop] at hstep; cases hstep
-        | binop1 op a2 savedEnv k' =>
-          simp only [Lang.CEK.step?] at hstep; cases hstep
-          exact ⟨⟨hwK.1, hwK.2.1, hwCtrl, hwK.2.2⟩, ⟨hsK.1, hsK.2.1, hsCtrl, hsK.2.2⟩⟩
-        | binop2 op v1 k' =>
-          simp only [Lang.CEK.step?] at hstep
-          cases hop : Lang.evalOp2 op v1 v with
-          | ok v' =>
-            rw [hop] at hstep; cases hstep
-            have ⟨hw', hs'⟩ := evalOp2_preserves_wf_shortSyms hwK.1 hwCtrl hsK.1 hsCtrl hop
-            exact ⟨⟨hw', hwEnv, hwK.2⟩, ⟨hs', hsEnv, hsK.2⟩⟩
-          | error =>
-            rw [hop] at hstep; cases hstep
-            exact ⟨state_errorState_wf, state_errorState_ss⟩
-        | lookup _ _ =>
-          simp only [Lang.CEK.step?] at hstep; cases hstep
-          exact ⟨state_errorState_wf, state_errorState_ss⟩
-      | var idx =>
-        have hstep' : Lang.CEK.step? co ⟨.expr (.var idx), sEnv, k⟩ =
-            match (generalizing := false) idx, sEnv with
-            | 0, v0 :: _ => some ⟨.expr (.val v0), sEnv, k⟩
-            | 1, _ :: v1 :: _ => some ⟨.expr (.val v1), sEnv, k⟩
-            | 2, _ :: _ :: v2 :: _ => some ⟨.expr (.val v2), sEnv, k⟩
-            | 3, _ :: _ :: _ :: v3 :: _ => some ⟨.expr (.val v3), sEnv, k⟩
-            | idx' + 4, _ :: _ :: _ :: _ :: rest4 => some ⟨.lookup idx', rest4, .lookup sEnv k⟩
-            | _, _ => some Lang.State.errorState := by
-          cases k with
-          | terminal => exact absurd rfl hstop.1
-          | error => exact absurd rfl hstop.2
-          | _ => rfl
-        rw [hstep'] at hstep
-        split at hstep <;> cases hstep
-        · exact ⟨⟨hwEnv.1, hwEnv, hwK⟩, ⟨hsEnv.1, hsEnv, hsK⟩⟩
-        · exact ⟨⟨hwEnv.2.1, hwEnv, hwK⟩, ⟨hsEnv.2.1, hsEnv, hsK⟩⟩
-        · exact ⟨⟨hwEnv.2.2.1, hwEnv, hwK⟩, ⟨hsEnv.2.2.1, hsEnv, hsK⟩⟩
-        · exact ⟨⟨hwEnv.2.2.2.1, hwEnv, hwK⟩, ⟨hsEnv.2.2.2.1, hsEnv, hsK⟩⟩
-        · exact ⟨⟨Nat.lt_trans (by omega) hwCtrl, hwEnv.2.2.2.2, hwEnv, hwK⟩, ⟨trivial, hsEnv.2.2.2.2, hsEnv, hsK⟩⟩
-        · exact ⟨state_errorState_wf, state_errorState_ss⟩
-      | lam body =>
-        have hstep' : Lang.CEK.step? co ⟨.expr (.lam body), sEnv, k⟩ =
-            some ⟨.expr (.val (.closure body sEnv)), sEnv, k⟩ := by
-          cases k with
-          | terminal => exact absurd rfl hstop.1
-          | error => exact absurd rfl hstop.2
-          | _ => rfl
-        rw [hstep'] at hstep; cases hstep
-        exact ⟨⟨⟨hwCtrl, hwEnv⟩, hwEnv, hwK⟩, ⟨⟨hsCtrl, hsEnv⟩, hsEnv, hsK⟩⟩
-      | letrec fnBody body =>
-        have hstep' : Lang.CEK.step? co ⟨.expr (.letrec fnBody body), sEnv, k⟩ =
-            some ⟨.expr body, .recClosure fnBody sEnv :: sEnv, k⟩ := by
-          cases k with
-          | terminal => exact absurd rfl hstop.1
-          | error => exact absurd rfl hstop.2
-          | _ => rfl
-        rw [hstep'] at hstep; cases hstep
-        exact ⟨⟨hwCtrl.2, ⟨⟨hwCtrl.1, hwEnv⟩, hwEnv⟩, hwK⟩,
-          ⟨hsCtrl.2, ⟨⟨hsCtrl.1, hsEnv⟩, hsEnv⟩, hsK⟩⟩
-      | app fnE argE =>
-        have hstep' : Lang.CEK.step? co ⟨.expr (.app fnE argE), sEnv, k⟩ =
-            some ⟨.expr fnE, sEnv, .arg argE sEnv k⟩ := by
-          cases k with
-          | terminal => exact absurd rfl hstop.1
-          | error => exact absurd rfl hstop.2
-          | _ => rfl
-        rw [hstep'] at hstep; cases hstep
-        exact ⟨⟨hwCtrl.1, hwEnv, hwCtrl.2, hwEnv, hwK⟩, ⟨hsCtrl.1, hsEnv, hsCtrl.2, hsEnv, hsK⟩⟩
-      | let_ rhs body =>
-        have hstep' : Lang.CEK.step? co ⟨.expr (.let_ rhs body), sEnv, k⟩ =
-            some ⟨.expr rhs, sEnv, .let_ body sEnv k⟩ := by
-          cases k with
-          | terminal => exact absurd rfl hstop.1
-          | error => exact absurd rfl hstop.2
-          | _ => rfl
-        rw [hstep'] at hstep; cases hstep
-        exact ⟨⟨hwCtrl.1, hwEnv, hwCtrl.2, hwEnv, hwK⟩, ⟨hsCtrl.1, hsEnv, hsCtrl.2, hsEnv, hsK⟩⟩
-      | if_ c t el =>
-        have hstep' : Lang.CEK.step? co ⟨.expr (.if_ c t el), sEnv, k⟩ =
-            some ⟨.expr c, sEnv, .if_ t el sEnv k⟩ := by
-          cases k with
-          | terminal => exact absurd rfl hstop.1
-          | error => exact absurd rfl hstop.2
-          | _ => rfl
-        rw [hstep'] at hstep; cases hstep
-        exact ⟨⟨hwCtrl.1, hwEnv, hwCtrl.2.1, hwCtrl.2.2, hwEnv, hwK⟩,
-          ⟨hsCtrl.1, hsEnv, hsCtrl.2.1, hsCtrl.2.2, hsEnv, hsK⟩⟩
-      | unop op argE =>
-        have hstep' : Lang.CEK.step? co ⟨.expr (.unop op argE), sEnv, k⟩ =
-            some ⟨.expr argE, sEnv, .unop op k⟩ := by
-          cases k with
-          | terminal => exact absurd rfl hstop.1
-          | error => exact absurd rfl hstop.2
-          | _ => rfl
-        rw [hstep'] at hstep; cases hstep
-        exact ⟨⟨hwCtrl, hwEnv, hwK⟩, ⟨hsCtrl, hsEnv, hsK⟩⟩
-      | binop op a1 a2 =>
-        have hstep' : Lang.CEK.step? co ⟨.expr (.binop op a1 a2), sEnv, k⟩ =
-            some ⟨.expr a1, sEnv, .binop1 op a2 sEnv k⟩ := by
-          cases k with
-          | terminal => exact absurd rfl hstop.1
-          | error => exact absurd rfl hstop.2
-          | _ => rfl
-        rw [hstep'] at hstep; cases hstep
-        exact ⟨⟨hwCtrl.1, hwEnv, hwCtrl.2, hwEnv, hwK⟩, ⟨hsCtrl.1, hsEnv, hsCtrl.2, hsEnv, hsK⟩⟩
+        | unop op _ =>
+          cases op with
+          | open_ | secret =>
+            unfold oracleStepQueries
+            dsimp only
+            cases co d with
+            | none => exact allActiveDomainTags_nil
+            | some p =>
+              exact allActiveDomainTags_cons
+                (isActiveDomainTag_comm p.1 (Lang.encodeVal p.2)) allActiveDomainTags_nil
+          | _ => exact allActiveDomainTags_nil
+        | _ => exact allActiveDomainTags_nil
+      | _ => exact allActiveDomainTags_nil
+    | _ => exact allActiveDomainTags_nil
+
+/-- Explicit finite Poseidon query list for an `eq` comparison at state `st`:
+`valQueries v1 ++ valQueries v` when `st = ⟨.expr (.val v), _, .binop2 .eq v1 _⟩` with `v1 ≠ v`,
+and `[]` for every other state (`AUD-27`). -/
+def eqStepQueries (st : Lang.State) : List (Vector VestaFp 5) :=
+  match st.control, st.cont with
+  | .expr (.val v), .binop2 .eq v1 _ =>
+    if v1 = v then [] else valQueries v1 ++ valQueries v
+  | _, _ => []
+
+theorem allActiveDomainTags_eqStepQueries (st : Lang.State) :
+    AllActiveDomainTags (eqStepQueries st) := by
+  rcases st with ⟨ctrl, sEnv, k⟩
+  cases ctrl with
+  | lookup _ => exact allActiveDomainTags_nil
+  | expr e =>
+    cases e with
+    | val v =>
+      cases k with
+      | binop2 op v1 _ =>
+        cases op with
+        | eq =>
+          unfold eqStepQueries
+          dsimp only
+          split_ifs
+          · exact allActiveDomainTags_nil
+          · exact allActiveDomainTags_append (allActiveDomainTags_valQueries v1)
+              (allActiveDomainTags_valQueries v)
+        | _ => exact allActiveDomainTags_nil
+      | _ => exact allActiveDomainTags_nil
+    | _ => exact allActiveDomainTags_nil
+
+/-- Explicit finite Poseidon query list across all `eq` comparisons in the first `k` CEK steps
+from `st` under `co` (`AUD-27`). Empty whenever the trace performs no `eq` on distinct values. -/
+def cekEqTraceQueries (co : Lang.CommOracle) : Nat → Lang.State → List (Vector VestaFp 5)
+  | 0, _ => []
+  | k + 1, st =>
+    eqStepQueries st ++
+      match Lang.CEK.step? co st with
+      | some st' => cekEqTraceQueries co k st'
+      | none => []
+
+theorem allActiveDomainTags_cekEqTraceQueries (co : Lang.CommOracle) :
+    ∀ (k : Nat) (st : Lang.State), AllActiveDomainTags (cekEqTraceQueries co k st)
+  | 0, _ => allActiveDomainTags_nil
+  | k + 1, st => by
+    unfold cekEqTraceQueries
+    refine allActiveDomainTags_append (allActiveDomainTags_eqStepQueries st) ?_
+    cases Lang.CEK.step? co st with
+    | none => exact allActiveDomainTags_nil
+    | some st' => exact allActiveDomainTags_cekEqTraceQueries co k st'
+
+theorem not_hasLane1Collision_cekEqTraceQueries_zero (co : Lang.CommOracle) (st : Lang.State) :
+    ¬ HasLane1Collision (cekEqTraceQueries co 0 st) :=
+  not_hasLane1Collision_nil
 
 end StoreAndOracle
 
@@ -843,12 +667,14 @@ private theorem evalShape_listOf_stepOutCase (env : Env VestaFp)
       cases.map fun p => (p.1.eval env, evalShape (In := StepOut) env p.2) := rfl
 
 set_option maxHeartbeats 800000 in
-/-- Soundness of `stepValCont` without `CommOracleCoversStep` (`AUD-26`): when `active = 1` on
-an encoded well-formed short-symbol non-stutter state `st` with `st.control = .expr (.val v)`
-and well-formed oracle `co`, either `PoseidonCollision` holds, or `co` steps (possibly extended
-monotonically to `co'`) matching `out.1`, or `out.1.isErr = 0` and once the pooled 64-bit `u64`
-bound in `lurkStepBody` is discharged, either `co` extends monotonically to a valid well-formed
-oracle `co'` stepping `st` or `StepOpensOpaqueCompound co st` holds. -/
+/-- Soundness of `stepValCont` without `CommOracleCoversStep` (`AUD-26`, `AUD-27`): when
+`active = 1` on an encoded well-formed short-symbol non-stutter state `st` with
+`st.control = .expr (.val v)` and well-formed oracle `co`, either `HasLane1Collision` holds on the
+explicit finite query list `stateQueries st ++ oracleStepQueries co st ++ circuitPoseidonQueries env ((stepValCont ...).ops n)`,
+or `co` steps (possibly extended monotonically to `co'`) matching `out.1`, or `out.1.isErr = 0` and
+once the pooled 64-bit `u64` bound in `lurkStepBody` is discharged, either `co` extends
+monotonically to a valid well-formed oracle `co'` stepping `st` or `StepOpensOpaqueCompound co st`
+holds. -/
 theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     (active : Lin VestaFp) (vPtr envPtr cont : Ptr (Lin VestaFp))
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
@@ -863,7 +689,9 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     (hc : ConstraintsHold env ((stepValCont proj active vPtr envPtr cont).ops n)) :
     let out := evalShape (In := Both StepOut Single) env
       ((stepValCont proj active vPtr envPtr cont).output n)
-    PoseidonCollision ∨
+    HasLane1Collision
+        (stateQueries st ++ oracleStepQueries co st ++
+          circuitPoseidonQueries env ((stepValCont proj active vPtr envPtr cont).ops n)) ∨
       (∃ co' st', LurkProofs.Lang.OracleExtends co co' ∧ CommOracle.WellFormed co' ∧
         Lang.CEK.step? co' st = some st' ∧ stepOutMatchesState out.1 st') ∨
       (out.1.isErr = 0 ∧
@@ -871,12 +699,18 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
           (∃ co' st', LurkProofs.Lang.OracleExtends co co' ∧ CommOracle.WellFormed co' ∧
             Lang.CEK.step? co' st = some st' ∧ stepOutMatchesState out.1 st') ∨
           StepOpensOpaqueCompound co st)) := by
+  let qs := stateQueries st ++ oracleStepQueries co st ++
+    circuitPoseidonQueries env ((stepValCont proj active vPtr envPtr cont).ops n)
+  have hqs0 : ∀ q ∈ circuitPoseidonQueries env ((stepValCont proj active vPtr envPtr cont).ops n),
+      q ∈ qs := fun _ hq => List.mem_append_right _ hq
+  have hstQs : ∀ q ∈ stateQueries st, q ∈ qs :=
+    fun _ hq => List.mem_append_left _ (List.mem_append_left _ hq)
+  have horQs : ∀ q ∈ oracleStepQueries co st, q ∈ qs :=
+    fun _ hq => List.mem_append_left _ (List.mem_append_right _ hq)
   have hactB : IsBool (active.eval env) := Or.inr hact
-  dsimp only [stepValCont] at hc ⊢
-  simp only [constraintsHold_scope, output_scope] at hc ⊢
   let P : StepOut (Lin VestaFp) × Lin VestaFp → Prop := fun res =>
     let out := evalShape (In := Both StepOut Single) env res
-    PoseidonCollision ∨
+    HasLane1Collision qs ∨
       (∃ co' st', LurkProofs.Lang.OracleExtends co co' ∧ CommOracle.WellFormed co' ∧
         Lang.CEK.step? co' st = some st' ∧ stepOutMatchesState out.1 st') ∨
       (out.1.isErr = 0 ∧
@@ -884,17 +718,21 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
           (∃ co' st', LurkProofs.Lang.OracleExtends co co' ∧ CommOracle.WellFormed co' ∧
             Lang.CEK.step? co' st = some st' ∧ stepOutMatchesState out.1 st') ∨
           StepOpensOpaqueCompound co st))
+  change P ((stepValCont proj active vPtr envPtr cont).output n)
+  dsimp only [stepValCont] at hc hqs0 ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
   have hisEq := (isEqual_verified (F := VestaFp) (H := H)).implements.sound
   have hAnd := boolAnd_sound (F := VestaFp) (H := H)
   have hHash := poseidonHashPtrsCompact_sound (F := VestaFp) (H := H) Lang.poseidonT5Params
-  refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.outermost)) hisEq hc trivial fun isOutermost _ hisOutermost hc => ?_
-  refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.argCont)) hisEq hc trivial fun isArgCont _ hisArgCont hc => ?_
-  refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.funcCont)) hisEq hc trivial fun isFuncCont _ hisFuncCont hc => ?_
-  refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.letCont)) hisEq hc trivial fun isLetCont _ hisLetCont hc => ?_
-  refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.ifCont)) hisEq hc trivial fun isIfCont _ hisIfCont hc => ?_
-  refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.unopCont)) hisEq hc trivial fun isUnopCont _ hisUnopCont hc => ?_
-  refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.binop1Cont)) hisEq hc trivial fun isBinop1Cont _ hisBinop1Cont hc => ?_
-  refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.binop2Cont)) hisEq hc trivial fun isBinop2Cont _ hisBinop2Cont hc => ?_
+  refine bind_sound_step_q (P := P) (x := (cont.tag, .const Tag.outermost)) hisEq hc
+    (fun q hq => hqs0 q (mem_circuitPoseidonQueries_scope hq)) trivial fun isOutermost _ hisOutermost hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (cont.tag, .const Tag.argCont)) hisEq hc hqs trivial fun isArgCont _ hisArgCont hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (cont.tag, .const Tag.funcCont)) hisEq hc hqs trivial fun isFuncCont _ hisFuncCont hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (cont.tag, .const Tag.letCont)) hisEq hc hqs trivial fun isLetCont _ hisLetCont hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (cont.tag, .const Tag.ifCont)) hisEq hc hqs trivial fun isIfCont _ hisIfCont hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (cont.tag, .const Tag.unopCont)) hisEq hc hqs trivial fun isUnopCont _ hisUnopCont hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (cont.tag, .const Tag.binop1Cont)) hisEq hc hqs trivial fun isBinop1Cont _ hisBinop1Cont hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (cont.tag, .const Tag.binop2Cont)) hisEq hc hqs trivial fun isBinop2Cont _ hisBinop2Cont hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const]
     at hisOutermost hisArgCont hisFuncCont hisLetCont hisIfCont hisUnopCont hisBinop1Cont hisBinop2Cont
   have hOutB : IsBool (isOutermost.eval env) := by rw [hisOutermost]; exact isBool_ite_eq _ _
@@ -905,32 +743,36 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   have hUnopB : IsBool (isUnopCont.eval env) := by rw [hisUnopCont]; exact isBool_ite_eq _ _
   have hB1B : IsBool (isBinop1Cont.eval env) := by rw [hisBinop1Cont]; exact isBool_ite_eq _ _
   have hB2B : IsBool (isBinop2Cont.eval env) := by rw [hisBinop2Cont]; exact isBool_ite_eq _ _
-  refine bind_sound_step (P := P)
-    (materialize_sound (F := VestaFp) (H := H) "knownValCont") hc trivial
-    fun knownCont _ hknownCont hc => ?_
+  refine bind_sound_step_q (P := P)
+    (materialize_sound (F := VestaFp) (H := H) "knownValCont") hc hqs trivial
+    fun knownCont _ hknownCont hc hqs => ?_
   simp only [materializeSpec, evalShape_single, Lin.eval_add] at hknownCont
   -- Shared opening #1: cont -> (k1, k2)
   have hNonOutB : IsBool ((knownCont - isOutermost).eval env) := by
     simp only [Lin.eval_sub, hknownCont, hisOutermost, hisArgCont, hisFuncCont, hisLetCont,
       hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont]
     exact isBool_valCont_sub_outermost (cont.tag.eval env)
-  refine bind_sound_step (P := P) (x := (active, knownCont - isOutermost)) hAnd hc
-    ⟨hactB, hNonOutB⟩ fun activeUnconsCont _ hactiveUnconsCont hc => ?_
-  refine bind_sound_step (P := P) (x := (activeUnconsCont, cont.hash))
-    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
-    fun kPair _ hkPair hc => ?_
+  refine bind_sound_step_q (P := P) (x := (active, knownCont - isOutermost)) hAnd hc hqs
+    ⟨hactB, hNonOutB⟩ fun activeUnconsCont mU1 hactiveUnconsCont hc hqs => ?_
+  refine bind_sound_step_q_self (P := P) (x := (activeUnconsCont, cont.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc hqs trivial
+    fun kPair _ hkPairOut _ hkPairQs hkPair hc hqs => ?_
+  have hkPairMem : pairPermInput (evalShape (In := Ptr) env kPair.1) (evalShape (In := Ptr) env kPair.2) ∈ qs := by
+    have hm := condUnconsHash_query_mem proj mU1 env activeUnconsCont cont.hash
+    rw [← hkPairOut] at hm
+    exact hkPairQs _ (by simpa [evalShape_both] using hm)
   -- Function value tag checks
-  refine bind_sound_step (P := P) (x := (kPair.1.tag, .const Tag.closure)) hisEq hc trivial
-    fun fnIsClos _ hfnIsClos hc => ?_
-  refine bind_sound_step (P := P) (x := (kPair.1.tag, .const Tag.recClosure)) hisEq hc trivial
-    fun fnIsRecClos _ hfnIsRecClos hc => ?_
+  refine bind_sound_step_q (P := P) (x := (kPair.1.tag, .const Tag.closure)) hisEq hc hqs trivial
+    fun fnIsClos _ hfnIsClos hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (kPair.1.tag, .const Tag.recClosure)) hisEq hc hqs trivial
+    fun fnIsRecClos _ hfnIsRecClos hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hfnIsClos hfnIsRecClos
   have hfnClosB : IsBool (fnIsClos.eval env) := by rw [hfnIsClos]; exact isBool_ite_eq _ _
   have hfnRecClosB : IsBool (fnIsRecClos.eval env) := by rw [hfnIsRecClos]; exact isBool_ite_eq _ _
   have hClosSumB : IsBool ((fnIsClos + fnIsRecClos).eval env) := by
     simp only [Lin.eval_add, hfnIsClos, hfnIsRecClos]; exact isBool_closSum _
-  refine bind_sound_step (P := P) (x := (isFuncCont, fnIsClos + fnIsRecClos)) hAnd hc
-    ⟨hFuncB, hClosSumB⟩ fun funcClosOrRec _ hfuncClosOrRec hc => ?_
+  refine bind_sound_step_q (P := P) (x := (isFuncCont, fnIsClos + fnIsRecClos)) hAnd hc hqs
+    ⟨hFuncB, hClosSumB⟩ fun funcClosOrRec _ hfuncClosOrRec hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_add] at hfuncClosOrRec
   -- Shared opening #2: k1 -> (u2A, u2B)
   have hU2SelB : IsBool (((isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont) +
@@ -938,43 +780,54 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     simp only [Lin.eval_add, hisArgCont, hisLetCont, hisIfCont, hisBinop1Cont, hisBinop2Cont,
       hfuncClosOrRec, hisFuncCont]
     exact isBool_valCont_pairK1_add_func (cont.tag.eval env) hClosSumB
-  refine bind_sound_step (P := P)
+  refine bind_sound_step_q (P := P)
     (x := (active, (isArgCont + isLetCont + isIfCont + isBinop1Cont + isBinop2Cont) + funcClosOrRec))
-    hAnd hc ⟨hactB, hU2SelB⟩ fun activeU2 _ hactiveU2 hc => ?_
-  refine bind_sound_step (P := P) (x := (activeU2, kPair.1.hash))
-    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
-    fun u2Pair _ hu2Pair hc => ?_
+    hAnd hc hqs ⟨hactB, hU2SelB⟩ fun activeU2 mU2 hactiveU2 hc hqs => ?_
+  refine bind_sound_step_q_self (P := P) (x := (activeU2, kPair.1.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc hqs trivial
+    fun u2Pair _ hu2PairOut _ hu2PairQs hu2Pair hc hqs => ?_
+  have hu2PairMem : pairPermInput (evalShape (In := Ptr) env u2Pair.1) (evalShape (In := Ptr) env u2Pair.2) ∈ qs := by
+    have hm := condUnconsHash_query_mem proj mU2 env activeU2 kPair.1.hash
+    rw [← hu2PairOut] at hm
+    exact hu2PairQs _ (by simpa [evalShape_both] using hm)
   -- Shared opening #3: u3Target -> (u3A, u3B)
   have hU3SelB : IsBool ((isIfCont + isBinop1Cont).eval env) := by
     simp only [Lin.eval_add, hisIfCont, hisBinop1Cont]
     exact isBool_valCont_if_or_b1 (cont.tag.eval env)
-  refine bind_sound_step (P := P) (x := (active, isIfCont + isBinop1Cont)) hAnd hc
-    ⟨hactB, hU3SelB⟩ fun activeU3 _ hactiveU3 hc => ?_
-  refine bind_sound_step (P := P) (x := (isBinop1Cont, kPair.2, u2Pair.1))
-    (selectPtr_sound (H := H)) hc hB1B fun u3Target _ hu3Target hc => ?_
-  refine bind_sound_step (P := P) (x := (activeU3, u3Target.hash))
-    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc trivial
-    fun u3Pair _ hu3Pair hc => ?_
+  refine bind_sound_step_q (P := P) (x := (active, isIfCont + isBinop1Cont)) hAnd hc hqs
+    ⟨hactB, hU3SelB⟩ fun activeU3 _ hactiveU3 hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (isBinop1Cont, kPair.2, u2Pair.1))
+    (selectPtr_sound (H := H)) hc hqs hB1B fun u3Target mU3 hu3Target hc hqs => ?_
+  refine bind_sound_step_q_self (P := P) (x := (activeU3, u3Target.hash))
+    (condUnconsHash_sound (F := VestaFp) (H := H) proj Lang.poseidonT5Params) hc hqs trivial
+    fun u3Pair _ hu3PairOut _ hu3PairQs hu3Pair hc hqs => ?_
+  have hu3PairMem : pairPermInput (evalShape (In := Ptr) env u3Pair.1) (evalShape (In := Ptr) env u3Pair.2) ∈ qs := by
+    have hm := condUnconsHash_query_mem proj mU3 env activeU3 u3Target.hash
+    rw [← hu3PairOut] at hm
+    exact hu3PairQs _ (by simpa [evalShape_both] using hm)
   -- ifCont branch
-  refine bind_sound_step (P := P) (x := (vPtr.tag, .const Tag.nil)) hisEq hc trivial
-    fun vIsNil _ hvIsNil hc => ?_
+  refine bind_sound_step_q (P := P) (x := (vPtr.tag, .const Tag.nil)) hisEq hc hqs trivial
+    fun vIsNil _ hvIsNil hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hvIsNil
   have hvIsNilB : IsBool (vIsNil.eval env) := by rw [hvIsNil]; exact isBool_ite_eq _ _
-  refine bind_sound_step (P := P) (x := (vIsNil, u3Pair.2, u3Pair.1))
-    (selectPtr_sound (H := H)) hc hvIsNilB fun branch _ hbranch hc => ?_
+  refine bind_sound_step_q (P := P) (x := (vIsNil, u3Pair.2, u3Pair.1))
+    (selectPtr_sound (H := H)) hc hqs hvIsNilB fun branch _ hbranch hc hqs => ?_
   -- unopCont and binop2Cont
-  refine bind_sound_step (P := P) (x := (active, isUnopCont)) hAnd hc ⟨hactB, hUnopB⟩
-    fun activeUnop _ hactiveUnop hc => ?_
+  refine bind_sound_step_q (P := P) (x := (active, isUnopCont)) hAnd hc hqs ⟨hactB, hUnopB⟩
+    fun activeUnop mOp1 hactiveUnop hc hqs => ?_
   rw [Circuit.constraintsHold_bind_eq] at hc
+  rw [Circuit.ops_bind] at hqs
   rw [Circuit.output_bind_eq]
   obtain ⟨hcOp1, hc⟩ := hc
-  set op1Res := (stepOp1 proj activeUnop kPair.1 vPtr).output _
+  have hqsOp1 : ∀ q ∈ circuitPoseidonQueries env ((stepOp1 proj activeUnop kPair.1 vPtr).ops mOp1), q ∈ qs :=
+    fun q hq => hqs q (mem_circuitPoseidonQueries_append_left hq)
+  set op1Res := (stepOp1 proj activeUnop kPair.1 vPtr).output mOp1
   refine bind_sound_step (P := P) (x := (active, isBinop2Cont)) hAnd hc ⟨hactB, hB2B⟩
-    fun activeB2 _ hactiveB2 hc => ?_
+    fun activeB2 mOp2 hactiveB2 hc => ?_
   rw [Circuit.constraintsHold_bind_eq] at hc
   rw [Circuit.output_bind_eq]
   obtain ⟨hcOp2, hc⟩ := hc
-  set op2Res := (stepOp2 activeB2 u2Pair.1 u2Pair.2 vPtr).output _
+  set op2Res := (stepOp2 activeB2 u2Pair.1 u2Pair.2 vPtr).output mOp2
   -- Shared hash #1
   refine bind_sound_step (P := P) (x := (isFuncCont, fnIsRecClos)) hAnd hc
     ⟨hFuncB, hfnRecClosB⟩ fun funcRecClos _ hfuncRecClos hc => ?_
@@ -1028,13 +881,13 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
   have hcontTag : cont.tag.eval env = (Lang.encodeCont st.cont).tag := congrArg Ptr.tag hcont
   have hcontHash : cont.hash.eval env = (Lang.encodeCont st.cont).hash := congrArg Ptr.hash hcont
   rcases st with ⟨sCtrl, sEnv, sCont⟩
-  simp only at hctrl_v hwf hss hcont_ne henv hcont hcontTag hcontHash
+  simp only at hctrl_v hwf hss hcont_ne henv hcont hcontTag hcontHash hstQs horQs
   subst hctrl_v
   have liftSame : ∀ {outS : StepOut VestaFp} {secH : VestaFp},
-      (PoseidonCollision ∨
+      (HasLane1Collision qs ∨
         ∃ st', Lang.CEK.step? co ⟨.expr (.val v), sEnv, sCont⟩ = some st' ∧
           stepOutMatchesState outS st') →
-      PoseidonCollision ∨
+      HasLane1Collision qs ∨
         (∃ co' st', LurkProofs.Lang.OracleExtends co co' ∧ CommOracle.WellFormed co' ∧
           Lang.CEK.step? co' ⟨.expr (.val v), sEnv, sCont⟩ = some st' ∧ stepOutMatchesState outS st') ∨
         (outS.isErr = 0 ∧
@@ -1118,8 +971,8 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
           ↓reduceIte, hh1, hh1A, hh1A0, hh1B, hh1B0, hfr0, h1', h6,
           Lang.encodeControl, Lang.encodeCont, Lang.hashPair]
         exact ⟨hargE, hsaved, by rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv, hk']⟩
-      · exact Or.inl hcol
-    · exact Or.inl hcol
+      · exact Or.inl (HasLane1Collision.of_two hu2PairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
+    · exact Or.inl (HasLane1Collision.of_two hkPairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
   | func fnVal k' =>
     apply liftSame
     have htag : cont.tag.eval env = Tag.funcCont := by simpa [Lang.encodeCont] using hcontTag
@@ -1158,7 +1011,8 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
             hh1, hh1A, hh1A0, hh1B, hh1B0, hfr0, h1', h6,
             Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
           exact ⟨hbody, by rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv, hcenv], hk'⟩
-        · exact Or.inl hcol
+        · exact Or.inl (HasLane1Collision.of_two hu2PairMem
+            (hstQs _ (by simp [stateQueries, contQueries, valQueries])) hcol)
       | recClosure fnBody cEnv =>
         have hc0 : fnIsClos.eval env = 0 := by simp [hfnIsClos, hfnTag, Lang.encodeVal, tag_closure_ne_recClosure.symm]
         have hr1 : fnIsRecClos.eval env = 1 := by simp [hfnIsRecClos, hfnTag, Lang.encodeVal]
@@ -1177,7 +1031,8 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
           refine ⟨hbody, ?_, hk'⟩
           rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv,
             hfnEq, hrenv]
-        · exact Or.inl hcol
+        · exact Or.inl (HasLane1Collision.of_two hu2PairMem
+            (hstQs _ (by simp [stateQueries, contQueries, valQueries])) hcol)
       | nil | cons _ _ | sym _ | num _ | u64 _ | comm _ =>
         have hc0 : fnIsClos.eval env = 0 := by
           rw [hfnIsClos, hfnTag]; simp [tag_ne_of_toNat_ne, Lang.encodeVal, nilPtr]
@@ -1185,7 +1040,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
           rw [hfnIsRecClos, hfnTag]; simp [tag_ne_of_toNat_ne, Lang.encodeVal, nilPtr]
         refine Or.inr ⟨Lang.State.errorState, rfl, ?_⟩
         simp [stepOutMatchesState, hc0, hr0, IsBool]
-    · exact Or.inl hcol
+    · exact Or.inl (HasLane1Collision.of_two hkPairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
   | let_ body savedEnv k' =>
     apply liftSame
     have htag : cont.tag.eval env = Tag.letCont := by simpa [Lang.encodeCont] using hcontTag
@@ -1219,8 +1074,8 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
           ↓reduceIte, hh1, hh1A, hh1A0, hh1B, hh1B0, hfr0, h1', h6,
           Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
         exact ⟨hbody, by rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv, hsaved], hk'⟩
-      · exact Or.inl hcol
-    · exact Or.inl hcol
+      · exact Or.inl (HasLane1Collision.of_two hu2PairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
+    · exact Or.inl (HasLane1Collision.of_two hkPairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
   | if_ thenE elseE savedEnv k' =>
     apply liftSame
     have htag : cont.tag.eval env = Tag.ifCont := by simpa [Lang.encodeCont] using hcontTag
@@ -1274,9 +1129,9 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
             simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_zero, zero_ne_one, ↓reduceIte,
               hbranch, hn0, Lang.encodeControl]
             exact ⟨hthen, hsaved, hk'⟩
-        · exact Or.inl hcol
-      · exact Or.inl hcol
-    · exact Or.inl hcol
+        · exact Or.inl (HasLane1Collision.of_two hu3PairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
+      · exact Or.inl (HasLane1Collision.of_two hu2PairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
+    · exact Or.inl (HasLane1Collision.of_two hkPairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
   | unop op k' =>
     have htag : cont.tag.eval env = Tag.unopCont := by simpa [Lang.encodeCont] using hcontTag
     have h0 : isOutermost.eval env = 0 := by simp [hisOutermost, htag, tag_ne_of_toNat_ne]
@@ -1296,13 +1151,21 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
     · rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self]
       simp only [weightedSumStepOut_cons_zero]
       rw [weightedSumStepOut_cons_one _ _ (by simp)]
-      have hrel := stepOp1_sound proj _ env activeUnop kPair.1 vPtr op v hact1 hopEq hv hcOp1
+      have hrel := stepOp1_sound proj mOp1 env activeUnop kPair.1 vPtr op v hact1 hopEq hv hcOp1
       dsimp only at hrel
-      change StepOp1SoundRel op v (evalShape (In := Ptr) env op1Res.1.1)
+      change StepOp1SoundRel
+        (valQueries v ++ circuitPoseidonQueries env ((stepOp1 proj activeUnop kPair.1 vPtr).ops mOp1))
+        op v (evalShape (In := Ptr) env op1Res.1.1)
         (op1Res.1.2.eval env) (op1Res.2.eval env) at hrel
+      have hop1Sub : ∀ q ∈ valQueries v ++
+          circuitPoseidonQueries env ((stepOp1 proj activeUnop kPair.1 vPtr).ops mOp1), q ∈ qs := by
+        intro q hq
+        rcases List.mem_append.mp hq with hq1 | hq2
+        · exact hstQs _ (by simp [stateQueries, controlQueries, exprQueries, hq1])
+        · exact hqsOp1 _ hq2
       have finishOk : ∀ v' : Lang.Val, Lang.evalOp1 co op v = .ok v' →
           op1Res.1.2.eval env = 0 ∧ evalShape (In := Ptr) env op1Res.1.1 = Lang.encodeVal v' →
-          PoseidonCollision ∨
+          HasLane1Collision qs ∨
             ∃ st', Lang.CEK.step? co ⟨.expr (.val v), sEnv, .unop op k'⟩ = some st' ∧
               stepOutMatchesState
                 (evalShape (In := StepOut) env ⟨op1Res.1.1, envPtr, kPair.2, op1Res.1.2⟩) st' := by
@@ -1312,7 +1175,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
         simp only [evalShape_stepOut, he0, zero_ne_one, ↓reduceIte, Lang.encodeControl, Lang.encodeExpr]
         exact ⟨hr, henv, hk'⟩
       have finishErr : Lang.evalOp1 co op v = .typeError → op1Res.1.2.eval env = 1 →
-          PoseidonCollision ∨
+          HasLane1Collision qs ∨
             ∃ st', Lang.CEK.step? co ⟨.expr (.val v), sEnv, .unop op k'⟩ = some st' ∧
               stepOutMatchesState
                 (evalShape (In := StepOut) env ⟨op1Res.1.1, envPtr, kPair.2, op1Res.1.2⟩) st' := by
@@ -1325,7 +1188,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
         cases v with
         | cons a d =>
           rcases hrel with hcol | hok
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hop1Sub)
           · exact finishOk a rfl hok
         | nil => exact finishOk .nil rfl hrel
         | _ => exact finishErr rfl hrel
@@ -1334,7 +1197,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
         cases v with
         | cons a d =>
           rcases hrel with hcol | hok
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hop1Sub)
           · exact finishOk d rfl hok
         | nil => exact finishOk .nil rfl hrel
         | _ => exact finishErr rfl hrel
@@ -1348,7 +1211,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
       | open_ =>
         cases v with
         | comm d | num d =>
-          obtain ⟨he0, ⟨sec, hcomm⟩, hvt, hnc, hsec0⟩ := hrel
+          obtain ⟨he0, ⟨sec, hcomm, hcommMem⟩, hvt, hnc, hsec0⟩ := hrel
           cases hco : co d with
           | some p' =>
             rcases p' with ⟨s', v'⟩
@@ -1358,7 +1221,8 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
                 Lang.poseidonCommHash s' (Lang.encodeVal v') := hcomm.trans hvalid.symm
             rcases poseidonCommHash_eq_imp_eq_or_collision heqH with ⟨_, hp⟩ | hcol
             · exact finishOk v' (by simp [Lang.evalOp1, hco]) ⟨he0, hp⟩
-            · exact Or.inl hcol
+            · exact Or.inl (HasLane1Collision.of_two (hop1Sub _ hcommMem)
+                (horQs _ (by simp [oracleStepQueries, hco])) hcol)
           | none =>
             refine Or.inr (Or.inr ⟨he0, fun hPool => ?_⟩)
             have hu64B : (evalShape (In := Ptr) env op1Res.1.1).tag = Tag.u64 →
@@ -1388,7 +1252,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
       | secret =>
         cases v with
         | comm d | num d =>
-          obtain ⟨he0, sec, payload, hcomm, hres, hvt, hnc, hsecEq⟩ := hrel
+          obtain ⟨he0, sec, payload, hcomm, hcommMem, hres, hvt, hnc, hsecEq⟩ := hrel
           cases hco : co d with
           | some p' =>
             rcases p' with ⟨s', v'⟩
@@ -1398,7 +1262,8 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
                 Lang.poseidonCommHash s' (Lang.encodeVal v') := hcomm.trans hvalid.symm
             rcases poseidonCommHash_eq_imp_eq_or_collision heqH with ⟨hsec, _⟩ | hcol
             · exact finishOk (.num s') (by simp [Lang.evalOp1, hco]) ⟨he0, by rw [hres, hsec]; rfl⟩
-            · exact Or.inl hcol
+            · exact Or.inl (HasLane1Collision.of_two (hop1Sub _ hcommMem)
+                (horQs _ (by simp [oracleStepQueries, hco])) hcol)
           | none =>
             refine Or.inr (Or.inr ⟨he0, fun hPool => ?_⟩)
             have hctrlTag : op1Res.1.1.tag.eval env = Tag.num :=
@@ -1435,7 +1300,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
       | comm =>
         apply liftSame
         cases v <;> first | exact finishOk _ rfl hrel | exact finishErr rfl hrel
-    · exact Or.inl hcol
+    · exact Or.inl (HasLane1Collision.of_two hkPairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
   | binop1 op a2 savedEnv k' =>
     apply liftSame
     have htag : cont.tag.eval env = Tag.binop1Cont := by simpa [Lang.encodeCont] using hcontTag
@@ -1477,9 +1342,9 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
             Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair]
           refine ⟨ha2, hsaved, ?_⟩
           rw [hopEq, show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv, hk']
-        · exact Or.inl hcol
-      · exact Or.inl hcol
-    · exact Or.inl hcol
+        · exact Or.inl (HasLane1Collision.of_two hu3PairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
+      · exact Or.inl (HasLane1Collision.of_two hu2PairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
+    · exact Or.inl (HasLane1Collision.of_two hkPairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
   | binop2 op v1 k' =>
     apply liftSame
     have htag : cont.tag.eval env = Tag.binop2Cont := by simpa [Lang.encodeCont] using hcontTag
@@ -1507,7 +1372,7 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
       · rw [h0, h1', h2', h3, h4, h5, h6, h7, hk, sub_self]
         simp only [weightedSumStepOut_cons_zero]
         rw [weightedSumStepOut_cons_one _ _ (by simp)]
-        have hrel := stepOp2_sound _ env activeB2 u2Pair.1 u2Pair.2 vPtr op v1 v
+        have hrel := stepOp2_sound mOp2 env activeB2 u2Pair.1 u2Pair.2 vPtr op v1 v
           hwf.2.2.1 hwf.1 hss.2.2.1 hss.1 hact1 hopEq hv1 hv hcOp2
         dsimp only at hrel
         cases hop : Lang.evalOp2 op v1 v with
@@ -1520,14 +1385,17 @@ theorem stepValCont_sound (proj : H → Store) (n : Nat) (env : Env VestaFp)
             refine ⟨Or.inl he0', ?_⟩
             simp only [evalShape_stepOut, he0', zero_ne_one, ↓reduceIte, Lang.encodeControl, Lang.encodeExpr]
             exact ⟨hr', henv, hk'⟩
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono fun q hq => hstQs _ <| by
+              rcases List.mem_append.mp hq with hq1 | hq2
+              · simp [stateQueries, contQueries, hq1]
+              · simp [stateQueries, controlQueries, exprQueries, hq2])
         | error =>
           rw [hop] at hrel
           have hrel' : op2Res.2.eval env = 1 := hrel
           refine Or.inr ⟨Lang.State.errorState, by simp [Lang.CEK.step?, hop], ?_⟩
           simp [stepOutMatchesState, hrel', IsBool]
-      · exact Or.inl hcol
-    · exact Or.inl hcol
+      · exact Or.inl (HasLane1Collision.of_two hu2PairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
+    · exact Or.inl (HasLane1Collision.of_two hkPairMem (hstQs _ (by simp [stateQueries, contQueries])) hcol)
 
 /-- Inactive-branch completeness of `stepValCont`: whenever `active = 0`, an honest witness ALWAYS
 satisfies all constraints AND sets `secU64Hash = 0`, for arbitrary inputs and any `h : H`. -/
@@ -1877,16 +1745,205 @@ private theorem stepOp2PtrPost_wellFormedCanon {opPtr v1 v2 res : Ptr VestaFp}
     · exact absurd h1 zero_ne_one
   exact absurd h1 zero_ne_one
 
-/-- Active-branch completeness of `stepValCont`: when `active = 1` on an encoded non-stutter
-state with `st.control = .expr (.val v)`, valid `co`, and ready `proj h`, an honest witness ALWAYS
-satisfies all constraints of `stepValCont`, produces a boolean `isErr` wire, produces a canonical
-`ctrl` pointer whenever `isErr = 0`, and bounds `secU64Hash` (`AUD-26`). -/
+private theorem checkWellFormedValPtr_encodeVal (what : String) (v : Lang.Val) :
+    checkWellFormedValPtr what (Lang.encodeVal v) = .ok (Lang.encodeVal v) := by
+  have hwf := encodeVal_wellFormedVal v
+  have htag : isValTag (Lang.encodeVal v).tag = true := by
+    rcases (tag_toNat_lt_8_iff _).mp hwf.1 with h | h | h | h | h | h | h | h <;>
+      simp [isValTag, h]
+  have hcan : isCanonicalPtr (Lang.encodeVal v) = true := by
+    unfold isCanonicalPtr
+    split_ifs with h1 h2
+    · exact beq_iff_eq.mpr (hwf.2.1 (beq_iff_eq.mp h1))
+    · exact decide_eq_true (hwf.2.2 (beq_iff_eq.mp h2))
+    · rfl
+  simp [checkWellFormedValPtr, isWellFormedValPtr, htag, hcan]
+
+private theorem evalPtrOp1_matches_evalOp1 (store : Store) (co : Lang.CommOracle)
+    (op : Lang.Op1) (v : Lang.Val)
+    (hcons : (op = .car ∨ op = .cdr) → ∀ a d, v = .cons a d →
+      storeHasPair store (Lang.encodeVal a) (Lang.encodeVal d))
+    (hcomm : (op = .open_ ∨ op = .secret) → ∀ d, (v = .comm d ∨ v = .num d) →
+      ∃ s v', co d = some (s, v') ∧ store.comms[d]? = some (s, Lang.encodeVal v')) :
+    match evalPtrOp1 store (op1Ptr op) (Lang.encodeVal v) with
+    | .ok (some (res', _)) => ∃ v', Lang.evalOp1 co op v = .ok v' ∧ res' = Lang.encodeVal v'
+    | .ok none => Lang.evalOp1 co op v = .typeError
+    | .error _ => False := by
+  cases op with
+  | car =>
+    have htag : (op1Ptr .car).tag = Tag.op := rfl
+    have hc : (op1Ptr .car).hash.toNat = 0 := by
+      simp [op1Ptr, Lang.Op1.code]; exact vestaFp_ofNat_toNat_of_lt (by decide)
+    unfold evalPtrOp1
+    rw [htag, hc]
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | nil =>
+      simp only [Lang.encodeVal, nilPtr, beq_self_eq_true, ↓reduceIte]
+      exact ⟨.nil, rfl, rfl⟩
+    | cons a d =>
+      have hne : (Tag.cons == Tag.nil) = false := by decide
+      have hp : store.pairs[Lang.hashPair (Lang.encodeVal a) (Lang.encodeVal d)]? =
+          some (Lang.encodeVal a, Lang.encodeVal d) := hcons (Or.inl rfl) a d rfl
+      simp only [Lang.encodeVal, hne, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
+        unpair, hp, bind, Except.bind, checkWellFormedValPtr_encodeVal]
+      exact ⟨a, rfl, rfl⟩
+    | sym _ | num _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
+      rfl
+  | cdr =>
+    have htag : (op1Ptr .cdr).tag = Tag.op := rfl
+    have hc : (op1Ptr .cdr).hash.toNat = 1 := by
+      simp [op1Ptr, Lang.Op1.code]; exact vestaFp_ofNat_toNat_of_lt (by decide)
+    unfold evalPtrOp1
+    rw [htag, hc]
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | nil =>
+      simp only [Lang.encodeVal, nilPtr, beq_self_eq_true, ↓reduceIte]
+      exact ⟨.nil, rfl, rfl⟩
+    | cons a d =>
+      have hne : (Tag.cons == Tag.nil) = false := by decide
+      have hp : store.pairs[Lang.hashPair (Lang.encodeVal a) (Lang.encodeVal d)]? =
+          some (Lang.encodeVal a, Lang.encodeVal d) := hcons (Or.inr rfl) a d rfl
+      simp only [Lang.encodeVal, hne, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
+        unpair, hp, bind, Except.bind, checkWellFormedValPtr_encodeVal]
+      exact ⟨d, rfl, rfl⟩
+    | sym _ | num _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
+      rfl
+  | atom =>
+    have htag : (op1Ptr .atom).tag = Tag.op := rfl
+    have hc : (op1Ptr .atom).hash.toNat = 2 := by
+      simp [op1Ptr, Lang.Op1.code]; exact vestaFp_ofNat_toNat_of_lt (by decide)
+    unfold evalPtrOp1
+    rw [htag, hc]
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | cons _ _ =>
+      simp only [Lang.encodeVal, beq_self_eq_true, ↓reduceIte]
+      exact ⟨.nil, rfl, rfl⟩
+    | nil =>
+      have hne : (Tag.nil == Tag.cons) = false := by decide
+      simp only [Lang.encodeVal, nilPtr, hne, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨.sym "t", rfl, rfl⟩
+    | sym _ | num _ | u64 _ | comm _ | closure _ _ | recClosure _ _ =>
+      simp only [Lang.encodeVal, nilPtr]; split_ifs
+      · exact absurd ‹_› (by decide)
+      · exact ⟨.sym "t", rfl, rfl⟩
+  | commit =>
+    have htag : (op1Ptr .commit).tag = Tag.op := rfl
+    have hc : (op1Ptr .commit).hash.toNat = 3 := by
+      simp [op1Ptr, Lang.Op1.code]; exact vestaFp_ofNat_toNat_of_lt (by decide)
+    unfold evalPtrOp1
+    rw [htag, hc]
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, Store.internComm]
+    exact ⟨.comm (Lang.commitHash 0 v), rfl, rfl⟩
+  | open_ =>
+    have htag : (op1Ptr .open_).tag = Tag.op := rfl
+    have hc : (op1Ptr .open_).hash.toNat = 4 := by
+      simp [op1Ptr, Lang.Op1.code]; exact vestaFp_ofNat_toNat_of_lt (by decide)
+    unfold evalPtrOp1
+    rw [htag, hc]
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | comm d =>
+      obtain ⟨s, v', hco, hst⟩ := hcomm (Or.inl rfl) d (Or.inl rfl)
+      simp only [Lang.encodeVal, beq_self_eq_true, Bool.true_or, ↓reduceIte,
+        openComm, hst, bind, Except.bind, checkWellFormedValPtr_encodeVal]
+      exact ⟨v', by simp [Lang.evalOp1, hco], rfl⟩
+    | num d =>
+      obtain ⟨s, v', hco, hst⟩ := hcomm (Or.inl rfl) d (Or.inr rfl)
+      simp only [Lang.encodeVal, beq_self_eq_true, Bool.or_true, ↓reduceIte,
+        openComm, hst, bind, Except.bind, checkWellFormedValPtr_encodeVal]
+      exact ⟨v', by simp [Lang.evalOp1, hco], rfl⟩
+    | nil | cons _ _ | sym _ | u64 _ | closure _ _ | recClosure _ _ =>
+      rfl
+  | secret =>
+    have htag : (op1Ptr .secret).tag = Tag.op := rfl
+    have hc : (op1Ptr .secret).hash.toNat = 5 := by
+      simp [op1Ptr, Lang.Op1.code]; exact vestaFp_ofNat_toNat_of_lt (by decide)
+    unfold evalPtrOp1
+    rw [htag, hc]
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | comm d =>
+      obtain ⟨s, v', hco, hst⟩ := hcomm (Or.inr rfl) d (Or.inl rfl)
+      simp only [Lang.encodeVal, beq_self_eq_true, Bool.true_or, ↓reduceIte,
+        openComm, hst, bind, Except.bind, checkWellFormedValPtr_encodeVal]
+      exact ⟨.num s, by simp [Lang.evalOp1, hco], rfl⟩
+    | num d =>
+      obtain ⟨s, v', hco, hst⟩ := hcomm (Or.inr rfl) d (Or.inr rfl)
+      simp only [Lang.encodeVal, beq_self_eq_true, Bool.or_true, ↓reduceIte,
+        openComm, hst, bind, Except.bind, checkWellFormedValPtr_encodeVal]
+      exact ⟨.num s, by simp [Lang.evalOp1, hco], rfl⟩
+    | nil | cons _ _ | sym _ | u64 _ | closure _ _ | recClosure _ _ =>
+      rfl
+  | num =>
+    have htag : (op1Ptr .num).tag = Tag.op := rfl
+    have hc : (op1Ptr .num).hash.toNat = 6 := by
+      simp [op1Ptr, Lang.Op1.code]; exact vestaFp_ofNat_toNat_of_lt (by decide)
+    unfold evalPtrOp1
+    rw [htag, hc]
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | num n =>
+      simp only [Lang.encodeVal, beq_self_eq_true, Bool.true_or, ↓reduceIte]
+      exact ⟨.num n, rfl, rfl⟩
+    | u64 u =>
+      simp only [Lang.encodeVal, beq_self_eq_true, Bool.or_true, Bool.true_or, ↓reduceIte]
+      exact ⟨.num (VestaFp.ofNat u.toNat), rfl, rfl⟩
+    | comm d =>
+      simp only [Lang.encodeVal, beq_self_eq_true, Bool.or_true, ↓reduceIte]
+      exact ⟨.num d, rfl, rfl⟩
+    | nil | cons _ _ | sym _ | closure _ _ | recClosure _ _ =>
+      rfl
+  | u64 =>
+    have htag : (op1Ptr .u64).tag = Tag.op := rfl
+    have hc : (op1Ptr .u64).hash.toNat = 7 := by
+      simp [op1Ptr, Lang.Op1.code]; exact vestaFp_ofNat_toNat_of_lt (by decide)
+    unfold evalPtrOp1
+    rw [htag, hc]
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | u64 u =>
+      simp only [Lang.encodeVal, beq_self_eq_true, ↓reduceIte]
+      exact ⟨.u64 u, rfl, rfl⟩
+    | num n =>
+      have hne : (Tag.num == Tag.u64) = false := by decide
+      simp only [Lang.encodeVal, hne, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true]
+      exact ⟨.u64 (UInt64.ofNat n.toNat), rfl, rfl⟩
+    | nil | cons _ _ | sym _ | comm _ | closure _ _ | recClosure _ _ =>
+      rfl
+  | comm =>
+    have htag : (op1Ptr .comm).tag = Tag.op := rfl
+    have hc : (op1Ptr .comm).hash.toNat = 8 := by
+      simp [op1Ptr, Lang.Op1.code]; exact vestaFp_ofNat_toNat_of_lt (by decide)
+    unfold evalPtrOp1
+    rw [htag, hc]
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | comm d =>
+      simp only [Lang.encodeVal, beq_self_eq_true, Bool.true_or, ↓reduceIte]
+      exact ⟨.comm d, rfl, rfl⟩
+    | num n =>
+      simp only [Lang.encodeVal, beq_self_eq_true, Bool.or_true, ↓reduceIte]
+      exact ⟨.comm n, rfl, rfl⟩
+    | nil | cons _ _ | sym _ | u64 _ | closure _ _ | recClosure _ _ =>
+      rfl
+
+/-- Active-branch completeness of `stepValCont` (`AUD-26`, `AUD-27`): when `active = 1` on an
+encoded non-stutter state with `st.control = .expr (.val v)`, valid `co`, and ready `proj h`, an
+honest witness ALWAYS satisfies all constraints of `stepValCont`, matches `CEK.step? co st`
+directly (up to `eq` collision on distinct values), produces a boolean `isErr` wire, produces a
+canonical `ctrl` pointer whenever `isErr = 0`, and bounds `secU64Hash`. -/
 theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env : Env VestaFp)
     (active : Lin VestaFp) (vPtr envPtr cont : Ptr (Lin VestaFp))
     (co : Lang.CommOracle) (hCoValid : co.Valid)
-    (v : Lang.Val) (k : Lang.Cont)
+    (v : Lang.Val) (sEnv : Lang.Env) (k : Lang.Cont)
+    (hwfV : Lang.Val.WellFormed v) (hssV : Val.ShortSyms v)
+    (hwfK : Cont.WellFormed k) (hssK : Cont.ShortSyms k)
     (hk_ne : k ≠ .terminal ∧ k ≠ .error)
     (hv : evalShape (In := Ptr) env vPtr = Lang.encodeVal v)
+    (henv : evalShape (In := Ptr) env envPtr = Lang.encodeEnv sEnv)
     (hcont : evalShape (In := Ptr) env cont = Lang.encodeCont k)
     (hact1 : active.eval env = 1)
     (hstore : ValContStoreReady (proj h) co v k)
@@ -1894,6 +1951,9 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
     ConstraintsHold env ((stepValCont proj active vPtr envPtr cont).ops n) ∧
       let out := evalShape (In := Both StepOut Single) env
         ((stepValCont proj active vPtr envPtr cont).output n)
+      (HasLane1Collision (eqStepQueries ⟨.expr (.val v), sEnv, k⟩) ∨
+        ∃ st', Lang.CEK.step? co ⟨.expr (.val v), sEnv, k⟩ = some st' ∧
+          stepOutMatchesState out.1 st') ∧
       IsBool out.1.isErr ∧
       (out.1.isErr = 0 → Ptr.WellFormedCanon out.1.ctrl) ∧
       out.2.toNat < 2 ^ 64 ∧
@@ -1902,6 +1962,9 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
   simp only [honest_scope, constraintsHold_scope, output_scope] at hh ⊢
   let P : StepOut (Lin VestaFp) × Lin VestaFp → Prop := fun res =>
     let out := evalShape (In := Both StepOut Single) env res
+    (HasLane1Collision (eqStepQueries ⟨.expr (.val v), sEnv, k⟩) ∨
+      ∃ st', Lang.CEK.step? co ⟨.expr (.val v), sEnv, k⟩ = some st' ∧
+        stepOutMatchesState out.1 st') ∧
     IsBool out.1.isErr ∧
     (out.1.isErr = 0 → Ptr.WellFormedCanon out.1.ctrl) ∧
     out.2.toNat < 2 ^ 64 ∧
@@ -2292,7 +2355,7 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
   set op1Res := (stepOp1 proj activeUnop kPair.1 vPtr).output _
   have hh := hh.2
   -- binop2Cont
-  refine bind_honest_both (P := P) (x := (active, isBinop2Cont)) hAnd hh ⟨Or.inr hact1, hB2B⟩ trivial fun activeB2 _ hactiveB2 hh => ?_
+  refine bind_honest_both (P := P) (x := (active, isBinop2Cont)) hAnd hh ⟨Or.inr hact1, hB2B⟩ trivial fun activeB2 mOp2 hactiveB2 hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hactiveB2
   have hop2Pre : (stepOp2PtrSpec (H := H)).pre
       (evalShape (In := Quad Single Ptr Ptr Ptr) env (activeB2, u2Pair.1, u2Pair.2, vPtr)) := by
@@ -2319,8 +2382,15 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         rw [hcontTag]; simp [Lang.encodeCont, outermostPtr, terminalPtr, errorContPtr, tag_ne_of_toNat_ne]
       have h0 : activeB2.eval env = 0 := by simp [hactiveB2, hisBinop2Cont, ht]
       exact absurd (h0.symm.trans h1) zero_ne_one
-  refine bind_honest_both (P := P) (x := (activeB2, u2Pair.1, u2Pair.2, vPtr))
-    (stepOp2Ptr_implements (H := H)) hh hop2Pre trivial fun op2Res _ hop2Post hh => ?_
+  rw [Circuit.honest_bind_eq] at hh
+  have hcOp2 := stepOp2Ptr_complete (H := H) mOp2 h env (activeB2, u2Pair.1, u2Pair.2, vPtr)
+    hop2Pre trivial hh.1
+  have hop2Post := stepOp2Ptr_sound (H := H) mOp2 env (activeB2, u2Pair.1, u2Pair.2, vPtr)
+    hop2Pre hcOp2
+  rw [Circuit.constraintsHold_bind_eq, Circuit.output_bind_eq]
+  refine (fun hrest : ConstraintsHold env _ ∧ P _ => ⟨⟨hcOp2, hrest.1⟩, hrest.2⟩) ?_
+  set op2Res := (stepOp2 activeB2 u2Pair.1 u2Pair.2 vPtr).output mOp2
+  have hh := hh.2
   have hop2ErrB : IsBool (op2Res.2.eval env) := hop2Post.1
   -- Shared hash #1
   refine bind_honest_both (P := P) (x := (isFuncCont, fnIsRecClos)) hAnd hh
@@ -2328,23 +2398,23 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hfuncRecClos
   have hFuncRecB : IsBool (funcRecClos.eval env) := by rw [hfuncRecClos]; split_ifs <;> simp [IsBool]
   refine bind_honest_both (P := P) (x := (funcRecClos, kPair.1, vPtr))
-    (selectPtr_implements (H := H)) hh hFuncRecB trivial fun h1A0 _ _ hh => ?_
+    (selectPtr_implements (H := H)) hh hFuncRecB trivial fun h1A0 _ hh1A0 hh => ?_
   refine bind_honest_both (P := P) (x := (isBinop1Cont, u2Pair.1, h1A0))
-    (selectPtr_implements (H := H)) hh hB1B trivial fun h1A _ _ hh => ?_
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h1A _ hh1A hh => ?_
   refine bind_honest_both (P := P) (x := (isArgCont, kPair.2, u2Pair.2))
-    (selectPtr_implements (H := H)) hh hArgB trivial fun h1B0 _ _ hh => ?_
+    (selectPtr_implements (H := H)) hh hArgB trivial fun h1B0 _ hh1B0 hh => ?_
   refine bind_honest_both (P := P) (x := (isBinop1Cont, vPtr, h1B0))
-    (selectPtr_implements (H := H)) hh hB1B trivial fun h1B _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (h1A, h1B)) hHash hh trivial trivial fun h1 _ _ hh => ?_
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h1B _ hh1B hh => ?_
+  refine bind_honest_both (P := P) (x := (h1A, h1B)) hHash hh trivial trivial fun h1 _ hh1 hh => ?_
   -- Shared hash #2
   refine bind_honest_both (P := P) (x := (isBinop1Cont, ⟨.const Tag.pair, h1⟩, vPtr))
-    (selectPtr_implements (H := H)) hh hB1B trivial fun h2A _ _ hh => ?_
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h2A _ hh2A hh => ?_
   refine bind_honest_both (P := P) (x := (isBinop1Cont, u3Pair.2, ⟨.const Tag.envCons, h1⟩))
-    (selectPtr_implements (H := H)) hh hB1B trivial fun h2B _ _ hh => ?_
-  refine bind_honest_both (P := P) (x := (h2A, h2B)) hHash hh trivial trivial fun h2 _ _ hh => ?_
+    (selectPtr_implements (H := H)) hh hB1B trivial fun h2B _ hh2B hh => ?_
+  refine bind_honest_both (P := P) (x := (h2A, h2B)) hHash hh trivial trivial fun h2 _ hh2 hh => ?_
   -- funcCont new env hash
   refine bind_honest_both (P := P) (x := (fnIsClos, h1, h2))
-    (select_implements (F := VestaFp) (H := H)) hh hfnClosB trivial fun fnNewEnvH _ _ hh => ?_
+    (select_implements (F := VestaFp) (H := H)) hh hfnClosB trivial fun fnNewEnvH _ hfnNewEnvH hh => ?_
   -- final caseSelectOneHotStepOut + pure (out, secU64Hash)
   refine bind_honest_both (P := P) (caseSelectOneHotStepOut_implements (H := H)) hh
     (valCont_cases_sum_one (H := H) env isOutermost isArgCont isFuncCont isLetCont
@@ -2356,6 +2426,10 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
   dsimp only
   simp only [caseSelectOneHotStepOutSpec, evalShape_listOf_stepOutCase,
     List.map_cons, List.map_nil, Lin.eval_sub, Lin.eval_one] at hSelPost
+  simp only [selectPtrSpec, selectSpec, poseidonHashPtrsCompactSpec, evalShape_both,
+    evalShape_single, evalShape_ptr, Lin.eval_const]
+    at hh1A0 hh1A hh1B0 hh1B hh1 hh2A hh2B hh2 hfnNewEnvH
+  have hvTag : vPtr.tag.eval env = (Lang.encodeVal v).tag := congrArg Ptr.tag hv
   have hfnErrB : IsBool (1 - (fnIsClos.eval env + fnIsRecClos.eval env)) := by
     rw [hfnIsClos, hfnIsRecClos]; exact isBool_one_sub (isBool_closSum _)
   have hnotUnopSec0 : cont.tag.eval env ≠ Tag.unopCont → op1Res.2.eval env = 0 := by
@@ -2375,9 +2449,13 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisBinop1Cont, hisBinop2Cont, hknownCont, ht, tag_ne_of_toNat_ne]
       exact weightedSumStepOut_cons_one _ _ (by simp)
     rw [hsel, hsec0]
-    simp only [evalShape_stepOut, Lin.eval_zero]
-    refine ⟨IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
-    rw [hv]; exact (encodeVal_wellFormedVal v).2
+    refine ⟨Or.inr ⟨⟨.expr (.val v), [], .terminal⟩, rfl, Or.inl (by simp [evalShape_stepOut]), ?_⟩,
+      IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
+    · simp only [evalShape_stepOut, evalShape_envEmptyPtrLin, evalShape_terminalPtrLin,
+        Lin.eval_zero, zero_ne_one, ↓reduceIte, Lang.encodeControl, Lang.encodeExpr,
+        Lang.encodeEnv, Lang.encodeCont]
+      exact ⟨hv, trivial, trivial⟩
+    · simp only [evalShape_stepOut]; rw [hv]; exact (encodeVal_wellFormedVal v).2
   | lookup _ _ =>
     have ht : cont.tag.eval env = Tag.lookupCont := by simpa [Lang.encodeCont] using hcontTag
     have hsec0 : op1Res.2.eval env = 0 := hnotUnopSec0 (by rw [ht]; exact tag_ne_of_toNat_ne (by decide))
@@ -2387,8 +2465,9 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisBinop1Cont, hisBinop2Cont, hknownCont, ht, tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
       exact weightedSumStepOut_cons_one _ _ (by simp)
     rw [hsel, hsec0]
-    simp only [evalShape_stepOut, errorStepOut, Lin.eval_one]
-    exact ⟨IsBool.one, fun h => absurd h one_ne_zero, by decide, fun h => absurd rfl h⟩
+    refine ⟨Or.inr ⟨Lang.State.errorState, rfl, ?_⟩, IsBool.one, fun h => absurd h one_ne_zero,
+      by decide, fun h => absurd rfl h⟩
+    simp [stepOutMatchesState, errorStepOut, IsBool]
   | arg argE savedEnv k' =>
     have ht : cont.tag.eval env = Tag.argCont := by simpa [Lang.encodeCont] using hcontTag
     have hsec0 : op1Res.2.eval env = 0 := hnotUnopSec0 (by rw [ht]; exact tag_ne_of_toNat_ne (by decide))
@@ -2398,11 +2477,15 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
     have hu2 : activeU2.eval env = 1 := by
       simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
         hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
-    have ⟨hp1, _⟩ := hkPairOut (Lang.mkPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv))
+    have h1' : isArgCont.eval env = 1 := by simp [hisArgCont, ht]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, ht, tag_ne_of_toNat_ne]
+    have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, ht, tag_ne_of_toNat_ne]
+    have hfr0 : funcRecClos.eval env = 0 := by simp [hfuncRecClos, h2']
+    have ⟨hp1, hk'⟩ := hkPairOut (Lang.mkPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv))
       (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
     have hp1h : kPair.1.hash.eval env = Lang.hashPair (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv) :=
       congrArg Ptr.hash hp1
-    have ⟨harg, _⟩ := hu2PairOut (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv) hu2
+    have ⟨harg, hsaved⟩ := hu2PairOut (Lang.encodeExpr argE) (Lang.encodeEnv savedEnv) hu2
       (by rw [hp1h]; exact hstore.2)
     have hsel : evalShape (In := StepOut) env out =
         evalShape (In := StepOut) env ⟨u2Pair.1, u2Pair.2, ⟨.const Tag.funcCont, h1⟩, 0⟩ := by
@@ -2411,16 +2494,25 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisBinop1Cont, hisBinop2Cont, hknownCont, ht, tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
       exact weightedSumStepOut_cons_one _ _ (by simp)
     rw [hsel, hsec0]
-    simp only [evalShape_stepOut, Lin.eval_zero]
-    refine ⟨IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
-    rw [harg]; exact encodeControl_wellFormedCanon (.expr argE)
+    refine ⟨Or.inr ⟨⟨.expr argE, savedEnv, .func v k'⟩, rfl, Or.inl (by simp [evalShape_stepOut]), ?_⟩,
+      IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
+    · simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_zero, Lin.eval_const, zero_ne_one,
+        ↓reduceIte, hh1, hh1A, hh1A0, hh1B, hh1B0, hfr0, h1', h6,
+        Lang.encodeControl, Lang.encodeCont, Lang.hashPair]
+      exact ⟨harg, hsaved, by
+        rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv,
+          show (⟨kPair.2.tag.eval env, kPair.2.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeCont k' from hk']⟩
+    · simp only [evalShape_stepOut]; rw [harg]; exact encodeControl_wellFormedCanon (.expr argE)
   | func fnVal k' =>
     have ht : cont.tag.eval env = Tag.funcCont := by simpa [Lang.encodeCont] using hcontTag
     have hsec0 : op1Res.2.eval env = 0 := hnotUnopSec0 (by rw [ht]; exact tag_ne_of_toNat_ne (by decide))
     have hu1 : activeUnconsCont.eval env = 1 := by
       simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
         hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
-    have ⟨hfnEq, _⟩ := hkPairOut (Lang.encodeVal fnVal) (Lang.encodeCont k') hu1
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, ht, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 1 := by simp [hisFuncCont, ht]
+    have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, ht, tag_ne_of_toNat_ne]
+    have ⟨hfnEq, hk'⟩ := hkPairOut (Lang.encodeVal fnVal) (Lang.encodeCont k') hu1
       (by rw [hcontHash]; exact hstore.1)
     have hft : kPair.1.tag.eval env = (Lang.encodeVal fnVal).tag := congrArg Ptr.tag hfnEq
     have hfh : kPair.1.hash.eval env = (Lang.encodeVal fnVal).hash := congrArg Ptr.hash hfnEq
@@ -2432,31 +2524,77 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisBinop1Cont, hisBinop2Cont, hknownCont, ht, tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
       exact weightedSumStepOut_cons_one _ _ (by simp)
     rw [hsel, hsec0]
-    simp only [evalShape_stepOut, Lin.eval_sub, Lin.eval_add, Lin.eval_one]
-    refine ⟨hfnErrB, fun herr0 => ?_, by decide, fun h => absurd rfl h⟩
-    cases fnVal with
-    | closure body cEnv =>
-      have hu2 : activeU2.eval env = 1 := by
-        simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
-          hisIfCont, hisBinop1Cont, hisBinop2Cont, hfnIsClos, hfnIsRecClos, ht, hft,
-          Lang.encodeVal, tag_ne_of_toNat_ne]
-      have ⟨hbody, _⟩ := hu2PairOut (Lang.encodeExpr body) (Lang.encodeEnv cEnv) hu2
-        (by rw [hfh]; exact hstore.2.1 body cEnv rfl)
-      rw [hbody]; exact encodeControl_wellFormedCanon (.expr body)
-    | recClosure fnBody cEnv =>
-      have hu2 : activeU2.eval env = 1 := by
-        simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
-          hisIfCont, hisBinop1Cont, hisBinop2Cont, hfnIsClos, hfnIsRecClos, ht, hft,
-          Lang.encodeVal, tag_ne_of_toNat_ne, tag_closure_ne_recClosure.symm]
-      have ⟨hbody, _⟩ := hu2PairOut (Lang.encodeExpr fnBody) (Lang.encodeEnv cEnv) hu2
-        (by rw [hfh]; exact hstore.2.2 fnBody cEnv rfl)
-      rw [hbody]; exact encodeControl_wellFormedCanon (.expr fnBody)
-    | nil | cons _ _ | sym _ | num _ | u64 _ | comm _ =>
-      have hnc : kPair.1.tag.eval env ≠ Tag.closure := by
-        rw [hft]; simp [Lang.encodeVal, nilPtr, tag_ne_of_toNat_ne]
-      have hnr : kPair.1.tag.eval env ≠ Tag.recClosure := by
-        rw [hft]; simp [Lang.encodeVal, nilPtr, tag_ne_of_toNat_ne]
-      simp [hfnIsClos, hfnIsRecClos, hnc, hnr] at herr0
+    refine ⟨Or.inr ?_, hfnErrB, fun herr0 => ?_, by decide, fun h => absurd rfl h⟩
+    · cases fnVal with
+      | closure body cEnv =>
+        have hc1 : fnIsClos.eval env = 1 := by simp [hfnIsClos, hft, Lang.encodeVal]
+        have hr0 : fnIsRecClos.eval env = 0 := by simp [hfnIsRecClos, hft, Lang.encodeVal, tag_closure_ne_recClosure]
+        have hu2 : activeU2.eval env = 1 := by
+          simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+            hisIfCont, hisBinop1Cont, hisBinop2Cont, hfnIsClos, hfnIsRecClos, ht, hft,
+            Lang.encodeVal, tag_ne_of_toNat_ne]
+        have hfr0 : funcRecClos.eval env = 0 := by simp [hfuncRecClos, hr0]
+        have ⟨hbody, hcenv⟩ := hu2PairOut (Lang.encodeExpr body) (Lang.encodeEnv cEnv) hu2
+          (by rw [hfh]; exact hstore.2.1 body cEnv rfl)
+        refine ⟨⟨.expr body, v :: cEnv, k'⟩, rfl, by simp [evalShape_stepOut, hc1, hr0, IsBool], ?_⟩
+        simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_sub, Lin.eval_add, Lin.eval_one,
+          Lin.eval_const, hc1, hr0, add_zero, sub_self, zero_ne_one, ↓reduceIte, hfnNewEnvH,
+          hh1, hh1A, hh1A0, hh1B, hh1B0, hfr0, h1', h6,
+          Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
+        exact ⟨hbody, by
+          rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv,
+            show (⟨u2Pair.2.tag.eval env, u2Pair.2.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeEnv cEnv from hcenv], hk'⟩
+      | recClosure fnBody cEnv =>
+        have hc0 : fnIsClos.eval env = 0 := by simp [hfnIsClos, hft, Lang.encodeVal, tag_closure_ne_recClosure.symm]
+        have hr1 : fnIsRecClos.eval env = 1 := by simp [hfnIsRecClos, hft, Lang.encodeVal]
+        have hu2 : activeU2.eval env = 1 := by
+          simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+            hisIfCont, hisBinop1Cont, hisBinop2Cont, hfnIsClos, hfnIsRecClos, ht, hft,
+            Lang.encodeVal, tag_ne_of_toNat_ne, tag_closure_ne_recClosure.symm]
+        have hfr1 : funcRecClos.eval env = 1 := by simp [hfuncRecClos, h2', hr1]
+        have ⟨hbody, hrenv⟩ := hu2PairOut (Lang.encodeExpr fnBody) (Lang.encodeEnv cEnv) hu2
+          (by rw [hfh]; exact hstore.2.2 fnBody cEnv rfl)
+        refine ⟨⟨.expr fnBody, v :: .recClosure fnBody cEnv :: cEnv, k'⟩, rfl,
+          by simp [evalShape_stepOut, hc0, hr1, IsBool], ?_⟩
+        simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_sub, Lin.eval_add, Lin.eval_one,
+          Lin.eval_const, hc0, hr1, zero_add, sub_self, zero_ne_one, ↓reduceIte, hfnNewEnvH,
+          hh2, hh2A, hh2B, hh1, hh1A, hh1A0, hh1B, hh1B0, hfr1, h1', h6,
+          Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
+        refine ⟨hbody, ?_, hk'⟩
+        rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv,
+          show (⟨kPair.1.tag.eval env, kPair.1.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal (.recClosure fnBody cEnv) from hfnEq,
+          show (⟨u2Pair.2.tag.eval env, u2Pair.2.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeEnv cEnv from hrenv]
+      | nil | cons _ _ | sym _ | num _ | u64 _ | comm _ =>
+        have hc0 : fnIsClos.eval env = 0 := by
+          rw [hfnIsClos, hft]; simp [tag_ne_of_toNat_ne, Lang.encodeVal, nilPtr]
+        have hr0 : fnIsRecClos.eval env = 0 := by
+          rw [hfnIsRecClos, hft]; simp [tag_ne_of_toNat_ne, Lang.encodeVal, nilPtr]
+        refine ⟨Lang.State.errorState, rfl, ?_⟩
+        simp [stepOutMatchesState, hc0, hr0, IsBool]
+    · simp only [evalShape_stepOut, Lin.eval_sub, Lin.eval_add, Lin.eval_one] at herr0 ⊢
+      cases fnVal with
+      | closure body cEnv =>
+        have hu2 : activeU2.eval env = 1 := by
+          simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+            hisIfCont, hisBinop1Cont, hisBinop2Cont, hfnIsClos, hfnIsRecClos, ht, hft,
+            Lang.encodeVal, tag_ne_of_toNat_ne]
+        have ⟨hbody, _⟩ := hu2PairOut (Lang.encodeExpr body) (Lang.encodeEnv cEnv) hu2
+          (by rw [hfh]; exact hstore.2.1 body cEnv rfl)
+        rw [hbody]; exact encodeControl_wellFormedCanon (.expr body)
+      | recClosure fnBody cEnv =>
+        have hu2 : activeU2.eval env = 1 := by
+          simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+            hisIfCont, hisBinop1Cont, hisBinop2Cont, hfnIsClos, hfnIsRecClos, ht, hft,
+            Lang.encodeVal, tag_ne_of_toNat_ne, tag_closure_ne_recClosure.symm]
+        have ⟨hbody, _⟩ := hu2PairOut (Lang.encodeExpr fnBody) (Lang.encodeEnv cEnv) hu2
+          (by rw [hfh]; exact hstore.2.2 fnBody cEnv rfl)
+        rw [hbody]; exact encodeControl_wellFormedCanon (.expr fnBody)
+      | nil | cons _ _ | sym _ | num _ | u64 _ | comm _ =>
+        have hnc : kPair.1.tag.eval env ≠ Tag.closure := by
+          rw [hft]; simp [Lang.encodeVal, nilPtr, tag_ne_of_toNat_ne]
+        have hnr : kPair.1.tag.eval env ≠ Tag.recClosure := by
+          rw [hft]; simp [Lang.encodeVal, nilPtr, tag_ne_of_toNat_ne]
+        simp [hfnIsClos, hfnIsRecClos, hnc, hnr] at herr0
   | let_ body savedEnv k' =>
     have ht : cont.tag.eval env = Tag.letCont := by simpa [Lang.encodeCont] using hcontTag
     have hsec0 : op1Res.2.eval env = 0 := hnotUnopSec0 (by rw [ht]; exact tag_ne_of_toNat_ne (by decide))
@@ -2466,11 +2604,15 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
     have hu2 : activeU2.eval env = 1 := by
       simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
         hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
-    have ⟨hp1, _⟩ := hkPairOut (Lang.mkPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv))
+    have h1' : isArgCont.eval env = 0 := by simp [hisArgCont, ht, tag_ne_of_toNat_ne]
+    have h2' : isFuncCont.eval env = 0 := by simp [hisFuncCont, ht, tag_ne_of_toNat_ne]
+    have h6 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, ht, tag_ne_of_toNat_ne]
+    have hfr0 : funcRecClos.eval env = 0 := by simp [hfuncRecClos, h2']
+    have ⟨hp1, hk'⟩ := hkPairOut (Lang.mkPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv))
       (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
     have hp1h : kPair.1.hash.eval env = Lang.hashPair (Lang.encodeExpr body) (Lang.encodeEnv savedEnv) :=
       congrArg Ptr.hash hp1
-    have ⟨hbody, _⟩ := hu2PairOut (Lang.encodeExpr body) (Lang.encodeEnv savedEnv) hu2
+    have ⟨hbody, hsaved⟩ := hu2PairOut (Lang.encodeExpr body) (Lang.encodeEnv savedEnv) hu2
       (by rw [hp1h]; exact hstore.2)
     have hsel : evalShape (In := StepOut) env out =
         evalShape (In := StepOut) env ⟨u2Pair.1, ⟨.const Tag.envCons, h1⟩, kPair.2, 0⟩ := by
@@ -2479,9 +2621,15 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisBinop1Cont, hisBinop2Cont, hknownCont, ht, tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
       exact weightedSumStepOut_cons_one _ _ (by simp)
     rw [hsel, hsec0]
-    simp only [evalShape_stepOut, Lin.eval_zero]
-    refine ⟨IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
-    rw [hbody]; exact encodeControl_wellFormedCanon (.expr body)
+    refine ⟨Or.inr ⟨⟨.expr body, v :: savedEnv, k'⟩, rfl, Or.inl (by simp [evalShape_stepOut]), ?_⟩,
+      IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
+    · simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_zero, Lin.eval_const, zero_ne_one,
+        ↓reduceIte, hh1, hh1A, hh1A0, hh1B, hh1B0, hfr0, h1', h6,
+        Lang.encodeControl, Lang.encodeEnv, Lang.hashPair]
+      exact ⟨hbody, by
+        rw [show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv,
+          show (⟨u2Pair.2.tag.eval env, u2Pair.2.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeEnv savedEnv from hsaved], hk'⟩
+    · simp only [evalShape_stepOut]; rw [hbody]; exact encodeControl_wellFormedCanon (.expr body)
   | if_ t e savedEnv k' =>
     have ht : cont.tag.eval env = Tag.ifCont := by simpa [Lang.encodeCont] using hcontTag
     have hsec0 : op1Res.2.eval env = 0 := hnotUnopSec0 (by rw [ht]; exact tag_ne_of_toNat_ne (by decide))
@@ -2493,13 +2641,13 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
     have hu3 : activeU3.eval env = 1 := by
       simp [hactiveU3, hact1, hisIfCont, hisBinop1Cont, ht, tag_ne_of_toNat_ne]
-    have ⟨hp1, _⟩ := hkPairOut
+    have ⟨hp1, hk'⟩ := hkPairOut
       (Lang.mkPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv))
       (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
     have hp1h : kPair.1.hash.eval env =
         Lang.hashPair (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e)) (Lang.encodeEnv savedEnv) :=
       congrArg Ptr.hash hp1
-    have ⟨hp2, _⟩ := hu2PairOut (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e))
+    have ⟨hp2, hsaved⟩ := hu2PairOut (Lang.mkPair (Lang.encodeExpr t) (Lang.encodeExpr e))
       (Lang.encodeEnv savedEnv) hu2 (by rw [hp1h]; exact hstore.2.1)
     have hb10 : isBinop1Cont.eval env = 0 := by simp [hisBinop1Cont, ht, tag_ne_of_toNat_ne]
     have hu3h : u3Target.hash.eval env = Lang.hashPair (Lang.encodeExpr t) (Lang.encodeExpr e) := by
@@ -2515,13 +2663,31 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisBinop1Cont, hisBinop2Cont, hknownCont, ht, tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
       exact weightedSumStepOut_cons_one _ _ (by simp)
     rw [hsel, hsec0]
-    simp only [evalShape_stepOut, Lin.eval_zero]
-    refine ⟨IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
-    rw [hbranch]; split_ifs
-    · rw [heE]; exact encodeControl_wellFormedCanon (.expr e)
-    · rw [htE]; exact encodeControl_wellFormedCanon (.expr t)
+    refine ⟨Or.inr ?_, IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
+    · by_cases hvnil : v = .nil
+      · subst hvnil
+        have hn1 : vIsNil.eval env = 1 := by simp [hvIsNil, hvTag, Lang.encodeVal, nilPtr]
+        refine ⟨⟨.expr e, savedEnv, k'⟩, by simp [Lang.CEK.step?], Or.inl (by simp [evalShape_stepOut]), ?_⟩
+        simp only [evalShape_stepOut, Lin.eval_zero, zero_ne_one, ↓reduceIte, Lang.encodeControl]
+        rw [hbranch, hn1]
+        exact ⟨by simpa using heE, hsaved, hk'⟩
+      · have htagNe : (Lang.encodeVal v).tag ≠ Tag.nil := fun h => hvnil ((val_tag_eq_nil_iff v).mp h)
+        have hn0 : vIsNil.eval env = 0 := by simp [hvIsNil, hvTag, htagNe]
+        have hbeq : (v == .nil) = false := beq_false_of_ne hvnil
+        refine ⟨⟨.expr t, savedEnv, k'⟩, by simp [Lang.CEK.step?, hbeq], Or.inl (by simp [evalShape_stepOut]), ?_⟩
+        simp only [evalShape_stepOut, Lin.eval_zero, zero_ne_one, ↓reduceIte, Lang.encodeControl]
+        rw [hbranch, hn0]
+        exact ⟨by simpa using htE, hsaved, hk'⟩
+    · simp only [evalShape_stepOut]; rw [hbranch]; split_ifs
+      · rw [heE]; exact encodeControl_wellFormedCanon (.expr e)
+      · rw [htE]; exact encodeControl_wellFormedCanon (.expr t)
   | unop op k' =>
     have ht : cont.tag.eval env = Tag.unopCont := by simpa [Lang.encodeCont] using hcontTag
+    have hu1 : activeUnconsCont.eval env = 1 := by
+      simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+        hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+    have ⟨hopEq, hk'⟩ := hkPairOut (op1Ptr op) (Lang.encodeCont k') hu1
+      (by rw [hcontHash]; exact hstore.1)
     have hactU : activeUnop.eval env = 1 := by simp [hactiveUnop, hact1, hisUnopCont, ht]
     have hsel : evalShape (In := StepOut) env out =
         evalShape (In := StepOut) env ⟨op1Res.1.1, envPtr, kPair.2, op1Res.1.2⟩ := by
@@ -2530,22 +2696,43 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisBinop1Cont, hisBinop2Cont, hknownCont, ht, tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
       exact weightedSumStepOut_cons_one _ _ (by simp)
     rw [hsel]
-    simp only [evalShape_stepOut]
-    refine ⟨hop1ErrB, fun herr0 => ?_, hop1SecBound.1, hop1SecBound.2⟩
-    have heval := hop1Eval hactU
-    cases hres : evalPtrOp1 (proj h) (evalShape (In := Ptr) env kPair.1) (evalShape (In := Ptr) env vPtr) with
-    | error e => rw [hres] at heval; exact False.elim heval
-    | ok opt =>
-      cases opt with
-      | none =>
-        rw [hres] at heval
-        exact absurd (herr0.symm.trans heval) zero_ne_one
-      | some rs =>
-        rw [hres] at heval
-        have hptrEq : evalShape (In := Ptr) env op1Res.1.1 = rs.1 := heval.2
-        rw [hptrEq]
-        exact evalPtrOp1_res_wellFormedCanon (proj h) _ _ rs.1 rs.2
-          (by rw [hv]; exact encodeVal_wellFormedVal v) hres
+    refine ⟨Or.inr ?_, hop1ErrB, fun herr0 => ?_, hop1SecBound.1, hop1SecBound.2⟩
+    · have heval := hop1Eval hactU
+      have hmatch := evalPtrOp1_matches_evalOp1 (proj h) co op v hstore.2.1 hstore.2.2
+      rw [hopEq, hv] at heval
+      cases hres : evalPtrOp1 (proj h) (op1Ptr op) (Lang.encodeVal v) with
+      | error e => rw [hres] at heval; exact False.elim heval
+      | ok opt =>
+        rw [hres] at heval hmatch
+        cases opt with
+        | none =>
+          have he1 : op1Res.1.2.eval env = 1 := heval
+          refine ⟨Lang.State.errorState, by simp [Lang.CEK.step?, hmatch], ?_⟩
+          simp [stepOutMatchesState, he1, IsBool]
+        | some rs =>
+          obtain ⟨v', hopOk, hptrEq⟩ := hmatch
+          have he0 : op1Res.1.2.eval env = 0 := heval.1
+          have hr : evalShape (In := Ptr) env op1Res.1.1 = Lang.encodeVal v' := heval.2.trans hptrEq
+          refine ⟨⟨.expr (.val v'), sEnv, k'⟩, by simp [Lang.CEK.step?, hopOk],
+            Or.inl (by simpa [evalShape_stepOut] using he0), ?_⟩
+          simp only [evalShape_stepOut, he0, zero_ne_one, ↓reduceIte, Lang.encodeControl,
+            Lang.encodeExpr]
+          exact ⟨hr, henv, hk'⟩
+    · simp only [evalShape_stepOut] at herr0 ⊢
+      have heval := hop1Eval hactU
+      cases hres : evalPtrOp1 (proj h) (evalShape (In := Ptr) env kPair.1) (evalShape (In := Ptr) env vPtr) with
+      | error e => rw [hres] at heval; exact False.elim heval
+      | ok opt =>
+        cases opt with
+        | none =>
+          rw [hres] at heval
+          exact absurd (herr0.symm.trans heval) zero_ne_one
+        | some rs =>
+          rw [hres] at heval
+          have hptrEq : evalShape (In := Ptr) env op1Res.1.1 = rs.1 := heval.2
+          rw [hptrEq]
+          exact evalPtrOp1_res_wellFormedCanon (proj h) _ _ rs.1 rs.2
+            (by rw [hv]; exact encodeVal_wellFormedVal v) hres
   | binop1 op a2 savedEnv k' =>
     have ht : cont.tag.eval env = Tag.binop1Cont := by simpa [Lang.encodeCont] using hcontTag
     have hsec0 : op1Res.2.eval env = 0 := hnotUnopSec0 (by rw [ht]; exact tag_ne_of_toNat_ne (by decide))
@@ -2555,12 +2742,21 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
     have hu2 : activeU2.eval env = 1 := by
       simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
         hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
-    have ⟨hp1, _⟩ := hkPairOut (Lang.mkPair (op2Ptr op) (Lang.encodeExpr a2))
+    have hu3 : activeU3.eval env = 1 := by
+      simp [hactiveU3, hact1, hisIfCont, hisBinop1Cont, ht, tag_ne_of_toNat_ne]
+    have h6 : isBinop1Cont.eval env = 1 := by simp [hisBinop1Cont, ht]
+    have ⟨hp1, hp2k⟩ := hkPairOut (Lang.mkPair (op2Ptr op) (Lang.encodeExpr a2))
       (Lang.mkPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k')) hu1 (by rw [hcontHash]; exact hstore.1)
     have hp1h : kPair.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeExpr a2) :=
       congrArg Ptr.hash hp1
-    have ⟨_, ha2⟩ := hu2PairOut (op2Ptr op) (Lang.encodeExpr a2) hu2
+    have ⟨hopEq, ha2⟩ := hu2PairOut (op2Ptr op) (Lang.encodeExpr a2) hu2
       (by rw [hp1h]; exact hstore.2.1)
+    have hu3h : u3Target.hash.eval env = Lang.hashPair (Lang.encodeEnv savedEnv) (Lang.encodeCont k') := by
+      have := congrArg Ptr.hash hu3Target
+      simp only [h6, ↓reduceIte] at this
+      rw [this]; exact congrArg Ptr.hash hp2k
+    have ⟨hsaved, hk'⟩ := hu3PairOut (Lang.encodeEnv savedEnv) (Lang.encodeCont k') hu3
+      (by rw [hu3h]; exact hstore.2.2)
     have hsel : evalShape (In := StepOut) env out =
         evalShape (In := StepOut) env ⟨u2Pair.2, u3Pair.1, ⟨.const Tag.binop2Cont, h2⟩, 0⟩ := by
       rw [hSelPost]
@@ -2568,12 +2764,30 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisBinop1Cont, hisBinop2Cont, hknownCont, ht, tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
       exact weightedSumStepOut_cons_one _ _ (by simp)
     rw [hsel, hsec0]
-    simp only [evalShape_stepOut, Lin.eval_zero]
-    refine ⟨IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
-    rw [ha2]; exact encodeControl_wellFormedCanon (.expr a2)
+    refine ⟨Or.inr ⟨⟨.expr a2, savedEnv, .binop2 op v k'⟩, rfl, Or.inl (by simp [evalShape_stepOut]), ?_⟩,
+      IsBool.zero, fun _ => ?_, by decide, fun h => absurd rfl h⟩
+    · simp only [evalShape_stepOut, evalShape_ptr, Lin.eval_zero, Lin.eval_const, zero_ne_one,
+        ↓reduceIte, hh2, hh2A, hh2B, hh1, hh1A, hh1B, h6,
+        Lang.encodeControl, Lang.encodeCont, Lang.mkPair, Lang.hashPair]
+      refine ⟨ha2, hsaved, ?_⟩
+      rw [show (⟨u2Pair.1.tag.eval env, u2Pair.1.hash.eval env⟩ : Ptr VestaFp) = op2Ptr op from hopEq,
+        show (⟨vPtr.tag.eval env, vPtr.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeVal v from hv,
+        show (⟨u3Pair.2.tag.eval env, u3Pair.2.hash.eval env⟩ : Ptr VestaFp) = Lang.encodeCont k' from hk']
+    · simp only [evalShape_stepOut]; rw [ha2]; exact encodeControl_wellFormedCanon (.expr a2)
   | binop2 op v1 k' =>
     have ht : cont.tag.eval env = Tag.binop2Cont := by simpa [Lang.encodeCont] using hcontTag
     have hsec0 : op1Res.2.eval env = 0 := hnotUnopSec0 (by rw [ht]; exact tag_ne_of_toNat_ne (by decide))
+    have hu1 : activeUnconsCont.eval env = 1 := by
+      simp [hactiveUnconsCont, hact1, hknownCont, hisOutermost, hisArgCont, hisFuncCont,
+        hisLetCont, hisIfCont, hisUnopCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+    have hu2 : activeU2.eval env = 1 := by
+      simp [hactiveU2, hact1, hfuncClosOrRec, hisArgCont, hisFuncCont, hisLetCont,
+        hisIfCont, hisBinop1Cont, hisBinop2Cont, ht, tag_ne_of_toNat_ne]
+    have ⟨hp1, hk'⟩ := hkPairOut (Lang.mkPair (op2Ptr op) (Lang.encodeVal v1))
+      (Lang.encodeCont k') hu1 (by rw [hcontHash]; exact hstore.1)
+    have hp1h : kPair.1.hash.eval env = Lang.hashPair (op2Ptr op) (Lang.encodeVal v1) :=
+      congrArg Ptr.hash hp1
+    have ⟨hopEq, hv1⟩ := hu2PairOut (op2Ptr op) (Lang.encodeVal v1) hu2 (by rw [hp1h]; exact hstore.2)
     have hactB2 : activeB2.eval env = 1 := by simp [hactiveB2, hact1, hisBinop2Cont, ht]
     have hsel : evalShape (In := StepOut) env out =
         evalShape (In := StepOut) env ⟨op2Res.1, envPtr, kPair.2, op2Res.2⟩ := by
@@ -2582,14 +2796,40 @@ theorem stepValCont_complete_active (proj : H → Store) (n : Nat) (h : H) (env 
         hisBinop1Cont, hisBinop2Cont, hknownCont, ht, tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
       exact weightedSumStepOut_cons_one _ _ (by simp)
     rw [hsel, hsec0]
-    simp only [evalShape_stepOut]
-    refine ⟨hop2ErrB, fun herr0 => ?_, by decide, fun h => absurd rfl h⟩
-    have hpost' := hop2Post
-    simp only [stepOp2PtrSpec, evalShape_both, evalShape_single, hactB2] at hpost'
-    rw [herr0] at hpost'
-    exact stepOp2PtrPost_wellFormedCanon
-      (by simpa [stepOp2PtrSpec, evalShape_both, evalShape_single, hactB2] using hop2Pre)
-      hpost'
+    refine ⟨?_, hop2ErrB, fun herr0 => ?_, by decide, fun h => absurd rfl h⟩
+    · by_cases hNoEq : op = .eq → v1 ≠ v → Lang.encodeVal v1 ≠ Lang.encodeVal v
+      · right
+        have hrel := stepOp2_sound_exact mOp2 env activeB2 u2Pair.1 u2Pair.2 vPtr op v1 v
+          hNoEq hactB2 hopEq hv1 hv hcOp2
+        dsimp only at hrel
+        cases hop : Lang.evalOp2 op v1 v with
+        | ok v' =>
+          rw [hop] at hrel
+          have he0 : op2Res.2.eval env = 0 := hrel.1
+          have hr : evalShape (In := Ptr) env op2Res.1 = Lang.encodeVal v' := hrel.2
+          refine ⟨⟨.expr (.val v'), sEnv, k'⟩, by simp [Lang.CEK.step?, hop], Or.inl he0, ?_⟩
+          simp only [evalShape_stepOut, he0, zero_ne_one, ↓reduceIte, Lang.encodeControl, Lang.encodeExpr]
+          exact ⟨hr, henv, hk'⟩
+        | error =>
+          rw [hop] at hrel
+          have he1 : op2Res.2.eval env = 1 := hrel
+          refine ⟨Lang.State.errorState, by simp [Lang.CEK.step?, hop], ?_⟩
+          simp [stepOutMatchesState, he1, IsBool]
+      · left
+        push Not at hNoEq
+        obtain ⟨rfl, hne, henc⟩ := hNoEq
+        rcases encodeVal_eq_imp_eq_or_collision hwfK.1 hwfV hssK.1 hssV henc with rfl | hcol
+        · exact absurd rfl hne
+        · simpa [eqStepQueries, hne] using hcol
+    · simp only [evalShape_stepOut] at herr0 ⊢
+      have hpost' := hop2Post
+      simp only [stepOp2PtrSpec, evalShape_both, evalShape_single, hactB2] at hpost'
+      have hpair : evalShape (In := Both Ptr Single) env op2Res =
+          (evalShape (In := Ptr) env op2Res.1, 0) := Prod.ext rfl herr0
+      rw [hpair] at hpost'
+      exact stepOp2PtrPost_wellFormedCanon
+        (by simpa [stepOp2PtrSpec, evalShape_both, evalShape_single, hactB2] using hop2Pre)
+        hpost'
 
 /-- Witness causality (`GadgetCausal`) for `stepValCont proj`. -/
 theorem stepValCont_causal (proj : H → Store) :
@@ -3049,25 +3289,65 @@ private theorem finish_stepOut_route (env : Env VestaFp)
 
 variable {H : Type}
 
+/-- Explicit finite Poseidon query list for one `lurkStepBody` frame (`AUD-27`, revising `D60`):
+all AST/environment/continuation encoding queries for `st`, all commitment oracle preimage
+queries for `st`, and all live Poseidon permutation calls executed by the R1CS constraints of
+`lurkStepBody proj zIn` under `env`. Every entry carries one of the three active Lurk domain tags. -/
+def lurkStepQueries (proj : H → Store) (co : Lang.CommOracle)
+    (st : Lang.State) (n : Nat) (env : Env VestaFp) (zIn : Vector (Lin VestaFp) 6) :
+    List (Vector VestaFp 5) :=
+  stateQueries st ++ oracleStepQueries co st ++
+    circuitPoseidonQueries env ((lurkStepBody proj zIn).ops n)
+
+theorem allActiveDomainTags_lurkStepQueries (proj : H → Store) (co : Lang.CommOracle)
+    (st : Lang.State) (n : Nat) (env : Env VestaFp) (zIn : Vector (Lin VestaFp) 6) :
+    AllActiveDomainTags (lurkStepQueries proj co st n env zIn) :=
+  allActiveDomainTags_append
+    (allActiveDomainTags_append (allActiveDomainTags_stateQueries st)
+      (allActiveDomainTags_oracleStepQueries co st))
+    (allActiveDomainTags_circuitPoseidonQueries env _)
+
+/-- Non-vacuous relational postcondition for `lurkStepBody` (`AUD-27`, `AUD-31`):
+there exists a concrete witness assignment `env` satisfying the `lurkStepBody` constraints on an
+input wire vector evaluating to `zIn` whose output wire vector evaluates to `zOut`.
+This avoids putting an existential `HasLane1Collision` inside `Spec.post` (which would be
+vacuously true by pigeonhole) while letting `Nova/IVC.lean`'s `StepChain` carry concrete per-cycle
+witnesses straight into `lurkStepBody_sound_queries` for finite-query collision extraction. -/
+def LurkStepBodyRel (zIn zOut : Vector VestaFp 6) : Prop :=
+  ∃ (H' : Type) (proj' : H' → Store) (n : Nat) (zInW : Vector (Lin VestaFp) 6) (env : Env VestaFp),
+    evalShape (In := Vec 6) env zInW = zIn ∧
+    ConstraintsHold env ((lurkStepBody proj' zInW).ops n) ∧
+    evalShape (In := Vec 6) env ((lurkStepBody proj' zInW).output n) = zOut
+
 /-- Top-level `Spec` for `lurkStepBody proj` relative to a well-formed commitment oracle `co`
-(without `CommOracleCoversStep`, `AUD-26` Option 1). -/
+(without `CommOracleCoversStep`, `AUD-26` Option 1; non-vacuous `LurkStepBodyRel`, `AUD-27`). -/
 def lurkStepBodySpec (proj : H → Store) (co : Lang.CommOracle) :
     Spec VestaFp H (Vec 6) (Vec 6) where
-  pre zIn :=
-    ∃ st : Lang.State, State.WellFormed st ∧ State.ShortSyms st ∧
-      zIn = Lang.encodeState st
+  pre _ := True
   advice h zIn :=
     ∃ st : Lang.State, State.WellFormed st ∧ State.ShortSyms st ∧
       zIn = Lang.encodeState st ∧ StepStoreReady (proj h) co st
-  post zIn zOut :=
-    ∀ st : Lang.State, State.WellFormed st → State.ShortSyms st →
-      zIn = Lang.encodeState st →
-      PoseidonCollision ∨
-        (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
-          CommOracle.WellFormed co' ∧
-          ∃ st' : Lang.State, State.WellFormed st' ∧ State.ShortSyms st' ∧
-            Lang.CEK.step? co' st = some st' ∧ zOut = Lang.encodeState st') ∨
-        StepOpensOpaqueCompound co st
+  post := LurkStepBodyRel
+
+private theorem bind_opaque_sound_q {α β : Type}
+    {c : Circuit VestaFp H α} {f : α → Circuit VestaFp H β} {P : β → Prop}
+    {n : Nat} {env : Env VestaFp} {qs : List (Vector VestaFp 5)}
+    (hc : ConstraintsHold env ((Bind.bind c f).ops n))
+    (hqs : ∀ q ∈ circuitPoseidonQueries env ((Bind.bind c f).ops n), q ∈ qs)
+    (hcont : ∀ (a : α) (m : Nat), a = c.output n →
+      ConstraintsHold env (c.ops n) →
+      (∀ q ∈ circuitPoseidonQueries env (c.ops n), q ∈ qs) →
+      ConstraintsHold env ((f a).ops m) →
+      (∀ q ∈ circuitPoseidonQueries env ((f a).ops m), q ∈ qs) →
+      P ((f a).output m)) :
+    P ((Bind.bind c f).output n) := by
+  rw [Circuit.constraintsHold_bind_eq] at hc
+  rw [Circuit.ops_bind] at hqs
+  rw [Circuit.output_bind_eq]
+  exact hcont (c.output n) (n + c.size n) rfl hc.1
+    (fun q hq => hqs q (mem_circuitPoseidonQueries_append_left hq))
+    hc.2
+    (fun q hq => hqs q (mem_circuitPoseidonQueries_append_right hq))
 
 private theorem evalShape_listOf_both_stepOut_cons (env : Env VestaFp)
     (p : Lin VestaFp × StepOut (Lin VestaFp)) (ps : List (Lin VestaFp × StepOut (Lin VestaFp))) :
@@ -3090,75 +3370,99 @@ private theorem list_sum_map_fst_evalShape_eq (env : Env VestaFp)
       List.map_cons, evalShape_single]
     rw [← evalShape_listOf (S := Single), ih]
 
-set_option maxHeartbeats 2400000 in
-/-- Soundness of `lurkStepBody proj` with collision extraction (`D60`). -/
-theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
-    (hCoWF : CommOracle.WellFormed co) :
-    (lurkStepBodySpec (H := H) proj co).Sound (lurkStepBody proj) := by
-  intro n env zIn _ hc st hwf hss hzIn
+set_option maxHeartbeats 4000000 in
+/-- Semantic soundness of `lurkStepBody proj` with explicit finite-query collision extraction
+(`AUD-27`, revising `D60`): any witness `env` satisfying `lurkStepBody proj zIn` on an encoded
+well-formed short-symbol state `st` yields either:
+1. `HasLane1Collision (lurkStepQueries proj co st n env zIn)` over the explicit finite query list
+   of `st`, `co`, and live Poseidon calls in `lurkStepBody`, OR
+2. a valid monotonic oracle extension `co'` and next state `st'` with `CEK.step? co' st = some st'`
+   whose encoding equals the evaluated output wires, OR
+3. `StepOpensOpaqueCompound co st`. -/
+theorem lurkStepBody_sound_queries (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co)
+    (n : Nat) (env : Env VestaFp) (zIn : Vector (Lin VestaFp) 6)
+    (st : Lang.State) (hwf : State.WellFormed st) (hss : State.ShortSyms st)
+    (hzIn : evalShape (In := Vec 6) env zIn = Lang.encodeState st)
+    (hc : ConstraintsHold env ((lurkStepBody proj zIn).ops n)) :
+    HasLane1Collision (lurkStepQueries proj co st n env zIn) ∨
+      (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
+        CommOracle.WellFormed co' ∧
+        ∃ st' : Lang.State, State.WellFormed st' ∧ State.ShortSyms st' ∧
+          Lang.CEK.step? co' st = some st' ∧
+          evalShape (In := Vec 6) env ((lurkStepBody proj zIn).output n) = Lang.encodeState st') ∨
+      StepOpensOpaqueCompound co st := by
   have hctrl : evalShape (In := Ptr) env ⟨zIn[0], zIn[1]⟩ = Lang.encodeControl st.control := by
     have h0 := congrArg (fun v : Vector VestaFp 6 => v[0]) hzIn
     have h1 := congrArg (fun v : Vector VestaFp 6 => v[1]) hzIn
     cases hc' : Lang.encodeControl st.control
-    simp only [evalShape_vecOf, evalShape_single, Vector.getElem_map, Lang.encodeState, hc'] at h0 h1
+    simp only [evalShape_vec, Vector.getElem_map, Lang.encodeState, hc'] at h0 h1
     simp [evalShape_ptr, h0, h1]
   have henv : evalShape (In := Ptr) env ⟨zIn[2], zIn[3]⟩ = Lang.encodeEnv st.env := by
     have h2 := congrArg (fun v : Vector VestaFp 6 => v[2]) hzIn
     have h3 := congrArg (fun v : Vector VestaFp 6 => v[3]) hzIn
     cases he' : Lang.encodeEnv st.env
-    simp only [evalShape_vecOf, evalShape_single, Vector.getElem_map, Lang.encodeState, he'] at h2 h3
+    simp only [evalShape_vec, Vector.getElem_map, Lang.encodeState, he'] at h2 h3
     simp [evalShape_ptr, h2, h3]
   have hcont : evalShape (In := Ptr) env ⟨zIn[4], zIn[5]⟩ = Lang.encodeCont st.cont := by
     have h4 := congrArg (fun v : Vector VestaFp 6 => v[4]) hzIn
     have h5 := congrArg (fun v : Vector VestaFp 6 => v[5]) hzIn
     cases hk' : Lang.encodeCont st.cont
-    simp only [evalShape_vecOf, evalShape_single, Vector.getElem_map, Lang.encodeState, hk'] at h4 h5
+    simp only [evalShape_vec, Vector.getElem_map, Lang.encodeState, hk'] at h4 h5
     simp [evalShape_ptr, h4, h5]
-  dsimp only [lurkStepBody] at hc ⊢
-  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  set qs := lurkStepQueries proj co st n env zIn
+  have hstQs : ∀ q ∈ stateQueries st, q ∈ qs := fun q hq =>
+    List.mem_append_left _ (List.mem_append_left _ hq)
+  have horQs : ∀ q ∈ oracleStepQueries co st, q ∈ qs := fun q hq =>
+    List.mem_append_left _ (List.mem_append_right _ hq)
+  have hqs : ∀ q ∈ circuitPoseidonQueries env ((lurkStepBody proj zIn).ops n), q ∈ qs :=
+    fun q hq => List.mem_append_right _ hq
   let P : Vector (Lin VestaFp) 6 → Prop := fun res =>
-    PoseidonCollision ∨
+    HasLane1Collision qs ∨
       (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
         CommOracle.WellFormed co' ∧
         ∃ st' : Lang.State, State.WellFormed st' ∧ State.ShortSyms st' ∧
           Lang.CEK.step? co' st = some st' ∧ evalShape (In := Vec 6) env res = Lang.encodeState st') ∨
       StepOpensOpaqueCompound co st
-  change P _
+  change P ((lurkStepBody proj zIn).output n)
+  dsimp only [lurkStepBody] at hc hqs ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  have hqs := fun q hq => hqs q (mem_circuitPoseidonQueries_scope hq)
   have hisEq := (isEqual_verified (F := VestaFp) (H := H)).implements.sound
   have hAnd := boolAnd_sound (F := VestaFp) (H := H)
   -- Stutter
-  refine bind_sound_step (P := P) (x := (zIn[4], .const Tag.terminal)) hisEq hc trivial fun isTerminal _ hisTerminal hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[4], .const Tag.error)) hisEq hc trivial fun isError _ hisError hc => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[4], .const Tag.terminal)) hisEq hc hqs trivial fun isTerminal _ hisTerminal hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[4], .const Tag.error)) hisEq hc hqs trivial fun isError _ hisError hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisTerminal hisError
   have hStutB : IsBool ((isTerminal + isError).eval env) := by
     rw [Lin.eval_add, hisTerminal, hisError]; exact isBool_stutterSum _
   have hRunB : IsBool ((1 - (isTerminal + isError)).eval env) := by
     simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hStutB
   -- Control tags
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.nil)) hisEq hc trivial fun cNil _ hcNil hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.cons)) hisEq hc trivial fun cCons _ hcCons hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.sym)) hisEq hc trivial fun cSym _ hcSym hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.num)) hisEq hc trivial fun cNum _ hcNum hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.u64)) hisEq hc trivial fun cU64 _ hcU64 hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.comm)) hisEq hc trivial fun cComm _ hcComm hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.closure)) hisEq hc trivial fun cClos _ hcClos hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.recClosure)) hisEq hc trivial fun cRecClos _ hcRecClos hc => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.nil)) hisEq hc hqs trivial fun cNil _ hcNil hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.cons)) hisEq hc hqs trivial fun cCons _ hcCons hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.sym)) hisEq hc hqs trivial fun cSym _ hcSym hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.num)) hisEq hc hqs trivial fun cNum _ hcNum hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.u64)) hisEq hc hqs trivial fun cU64 _ hcU64 hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.comm)) hisEq hc hqs trivial fun cComm _ hcComm hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.closure)) hisEq hc hqs trivial fun cClos _ hcClos hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.recClosure)) hisEq hc hqs trivial fun cRecClos _ hcRecClos hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const]
     at hcNil hcCons hcSym hcNum hcU64 hcComm hcClos hcRecClos
-  refine bind_sound_step (P := P) (materialize_sound (F := VestaFp) (H := H) "ctrlIsVal") hc trivial fun ctrlIsVal _ hctrlIsVal hc => ?_
+  refine bind_sound_step_q (P := P) (materialize_sound (F := VestaFp) (H := H) "ctrlIsVal") hc hqs trivial fun ctrlIsVal _ hctrlIsVal hc hqs => ?_
   simp only [materializeSpec, evalShape_single, Lin.eval_add] at hctrlIsVal
   have hValB : IsBool (ctrlIsVal.eval env) := by
     rw [hctrlIsVal, hcNil, hcCons, hcSym, hcNum, hcU64, hcComm, hcClos, hcRecClos, valTags_sum_eq_ite]
     split_ifs <;> simp [IsBool]
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.var)) hisEq hc trivial fun ctrlIsVar _ hctrlIsVar hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.lookupCtrl)) hisEq hc trivial fun ctrlIsLookup _ hctrlIsLookup hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.lam)) hisEq hc trivial fun ctrlIsLam _ hctrlIsLam hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.letrec)) hisEq hc trivial fun ctrlIsLetrec _ hctrlIsLetrec hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.app)) hisEq hc trivial fun ctrlIsApp _ hctrlIsApp hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.let_)) hisEq hc trivial fun ctrlIsLet _ hctrlIsLet hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.ifExpr)) hisEq hc trivial fun ctrlIsIf _ hctrlIsIf hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.unopExpr)) hisEq hc trivial fun ctrlIsUnop _ hctrlIsUnop hc => ?_
-  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.binopExpr)) hisEq hc trivial fun ctrlIsBinop _ hctrlIsBinop hc => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.var)) hisEq hc hqs trivial fun ctrlIsVar _ hctrlIsVar hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.lookupCtrl)) hisEq hc hqs trivial fun ctrlIsLookup _ hctrlIsLookup hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.lam)) hisEq hc hqs trivial fun ctrlIsLam _ hctrlIsLam hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.letrec)) hisEq hc hqs trivial fun ctrlIsLetrec _ hctrlIsLetrec hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.app)) hisEq hc hqs trivial fun ctrlIsApp _ hctrlIsApp hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.let_)) hisEq hc hqs trivial fun ctrlIsLet _ hctrlIsLet hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.ifExpr)) hisEq hc hqs trivial fun ctrlIsIf _ hctrlIsIf hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.unopExpr)) hisEq hc hqs trivial fun ctrlIsUnop _ hctrlIsUnop hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (zIn[0], .const Tag.binopExpr)) hisEq hc hqs trivial fun ctrlIsBinop _ hctrlIsBinop hc hqs => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const]
     at hctrlIsVar hctrlIsLookup hctrlIsLam hctrlIsLetrec hctrlIsApp hctrlIsLet hctrlIsIf hctrlIsUnop hctrlIsBinop
   have hVarB : IsBool (ctrlIsVar.eval env) := by rw [hctrlIsVar]; exact isBool_ite_eq _ _
@@ -3170,7 +3474,7 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
   have hIfB : IsBool (ctrlIsIf.eval env) := by rw [hctrlIsIf]; exact isBool_ite_eq _ _
   have hUnB : IsBool (ctrlIsUnop.eval env) := by rw [hctrlIsUnop]; exact isBool_ite_eq _ _
   have hBinB : IsBool (ctrlIsBinop.eval env) := by rw [hctrlIsBinop]; exact isBool_ite_eq _ _
-  refine bind_sound_step (P := P) (materialize_sound (F := VestaFp) (H := H) "knownCtrl") hc trivial fun knownCtrl _ hknownCtrl hc => ?_
+  refine bind_sound_step_q (P := P) (materialize_sound (F := VestaFp) (H := H) "knownCtrl") hc hqs trivial fun knownCtrl _ hknownCtrl hc hqs => ?_
   simp only [materializeSpec, evalShape_single, Lin.eval_add] at hknownCtrl
   have hKnownB : IsBool (knownCtrl.eval env) := by
     rw [hknownCtrl, hctrlIsVal, hcNil, hcCons, hcSym, hcNum, hcU64, hcComm, hcClos, hcRecClos,
@@ -3180,26 +3484,26 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
   have hUnkB : IsBool ((1 - knownCtrl).eval env) := by
     simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hKnownB
   -- Active rule selectors
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsVal)) hAnd hc ⟨hRunB, hValB⟩ fun selVal _ hselVal hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsVar)) hAnd hc ⟨hRunB, hVarB⟩ fun selVar _ hselVar hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsLookup)) hAnd hc ⟨hRunB, hLkB⟩ fun selLookup _ hselLookup hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsLam)) hAnd hc ⟨hRunB, hLamB⟩ fun selLam _ hselLam hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsLetrec)) hAnd hc ⟨hRunB, hLrB⟩ fun selLetrec _ hselLetrec hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsApp)) hAnd hc ⟨hRunB, hAppB⟩ fun selApp _ hselApp hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsLet)) hAnd hc ⟨hRunB, hLetB⟩ fun selLet _ hselLet hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsIf)) hAnd hc ⟨hRunB, hIfB⟩ fun selIf _ hselIf hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsUnop)) hAnd hc ⟨hRunB, hUnB⟩ fun selUnop _ hselUnop hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsBinop)) hAnd hc ⟨hRunB, hBinB⟩ fun selBinop _ hselBinop hc => ?_
-  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), 1 - knownCtrl)) hAnd hc ⟨hRunB, hUnkB⟩ fun selUnknown _ hselUnknown hc => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsVal)) hAnd hc hqs ⟨hRunB, hValB⟩ fun selVal _ hselVal hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsVar)) hAnd hc hqs ⟨hRunB, hVarB⟩ fun selVar _ hselVar hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsLookup)) hAnd hc hqs ⟨hRunB, hLkB⟩ fun selLookup _ hselLookup hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsLam)) hAnd hc hqs ⟨hRunB, hLamB⟩ fun selLam _ hselLam hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsLetrec)) hAnd hc hqs ⟨hRunB, hLrB⟩ fun selLetrec _ hselLetrec hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsApp)) hAnd hc hqs ⟨hRunB, hAppB⟩ fun selApp _ hselApp hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsLet)) hAnd hc hqs ⟨hRunB, hLetB⟩ fun selLet _ hselLet hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsIf)) hAnd hc hqs ⟨hRunB, hIfB⟩ fun selIf _ hselIf hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsUnop)) hAnd hc hqs ⟨hRunB, hUnB⟩ fun selUnop _ hselUnop hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), ctrlIsBinop)) hAnd hc hqs ⟨hRunB, hBinB⟩ fun selBinop _ hselBinop hc hqs => ?_
+  refine bind_sound_step_q (P := P) (x := (1 - (isTerminal + isError), 1 - knownCtrl)) hAnd hc hqs ⟨hRunB, hUnkB⟩ fun selUnknown _ hselUnknown hc hqs => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_add, Lin.eval_one]
     at hselVal hselVar hselLookup hselLam hselLetrec hselApp hselLet hselIf hselUnop hselBinop hselUnknown
   -- assertOneHotStrict
-  refine bind_opaque_sound (P := P) hc fun _ _ _ hcOneHot hc => ?_
+  refine bind_opaque_sound_q (P := P) hc hqs fun _ mVal _ hcOneHot _ hc hqs => ?_
   have hOneHot := (assertOneHotStrict_implements (F := VestaFp) (H := H)).sound _ env _ trivial hcOneHot
   -- Sub-gadgets
-  refine bind_opaque_sound (P := P) hc fun valRes _ hvalResEq hcVal hc => ?_
-  refine bind_opaque_sound (P := P) hc fun varLkOut _ hvarLkOutEq hcVarLk hc => ?_
-  refine bind_opaque_sound (P := P) hc fun compOut _ hcompOutEq hcComp hc => ?_
+  refine bind_opaque_sound_q (P := P) hc hqs fun valRes mVarLk hvalResEq hcVal hqsVal hc hqs => ?_
+  refine bind_opaque_sound_q (P := P) hc hqs fun varLkOut mComp hvarLkOutEq hcVarLk hqsVarLk hc hqs => ?_
+  refine bind_opaque_sound_q (P := P) hc hqs fun compOut _ hcompOutEq hcComp hqsComp hc _ => ?_
   -- caseSelectOneHotStepOut
   have hSumOne : (caseSelectOneHotStepOutSpec (H := H)).pre
       (evalShape (In := ListOf (Both Single StepOut)) env [
@@ -3215,8 +3519,35 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
     fun chosen _ hchosen hc => ?_
   simp only [caseSelectOneHotStepOutSpec, evalShape_listOf_both_stepOut_cons,
     evalShape_listOf_both_stepOut_nil, Lin.eval_add] at hchosen
-  -- Derive step transition (or collision, or uncovered open/secret awaiting pooled u64 check)
-  have hStep : PoseidonCollision ∨
+  have hvalSub : ∀ q ∈ stateQueries st ++ oracleStepQueries co st ++
+      circuitPoseidonQueries env
+        ((stepValCont proj selVal ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩).ops mVal),
+      q ∈ qs := by
+    intro q hq
+    rcases List.mem_append.mp hq with hq1 | hq2
+    · rcases List.mem_append.mp hq1 with hq1a | hq1b
+      · exact hstQs q hq1a
+      · exact horQs q hq1b
+    · exact hqsVal q hq2
+  have hvarLkSub : ∀ q ∈ stateQueries st ++
+      circuitPoseidonQueries env
+        ((stepVarLookup proj selVar selLookup ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩).ops mVarLk),
+      q ∈ qs := by
+    intro q hq
+    rcases List.mem_append.mp hq with hq1 | hq2
+    · exact hstQs q hq1
+    · exact hqsVarLk q hq2
+  have hcompSub : ∀ q ∈ stateQueries st ++
+      circuitPoseidonQueries env
+        ((stepCompoundExpr proj selLam selLetrec selApp selLet selIf selUnop selBinop
+          ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩).ops mComp),
+      q ∈ qs := by
+    intro q hq
+    rcases List.mem_append.mp hq with hq1 | hq2
+    · exact hstQs q hq1
+    · exact hqsComp q hq2
+  -- Derive step transition (or finite-query collision, or uncovered open/secret awaiting pooled u64 check)
+  have hStep : HasLane1Collision qs ∨
       (∃ co' st', LurkProofs.Lang.OracleExtends co co' ∧ CommOracle.WellFormed co' ∧
         Lang.CEK.step? co' st = some st' ∧
         stepOutMatchesState (evalShape (In := StepOut) env chosen) st') ∨
@@ -3228,10 +3559,10 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
             stepOutMatchesState (evalShape (In := StepOut) env chosen) st') ∨
           StepOpensOpaqueCompound co st)) := by
     have liftStep :
-        (PoseidonCollision ∨
+        (HasLane1Collision qs ∨
           ∃ st', Lang.CEK.step? co st = some st' ∧
             stepOutMatchesState (evalShape (In := StepOut) env chosen) st') →
-        PoseidonCollision ∨
+        HasLane1Collision qs ∨
           (∃ co' st', LurkProofs.Lang.OracleExtends co co' ∧ CommOracle.WellFormed co' ∧
             Lang.CEK.step? co' st = some st' ∧
             stepOutMatchesState (evalShape (In := StepOut) env chosen) st') ∨
@@ -3298,11 +3629,13 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
           simp [tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
           exact weightedSumStepOut_cons_one _ _ (by simp)
         rw [hchosen_eq]
-        have hres := stepVarLookup_sound proj _ env selVar selLookup ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩
+        have hres := stepVarLookup_sound proj mVarLk env selVar selLookup ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩
           ⟨zIn[4], zIn[5]⟩ co st hwf hstop hctrl henv hcont
           (Or.inr ⟨hsel_v0, hsel_lk, by rw [hstCtrl]; rfl⟩) hcVarLk
         rw [hvarLkOutEq]
-        simpa [hsel_v0] using hres
+        rcases hres with hcol | ⟨st', hst', hm⟩
+        · exact Or.inl (hcol.mono hvarLkSub)
+        · exact Or.inr ⟨st', hst', by simpa [hsel_v0] using hm⟩
       | expr e =>
         cases e with
         | val v =>
@@ -3324,7 +3657,7 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
               hne_nv Tag.ifExpr (by simp), hne_nv Tag.unopExpr (by simp), hne_nv Tag.binopExpr (by simp),
               ↓reduceIte, add_zero, sub_self, and_true, weightedSumStepOut_cons_zero]
             exact weightedSumStepOut_cons_one _ _ (by simp)
-          have hvs := stepValCont_sound proj _ env selVal ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩
+          have hvs := stepValCont_sound proj mVal env selVal ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩
             ⟨zIn[4], zIn[5]⟩ co hCoWF st v hstCtrl hwf hss hstop
             (by simpa [hstCtrl, Lang.encodeControl, Lang.encodeExpr] using hctrl) henv hcont hsel_val hcVal
           dsimp only at hvs
@@ -3335,7 +3668,7 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
           have hchosenCtrlH : chosen.ctrl.hash.eval env = valRes.1.ctrl.hash.eval env :=
             congrArg (fun s => s.ctrl.hash) hchosen_eq
           rcases hvs with hcol | ⟨co', st', hext, hCoWF', hst', hm⟩ | ⟨he0, hcontPool⟩
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hvalSub)
           · exact Or.inr (Or.inl ⟨co', st', hext, hCoWF', hst', by rw [hchosen_eq]; exact hm⟩)
           · refine Or.inr (Or.inr ⟨by simp [Lin.eval_sub, Lin.eval_add, Lin.eval_one, hrun1],
               by rw [hchosenErr]; exact he0, fun hPool => ?_⟩)
@@ -3364,11 +3697,13 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
             simp [tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
             exact weightedSumStepOut_cons_one _ _ (by simp)
           rw [hchosen_eq]
-          have hres := stepVarLookup_sound proj _ env selVar selLookup ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩
+          have hres := stepVarLookup_sound proj mVarLk env selVar selLookup ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩
             ⟨zIn[4], zIn[5]⟩ co st hwf hstop hctrl henv hcont
             (Or.inl ⟨hsel_v1, hsel_lk0, by rw [hstCtrl]; rfl⟩) hcVarLk
           rw [hvarLkOutEq]
-          simpa [hsel_v1] using hres
+          rcases hres with hcol | ⟨st', hst', hm⟩
+          · exact Or.inl (hcol.mono hvarLkSub)
+          · exact Or.inr ⟨st', hst', by simpa [hsel_v1] using hm⟩
         | lam body =>
           apply liftStep
           have ht : zIn[0].eval env = Tag.lam := by rw [hctrlTag, hstCtrl]; rfl
@@ -3389,10 +3724,10 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
             simp [CompoundSelActive, hselLam, hselLetrec, hselApp, hselLet, hselIf, hselUnop,
               hselBinop, hrun1, hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf,
               hctrlIsUnop, hctrlIsBinop, ht, tag_ne_of_toNat_ne]
-          rcases stepCompoundExpr_sound proj _ env selLam selLetrec selApp selLet selIf selUnop selBinop
+          rcases stepCompoundExpr_sound proj mComp env selLam selLetrec selApp selLet selIf selUnop selBinop
             ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st (.lam body) hstCtrl hstop
             hctrl henv hcont hselC hcComp with hcol | ⟨st', hst', _, hm⟩
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hcompSub)
           · exact Or.inr ⟨st', hst', hm⟩
         | letrec fnBody body =>
           apply liftStep
@@ -3414,10 +3749,10 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
             simp [CompoundSelActive, hselLam, hselLetrec, hselApp, hselLet, hselIf, hselUnop,
               hselBinop, hrun1, hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf,
               hctrlIsUnop, hctrlIsBinop, ht, tag_ne_of_toNat_ne]
-          rcases stepCompoundExpr_sound proj _ env selLam selLetrec selApp selLet selIf selUnop selBinop
+          rcases stepCompoundExpr_sound proj mComp env selLam selLetrec selApp selLet selIf selUnop selBinop
             ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st (.letrec fnBody body) hstCtrl hstop
             hctrl henv hcont hselC hcComp with hcol | ⟨st', hst', _, hm⟩
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hcompSub)
           · exact Or.inr ⟨st', hst', hm⟩
         | app fnE argE =>
           apply liftStep
@@ -3439,10 +3774,10 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
             simp [CompoundSelActive, hselLam, hselLetrec, hselApp, hselLet, hselIf, hselUnop,
               hselBinop, hrun1, hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf,
               hctrlIsUnop, hctrlIsBinop, ht, tag_ne_of_toNat_ne]
-          rcases stepCompoundExpr_sound proj _ env selLam selLetrec selApp selLet selIf selUnop selBinop
+          rcases stepCompoundExpr_sound proj mComp env selLam selLetrec selApp selLet selIf selUnop selBinop
             ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st (.app fnE argE) hstCtrl hstop
             hctrl henv hcont hselC hcComp with hcol | ⟨st', hst', _, hm⟩
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hcompSub)
           · exact Or.inr ⟨st', hst', hm⟩
         | let_ rhs body =>
           apply liftStep
@@ -3464,10 +3799,10 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
             simp [CompoundSelActive, hselLam, hselLetrec, hselApp, hselLet, hselIf, hselUnop,
               hselBinop, hrun1, hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf,
               hctrlIsUnop, hctrlIsBinop, ht, tag_ne_of_toNat_ne]
-          rcases stepCompoundExpr_sound proj _ env selLam selLetrec selApp selLet selIf selUnop selBinop
+          rcases stepCompoundExpr_sound proj mComp env selLam selLetrec selApp selLet selIf selUnop selBinop
             ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st (.let_ rhs body) hstCtrl hstop
             hctrl henv hcont hselC hcComp with hcol | ⟨st', hst', _, hm⟩
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hcompSub)
           · exact Or.inr ⟨st', hst', hm⟩
         | if_ c t el =>
           apply liftStep
@@ -3489,10 +3824,10 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
             simp [CompoundSelActive, hselLam, hselLetrec, hselApp, hselLet, hselIf, hselUnop,
               hselBinop, hrun1, hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf,
               hctrlIsUnop, hctrlIsBinop, ht, tag_ne_of_toNat_ne]
-          rcases stepCompoundExpr_sound proj _ env selLam selLetrec selApp selLet selIf selUnop selBinop
+          rcases stepCompoundExpr_sound proj mComp env selLam selLetrec selApp selLet selIf selUnop selBinop
             ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st (.if_ c t el) hstCtrl hstop
             hctrl henv hcont hselC hcComp with hcol | ⟨st', hst', _, hm⟩
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hcompSub)
           · exact Or.inr ⟨st', hst', hm⟩
         | unop op argE =>
           apply liftStep
@@ -3514,10 +3849,10 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
             simp [CompoundSelActive, hselLam, hselLetrec, hselApp, hselLet, hselIf, hselUnop,
               hselBinop, hrun1, hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf,
               hctrlIsUnop, hctrlIsBinop, ht, tag_ne_of_toNat_ne]
-          rcases stepCompoundExpr_sound proj _ env selLam selLetrec selApp selLet selIf selUnop selBinop
+          rcases stepCompoundExpr_sound proj mComp env selLam selLetrec selApp selLet selIf selUnop selBinop
             ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st (.unop op argE) hstCtrl hstop
             hctrl henv hcont hselC hcComp with hcol | ⟨st', hst', _, hm⟩
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hcompSub)
           · exact Or.inr ⟨st', hst', hm⟩
         | binop op a1 a2 =>
           apply liftStep
@@ -3539,10 +3874,10 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
             simp [CompoundSelActive, hselLam, hselLetrec, hselApp, hselLet, hselIf, hselUnop,
               hselBinop, hrun1, hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf,
               hctrlIsUnop, hctrlIsBinop, ht, tag_ne_of_toNat_ne]
-          rcases stepCompoundExpr_sound proj _ env selLam selLetrec selApp selLet selIf selUnop selBinop
+          rcases stepCompoundExpr_sound proj mComp env selLam selLetrec selApp selLet selIf selUnop selBinop
             ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st (.binop op a1 a2) hstCtrl hstop
             hctrl henv hcont hselC hcComp with hcol | ⟨st', hst', _, hm⟩
-          · exact Or.inl hcol
+          · exact Or.inl (hcol.mono hcompSub)
           · exact Or.inr ⟨st', hst', hm⟩
   rcases hStep with hcol | ⟨co', st', hext, hCoWF', hst', hmatch⟩ | ⟨hrun1, he0, hPoolCont⟩
   · exact Or.inl hcol
@@ -3596,72 +3931,65 @@ theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle)
         finish_stepOut_route env chosen outCtrl outEnv outCont st' hmatch houtCtrl houtEnv houtCont⟩)
     · exact Or.inr (Or.inr hopaque)
 
-set_option maxHeartbeats 4800000 in
-/-- Completeness of `lurkStepBody proj`: on any encoded well-formed state `st` whose required
-store preimages are present (`StepStoreReady`), an honest witness ALWAYS satisfies all constraints
-of `lurkStepBody proj` (unconditionally, with no collision assumption). -/
-theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
-    (hCoWF : CommOracle.WellFormed co) :
-    (lurkStepBodySpec (H := H) proj co).Complete (lurkStepBody proj) := by
-  intro n h env zIn _ hadv hh
-  obtain ⟨st, hwf, _, hzIn, hready⟩ := hadv
-  have hctrl : evalShape (In := Ptr) env ⟨zIn[0], zIn[1]⟩ = Lang.encodeControl st.control := by
-    have h0 := congrArg (fun v : Vector VestaFp 6 => v[0]) hzIn
-    have h1 := congrArg (fun v : Vector VestaFp 6 => v[1]) hzIn
-    cases hc' : Lang.encodeControl st.control
-    simp only [evalShape_vecOf, evalShape_single, Vector.getElem_map, Lang.encodeState, hc'] at h0 h1
-    simp [evalShape_ptr, h0, h1]
-  have henv : evalShape (In := Ptr) env ⟨zIn[2], zIn[3]⟩ = Lang.encodeEnv st.env := by
-    have h2 := congrArg (fun v : Vector VestaFp 6 => v[2]) hzIn
-    have h3 := congrArg (fun v : Vector VestaFp 6 => v[3]) hzIn
-    cases he' : Lang.encodeEnv st.env
-    simp only [evalShape_vecOf, evalShape_single, Vector.getElem_map, Lang.encodeState, he'] at h2 h3
-    simp [evalShape_ptr, h2, h3]
-  have hcont : evalShape (In := Ptr) env ⟨zIn[4], zIn[5]⟩ = Lang.encodeCont st.cont := by
-    have h4 := congrArg (fun v : Vector VestaFp 6 => v[4]) hzIn
-    have h5 := congrArg (fun v : Vector VestaFp 6 => v[5]) hzIn
-    cases hk' : Lang.encodeCont st.cont
-    simp only [evalShape_vecOf, evalShape_single, Vector.getElem_map, Lang.encodeState, hk'] at h4 h5
-    simp [evalShape_ptr, h4, h5]
-  have hcontTag : zIn[4].eval env = (Lang.encodeCont st.cont).tag := congrArg Ptr.tag hcont
-  have hctrlTag : zIn[0].eval env = (Lang.encodeControl st.control).tag := congrArg Ptr.tag hctrl
-  dsimp only [lurkStepBody] at hh ⊢
-  simp only [honest_scope, constraintsHold_scope] at hh ⊢
-  have hisEq := (isEqual_verified (F := VestaFp) (H := H)).implements
-  have hAnd := boolAnd_implements (F := VestaFp) (H := H)
-  -- Stutter
-  refine bind_complete_step (x := (zIn[4], .const Tag.terminal)) hisEq hh trivial trivial fun isTerminal _ hisTerminal hh => ?_
-  refine bind_complete_step (x := (zIn[4], .const Tag.error)) hisEq hh trivial trivial fun isError _ hisError hh => ?_
+/-- `Spec.Sound` for `lurkStepBody proj` against the non-vacuous `LurkStepBodyRel` postcondition. -/
+theorem lurkStepBody_sound (proj : H → Store) (co : Lang.CommOracle) :
+    (lurkStepBodySpec (H := H) proj co).Sound (lurkStepBody proj) := by
+  intro n env zIn _ hc
+  exact ⟨H, proj, n, zIn, env, rfl, hc, rfl⟩
+
+set_option maxHeartbeats 800000 in
+/-- Regression check (`AUD-27`): `LurkStepBodyRel` is genuinely non-vacuous — on `State.errorState`
+the stutter transition is forced uniquely with zero collision disjuncts, so false transitions
+such as `State.errorState → State.init (.val .nil)` are provably refutable (unlike the old
+`PoseidonCollision`-disjoined postcondition). -/
+theorem lurkStepBodyRel_errorState_unique {zOut : Vector VestaFp 6}
+    (h : LurkStepBodyRel (Lang.encodeState Lang.State.errorState) zOut) :
+    zOut = Lang.encodeState Lang.State.errorState := by
+  obtain ⟨H', proj', n, zIn, env, hzIn, hc, hzOut⟩ := h
+  subst hzOut
+  have h4 : zIn[4].eval env = Tag.error := by
+    have := congrArg (fun v : Vector VestaFp 6 => v[4]) hzIn
+    simpa [evalShape_vecOf, evalShape_single, Lang.encodeState, Lang.State.errorState,
+      Lang.encodeCont, errorContPtr] using this
+  dsimp only [lurkStepBody] at hc ⊢
+  simp only [constraintsHold_scope, output_scope] at hc ⊢
+  let P : Vector (Lin VestaFp) 6 → Prop := fun res =>
+    evalShape (In := Vec 6) env res = Lang.encodeState Lang.State.errorState
+  change P _
+  have hisEq := (isEqual_verified (F := VestaFp) (H := H')).implements.sound
+  have hAnd := boolAnd_sound (F := VestaFp) (H := H')
+  refine bind_sound_step (P := P) (x := (zIn[4], .const Tag.terminal)) hisEq hc trivial fun isTerminal _ hisTerminal hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[4], .const Tag.error)) hisEq hc trivial fun isError _ hisError hc => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisTerminal hisError
-  have hStutB : IsBool ((isTerminal + isError).eval env) := by
-    rw [Lin.eval_add, hisTerminal, hisError]; exact isBool_stutterSum _
-  have hRunB : IsBool ((1 - (isTerminal + isError)).eval env) := by
-    simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hStutB
-  -- Control tags
-  refine bind_complete_step (x := (zIn[0], .const Tag.nil)) hisEq hh trivial trivial fun cNil _ hcNil hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.cons)) hisEq hh trivial trivial fun cCons _ hcCons hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.sym)) hisEq hh trivial trivial fun cSym _ hcSym hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.num)) hisEq hh trivial trivial fun cNum _ hcNum hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.u64)) hisEq hh trivial trivial fun cU64 _ hcU64 hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.comm)) hisEq hh trivial trivial fun cComm _ hcComm hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.closure)) hisEq hh trivial trivial fun cClos _ hcClos hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.recClosure)) hisEq hh trivial trivial fun cRecClos _ hcRecClos hh => ?_
+  have hst1 : isTerminal.eval env + isError.eval env = 1 := by
+    simp [hisTerminal, hisError, h4, tag_terminal_ne_error.symm]
+  have hrun0 : (1 - (isTerminal + isError)).eval env = 0 := by
+    simp [Lin.eval_sub, Lin.eval_add, Lin.eval_one, hst1]
+  have hRunB : IsBool ((1 - (isTerminal + isError)).eval env) := Or.inl hrun0
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.nil)) hisEq hc trivial fun cNil _ hcNil hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.cons)) hisEq hc trivial fun cCons _ hcCons hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.sym)) hisEq hc trivial fun cSym _ hcSym hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.num)) hisEq hc trivial fun cNum _ hcNum hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.u64)) hisEq hc trivial fun cU64 _ hcU64 hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.comm)) hisEq hc trivial fun cComm _ hcComm hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.closure)) hisEq hc trivial fun cClos _ hcClos hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.recClosure)) hisEq hc trivial fun cRecClos _ hcRecClos hc => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const]
     at hcNil hcCons hcSym hcNum hcU64 hcComm hcClos hcRecClos
-  refine bind_complete_step (materialize_implements (F := VestaFp) (H := H) "ctrlIsVal") hh trivial trivial fun ctrlIsVal _ hctrlIsVal hh => ?_
+  refine bind_sound_step (P := P) (materialize_sound (F := VestaFp) (H := H') "ctrlIsVal") hc trivial fun ctrlIsVal _ hctrlIsVal hc => ?_
   simp only [materializeSpec, evalShape_single, Lin.eval_add] at hctrlIsVal
   have hValB : IsBool (ctrlIsVal.eval env) := by
     rw [hctrlIsVal, hcNil, hcCons, hcSym, hcNum, hcU64, hcComm, hcClos, hcRecClos, valTags_sum_eq_ite]
     split_ifs <;> simp [IsBool]
-  refine bind_complete_step (x := (zIn[0], .const Tag.var)) hisEq hh trivial trivial fun ctrlIsVar _ hctrlIsVar hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.lookupCtrl)) hisEq hh trivial trivial fun ctrlIsLookup _ hctrlIsLookup hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.lam)) hisEq hh trivial trivial fun ctrlIsLam _ hctrlIsLam hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.letrec)) hisEq hh trivial trivial fun ctrlIsLetrec _ hctrlIsLetrec hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.app)) hisEq hh trivial trivial fun ctrlIsApp _ hctrlIsApp hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.let_)) hisEq hh trivial trivial fun ctrlIsLet _ hctrlIsLet hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.ifExpr)) hisEq hh trivial trivial fun ctrlIsIf _ hctrlIsIf hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.unopExpr)) hisEq hh trivial trivial fun ctrlIsUnop _ hctrlIsUnop hh => ?_
-  refine bind_complete_step (x := (zIn[0], .const Tag.binopExpr)) hisEq hh trivial trivial fun ctrlIsBinop _ hctrlIsBinop hh => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.var)) hisEq hc trivial fun ctrlIsVar _ hctrlIsVar hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.lookupCtrl)) hisEq hc trivial fun ctrlIsLookup _ hctrlIsLookup hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.lam)) hisEq hc trivial fun ctrlIsLam _ hctrlIsLam hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.letrec)) hisEq hc trivial fun ctrlIsLetrec _ hctrlIsLetrec hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.app)) hisEq hc trivial fun ctrlIsApp _ hctrlIsApp hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.let_)) hisEq hc trivial fun ctrlIsLet _ hctrlIsLet hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.ifExpr)) hisEq hc trivial fun ctrlIsIf _ hctrlIsIf hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.unopExpr)) hisEq hc trivial fun ctrlIsUnop _ hctrlIsUnop hc => ?_
+  refine bind_sound_step (P := P) (x := (zIn[0], .const Tag.binopExpr)) hisEq hc trivial fun ctrlIsBinop _ hctrlIsBinop hc => ?_
   simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const]
     at hctrlIsVar hctrlIsLookup hctrlIsLam hctrlIsLetrec hctrlIsApp hctrlIsLet hctrlIsIf hctrlIsUnop hctrlIsBinop
   have hVarB : IsBool (ctrlIsVar.eval env) := by rw [hctrlIsVar]; exact isBool_ite_eq _ _
@@ -3673,7 +4001,194 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
   have hIfB : IsBool (ctrlIsIf.eval env) := by rw [hctrlIsIf]; exact isBool_ite_eq _ _
   have hUnB : IsBool (ctrlIsUnop.eval env) := by rw [hctrlIsUnop]; exact isBool_ite_eq _ _
   have hBinB : IsBool (ctrlIsBinop.eval env) := by rw [hctrlIsBinop]; exact isBool_ite_eq _ _
-  refine bind_complete_step (materialize_implements (F := VestaFp) (H := H) "knownCtrl") hh trivial trivial fun knownCtrl _ hknownCtrl hh => ?_
+  refine bind_sound_step (P := P) (materialize_sound (F := VestaFp) (H := H') "knownCtrl") hc trivial fun knownCtrl _ hknownCtrl hc => ?_
+  simp only [materializeSpec, evalShape_single, Lin.eval_add] at hknownCtrl
+  have hKnownB : IsBool (knownCtrl.eval env) := by
+    rw [hknownCtrl, hctrlIsVal, hcNil, hcCons, hcSym, hcNum, hcU64, hcComm, hcClos, hcRecClos,
+      hctrlIsVar, hctrlIsLookup, hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf,
+      hctrlIsUnop, hctrlIsBinop, allCtrlTags_sum_eq_ite]
+    split_ifs <;> simp [IsBool]
+  have hUnkB : IsBool ((1 - knownCtrl).eval env) := by
+    simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hKnownB
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsVal)) hAnd hc ⟨hRunB, hValB⟩ fun selVal _ hselVal hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsVar)) hAnd hc ⟨hRunB, hVarB⟩ fun selVar _ hselVar hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsLookup)) hAnd hc ⟨hRunB, hLkB⟩ fun selLookup _ hselLookup hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsLam)) hAnd hc ⟨hRunB, hLamB⟩ fun selLam _ hselLam hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsLetrec)) hAnd hc ⟨hRunB, hLrB⟩ fun selLetrec _ hselLetrec hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsApp)) hAnd hc ⟨hRunB, hAppB⟩ fun selApp _ hselApp hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsLet)) hAnd hc ⟨hRunB, hLetB⟩ fun selLet _ hselLet hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsIf)) hAnd hc ⟨hRunB, hIfB⟩ fun selIf _ hselIf hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsUnop)) hAnd hc ⟨hRunB, hUnB⟩ fun selUnop _ hselUnop hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), ctrlIsBinop)) hAnd hc ⟨hRunB, hBinB⟩ fun selBinop _ hselBinop hc => ?_
+  refine bind_sound_step (P := P) (x := (1 - (isTerminal + isError), 1 - knownCtrl)) hAnd hc ⟨hRunB, hUnkB⟩ fun selUnknown _ hselUnknown hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, hrun0, zero_ne_one, false_and, ↓reduceIte]
+    at hselVal hselVar hselLookup hselLam hselLetrec hselApp hselLet hselIf hselUnop hselBinop hselUnknown
+  refine bind_opaque_sound (P := P) hc fun _ _ _ hcOneHot hc => ?_
+  have hOneHot := (assertOneHotStrict_implements (F := VestaFp) (H := H')).sound _ env _ trivial hcOneHot
+  refine bind_skip_sound (P := P) hc fun valRes _ hc => ?_
+  refine bind_skip_sound (P := P) hc fun varLkOut _ hc => ?_
+  refine bind_skip_sound (P := P) hc fun compOut _ hc => ?_
+  have hSumOne : (caseSelectOneHotStepOutSpec (H := H')).pre
+      (evalShape (In := ListOf (Both Single StepOut)) env [
+        (isTerminal + isError, ⟨⟨zIn[0], zIn[1]⟩, ⟨zIn[2], zIn[3]⟩, ⟨zIn[4], zIn[5]⟩, 0⟩),
+        (selVal, valRes.1), (selVar, varLkOut.1), (selLookup, varLkOut.2),
+        (selLam, compOut.lam), (selLetrec, compOut.letrec), (selApp, compOut.app),
+        (selLet, compOut.let_), (selIf, compOut.ifExpr), (selUnop, compOut.unopExpr),
+        (selBinop, compOut.binopExpr), (selUnknown, errorStepOut)]) := by
+    right; rw [list_sum_map_fst_evalShape_eq]; exact hOneHot.2.1
+  refine bind_sound_step (P := P) (caseSelectOneHotStepOut_sound (H := H')) hc hSumOne
+    fun chosen _ hchosen hc => ?_
+  simp only [caseSelectOneHotStepOutSpec, evalShape_listOf_both_stepOut_cons,
+    evalShape_listOf_both_stepOut_nil, Lin.eval_add, hst1, hselVal, hselVar, hselLookup, hselLam,
+    hselLetrec, hselApp, hselLet, hselIf, hselUnop, hselBinop, hselUnknown] at hchosen
+  rw [weightedSumStepOut_cons_one _ _ (by simp)] at hchosen
+  have hErr0 : chosen.isErr.eval env = 0 := by
+    simpa [evalShape_stepOut] using congrArg StepOut.isErr hchosen
+  refine bind_sound_step (P := P) (x := (chosen.isErr, nilPtrLin, chosen.ctrl))
+    (selectPtr_sound (H := H')) hc (Or.inl hErr0) fun outCtrl _ houtCtrl hc => ?_
+  refine bind_sound_step (P := P) (x := (chosen.isErr, envEmptyPtrLin, chosen.env))
+    (selectPtr_sound (H := H')) hc (Or.inl hErr0) fun outEnv _ houtEnv hc => ?_
+  refine bind_sound_step (P := P) (x := (chosen.isErr, errorContPtrLin, chosen.cont))
+    (selectPtr_sound (H := H')) hc (Or.inl hErr0) fun outCont _ houtCont hc => ?_
+  refine bind_skip_sound (P := P) hc fun _ _ hc => ?_
+  refine bind_skip_sound (P := P) hc fun _ _ hc => ?_
+  refine bind_skip_sound (P := P) hc fun _ _ _ => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, hErr0, zero_ne_one, ↓reduceIte]
+    at houtCtrl houtEnv houtCont
+  have hC : evalShape (In := Ptr) env outCtrl = evalShape (In := Ptr) env ⟨zIn[0], zIn[1]⟩ :=
+    houtCtrl.trans (congrArg StepOut.ctrl hchosen)
+  have hE : evalShape (In := Ptr) env outEnv = evalShape (In := Ptr) env ⟨zIn[2], zIn[3]⟩ :=
+    houtEnv.trans (congrArg StepOut.env hchosen)
+  have hK : evalShape (In := Ptr) env outCont = evalShape (In := Ptr) env ⟨zIn[4], zIn[5]⟩ :=
+    houtCont.trans (congrArg StepOut.cont hchosen)
+  simp only [P, Circuit.output_pure]
+  rw [← hzIn]
+  ext i hi
+  simp only [evalShape_vec, Vector.getElem_map]
+  match i with
+  | 0 => exact congrArg Ptr.tag hC
+  | 1 => exact congrArg Ptr.hash hC
+  | 2 => exact congrArg Ptr.tag hE
+  | 3 => exact congrArg Ptr.hash hE
+  | 4 => exact congrArg Ptr.tag hK
+  | 5 => exact congrArg Ptr.hash hK
+
+theorem not_lurkStepBodyRel_error_to_nil :
+    ¬ LurkStepBodyRel (Lang.encodeState Lang.State.errorState)
+        (Lang.encodeState (Lang.State.init (.val .nil))) := by
+  intro h
+  have heq := congrArg (fun v : Vector VestaFp 6 => v[4]) (lurkStepBodyRel_errorState_unique h)
+  have hne : Tag.outermost ≠ Tag.error := tag_ne_of_toNat_ne (by simp)
+  exact hne (by simpa [Lang.encodeState, Lang.State.init, Lang.State.errorState,
+    Lang.encodeCont, outermostPtr, errorContPtr] using heq)
+
+private theorem bind_opaque_honest_both {F H α β : Type} [PrimeField F]
+    {c : Circuit F H α} {f : α → Circuit F H β} {P : β → Prop}
+    {n : Nat} {h : H} {env : Env F}
+    (hh : Honest h env n ((Bind.bind c f).ops n))
+    (hcont : ∀ (a : α) (m : Nat), a = c.output n →
+      Honest h env n (c.ops n) →
+      Honest h env m ((f a).ops m) →
+      ConstraintsHold env (c.ops n) ∧ (ConstraintsHold env ((f a).ops m) ∧ P ((f a).output m))) :
+    ConstraintsHold env ((Bind.bind c f).ops n) ∧ P ((Bind.bind c f).output n) := by
+  rw [Circuit.honest_bind_eq] at hh
+  rw [Circuit.constraintsHold_bind_eq, Circuit.output_bind_eq]
+  have ⟨h1, h2, hp⟩ := hcont (c.output n) (n + c.size n) rfl hh.1 hh.2
+  exact ⟨⟨h1, h2⟩, hp⟩
+
+set_option maxHeartbeats 4800000 in
+/-- Exact honest completeness of `lurkStepBody proj` (`AUD-27`, `R10`): on any encoded well-formed
+short-symbol state `st` whose required store preimages are present (`StepStoreReady`), an honest
+witness ALWAYS satisfies all constraints of `lurkStepBody proj` AND its evaluated output matches
+`CEK.step? co st` directly (up to a concrete finite-query `eq` collision on distinct values when
+executing `binop2 .eq`, which is empty for all other states). -/
+theorem lurkStepBody_complete_exact (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co)
+    (n : Nat) (h : H) (env : Env VestaFp) (zIn : Vector (Lin VestaFp) 6)
+    (st : Lang.State) (hwf : State.WellFormed st) (hss : State.ShortSyms st)
+    (hzIn : evalShape (In := Vec 6) env zIn = Lang.encodeState st)
+    (hready : StepStoreReady (proj h) co st)
+    (hh : Honest h env n ((lurkStepBody proj zIn).ops n)) :
+    ConstraintsHold env ((lurkStepBody proj zIn).ops n) ∧
+      (HasLane1Collision (eqStepQueries st) ∨
+        ∃ st' : Lang.State, State.WellFormed st' ∧ State.ShortSyms st' ∧
+          Lang.CEK.step? co st = some st' ∧
+          evalShape (In := Vec 6) env ((lurkStepBody proj zIn).output n) =
+            Lang.encodeState st') := by
+  have hctrl : evalShape (In := Ptr) env ⟨zIn[0], zIn[1]⟩ = Lang.encodeControl st.control := by
+    have h0 := congrArg (fun v : Vector VestaFp 6 => v[0]) hzIn
+    have h1 := congrArg (fun v : Vector VestaFp 6 => v[1]) hzIn
+    cases hc' : Lang.encodeControl st.control
+    simp only [evalShape_vec, Vector.getElem_map, Lang.encodeState, hc'] at h0 h1
+    simp [evalShape_ptr, h0, h1]
+  have henv : evalShape (In := Ptr) env ⟨zIn[2], zIn[3]⟩ = Lang.encodeEnv st.env := by
+    have h2 := congrArg (fun v : Vector VestaFp 6 => v[2]) hzIn
+    have h3 := congrArg (fun v : Vector VestaFp 6 => v[3]) hzIn
+    cases he' : Lang.encodeEnv st.env
+    simp only [evalShape_vec, Vector.getElem_map, Lang.encodeState, he'] at h2 h3
+    simp [evalShape_ptr, h2, h3]
+  have hcont : evalShape (In := Ptr) env ⟨zIn[4], zIn[5]⟩ = Lang.encodeCont st.cont := by
+    have h4 := congrArg (fun v : Vector VestaFp 6 => v[4]) hzIn
+    have h5 := congrArg (fun v : Vector VestaFp 6 => v[5]) hzIn
+    cases hk' : Lang.encodeCont st.cont
+    simp only [evalShape_vec, Vector.getElem_map, Lang.encodeState, hk'] at h4 h5
+    simp [evalShape_ptr, h4, h5]
+  have hcontTag : zIn[4].eval env = (Lang.encodeCont st.cont).tag := congrArg Ptr.tag hcont
+  have hctrlTag : zIn[0].eval env = (Lang.encodeControl st.control).tag := congrArg Ptr.tag hctrl
+  let P : Vector (Lin VestaFp) 6 → Prop := fun res =>
+    HasLane1Collision (eqStepQueries st) ∨
+      ∃ st' : Lang.State, State.WellFormed st' ∧ State.ShortSyms st' ∧
+        Lang.CEK.step? co st = some st' ∧ evalShape (In := Vec 6) env res = Lang.encodeState st'
+  dsimp only [lurkStepBody] at hh ⊢
+  simp only [honest_scope, constraintsHold_scope, output_scope] at hh ⊢
+  change ConstraintsHold env _ ∧ P _
+  have hisEq := (isEqual_verified (F := VestaFp) (H := H)).implements
+  have hAnd := boolAnd_implements (F := VestaFp) (H := H)
+  -- Stutter
+  refine bind_honest_both (P := P) (x := (zIn[4], .const Tag.terminal)) hisEq hh trivial trivial fun isTerminal _ hisTerminal hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[4], .const Tag.error)) hisEq hh trivial trivial fun isError _ hisError hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hisTerminal hisError
+  have hStutB : IsBool ((isTerminal + isError).eval env) := by
+    rw [Lin.eval_add, hisTerminal, hisError]; exact isBool_stutterSum _
+  have hRunB : IsBool ((1 - (isTerminal + isError)).eval env) := by
+    simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hStutB
+  -- Control tags
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.nil)) hisEq hh trivial trivial fun cNil _ hcNil hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.cons)) hisEq hh trivial trivial fun cCons _ hcCons hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.sym)) hisEq hh trivial trivial fun cSym _ hcSym hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.num)) hisEq hh trivial trivial fun cNum _ hcNum hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.u64)) hisEq hh trivial trivial fun cU64 _ hcU64 hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.comm)) hisEq hh trivial trivial fun cComm _ hcComm hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.closure)) hisEq hh trivial trivial fun cClos _ hcClos hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.recClosure)) hisEq hh trivial trivial fun cRecClos _ hcRecClos hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const]
+    at hcNil hcCons hcSym hcNum hcU64 hcComm hcClos hcRecClos
+  refine bind_honest_both (P := P) (materialize_implements (F := VestaFp) (H := H) "ctrlIsVal") hh trivial trivial fun ctrlIsVal _ hctrlIsVal hh => ?_
+  simp only [materializeSpec, evalShape_single, Lin.eval_add] at hctrlIsVal
+  have hValB : IsBool (ctrlIsVal.eval env) := by
+    rw [hctrlIsVal, hcNil, hcCons, hcSym, hcNum, hcU64, hcComm, hcClos, hcRecClos, valTags_sum_eq_ite]
+    split_ifs <;> simp [IsBool]
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.var)) hisEq hh trivial trivial fun ctrlIsVar _ hctrlIsVar hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.lookupCtrl)) hisEq hh trivial trivial fun ctrlIsLookup _ hctrlIsLookup hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.lam)) hisEq hh trivial trivial fun ctrlIsLam _ hctrlIsLam hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.letrec)) hisEq hh trivial trivial fun ctrlIsLetrec _ hctrlIsLetrec hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.app)) hisEq hh trivial trivial fun ctrlIsApp _ hctrlIsApp hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.let_)) hisEq hh trivial trivial fun ctrlIsLet _ hctrlIsLet hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.ifExpr)) hisEq hh trivial trivial fun ctrlIsIf _ hctrlIsIf hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.unopExpr)) hisEq hh trivial trivial fun ctrlIsUnop _ hctrlIsUnop hh => ?_
+  refine bind_honest_both (P := P) (x := (zIn[0], .const Tag.binopExpr)) hisEq hh trivial trivial fun ctrlIsBinop _ hctrlIsBinop hh => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const]
+    at hctrlIsVar hctrlIsLookup hctrlIsLam hctrlIsLetrec hctrlIsApp hctrlIsLet hctrlIsIf hctrlIsUnop hctrlIsBinop
+  have hVarB : IsBool (ctrlIsVar.eval env) := by rw [hctrlIsVar]; exact isBool_ite_eq _ _
+  have hLkB : IsBool (ctrlIsLookup.eval env) := by rw [hctrlIsLookup]; exact isBool_ite_eq _ _
+  have hLamB : IsBool (ctrlIsLam.eval env) := by rw [hctrlIsLam]; exact isBool_ite_eq _ _
+  have hLrB : IsBool (ctrlIsLetrec.eval env) := by rw [hctrlIsLetrec]; exact isBool_ite_eq _ _
+  have hAppB : IsBool (ctrlIsApp.eval env) := by rw [hctrlIsApp]; exact isBool_ite_eq _ _
+  have hLetB : IsBool (ctrlIsLet.eval env) := by rw [hctrlIsLet]; exact isBool_ite_eq _ _
+  have hIfB : IsBool (ctrlIsIf.eval env) := by rw [hctrlIsIf]; exact isBool_ite_eq _ _
+  have hUnB : IsBool (ctrlIsUnop.eval env) := by rw [hctrlIsUnop]; exact isBool_ite_eq _ _
+  have hBinB : IsBool (ctrlIsBinop.eval env) := by rw [hctrlIsBinop]; exact isBool_ite_eq _ _
+  refine bind_honest_both (P := P) (materialize_implements (F := VestaFp) (H := H) "knownCtrl") hh trivial trivial fun knownCtrl _ hknownCtrl hh => ?_
   simp only [materializeSpec, evalShape_single, Lin.eval_add] at hknownCtrl
   have hKnownB : IsBool (knownCtrl.eval env) := by
     rw [hknownCtrl, hctrlIsVal, hcNil, hcCons, hcSym, hcNum, hcU64, hcComm, hcClos, hcRecClos,
@@ -3683,17 +4198,17 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
   have hUnkB : IsBool ((1 - knownCtrl).eval env) := by
     simp only [Lin.eval_sub, Lin.eval_one]; exact isBool_one_sub hKnownB
   -- Active rule selectors
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsVal)) hAnd hh ⟨hRunB, hValB⟩ trivial fun selVal _ hselVal hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsVar)) hAnd hh ⟨hRunB, hVarB⟩ trivial fun selVar _ hselVar hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsLookup)) hAnd hh ⟨hRunB, hLkB⟩ trivial fun selLookup _ hselLookup hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsLam)) hAnd hh ⟨hRunB, hLamB⟩ trivial fun selLam _ hselLam hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsLetrec)) hAnd hh ⟨hRunB, hLrB⟩ trivial fun selLetrec _ hselLetrec hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsApp)) hAnd hh ⟨hRunB, hAppB⟩ trivial fun selApp _ hselApp hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsLet)) hAnd hh ⟨hRunB, hLetB⟩ trivial fun selLet _ hselLet hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsIf)) hAnd hh ⟨hRunB, hIfB⟩ trivial fun selIf _ hselIf hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsUnop)) hAnd hh ⟨hRunB, hUnB⟩ trivial fun selUnop _ hselUnop hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), ctrlIsBinop)) hAnd hh ⟨hRunB, hBinB⟩ trivial fun selBinop _ hselBinop hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), 1 - knownCtrl)) hAnd hh ⟨hRunB, hUnkB⟩ trivial fun selUnknown _ hselUnknown hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsVal)) hAnd hh ⟨hRunB, hValB⟩ trivial fun selVal _ hselVal hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsVar)) hAnd hh ⟨hRunB, hVarB⟩ trivial fun selVar _ hselVar hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsLookup)) hAnd hh ⟨hRunB, hLkB⟩ trivial fun selLookup _ hselLookup hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsLam)) hAnd hh ⟨hRunB, hLamB⟩ trivial fun selLam _ hselLam hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsLetrec)) hAnd hh ⟨hRunB, hLrB⟩ trivial fun selLetrec _ hselLetrec hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsApp)) hAnd hh ⟨hRunB, hAppB⟩ trivial fun selApp _ hselApp hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsLet)) hAnd hh ⟨hRunB, hLetB⟩ trivial fun selLet _ hselLet hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsIf)) hAnd hh ⟨hRunB, hIfB⟩ trivial fun selIf _ hselIf hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsUnop)) hAnd hh ⟨hRunB, hUnB⟩ trivial fun selUnop _ hselUnop hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), ctrlIsBinop)) hAnd hh ⟨hRunB, hBinB⟩ trivial fun selBinop _ hselBinop hh => ?_
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), 1 - knownCtrl)) hAnd hh ⟨hRunB, hUnkB⟩ trivial fun selUnknown _ hselUnknown hh => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_add, Lin.eval_one]
     at hselVal hselVar hselLookup hselLam hselLetrec hselApp hselLet hselIf hselUnop hselBinop hselUnknown
   have hOneHotProp := lurkStep_sels_oneHot (H := H) env
@@ -3714,7 +4229,7 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
     (by rw [hselUnop, Lin.eval_sub, Lin.eval_add, Lin.eval_one])
     (by rw [hselBinop, Lin.eval_sub, Lin.eval_add, Lin.eval_one])
     (by rw [hselUnknown, Lin.eval_sub, Lin.eval_add, Lin.eval_one])
-  refine bind_opaque_complete hh fun _ nVal _ hhOneHot hh => ?_
+  refine bind_opaque_honest_both (P := P) hh fun _ nVal _ hhOneHot hh => ?_
   have hcOneHot := (assertOneHotStrict_implements (F := VestaFp) (H := H)).complete _ h env _ trivial hOneHotProp trivial hhOneHot
   refine ⟨hcOneHot, ?_⟩
   -- Compute active/inactive status of the 3 sub-gadgets
@@ -3739,11 +4254,14 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
         exact hstop.2 (encodeCont_eq_error heq).1
       simp [hisTerminal, hisError, hnt, hne]
   -- stepValCont
-  refine bind_opaque_complete hh fun valRes nVarLk hvalResEq hhVal hh => ?_
+  refine bind_opaque_honest_both (P := P) hh fun valRes nVarLk hvalResEq hhVal hh => ?_
   have hcValBoth :
       ConstraintsHold env
         ((stepValCont proj selVal ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩).ops nVal) ∧
       (selVal.eval env = 1 →
+        (HasLane1Collision (eqStepQueries st) ∨
+          ∃ st', Lang.CEK.step? co st = some st' ∧
+            stepOutMatchesState (evalShape (In := StepOut) env valRes.1) st') ∧
         IsBool (valRes.1.isErr.eval env) ∧
         (valRes.1.isErr.eval env = 0 → Ptr.WellFormedCanon (evalShape (In := Ptr) env valRes.1.ctrl)) ∧
         (valRes.2.eval env).toNat < 2 ^ 64 ∧
@@ -3767,14 +4285,22 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
           | val v =>
             have hvr : ValContStoreReady (proj h) co v st.cont := by
               simpa [StepStoreReady, hstop.1, hstop.2, hstCtrl] using hready
+            have hstEq : st = ⟨.expr (.val v), st.env, st.cont⟩ := by
+              cases st; simp only at hstCtrl; subst hstCtrl; rfl
+            have hwfV : Lang.Val.WellFormed v := by
+              have h := hwf.1; rw [hstCtrl] at h; exact h
+            have hssV : Val.ShortSyms v := by
+              have h := hss.1; rw [hstCtrl] at h; exact h
             have ⟨hcV, hbV⟩ := stepValCont_complete_active proj _ h env selVal ⟨zIn[0], zIn[1]⟩
-              ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co hCoWF.1 v st.cont hstop
-              (by simpa [hstCtrl, Lang.encodeControl, Lang.encodeExpr] using hctrl) hcont h1 hvr hhVal
+              ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co hCoWF.1 v st.env st.cont
+              hwfV hssV hwf.2.2 hss.2.2 hstop
+              (by simpa [hstCtrl, Lang.encodeControl, Lang.encodeExpr] using hctrl) henv hcont h1 hvr hhVal
             refine ⟨hcV, fun _ => ?_, fun h0 => absurd (h0.symm.trans h1) zero_ne_one⟩
             dsimp only at hbV
             rw [← hvalResEq, evalShape_stepOut_single] at hbV
             dsimp only at hbV
-            simpa only [evalShape_stepOut, evalShape_ptr] using hbV
+            rw [hstEq]
+            exact ⟨hbV.1, hbV.2.1, hbV.2.2.1, hbV.2.2.2.1, hbV.2.2.2.2⟩
           | var _ | lam _ | letrec _ _ | app _ _ | let_ _ _ | if_ _ _ _ | unop _ _ | binop _ _ _ =>
             have hcv0 : ctrlIsVal.eval env = 0 := by
               rw [hctrlIsVal, hcNil, hcCons, hcSym, hcNum, hcU64, hcComm, hcClos, hcRecClos,
@@ -3791,14 +4317,18 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
   have hValProp_of_active := hcValBoth.2.1
   have hValSec0_of_inactive := hcValBoth.2.2
   -- stepVarLookup
-  refine bind_opaque_complete hh fun varLkOut nComp hvarLkOutEq hhVarLk hh => ?_
+  refine bind_opaque_honest_both (P := P) hh fun varLkOut nComp hvarLkOutEq hhVarLk hh => ?_
   have hcVarLkBoth :
       ConstraintsHold env
         ((stepVarLookup proj selVar selLookup ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩).ops nVarLk) ∧
       (selVar.eval env = 1 →
+        (∃ st', Lang.CEK.step? co st = some st' ∧
+          stepOutMatchesState (evalShape (In := StepOut) env varLkOut.1) st') ∧
         IsBool (varLkOut.1.isErr.eval env) ∧
         (varLkOut.1.isErr.eval env = 0 → Ptr.WellFormedCanon (evalShape (In := Ptr) env varLkOut.1.ctrl))) ∧
       (selLookup.eval env = 1 →
+        (∃ st', Lang.CEK.step? co st = some st' ∧
+          stepOutMatchesState (evalShape (In := StepOut) env varLkOut.2) st') ∧
         IsBool (varLkOut.2.isErr.eval env) ∧
         (varLkOut.2.isErr.eval env = 0 → Ptr.WellFormedCanon (evalShape (In := Ptr) env varLkOut.2.ctrl))) := by
     have extractWF : ∀ (o : StepOut VestaFp) (st' : Lang.State),
@@ -3823,27 +4353,27 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
         have ht : zIn[0].eval env = Tag.lookupCtrl := by rw [hctrlTag, hstCtrl]; rfl
         have hv0 : selVar.eval env = 0 := by simp [hselVar, hctrlIsVar, ht, tag_ne_of_toNat_ne]
         have hl1 : selLookup.eval env = 1 := by simp [hselLookup, hrun1, hctrlIsLookup, ht]
-        have ⟨hcVL, st', _, hm⟩ := stepVarLookup_complete_active proj _ h env selVar selLookup
+        have ⟨hcVL, st', hst', hm⟩ := stepVarLookup_complete_active proj _ h env selVar selLookup
           ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st hwf hstop hctrl henv hcont
           (Or.inr ⟨hv0, hl1, by rw [hstCtrl]; rfl⟩)
           (by simpa [StepStoreReady, hstop.1, hstop.2, hstCtrl] using hready) hhVarLk
         simp only [hv0, zero_ne_one, ↓reduceIte] at hm
         rw [← hvarLkOutEq] at hm
         exact ⟨hcVL, fun h1 => absurd (hv0.symm.trans h1) zero_ne_one,
-          fun _ => extractWF _ st' hm⟩
+          fun _ => ⟨⟨st', hst', hm⟩, extractWF _ st' hm⟩⟩
       | expr e =>
         cases e with
         | var idx =>
           have ht : zIn[0].eval env = Tag.var := by rw [hctrlTag, hstCtrl]; rfl
           have hv1 : selVar.eval env = 1 := by simp [hselVar, hrun1, hctrlIsVar, ht]
           have hl0 : selLookup.eval env = 0 := by simp [hselLookup, hctrlIsLookup, ht, tag_ne_of_toNat_ne]
-          have ⟨hcVL, st', _, hm⟩ := stepVarLookup_complete_active proj _ h env selVar selLookup
+          have ⟨hcVL, st', hst', hm⟩ := stepVarLookup_complete_active proj _ h env selVar selLookup
             ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st hwf hstop hctrl henv hcont
             (Or.inl ⟨hv1, hl0, by rw [hstCtrl]; rfl⟩)
             (by simpa [StepStoreReady, hstop.1, hstop.2, hstCtrl] using hready) hhVarLk
           simp only [hv1, ↓reduceIte] at hm
           rw [← hvarLkOutEq] at hm
-          exact ⟨hcVL, fun _ => extractWF _ st' hm,
+          exact ⟨hcVL, fun _ => ⟨⟨st', hst', hm⟩, extractWF _ st' hm⟩,
             fun h1 => absurd (hl0.symm.trans h1) zero_ne_one⟩
         | val v =>
           have hne1 : zIn[0].eval env ≠ Tag.var := by
@@ -3872,7 +4402,7 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
   have hLkProp := hcVarLkBoth.2.2
   refine ⟨hcVarLk, ?_⟩
   -- stepCompoundExpr
-  refine bind_opaque_complete hh fun compOut _ hcompOutEq hhComp hh => ?_
+  refine bind_opaque_honest_both (P := P) hh fun compOut _ hcompOutEq hhComp hh => ?_
   have hcCompBoth :
       ConstraintsHold env
         ((stepCompoundExpr proj selLam selLetrec selApp selLet selIf selUnop selBinop
@@ -3881,6 +4411,7 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
         CompoundSelActive (selLam.eval env) (selLetrec.eval env) (selApp.eval env)
           (selLet.eval env) (selIf.eval env) (selUnop.eval env) (selBinop.eval env) e →
         let o := evalShape (In := StepOut) env (compoundOutForExpr compOut e)
+        (∃ st', Lang.CEK.step? co st = some st' ∧ stepOutMatchesState o st') ∧
         o.isErr = 0 ∧ Ptr.WellFormedCanon o.ctrl) := by
     have hCompInact :
         (selLam.eval env = 0 ∧ selLetrec.eval env = 0 ∧ selApp.eval env = 0 ∧
@@ -3892,6 +4423,7 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
           CompoundSelActive (selLam.eval env) (selLetrec.eval env) (selApp.eval env)
             (selLet.eval env) (selIf.eval env) (selUnop.eval env) (selBinop.eval env) e →
           let o := evalShape (In := StepOut) env (compoundOutForExpr compOut e)
+          (∃ st', Lang.CEK.step? co st = some st' ∧ stepOutMatchesState o st') ∧
           o.isErr = 0 ∧ Ptr.WellFormedCanon o.ctrl) := by
       intro h0s
       refine ⟨stepCompoundExpr_complete_inactive proj nComp h env selLam selLetrec selApp selLet selIf
@@ -3910,6 +4442,7 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
           CompoundSelActive (selLam.eval env) (selLetrec.eval env) (selApp.eval env)
             (selLet.eval env) (selIf.eval env) (selUnop.eval env) (selBinop.eval env) e →
           let o := evalShape (In := StepOut) env (compoundOutForExpr compOut e)
+          (∃ st', Lang.CEK.step? co st = some st' ∧ stepOutMatchesState o st') ∧
           o.isErr = 0 ∧ Ptr.WellFormedCanon o.ctrl) := fun h0s _ =>
       let r := hCompInact h0s; ⟨r.1, fun e _ hsel => r.2 e hsel⟩
     rcases hStutCases with ⟨hst1, _⟩ | ⟨hst0, hstop⟩
@@ -3938,7 +4471,7 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
               hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf, hctrlIsUnop, hctrlIsBinop,
               hctrlTag, hstCtrl, Lang.encodeControl, Lang.encodeExpr, tag_ne_of_toNat_ne]) _
         | lam _ | letrec _ _ | app _ _ | let_ _ _ | if_ _ _ _ | unop _ _ | binop _ _ _ =>
-          have ⟨hcC, st', _, hzero, hm⟩ := stepCompoundExpr_complete_active proj nComp h env
+          have ⟨hcC, st', hst', hzero, hm⟩ := stepCompoundExpr_complete_active proj nComp h env
             selLam selLetrec selApp selLet selIf selUnop selBinop
             ⟨zIn[0], zIn[1]⟩ ⟨zIn[2], zIn[3]⟩ ⟨zIn[4], zIn[5]⟩ co st _ hstCtrl hstop
             hctrl henv hcont
@@ -3952,7 +4485,7 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
           rw [← hcompOutEq] at hzero hm
           have hbody := hm.2
           simp only [hzero, zero_ne_one, ↓reduceIte] at hbody
-          exact ⟨hzero, by
+          exact ⟨⟨st', hst', hm⟩, hzero, by
             have hwf' := encodeControl_wellFormedCanon st'.control
             rw [← hbody.1] at hwf'
             exact hwf'⟩
@@ -3970,13 +4503,15 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
     right
     rw [list_sum_map_fst_evalShape_eq]
     exact hOneHotProp.2.1
-  refine bind_complete_step (caseSelectOneHotStepOut_implements (H := H)) hh hSumOne trivial
+  refine bind_honest_both (P := P) (caseSelectOneHotStepOut_implements (H := H)) hh hSumOne trivial
     fun chosen _ hchosen hh => ?_
   simp only [caseSelectOneHotStepOutSpec, evalShape_listOf_both_stepOut_cons,
     evalShape_listOf_both_stepOut_nil, Lin.eval_add] at hchosen
-  -- Prove `IsBool chosen.isErr`, canonical `chosen.ctrl` when running & non-error, and `secU64Hash`
-  -- bound & mutual exclusion unconditionally for the tail gadgets (`AUD-26`).
+  -- Prove honest output match + `IsBool chosen.isErr` + canonical `chosen.ctrl` + `secU64Hash` bounds.
   have hChosenProp :
+      (HasLane1Collision (eqStepQueries st) ∨
+        ∃ st', Lang.CEK.step? co st = some st' ∧
+          stepOutMatchesState (evalShape (In := StepOut) env chosen) st') ∧
       IsBool (chosen.isErr.eval env) ∧
       ((1 - (isTerminal + isError)).eval env = 1 → chosen.isErr.eval env = 0 →
         Ptr.WellFormedCanon (evalShape (In := Ptr) env chosen.ctrl)) ∧
@@ -3987,7 +4522,7 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
         (valRes.2.eval env).toNat < 2 ^ 64 ∧
         (valRes.2.eval env ≠ 0 → chosen.isErr.eval env = 0 ∧ chosen.ctrl.tag.eval env = Tag.num) := by
       intro h0; rw [h0]; exact ⟨by decide, fun h => absurd rfl h⟩
-    rcases hStutCases with ⟨hst1, _⟩ | ⟨hst0, hstop⟩
+    rcases hStutCases with ⟨hst1, hstop⟩ | ⟨hst0, hstop⟩
     · have hrun0 : 1 - (isTerminal.eval env + isError.eval env) = 0 := by rw [hst1, sub_self]
       have hselV0 : selVal.eval env = 0 := by simp [hselVal, hrun0]
       have hchEq : evalShape (In := StepOut) env chosen =
@@ -3998,9 +4533,15 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
         exact weightedSumStepOut_cons_one _ _ (by simp)
       have herrEq : chosen.isErr.eval env = 0 := by
         simpa [evalShape_stepOut] using congrArg StepOut.isErr hchEq
-      refine ⟨Or.inl herrEq,
+      refine ⟨Or.inr ⟨st, ?_, ?_⟩, Or.inl herrEq,
         fun h1 _ => by simp only [Lin.eval_sub, Lin.eval_add, Lin.eval_one] at h1; exact absurd (hrun0.symm.trans h1) zero_ne_one,
         hsec0_pack (hValSec0_of_inactive hselV0)⟩
+      · rcases st with ⟨c, e, k⟩; simp only at hstop
+        rcases hstop with rfl | rfl <;> rfl
+      · rw [hchEq]
+        refine ⟨Or.inl (by simp [evalShape_stepOut]), ?_⟩
+        simp only [evalShape_stepOut, Lin.eval_zero, zero_ne_one, ↓reduceIte]
+        exact ⟨hctrl, henv, hcont⟩
     · have hrun1 : 1 - (isTerminal.eval env + isError.eval env) = 1 := by rw [hst0, sub_zero]
       cases hstCtrl : st.control with
       | lookup idx =>
@@ -4018,9 +4559,9 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
             hctrlIsUnop, hctrlIsBinop, ht]
           simp [tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
           exact weightedSumStepOut_cons_one _ _ (by simp)
-        have ⟨hb, hwfC⟩ := hLkProp hselLk1
+        have ⟨hmatchLk, hb, hwfC⟩ := hLkProp hselLk1
         have herrEq : chosen.isErr.eval env = varLkOut.2.isErr.eval env := congrArg StepOut.isErr hchEq
-        refine ⟨herrEq ▸ hb,
+        refine ⟨Or.inr (by rw [hchEq]; exact hmatchLk), herrEq ▸ hb,
           fun _ he0 => by
             have he0' : varLkOut.2.isErr.eval env = 0 := herrEq.symm.trans he0
             rw [show evalShape (In := Ptr) env chosen.ctrl = (evalShape (In := StepOut) env chosen).ctrl from rfl,
@@ -4047,11 +4588,11 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
               hne_nv Tag.ifExpr (by simp), hne_nv Tag.unopExpr (by simp), hne_nv Tag.binopExpr (by simp),
               ↓reduceIte, add_zero, sub_self, and_true, weightedSumStepOut_cons_zero]
             exact weightedSumStepOut_cons_one _ _ (by simp)
-          have ⟨hb, hwfC, hsecLt, hsecNum⟩ := hValProp_of_active hselVal1
+          have ⟨hmatchV, hb, hwfC, hsecLt, hsecNum⟩ := hValProp_of_active hselVal1
           have herrEq : chosen.isErr.eval env = valRes.1.isErr.eval env := congrArg StepOut.isErr hchEq
           have hctrlEq : evalShape (In := Ptr) env chosen.ctrl = evalShape (In := Ptr) env valRes.1.ctrl :=
             congrArg StepOut.ctrl hchEq
-          refine ⟨herrEq ▸ hb, fun _ he0 => hctrlEq ▸ hwfC (herrEq ▸ he0), hsecLt, fun hne => ?_⟩
+          refine ⟨by rw [hchEq]; exact hmatchV, herrEq ▸ hb, fun _ he0 => hctrlEq ▸ hwfC (herrEq ▸ he0), hsecLt, fun hne => ?_⟩
           have ⟨he0, htn⟩ := hsecNum hne
           exact ⟨herrEq.trans he0, (congrArg Ptr.tag hctrlEq).trans htn⟩
         | var idx =>
@@ -4069,9 +4610,9 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
               hctrlIsUnop, hctrlIsBinop, ht]
             simp [tag_ne_of_toNat_ne, weightedSumStepOut_cons_zero]
             exact weightedSumStepOut_cons_one _ _ (by simp)
-          have ⟨hb, hwfC⟩ := hVarProp hselVar1
+          have ⟨hmatchVar, hb, hwfC⟩ := hVarProp hselVar1
           have herrEq : chosen.isErr.eval env = varLkOut.1.isErr.eval env := congrArg StepOut.isErr hchEq
-          refine ⟨herrEq ▸ hb,
+          refine ⟨Or.inr (by rw [hchEq]; exact hmatchVar), herrEq ▸ hb,
             fun _ he0 => by
               have he0' : varLkOut.1.isErr.eval env = 0 := herrEq.symm.trans he0
               rw [show evalShape (In := Ptr) env chosen.ctrl = (evalShape (In := StepOut) env chosen).ctrl from rfl,
@@ -4084,7 +4625,7 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
               valTags_sum_eq_ite, hctrlTag, hstCtrl]
             exact ite_eq_right (nonVal_tag_not_mem_valTags _ (by simp [Lang.encodeControl, Lang.encodeExpr]))
           have hselV0 : selVal.eval env = 0 := by simp [hselVal, hcv0]
-          have ⟨hzero, hwfC⟩ := hCompProp _ hstCtrl (by
+          have ⟨hmatchC, hzero, hwfC⟩ := hCompProp _ hstCtrl (by
             simp [CompoundSelActive, hselLam, hselLetrec, hselApp, hselLet, hselIf, hselUnop,
               hselBinop, hrun1, hctrlIsLam, hctrlIsLetrec, hctrlIsApp, hctrlIsLet, hctrlIsIf,
               hctrlIsUnop, hctrlIsBinop, hctrlTag, hstCtrl, Lang.encodeControl, Lang.encodeExpr,
@@ -4103,20 +4644,23 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
             exact weightedSumStepOut_cons_one _ _ (by simp)
           have hchEq' := hchEq _ hstCtrl
           have herrEq := congrArg StepOut.isErr hchEq'
-          refine ⟨Or.inl (herrEq.trans hzero),
+          refine ⟨Or.inr (by rw [hchEq']; exact hmatchC), Or.inl (herrEq.trans hzero),
             fun _ _ => by
               rw [show evalShape (In := Ptr) env chosen.ctrl = (evalShape (In := StepOut) env chosen).ctrl from rfl,
                 hchEq']
               exact hwfC,
             hsec0_pack (hValSec0_of_inactive hselV0)⟩
-  have hChosenErrB : IsBool (chosen.isErr.eval env) := hChosenProp.1
-  refine bind_complete_step (x := (chosen.isErr, nilPtrLin, chosen.ctrl))
+  have hChosenMatch := hChosenProp.1
+  have hChosenErrB : IsBool (chosen.isErr.eval env) := hChosenProp.2.1
+  refine bind_honest_both (P := P) (x := (chosen.isErr, nilPtrLin, chosen.ctrl))
     (selectPtr_implements (H := H)) hh hChosenErrB trivial fun outCtrl _ houtCtrl hh => ?_
   simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_nilPtrLin] at houtCtrl
-  refine bind_complete_step (x := (chosen.isErr, envEmptyPtrLin, chosen.env))
-    (selectPtr_implements (H := H)) hh hChosenErrB trivial fun _ _ _ hh => ?_
-  refine bind_complete_step (x := (chosen.isErr, errorContPtrLin, chosen.cont))
-    (selectPtr_implements (H := H)) hh hChosenErrB trivial fun _ _ _ hh => ?_
+  refine bind_honest_both (P := P) (x := (chosen.isErr, envEmptyPtrLin, chosen.env))
+    (selectPtr_implements (H := H)) hh hChosenErrB trivial fun outEnv _ houtEnv hh => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_envEmptyPtrLin] at houtEnv
+  refine bind_honest_both (P := P) (x := (chosen.isErr, errorContPtrLin, chosen.cont))
+    (selectPtr_implements (H := H)) hh hChosenErrB trivial fun outCont _ houtCont hh => ?_
+  simp only [selectPtrSpec, evalShape_both, evalShape_single, evalShape_errorContPtrLin] at houtCont
   -- AUD-26 tail: condAssertNilCanon, condU64HashGate, pooled toBits 64
   have houtCtrlWF : (1 - (isTerminal + isError)).eval env = 1 →
       Ptr.WellFormedCanon (evalShape (In := Ptr) env outCtrl) := by
@@ -4124,13 +4668,13 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
     rw [houtCtrl]
     rcases hChosenErrB with he0 | he1
     · simp only [he0, zero_ne_one, ↓reduceIte]
-      exact hChosenProp.2.1 hrun1 he0
+      exact hChosenProp.2.2.1 hrun1 he0
     · simp only [he1, ↓reduceIte]
       exact ⟨fun _ => rfl, fun h => absurd h (by decide : Tag.nil ≠ Tag.u64)⟩
-  refine bind_complete_step (x := (1 - (isTerminal + isError), outCtrl))
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), outCtrl))
     (condAssertNilCanon_implements (F := VestaFp) (H := H)) hh hRunB
     (fun hrun1 hnil => (houtCtrlWF hrun1).1 hnil) fun _ _ _ hh => ?_
-  refine bind_complete_step (x := (1 - (isTerminal + isError), outCtrl))
+  refine bind_honest_both (P := P) (x := (1 - (isTerminal + isError), outCtrl))
     (condU64HashGate_implements (F := VestaFp) (H := H) Tag.u64) hh hRunB trivial
     fun outU64Hash _ houtU64Hash hh => ?_
   simp only [condU64HashGateSpec, evalShape_both, evalShape_single, evalShape_ptr] at houtU64Hash
@@ -4141,24 +4685,41 @@ theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
       split_ifs with hc'
       · exact (houtCtrlWF hc'.1).2 hc'.2
       · decide
-    · have ⟨he0, hnum⟩ := hChosenProp.2.2.2 hsec0
+    · have ⟨he0, hnum⟩ := hChosenProp.2.2.2.2 hsec0
       have houtT : outCtrl.tag.eval env = Tag.num := by
         have := congrArg Ptr.tag houtCtrl
         simpa [he0, hnum] using this
       have hout0 : outU64Hash.eval env = 0 := by
         rw [houtU64Hash, houtT]; simp [(by decide : Tag.num ≠ Tag.u64)]
       rw [hout0, zero_add]
-      exact hChosenProp.2.2.1
+      exact hChosenProp.2.2.2.1
   rw [Circuit.honest_bind_eq] at hh
-  simp only [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, constraintsHold_nil, and_true]
-  exact toBits_complete (F := VestaFp) (H := H) 64 vestaFp_mod_ge_64 _ h env
-    (outU64Hash + valRes.2) trivial (by simpa [toBitsSpec, evalShape_single] using hPoolLt) hh.1
+  simp only [Circuit.constraintsHold_bind_eq, Circuit.ops_pure, constraintsHold_nil, and_true,
+    Circuit.output_bind_eq, Circuit.output_pure]
+  refine ⟨toBits_complete (F := VestaFp) (H := H) 64 vestaFp_mod_ge_64 _ h env
+    (outU64Hash + valRes.2) trivial (by simpa [toBitsSpec, evalShape_single] using hPoolLt) hh.1, ?_⟩
+  dsimp only [P]
+  rcases hChosenMatch with hcol | ⟨st', hst', hmatch⟩
+  · exact Or.inl hcol
+  · have ⟨hwf', hss'⟩ := cek_step?_preserves_wf_shortSyms hCoWF hwf hss hst'
+    exact Or.inr ⟨st', hwf', hss', hst',
+      finish_stepOut_route env chosen outCtrl outEnv outCont st' hmatch houtCtrl houtEnv houtCont⟩
+
+/-- Completeness of `lurkStepBody proj`: on any encoded well-formed short-symbol state `st` whose
+required store preimages are present (`StepStoreReady`), an honest witness ALWAYS satisfies all
+constraints of `lurkStepBody proj` (unconditionally, with no collision assumption). -/
+theorem lurkStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) :
+    (lurkStepBodySpec (H := H) proj co).Complete (lurkStepBody proj) := by
+  intro n h env zIn _ hadv hh
+  obtain ⟨st, hwf, hss, hzIn, hready⟩ := hadv
+  exact (lurkStepBody_complete_exact proj co hCoWF n h env zIn st hwf hss hzIn hready hh).1
 
 /-- `Spec.Implements` for `lurkStepBody proj`. -/
 theorem lurkStepBody_implements (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co) :
     (lurkStepBodySpec (H := H) proj co).Implements (lurkStepBody proj) :=
-  ⟨lurkStepBody_sound proj co hCoWF, lurkStepBody_complete proj co hCoWF⟩
+  ⟨lurkStepBody_sound proj co, lurkStepBody_complete proj co hCoWF⟩
 
 set_option maxHeartbeats 800000 in
 /-- Witness causality (`GadgetCausal`) for `lurkStepBody proj`. -/
@@ -4475,11 +5036,52 @@ theorem cek_step?_of_extends_of_storeReady {store : Store} {co co' : Lang.CommOr
     | expr e =>
       cases e <;> simpa only [Lang.CEK.step?] using hstep
 
-/-- **Theorem 1 — Single-Step Soundness without `CommOracleCoversStep` (`AUD-26`, `D60`)**:
+/-- Unconditional inversion of `encodeState State.errorState` (zero collision disjuncts needed:
+all three pointers carry unique tags `Tag.nil`, `Tag.envEmpty`, `Tag.error` with fixed hashes). -/
+theorem encodeState_eq_errorState {st : Lang.State}
+    (h : Lang.encodeState st = Lang.encodeState Lang.State.errorState) :
+    st = Lang.State.errorState := by
+  have hcontEq : Lang.encodeCont st.cont = ⟨Tag.error, 0⟩ := by
+    have h4 := congrArg (fun v : Vector VestaFp 6 => v[4]) h
+    have h5 := congrArg (fun v : Vector VestaFp 6 => v[5]) h
+    cases hk : Lang.encodeCont st.cont
+    simp only [Lang.encodeState, Lang.State.errorState, Lang.encodeCont, errorContPtr, hk] at h4 h5
+    congr
+  have henvEq : Lang.encodeEnv st.env = ⟨Tag.envEmpty, 0⟩ := by
+    have h2 := congrArg (fun v : Vector VestaFp 6 => v[2]) h
+    have h3 := congrArg (fun v : Vector VestaFp 6 => v[3]) h
+    cases he : Lang.encodeEnv st.env
+    simp only [Lang.encodeState, Lang.State.errorState, Lang.encodeEnv, envEmptyPtr, he] at h2 h3
+    congr
+  have hctrlTag : (Lang.encodeControl st.control).tag = Tag.nil := by
+    have h0 := congrArg (fun v : Vector VestaFp 6 => v[0]) h
+    simpa [Lang.encodeState, Lang.State.errorState, Lang.encodeControl, Lang.encodeExpr,
+      Lang.encodeVal, nilPtr] using h0
+  have hctrlNil : st.control = .expr (.val .nil) := by
+    cases hc : st.control with
+    | lookup _ =>
+      rw [hc] at hctrlTag; exact absurd hctrlTag (tag_ne_of_toNat_ne (by simp [Lang.encodeControl]))
+    | expr e =>
+      rw [hc] at hctrlTag
+      cases e with
+      | val v =>
+        have hv : v = .nil := (val_tag_eq_nil_iff v).mp hctrlTag
+        subst hv; rfl
+      | var _ | lam _ | letrec _ _ | app _ _ | let_ _ _ | if_ _ _ _ | unop _ _ | binop _ _ _ =>
+        exact absurd hctrlTag (tag_ne_of_toNat_ne (by simp [Lang.encodeControl, Lang.encodeExpr]))
+  have hkErr : st.cont = .error := (encodeCont_eq_error hcontEq).1
+  have henvNil : st.env = [] := (encodeEnv_eq_empty henvEq).1
+  cases st
+  simp only at hctrlNil henvNil hkErr
+  subst hctrlNil henvNil hkErr
+  rfl
+
+/-- **Theorem 1 — Single-Step Soundness without `CommOracleCoversStep` (`AUD-26`, `AUD-27`)**:
 For any compiled `lurkStepBody proj`, well-formed commitment oracle `co` (which need NOT cover
 `st`), well-formed short-symbol state `st`, and ANY R1CS witness `aux` satisfying
 `c.shape.isSat (R1CS.assemble aux (encodeState st).toArray) = true`, either:
-1. a `PoseidonCollision` on `neptuneVestaT5` holds, OR
+1. `HasLane1Collision` holds on the explicit finite query list `lurkStepQueries` of `st`, `co`,
+   and the live Poseidon calls under `(encodeState st, aux)`, OR
 2. `co` extends monotonically to a well-formed oracle `co'` (`OracleExtends co co'`) under which
    there exists a well-formed short-symbol next state `st'` with `CEK.step? co' st = some st'`
    matching the evaluated output wires, OR
@@ -4493,7 +5095,9 @@ theorem lurkStep_compile_sound (proj : H → Store) (co : Lang.CommOracle)
     {st : Lang.State} (hwf : State.WellFormed st) (hss : State.ShortSyms st)
     {aux : Array VestaFp} (haux : aux.size = c.shape.numAux)
     (hsat : c.shape.isSat (R1CS.assemble aux (Lang.encodeState st).toArray) = true) :
-    PoseidonCollision ∨
+    HasLane1Collision
+      (lurkStepQueries proj co st 0
+        (Env.ofArrays (Lang.encodeState st).toArray aux) (PubShape.pubWires (T := Vec 6) 0)) ∨
       (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
         CommOracle.WellFormed co' ∧
         ∃ st' : Lang.State, State.WellFormed st' ∧ State.ShortSyms st' ∧
@@ -4502,21 +5106,26 @@ theorem lurkStep_compile_sound (proj : H → Store) (co : Lang.CommOracle)
             ((lurkStepBody proj (PubShape.pubWires (T := Vec 6) 0)).output 0) =
           Lang.encodeState st') ∨
       StepOpensOpaqueCompound co st := by
-  have hsat' : c.shape.isSat
-      (R1CS.assemble aux (PubShape.encodePub (T := Vec 6) (Lang.encodeState st))) = true := by
-    rwa [encodePub_vec6]
-  have hpost := (lurkStepBody_verified proj co hCoWF).compilePub_sound_isSat
-    hcomp haux ⟨st, hwf, hss, rfl⟩ hsat'
-  rw [encodePub_vec6] at hpost
-  exact hpost st hwf hss rfl
+  have hpub : (Lang.encodeState st).toArray.size = PubShape.pubWidth (T := Vec 6) := by simp
+  have hc : ConstraintsHold (Env.ofArrays (Lang.encodeState st).toArray aux)
+      ((lurkStepBody proj (PubShape.pubWires (T := Vec 6) 0)).ops 0) :=
+    (compileOps_isSat_iff_constraintsHold hcomp haux hpub).mp hsat
+  have hzIn : evalShape (In := Vec 6) (Env.ofArrays (Lang.encodeState st).toArray aux)
+      (PubShape.pubWires (T := Vec 6) 0) = Lang.encodeState st := by
+    rw [← encodePub_vec6]
+    exact LawfulPubShape.evalShape_pubWires_encodePub (T := Vec 6) (Lang.encodeState st) aux
+  exact lurkStepBody_sound_queries proj co hCoWF 0
+    (Env.ofArrays (Lang.encodeState st).toArray aux) (PubShape.pubWires (T := Vec 6) 0)
+    st hwf hss hzIn hc
 
-/-- **Theorem 2 — Single-Step Completeness (`R10`)**:
+/-- **Theorem 2 — Single-Step Completeness (`R10`, `AUD-27`)**:
 For any compiled `lurkStepBody proj`, well-formed commitment oracle `co`, well-formed short-symbol
 state `st`, and advice `h` with `StepStoreReady (proj h) co st`:
 1. The executable witness generator `c.witgen h (encodeState st).toArray` unconditionally satisfies
    the compiled R1CS (`c.isSat h (encodeState st).toArray = true`), AND
-2. Whenever `CEK.step? co st = some st'`, either `PoseidonCollision` holds or the evaluated output
-   wires equal `encodeState st'`. -/
+2. Whenever `CEK.step? co st = some st'`, either `HasLane1Collision (eqStepQueries st)` (which is
+   `False` for every state except `binop2 .eq` on distinct values) or the evaluated output wires
+   equal `encodeState st'`. -/
 theorem lurkStep_compile_complete (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co)
     {c : Compiled VestaFp H}
@@ -4526,34 +5135,37 @@ theorem lurkStep_compile_complete (proj : H → Store) (co : Lang.CommOracle)
     (hready : StepStoreReady (proj h) co st)
     (hstep : Lang.CEK.step? co st = some st') :
     c.isSat h (Lang.encodeState st).toArray = true ∧
-      (PoseidonCollision ∨
+      (HasLane1Collision (eqStepQueries st) ∨
         evalShape (In := Vec 6)
           (Env.ofArrays (Lang.encodeState st).toArray (c.witgen h (Lang.encodeState st).toArray))
           ((lurkStepBody proj (PubShape.pubWires (T := Vec 6) 0)).output 0) =
         Lang.encodeState st') := by
-  have hsat : c.isSat h (Lang.encodeState st).toArray = true := by
-    have hsat' := (lurkStepBody_verified proj co hCoWF).compilePub_complete_isSat
-      hcomp (h := h) (x := Lang.encodeState st)
-      ⟨st, hwf, hss, rfl⟩ ⟨st, hwf, hss, rfl, hready⟩
-    rwa [encodePub_vec6] at hsat'
-  refine ⟨hsat, ?_⟩
+  have hpub : (Lang.encodeState st).toArray.size = PubShape.pubWidth (T := Vec 6) := by simp
+  have hcausal : OpsCausal 0 ((lurkStepBody proj (PubShape.pubWires (T := Vec 6) 0)).ops 0) :=
+    (lurkStepBody_causal proj 0 (PubShape.pubWires (T := Vec 6) 0)
+      (LawfulPubShape.pubWires_auxBelow (T := Vec 6) 0)).1
+  have hhonest := compileOps_witgen_honest hcomp hcausal h (Lang.encodeState st).toArray
+  have hzIn : evalShape (In := Vec 6)
+      (Env.ofArrays (Lang.encodeState st).toArray (c.witgen h (Lang.encodeState st).toArray))
+      (PubShape.pubWires (T := Vec 6) 0) = Lang.encodeState st := by
+    rw [← encodePub_vec6]
+    exact LawfulPubShape.evalShape_pubWires_encodePub (T := Vec 6) (Lang.encodeState st) _
+  obtain ⟨hc, hres⟩ := lurkStepBody_complete_exact proj co hCoWF 0 h
+    (Env.ofArrays (Lang.encodeState st).toArray (c.witgen h (Lang.encodeState st).toArray))
+    (PubShape.pubWires (T := Vec 6) 0) st hwf hss hzIn hready hhonest
   have haux : (c.witgen h (Lang.encodeState st).toArray).size = c.shape.numAux :=
     compileOps_witgen_size hcomp h (Lang.encodeState st).toArray
-  have hsatShape : c.shape.isSat
-      (R1CS.assemble (c.witgen h (Lang.encodeState st).toArray) (Lang.encodeState st).toArray) = true :=
-    hsat
-  rcases lurkStep_compile_sound proj co hCoWF hcomp hwf hss haux hsatShape with
-    hcol | ⟨co', hext, _, st'', _, _, hstep'', hout⟩ | hopaque
+  refine ⟨(compileOps_isSat_iff_constraintsHold hcomp haux hpub).mpr hc, ?_⟩
+  rcases hres with hcol | ⟨st'', _, _, hstep'', hout⟩
   · exact Or.inl hcol
-  · have hstep' := LurkProofs.Lang.CEK.step?_mono hext hstep
-    rw [hstep'] at hstep''
+  · rw [hstep] at hstep''
     cases hstep''
     exact Or.inr hout
-  · exact absurd hopaque (not_stepOpensOpaqueCompound_of_step? hstep)
 
-/-- **Multi-Step CEK Soundness Lemma without `CommOracleCoversStep` (`AUD-26`)**:
+/-- **Multi-Step CEK Soundness Lemma without `CommOracleCoversStep` (`AUD-26`, `AUD-27`)**:
 chaining `N` satisfied compiled R1CS steps starting from `z 0 = encodeState st0` implies either:
-1. `PoseidonCollision`, OR
+1. a concrete finite-query `HasLane1Collision` at some reachable step `k : Fin N` under witness
+   `(z k.castSucc, aux k)`, OR
 2. a valid monotonic oracle extension `co'` and `N`-step CEK trace `CEK.Steps co' N st0 stN`
    ending at `z (Fin.last N) = encodeState stN`, OR
 3. a valid monotonic oracle extension `co'` reaching some step `k < N` where
@@ -4574,7 +5186,14 @@ theorem lurkStep_multistep_cek (proj : H → Store)
         (∀ i : Fin N, z i.succ =
           evalShape (In := Vec 6) (Env.ofArrays (z i.castSucc).toArray (aux i))
             ((lurkStepBody proj (PubShape.pubWires (T := Vec 6) 0)).output 0)) →
-        PoseidonCollision ∨
+        (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
+          CommOracle.WellFormed co' ∧
+          ∃ (k : Fin N) (stK : Lang.State), State.WellFormed stK ∧ State.ShortSyms stK ∧
+            Lang.CEK.Steps co' k.val st0 stK ∧ z k.castSucc = Lang.encodeState stK ∧
+            HasLane1Collision
+              (lurkStepQueries proj co' stK 0
+                (Env.ofArrays (z k.castSucc).toArray (aux k))
+                (PubShape.pubWires (T := Vec 6) 0))) ∨
           (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
             CommOracle.WellFormed co' ∧
             ∃ stN, State.WellFormed stN ∧ State.ShortSyms stN ∧
@@ -4591,7 +5210,8 @@ theorem lurkStep_multistep_cek (proj : H → Store)
         rw [← hz0]; exact hsat 0
       rcases lurkStep_compile_sound proj co hCoWF hcomp hwf0 hss0 (haux 0) hsat0 with
         hcol | ⟨co1, hext01, hCoWF1, st1, hwf1, hss1, hstep1, hout1⟩ | hopaque0
-      · exact Or.inl hcol
+      · exact Or.inl ⟨co, LurkProofs.Lang.OracleExtends.refl co, hCoWF,
+          0, st0, hwf0, hss0, Lang.CEK.Steps.refl st0, hz0, by rwa [Fin.castSucc_zero, hz0]⟩
       · have hz1 : z ⟨1, by omega⟩ = Lang.encodeState st1 := by
           have hn := hnext 0
           simp only [Fin.succ_zero_eq_one, Fin.castSucc_zero, hz0] at hn
@@ -4602,9 +5222,14 @@ theorem lurkStep_multistep_cek (proj : H → Store)
             (fun i => haux i.succ)
             (fun i => by simpa [z', aux', Fin.castSucc_succ] using hsat i.succ)
             (fun i => by simpa [z', aux', Fin.castSucc_succ] using hnext i.succ)
-          with hcol | ⟨co2, hext12, hCoWF2, stN, hwfN, hssN, hsteps, hzN⟩ |
+          with ⟨co2, hext12, hCoWF2, k, stK, hwfK, hssK, hstepsK, hzK, hcolK⟩ |
+            ⟨co2, hext12, hCoWF2, stN, hwfN, hssN, hsteps, hzN⟩ |
             ⟨co2, hext12, hCoWF2, k, hk, stK, hwfK, hssK, hstepsK, hopaqueK⟩
-        · exact Or.inl hcol
+        · exact Or.inl ⟨co2, LurkProofs.Lang.OracleExtends.trans hext01 hext12, hCoWF2,
+            k.succ, stK, hwfK, hssK,
+            Lang.CEK.Steps.step (LurkProofs.Lang.CEK.step?_mono hext12 hstep1) hstepsK,
+            by simpa [z', Fin.castSucc_succ] using hzK,
+            by simpa [z', aux', Fin.castSucc_succ] using hcolK⟩
         · exact Or.inr (Or.inl ⟨co2, LurkProofs.Lang.OracleExtends.trans hext01 hext12, hCoWF2,
             stN, hwfN, hssN,
             Lang.CEK.Steps.step (LurkProofs.Lang.CEK.step?_mono hext12 hstep1) hsteps,
@@ -4740,13 +5365,13 @@ private theorem cek_steps_terminal_has_val {co : Lang.CommOracle} {N : Nat} {s1 
           | _ => simp only [Lang.CEK.step?] at hstep; cases hstep; cases hbt
     exact ih hvalid' hTerm'
 
-/-- **Theorem 3a — Multi-Step `BigStep` Bridge (Terminating Value, without `hcov`, `AUD-26`)**:
+/-- **Theorem 3a — Multi-Step `BigStep` Bridge (Terminating Value, `AUD-26`, `AUD-27`)**:
 Chaining `N` satisfied compiled R1CS steps starting from `z 0 = encodeState (State.init e)`
 (`e.WellFormed ∧ e.ShortSyms`) and ending at
-`#v[vPtr.tag, vPtr.hash, Tag.envEmpty, 0, Tag.terminal, 0]` implies either `PoseidonCollision`,
-or a valid monotonic oracle extension `co'` and well-formed short-symbol value `v` such that
-`BigStep co' [] e (.val v)` and `vPtr = encodeVal v`, or an uncovered lazy opaque compound
-opening at some reachable step `k < N`. -/
+`#v[vPtr.tag, vPtr.hash, Tag.envEmpty, 0, Tag.terminal, 0]` implies either a concrete finite-query
+`HasLane1Collision` at some reachable step `k : Fin N`, or a valid monotonic oracle extension `co'`
+and well-formed short-symbol value `v` such that `BigStep co' [] e (.val v)` and `vPtr = encodeVal v`,
+or an uncovered lazy opaque compound opening at some reachable step `k < N`. -/
 theorem lurkStep_multistep_bigStep_val (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co)
     {c : Compiled VestaFp H}
@@ -4762,7 +5387,14 @@ theorem lurkStep_multistep_bigStep_val (proj : H → Store) (co : Lang.CommOracl
     (hnext : ∀ i : Fin N, z i.succ =
       evalShape (In := Vec 6) (Env.ofArrays (z i.castSucc).toArray (aux i))
         ((lurkStepBody proj (PubShape.pubWires (T := Vec 6) 0)).output 0)) :
-    PoseidonCollision ∨
+    (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
+      CommOracle.WellFormed co' ∧
+      ∃ (k : Fin N) (stK : Lang.State), State.WellFormed stK ∧ State.ShortSyms stK ∧
+        Lang.CEK.Steps co' k.val (Lang.State.init e) stK ∧ z k.castSucc = Lang.encodeState stK ∧
+        HasLane1Collision
+          (lurkStepQueries proj co' stK 0
+            (Env.ofArrays (z k.castSucc).toArray (aux k))
+            (PubShape.pubWires (T := Vec 6) 0))) ∨
       (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
         CommOracle.WellFormed co' ∧
         ∃ v : Lang.Val, Lang.Val.WellFormed v ∧ Val.ShortSyms v ∧
@@ -4806,11 +5438,12 @@ theorem lurkStep_multistep_bigStep_val (proj : H → Store) (co : Lang.CommOracl
     exact Or.inr (Or.inl ⟨co', hext, hCoWF', v, hwfN.1, hssN.1, LurkProofs.Lang.BigStep.ofCEK_val hsteps, hvPtrEq⟩)
   · exact Or.inr (Or.inr hopaque)
 
-/-- **Theorem 3b — Multi-Step `BigStep` Bridge (Deterministic Error, without `hcov`, `AUD-26`)**:
+/-- **Theorem 3b — Multi-Step `BigStep` Bridge (Deterministic Error, `AUD-26`, `AUD-27`)**:
 Chaining `N` satisfied compiled R1CS steps starting from `z 0 = encodeState (State.init e)`
-(`e.WellFormed ∧ e.ShortSyms`) and ending at `encodeState State.errorState` implies either
-`PoseidonCollision`, or a valid monotonic oracle extension `co'` with `BigStep co' [] e .err`,
-or an uncovered lazy opaque compound opening at some reachable step `k < N`. -/
+(`e.WellFormed ∧ e.ShortSyms`) and ending at `encodeState State.errorState` implies either a
+concrete finite-query `HasLane1Collision` at some reachable step `k : Fin N`, or a valid monotonic
+oracle extension `co'` with `BigStep co' [] e .err`, or an uncovered lazy opaque compound opening
+at some reachable step `k < N`. -/
 theorem lurkStep_multistep_bigStep_err (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co)
     {c : Compiled VestaFp H}
@@ -4826,7 +5459,14 @@ theorem lurkStep_multistep_bigStep_err (proj : H → Store) (co : Lang.CommOracl
     (hnext : ∀ i : Fin N, z i.succ =
       evalShape (In := Vec 6) (Env.ofArrays (z i.castSucc).toArray (aux i))
         ((lurkStepBody proj (PubShape.pubWires (T := Vec 6) 0)).output 0)) :
-    PoseidonCollision ∨
+    (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
+      CommOracle.WellFormed co' ∧
+      ∃ (k : Fin N) (stK : Lang.State), State.WellFormed stK ∧ State.ShortSyms stK ∧
+        Lang.CEK.Steps co' k.val (Lang.State.init e) stK ∧ z k.castSucc = Lang.encodeState stK ∧
+        HasLane1Collision
+          (lurkStepQueries proj co' stK 0
+            (Env.ofArrays (z k.castSucc).toArray (aux k))
+            (PubShape.pubWires (T := Vec 6) 0))) ∨
       (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
         CommOracle.WellFormed co' ∧ LurkProofs.Lang.BigStep co' [] e .err) ∨
       (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
@@ -4836,13 +5476,11 @@ theorem lurkStep_multistep_bigStep_err (proj : H → Store) (co : Lang.CommOracl
   have hwf0 : State.WellFormed (Lang.State.init e) := ⟨hwf, trivial, trivial⟩
   have hss0 : State.ShortSyms (Lang.State.init e) := ⟨hss, trivial, trivial⟩
   rcases lurkStep_multistep_cek proj hcomp N co hCoWF (Lang.State.init e) z aux hwf0 hss0 hz0
-      haux hsat hnext with hcol | ⟨co', hext, hCoWF', stN, hwfN, hssN, hsteps, hzN⟩ | hopaque
+      haux hsat hnext with hcol | ⟨co', hext, hCoWF', stN, _, _, hsteps, hzN⟩ | hopaque
   · exact Or.inl hcol
-  · have heq : Lang.encodeState stN = Lang.encodeState Lang.State.errorState := hzN.symm.trans hzEnd
-    rcases encodeState_eq_imp_eq_or_collision hwfN state_errorState_wf hssN state_errorState_ss heq with
-      rfl | hcol
-    · exact Or.inr (Or.inl ⟨co', hext, hCoWF', LurkProofs.Lang.BigStep.ofCEK_err hsteps⟩)
-    · exact Or.inl hcol
+  · have hstN : stN = Lang.State.errorState := encodeState_eq_errorState (hzN.symm.trans hzEnd)
+    subst hstN
+    exact Or.inr (Or.inl ⟨co', hext, hCoWF', LurkProofs.Lang.BigStep.ofCEK_err hsteps⟩)
   · exact Or.inr (Or.inr hopaque)
 
 end CompiledAndBigStep
@@ -4855,7 +5493,7 @@ variable {H : Type}
 
 /-- Compose two CEK multi-step traces (`CEK.Steps co m s1 s2` and `CEK.Steps co n s2 s3`) into
 `CEK.Steps co (m + n) s1 s3`. -/
-private theorem cek_steps_trans {co : Lang.CommOracle} {m n : Nat} {s1 s2 s3 : Lang.State}
+theorem cek_steps_trans {co : Lang.CommOracle} {m n : Nat} {s1 s2 s3 : Lang.State}
     (h1 : Lang.CEK.Steps co m s1 s2) (h2 : Lang.CEK.Steps co n s2 s3) :
     Lang.CEK.Steps co (m + n) s1 s3 := by
   induction h1 with
@@ -4863,54 +5501,106 @@ private theorem cek_steps_trans {co : Lang.CommOracle} {m n : Nat} {s1 s2 s3 : L
   | @step k a b c hstep _ ih =>
     simpa [Nat.succ_add] using Lang.CEK.Steps.step hstep (ih h2)
 
+/-- Non-vacuous relational postcondition for `lurkMultiStepBody rc` (`AUD-27`, `AUD-31`):
+there exists a concrete witness assignment `env` satisfying the `rc`-frame batch constraints on
+an input wire vector evaluating to `zIn` whose output wire vector evaluates to `zOut`. -/
+def LurkMultiStepBodyRel (rc : Nat) (zIn zOut : Vector VestaFp 6) : Prop :=
+  ∃ (H' : Type) (proj' : H' → Store) (n : Nat) (zInW : Vector (Lin VestaFp) 6) (env : Env VestaFp),
+    evalShape (In := Vec 6) env zInW = zIn ∧
+    ConstraintsHold env ((lurkMultiStepBody proj' rc zInW).ops n) ∧
+    evalShape (In := Vec 6) env ((lurkMultiStepBody proj' rc zInW).output n) = zOut
+
 /-- Specification of `lurkMultiStepBody proj rc` (`rc` sequential CEK frames per Nova IVC cycle,
-without `CommOracleCoversStep`, `AUD-26`). -/
+without `CommOracleCoversStep`, `AUD-26`; explicit finite-query collision avoidance for `eq` in
+`advice` and non-vacuous `LurkMultiStepBodyRel` in `post`, `AUD-27`).
+For `rc ≤ 1`, `cekEqTraceQueries co (rc - 1) st = []` so `¬ HasLane1Collision []` holds
+unconditionally (`not_hasLane1Collision_cekEqTraceQueries_zero`). -/
 def lurkMultiStepBodySpec (proj : H → Store) (co : Lang.CommOracle) (rc : Nat) :
     Spec VestaFp H (Vec 6) (Vec 6) where
-  pre zIn :=
-    ∃ st : Lang.State, State.WellFormed st ∧ State.ShortSyms st ∧
-      zIn = Lang.encodeState st
+  pre _ := True
   advice h zIn :=
-    (rc ≤ 1 ∨ ¬ PoseidonCollision) ∧
     ∃ st : Lang.State, State.WellFormed st ∧ State.ShortSyms st ∧
       zIn = Lang.encodeState st ∧
+      ¬ HasLane1Collision (cekEqTraceQueries co (rc - 1) st) ∧
       ∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
         StepStoreReady (proj h) co st'
-  post zIn zOut :=
-    ∀ st : Lang.State, State.WellFormed st → State.ShortSyms st →
-      zIn = Lang.encodeState st →
-      PoseidonCollision ∨
+  post := LurkMultiStepBodyRel rc
+
+/-- Semantic soundness of `lurkMultiStepBody proj rc` with explicit finite-query collision
+extraction (`AUD-27`): any witness `env` satisfying `lurkMultiStepBody proj rc zIn` on an encoded
+well-formed short-symbol state `st` yields either:
+1. a concrete finite-query `HasLane1Collision` at some reachable intermediate state `stK`
+   (`k < rc`) over `stateQueries stK ++ oracleStepQueries co' stK ++ circuitPoseidonQueries env ...`, OR
+2. a valid monotonic oracle extension `co'` and `rc`-step trace `CEK.Steps co' rc st st'` ending
+   at the evaluated output wires, OR
+3. an uncovered lazy opaque compound opening at some reachable step `k < rc`. -/
+theorem lurkMultiStepBody_sound_queries (proj : H → Store) :
+    ∀ (rc : Nat) (co : Lang.CommOracle), CommOracle.WellFormed co →
+      ∀ (n : Nat) (env : Env VestaFp) (zIn : Vector (Lin VestaFp) 6) (st : Lang.State),
+        State.WellFormed st → State.ShortSyms st →
+        evalShape (In := Vec 6) env zIn = Lang.encodeState st →
+        ConstraintsHold env ((lurkMultiStepBody proj rc zIn).ops n) →
+        (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
+          CommOracle.WellFormed co' ∧
+          ∃ k < rc, ∃ stK : Lang.State, State.WellFormed stK ∧ State.ShortSyms stK ∧
+            Lang.CEK.Steps co' k st stK ∧
+            HasLane1Collision
+              (stateQueries stK ++ oracleStepQueries co' stK ++
+                circuitPoseidonQueries env ((lurkMultiStepBody proj rc zIn).ops n))) ∨
         (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
           CommOracle.WellFormed co' ∧
           ∃ st' : Lang.State, State.WellFormed st' ∧ State.ShortSyms st' ∧
-            Lang.CEK.Steps co' rc st st' ∧ zOut = Lang.encodeState st') ∨
+            Lang.CEK.Steps co' rc st st' ∧
+            evalShape (In := Vec 6) env ((lurkMultiStepBody proj rc zIn).output n) =
+              Lang.encodeState st') ∨
         (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
           CommOracle.WellFormed co' ∧
           ∃ k < rc, ∃ stK : Lang.State, State.WellFormed stK ∧ State.ShortSyms stK ∧
             Lang.CEK.Steps co' k st stK ∧ StepOpensOpaqueCompound co' stK)
-
-theorem lurkMultiStepBody_sound (proj : H → Store) :
-    ∀ (rc : Nat) (co : Lang.CommOracle), CommOracle.WellFormed co →
-      (lurkMultiStepBodySpec (H := H) proj co rc).Sound (lurkMultiStepBody proj rc)
   | 0, co, hCoWF => by
-    intro n env zIn _ _ st hwf hss hz
+    intro n env zIn st hwf hss hz _
     exact Or.inr (Or.inl ⟨co, LurkProofs.Lang.OracleExtends.refl co, hCoWF,
       st, hwf, hss, Lang.CEK.Steps.refl st, by simpa [lurkMultiStepBody] using hz⟩)
   | k + 1, co, hCoWF => by
-    intro n env zIn _ hc st hwf hss hz
+    intro n env zIn st hwf hss hz hc
+    have hqLeft : ∀ q ∈ circuitPoseidonQueries env ((lurkStepBody proj zIn).ops n),
+        q ∈ circuitPoseidonQueries env ((lurkMultiStepBody proj (k + 1) zIn).ops n) := by
+      intro q hq
+      dsimp only [lurkMultiStepBody]
+      rw [Circuit.ops_bind]
+      exact mem_circuitPoseidonQueries_append_left (mem_circuitPoseidonQueries_scope hq)
+    have hqRight : ∀ q ∈ circuitPoseidonQueries env
+          ((lurkMultiStepBody proj k ((lurkStepBody proj zIn).output n)).ops
+            (n + (lurkStepBody proj zIn).size n)),
+        q ∈ circuitPoseidonQueries env ((lurkMultiStepBody proj (k + 1) zIn).ops n) := by
+      intro q hq
+      dsimp only [lurkMultiStepBody]
+      rw [Circuit.ops_bind, size_scope, output_scope]
+      exact mem_circuitPoseidonQueries_append_right hq
     dsimp only [lurkMultiStepBody] at hc ⊢
     rw [Circuit.constraintsHold_bind_eq, constraintsHold_scope, size_scope, output_scope] at hc
     rw [Circuit.output_bind_eq, output_scope, size_scope]
-    have hstep1 := lurkStepBody_sound proj co hCoWF n env zIn ⟨st, hwf, hss, hz⟩ hc.1
-      st hwf hss hz
+    have hstep1 := lurkStepBody_sound_queries proj co hCoWF n env zIn st hwf hss hz hc.1
     rcases hstep1 with hcol | ⟨co1, hext01, hCoWF1, st1, hwf1, hss1, hs1, hz1⟩ | hopaque0
-    · exact Or.inl hcol
-    · rcases lurkMultiStepBody_sound proj k co1 hCoWF1
+    · refine Or.inl ⟨co, LurkProofs.Lang.OracleExtends.refl co, hCoWF,
+        0, Nat.zero_lt_succ k, st, hwf, hss, Lang.CEK.Steps.refl st, ?_⟩
+      exact hcol.mono fun q hq => by
+        rcases List.mem_append.mp hq with hq1 | hq2
+        · exact List.mem_append_left _ hq1
+        · exact List.mem_append_right _ (hqLeft q hq2)
+    · rcases lurkMultiStepBody_sound_queries proj k co1 hCoWF1
           (n + (lurkStepBody proj zIn).size n) env ((lurkStepBody proj zIn).output n)
-          ⟨st1, hwf1, hss1, hz1⟩ hc.2 st1 hwf1 hss1 hz1 with
-        hcol | ⟨co2, hext12, hCoWF2, stEnd, hwfE, hssE, hstepsE, hzE⟩ |
-          ⟨co2, hext12, hCoWF2, j, hj, stJ, hwfJ, hssJ, hstepsJ, hopaqueJ⟩
-      · exact Or.inl hcol
+          st1 hwf1 hss1 hz1 hc.2 with
+        ⟨co2, hext12, hCoWF2, j, hj, stJ, hwfJ, hssJ, hstepsJ, hcolJ⟩ |
+        ⟨co2, hext12, hCoWF2, stEnd, hwfE, hssE, hstepsE, hzE⟩ |
+        ⟨co2, hext12, hCoWF2, j, hj, stJ, hwfJ, hssJ, hstepsJ, hopaqueJ⟩
+      · refine Or.inl ⟨co2, LurkProofs.Lang.OracleExtends.trans hext01 hext12, hCoWF2,
+          j + 1, Nat.succ_lt_succ hj, stJ, hwfJ, hssJ,
+          Lang.CEK.Steps.step (LurkProofs.Lang.CEK.step?_mono hext12 hs1) hstepsJ, ?_⟩
+        exact hcolJ.mono fun q hq => by
+          rcases List.mem_append.mp hq with hq1 | hq2
+          · exact List.mem_append_left _ hq1
+          · exact List.mem_append_right _ (hqRight q hq2)
       · exact Or.inr (Or.inl ⟨co2, LurkProofs.Lang.OracleExtends.trans hext01 hext12, hCoWF2,
           stEnd, hwfE, hssE,
           Lang.CEK.Steps.step (LurkProofs.Lang.CEK.step?_mono hext12 hs1) hstepsE, hzE⟩)
@@ -4920,41 +5610,107 @@ theorem lurkMultiStepBody_sound (proj : H → Store) :
     · exact Or.inr (Or.inr ⟨co, LurkProofs.Lang.OracleExtends.refl co, hCoWF,
         0, Nat.zero_lt_succ k, st, hwf, hss, Lang.CEK.Steps.refl st, hopaque0⟩)
 
-theorem lurkMultiStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
+/-- `Spec.Sound` for `lurkMultiStepBody proj rc` against the non-vacuous `LurkMultiStepBodyRel rc`
+postcondition. -/
+theorem lurkMultiStepBody_sound (proj : H → Store) (rc : Nat) (co : Lang.CommOracle) :
+    (lurkMultiStepBodySpec (H := H) proj co rc).Sound (lurkMultiStepBody proj rc) := by
+  intro n env zIn _ hc
+  exact ⟨H, proj, n, zIn, env, rfl, hc, rfl⟩
+
+/-- Exact honest completeness of `lurkMultiStepBody proj rc` (`AUD-27`): removes the false
+`rc ≤ 1 ∨ ¬ PoseidonCollision` hypothesis from `lurkMultiStepBodySpec.advice`, requiring only
+`¬ HasLane1Collision (cekEqTraceQueries co (rc - 1) st)` (which is `¬ HasLane1Collision []` for
+`rc ≤ 1`, unconditionally true, and finite/explicit for `rc > 1`). Returns both `ConstraintsHold`
+and the exact `rc`-step CEK output (up to `HasLane1Collision (cekEqTraceQueries co rc st)`). -/
+theorem lurkMultiStepBody_complete_exact (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co) :
-    ∀ rc : Nat, (lurkMultiStepBodySpec (H := H) proj co rc).Complete (lurkMultiStepBody proj rc)
+    ∀ (rc : Nat) (n : Nat) (h : H) (env : Env VestaFp) (zIn : Vector (Lin VestaFp) 6)
+      (st : Lang.State),
+      State.WellFormed st → State.ShortSyms st →
+      evalShape (In := Vec 6) env zIn = Lang.encodeState st →
+      ¬ HasLane1Collision (cekEqTraceQueries co (rc - 1) st) →
+      (∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
+        StepStoreReady (proj h) co st') →
+      Honest h env n ((lurkMultiStepBody proj rc zIn).ops n) →
+      ConstraintsHold env ((lurkMultiStepBody proj rc zIn).ops n) ∧
+        (HasLane1Collision (cekEqTraceQueries co rc st) ∨
+          ∃ st' : Lang.State, State.WellFormed st' ∧ State.ShortSyms st' ∧
+            Lang.CEK.Steps co rc st st' ∧
+            evalShape (In := Vec 6) env ((lurkMultiStepBody proj rc zIn).output n) =
+              Lang.encodeState st')
   | 0 => by
-    intro n _ env zIn _ _ _
-    simp [lurkMultiStepBody, constraintsHold_nil]
+    intro n _ env zIn st hwf hss hz _ _ _
+    exact ⟨by simp [lurkMultiStepBody, constraintsHold_nil],
+      Or.inr ⟨st, hwf, hss, Lang.CEK.Steps.refl st, by simpa [lurkMultiStepBody] using hz⟩⟩
   | k + 1 => by
-    intro n h env zIn _ hadv hh
-    obtain ⟨hNoCol, st, hwf, hss, hz, hready⟩ := hadv
+    intro n h env zIn st hwf hss hz hNoEq hready hh
     dsimp only [lurkMultiStepBody] at hh ⊢
     rw [Circuit.honest_bind_eq, honest_scope, size_scope, output_scope] at hh
     rw [Circuit.constraintsHold_bind_eq, constraintsHold_scope, size_scope, output_scope]
+    rw [Circuit.output_bind_eq, output_scope, size_scope]
     have hst0 := hready 0 st (by omega) (Lang.CEK.Steps.refl st)
-    have hc1 := lurkStepBody_complete proj co hCoWF n h env zIn
-      ⟨st, hwf, hss, hz⟩ ⟨st, hwf, hss, hz, hst0⟩ hh.1
-    refine ⟨hc1, ?_⟩
+    obtain ⟨hc1, hres1⟩ := lurkStepBody_complete_exact proj co hCoWF n h env zIn st
+      hwf hss hz hst0 hh.1
     cases k with
     | zero =>
-      simp [lurkMultiStepBody, constraintsHold_nil]
+      refine ⟨⟨hc1, by simp [lurkMultiStepBody, constraintsHold_nil]⟩, ?_⟩
+      rcases hres1 with hcol | ⟨st1, hwf1, hss1, hstep1, hz1⟩
+      · left
+        have hsub : ∀ q ∈ eqStepQueries st, q ∈ cekEqTraceQueries co 1 st := fun q hq => by
+          unfold cekEqTraceQueries
+          exact List.mem_append_left _ hq
+        exact hcol.mono hsub
+      · right
+        exact ⟨st1, hwf1, hss1,
+          Lang.CEK.Steps.step hstep1 (Lang.CEK.Steps.refl st1),
+          by simpa [lurkMultiStepBody] using hz1⟩
     | succ k' =>
-      have hnc : ¬ PoseidonCollision := hNoCol.resolve_left (by omega)
-      have hstep1 := lurkStepBody_sound proj co hCoWF n env zIn ⟨st, hwf, hss, hz⟩ hc1
-        st hwf hss hz
-      rcases hstep1 with hcol | ⟨co1, hext01, _, st1, hwf1, hss1, hs1, hz1⟩ | hopaque0
-      · exact absurd hcol hnc
-      · have hs1_co : Lang.CEK.step? co st = some st1 :=
-          cek_step?_of_extends_of_storeReady hst0 hext01 hs1
-        have hready1 : ∀ (j : Nat) (st' : Lang.State), j < k' + 1 → Lang.CEK.Steps co j st1 st' →
-            StepStoreReady (proj h) co st' :=
-          fun j st' hj hsteps => hready (j + 1) st' (by omega) (Lang.CEK.Steps.step hs1_co hsteps)
-        exact lurkMultiStepBody_complete proj co hCoWF (k' + 1)
-          (n + (lurkStepBody proj zIn).size n) h env ((lurkStepBody proj zIn).output n)
-          ⟨st1, hwf1, hss1, hz1⟩
-          ⟨Or.inr hnc, st1, hwf1, hss1, hz1, hready1⟩ hh.2
-      · exact absurd hopaque0 (not_stepOpensOpaqueCompound_of_storeReady hst0)
+      have hNoEq' : ¬ HasLane1Collision (cekEqTraceQueries co (k' + 1) st) := by
+        simpa using hNoEq
+      have hres1_ok : ∃ st1 : Lang.State, State.WellFormed st1 ∧ State.ShortSyms st1 ∧
+          Lang.CEK.step? co st = some st1 ∧
+          evalShape (In := Vec 6) env ((lurkStepBody proj zIn).output n) =
+            Lang.encodeState st1 := by
+        rcases hres1 with hcol | hok
+        · exfalso
+          apply hNoEq'
+          refine hcol.mono fun q hq => ?_
+          unfold cekEqTraceQueries
+          exact List.mem_append_left _ hq
+        · exact hok
+      obtain ⟨st1, hwf1, hss1, hstep1, hz1⟩ := hres1_ok
+      have hNoEq1 : ¬ HasLane1Collision (cekEqTraceQueries co k' st1) := by
+        intro hcol
+        apply hNoEq'
+        have heq : cekEqTraceQueries co (k' + 1) st =
+            eqStepQueries st ++ cekEqTraceQueries co k' st1 := by
+          simp [cekEqTraceQueries, hstep1]
+        rw [heq]
+        exact hcol.append_right
+      have hready1 : ∀ (j : Nat) (st' : Lang.State), j < k' + 1 → Lang.CEK.Steps co j st1 st' →
+          StepStoreReady (proj h) co st' :=
+        fun j st' hj hsteps => hready (j + 1) st' (by omega) (Lang.CEK.Steps.step hstep1 hsteps)
+      obtain ⟨hc2, hres2⟩ := lurkMultiStepBody_complete_exact proj co hCoWF (k' + 1)
+        (n + (lurkStepBody proj zIn).size n) h env ((lurkStepBody proj zIn).output n)
+        st1 hwf1 hss1 hz1 (by simpa using hNoEq1) hready1 hh.2
+      refine ⟨⟨hc1, hc2⟩, ?_⟩
+      rcases hres2 with hcol2 | ⟨stEnd, hwfE, hssE, hstepsE, hzE⟩
+      · left
+        have heq : cekEqTraceQueries co (k' + 2) st =
+            eqStepQueries st ++ cekEqTraceQueries co (k' + 1) st1 := by
+          simp [cekEqTraceQueries, hstep1]
+        rw [heq]
+        exact hcol2.append_right
+      · right
+        exact ⟨stEnd, hwfE, hssE, Lang.CEK.Steps.step hstep1 hstepsE, hzE⟩
+
+theorem lurkMultiStepBody_complete (proj : H → Store) (co : Lang.CommOracle)
+    (hCoWF : CommOracle.WellFormed co) (rc : Nat) :
+    (lurkMultiStepBodySpec (H := H) proj co rc).Complete (lurkMultiStepBody proj rc) := by
+  intro n h env zIn _ hadv hh
+  obtain ⟨st, hwf, hss, hz, hNoEq, hready⟩ := hadv
+  exact (lurkMultiStepBody_complete_exact proj co hCoWF rc n h env zIn st
+    hwf hss hz hNoEq hready hh).1
 
 theorem lurkMultiStepBody_causal (proj : H → Store) :
     ∀ rc : Nat, GadgetCausal (F := VestaFp) (H := H) (In := Vec 6) (Out := Vec 6)
@@ -4981,13 +5737,14 @@ theorem lurkMultiStepBody_causal (proj : H → Store) :
 theorem lurkMultiStepBody_verified (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co) (rc : Nat) :
     (lurkMultiStepBodySpec (H := H) proj co rc).Verified (lurkMultiStepBody proj rc) :=
-  ⟨⟨lurkMultiStepBody_sound proj rc co hCoWF, lurkMultiStepBody_complete proj co hCoWF rc⟩,
+  ⟨⟨lurkMultiStepBody_sound proj rc co, lurkMultiStepBody_complete proj co hCoWF rc⟩,
    lurkMultiStepBody_causal proj rc⟩
 
-/-- **Compiled Multi-Frame Soundness (without `hcov`, `AUD-26`)**: a single satisfied `rc`-frame
-compiled R1CS cycle starting from `encodeState st` implies either `PoseidonCollision`, or a valid
-monotonic oracle extension `co'` and `rc`-step CEK trace `CEK.Steps co' rc st st'` ending at
-`encodeState st'`, or an uncovered lazy opaque compound opening at some step `k < rc`. -/
+/-- **Compiled Multi-Frame Soundness (`AUD-26`, `AUD-27`)**: a single satisfied `rc`-frame
+compiled R1CS cycle starting from `encodeState st` implies either a concrete finite-query
+`HasLane1Collision` at some reachable intermediate state `stK` (`k < rc`), or a valid monotonic
+oracle extension `co'` and `rc`-step CEK trace `CEK.Steps co' rc st st'` ending at `encodeState st'`,
+or an uncovered lazy opaque compound opening at some step `k < rc`. -/
 theorem lurkMultiStep_compile_sound (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co) (rc : Nat)
     {c : Compiled VestaFp H}
@@ -4995,7 +5752,14 @@ theorem lurkMultiStep_compile_sound (proj : H → Store) (co : Lang.CommOracle)
     {st : Lang.State} (hwf : State.WellFormed st) (hss : State.ShortSyms st)
     {aux : Array VestaFp} (haux : aux.size = c.shape.numAux)
     (hsat : c.shape.isSat (R1CS.assemble aux (Lang.encodeState st).toArray) = true) :
-    PoseidonCollision ∨
+    (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
+      CommOracle.WellFormed co' ∧
+      ∃ k < rc, ∃ stK : Lang.State, State.WellFormed stK ∧ State.ShortSyms stK ∧
+        Lang.CEK.Steps co' k st stK ∧
+        HasLane1Collision
+          (stateQueries stK ++ oracleStepQueries co' stK ++
+            circuitPoseidonQueries (Env.ofArrays (Lang.encodeState st).toArray aux)
+              ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).ops 0))) ∨
       (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
         CommOracle.WellFormed co' ∧
         ∃ st', State.WellFormed st' ∧ State.ShortSyms st' ∧
@@ -5007,37 +5771,42 @@ theorem lurkMultiStep_compile_sound (proj : H → Store) (co : Lang.CommOracle)
         CommOracle.WellFormed co' ∧
         ∃ k < rc, ∃ stK, State.WellFormed stK ∧ State.ShortSyms stK ∧
           Lang.CEK.Steps co' k st stK ∧ StepOpensOpaqueCompound co' stK) := by
-  have hsat' : c.shape.isSat
-      (R1CS.assemble aux (PubShape.encodePub (T := Vec 6) (Lang.encodeState st))) = true := by
-    rwa [encodePub_vec6]
-  have hpost := (lurkMultiStepBody_verified proj co hCoWF rc).compilePub_sound_isSat
-    hcomp haux ⟨st, hwf, hss, rfl⟩ hsat'
-  rw [encodePub_vec6] at hpost
-  exact hpost st hwf hss rfl
+  have hpub : (Lang.encodeState st).toArray.size = PubShape.pubWidth (T := Vec 6) := by simp
+  have hc : ConstraintsHold (Env.ofArrays (Lang.encodeState st).toArray aux)
+      ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).ops 0) :=
+    (compileOps_isSat_iff_constraintsHold hcomp haux hpub).mp hsat
+  have hzIn : evalShape (In := Vec 6) (Env.ofArrays (Lang.encodeState st).toArray aux)
+      (PubShape.pubWires (T := Vec 6) 0) = Lang.encodeState st := by
+    rw [← encodePub_vec6]
+    exact LawfulPubShape.evalShape_pubWires_encodePub (T := Vec 6) (Lang.encodeState st) aux
+  exact lurkMultiStepBody_sound_queries proj rc co hCoWF 0
+    (Env.ofArrays (Lang.encodeState st).toArray aux) (PubShape.pubWires (T := Vec 6) 0)
+    st hwf hss hzIn hc
 
-/-- **Compiled Multi-Frame Completeness**: on a store ready for all `< rc`-step intermediate
-states (assuming `rc ≤ 1 ∨ ¬ PoseidonCollision`), `c.witgen` unconditionally satisfies the
-compiled `rc`-frame R1CS. -/
+/-- **Compiled Multi-Frame Completeness (`AUD-27`)**: on a store ready for all `< rc`-step
+intermediate states with no finite `eq` collision along `cekEqTraceQueries co (rc - 1) st`
+(automatically true for `rc ≤ 1` via `not_hasLane1Collision_cekEqTraceQueries_zero`), `c.witgen`
+unconditionally satisfies the compiled `rc`-frame R1CS. -/
 theorem lurkMultiStep_compile_complete (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co) (rc : Nat)
     {c : Compiled VestaFp H}
     (hcomp : compileWithPubShape (In := Vec 6) (lurkMultiStepBody proj rc) = .ok c)
     {h : H} {st : Lang.State}
     (hwf : State.WellFormed st) (hss : State.ShortSyms st)
-    (hNoCol : rc ≤ 1 ∨ ¬ PoseidonCollision)
+    (hNoEq : ¬ HasLane1Collision (cekEqTraceQueries co (rc - 1) st))
     (hready : ∀ (k : Nat) (st' : Lang.State), k < rc → Lang.CEK.Steps co k st st' →
       StepStoreReady (proj h) co st') :
     c.isSat h (Lang.encodeState st).toArray = true := by
   have hsat' := (lurkMultiStepBody_verified proj co hCoWF rc).compilePub_complete_isSat
     hcomp (h := h) (x := Lang.encodeState st)
-    ⟨st, hwf, hss, rfl⟩
-    ⟨hNoCol, st, hwf, hss, rfl, hready⟩
+    trivial ⟨st, hwf, hss, rfl, hNoEq, hready⟩
   rwa [encodePub_vec6] at hsat'
 
-/-- **Multi-Cycle CEK Soundness (`rc` frames/cycle, without `hcov`, `AUD-26`)**: chaining `C`
-satisfied `rc`-frame cycles yields either `PoseidonCollision`, or a valid monotonic oracle
-extension `co'` with `CEK.Steps co' (C * rc) st0 stEnd`, or an uncovered lazy opaque compound
-opening at some reachable step `k < C * rc`. -/
+/-- **Multi-Cycle CEK Soundness (`rc` frames/cycle, `AUD-26`, `AUD-27`)**: chaining `C`
+satisfied `rc`-frame cycles yields either a concrete finite-query `HasLane1Collision` at some
+reachable cycle `i : Fin C` and frame `j < rc`, or a valid monotonic oracle extension `co'` with
+`CEK.Steps co' (C * rc) st0 stEnd`, or an uncovered lazy opaque compound opening at some reachable
+step `k < C * rc`. -/
 theorem lurkMultiStep_multistep_cek (proj : H → Store) (rc : Nat)
     {c : Compiled VestaFp H}
     (hcomp : compileWithPubShape (In := Vec 6) (lurkMultiStepBody proj rc) = .ok c) :
@@ -5054,7 +5823,15 @@ theorem lurkMultiStep_multistep_cek (proj : H → Store) (rc : Nat)
         (∀ i : Fin C, z i.succ =
           evalShape (In := Vec 6) (Env.ofArrays (z i.castSucc).toArray (aux i))
             ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).output 0)) →
-        PoseidonCollision ∨
+        (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
+          CommOracle.WellFormed co' ∧
+          ∃ (i : Fin C) (j : Nat), j < rc ∧ ∃ stK : Lang.State,
+            State.WellFormed stK ∧ State.ShortSyms stK ∧
+            Lang.CEK.Steps co' (i.val * rc + j) st0 stK ∧
+            HasLane1Collision
+              (stateQueries stK ++ oracleStepQueries co' stK ++
+                circuitPoseidonQueries (Env.ofArrays (z i.castSucc).toArray (aux i))
+                  ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).ops 0))) ∨
           (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
             CommOracle.WellFormed co' ∧
             ∃ stEnd, State.WellFormed stEnd ∧ State.ShortSyms stEnd ∧
@@ -5070,9 +5847,11 @@ theorem lurkMultiStep_multistep_cek (proj : H → Store) (rc : Nat)
       have hsat0 : c.shape.isSat (R1CS.assemble (aux 0) (Lang.encodeState st0).toArray) = true := by
         rw [← hz0]; exact hsat 0
       rcases lurkMultiStep_compile_sound proj co hCoWF rc hcomp hwf0 hss0 (haux 0) hsat0 with
-        hcol | ⟨co1, hext01, hCoWF1, st1, hwf1, hss1, hsteps1, hout1⟩ |
-          ⟨co1, hext01, hCoWF1, k, hk, stK, hwfK, hssK, hstepsK, hopaqueK⟩
-      · exact Or.inl hcol
+        ⟨co1, hext01, hCoWF1, j, hj, stK, hwfK, hssK, hstepsK, hcolK⟩ |
+        ⟨co1, hext01, hCoWF1, st1, hwf1, hss1, hsteps1, hout1⟩ |
+        ⟨co1, hext01, hCoWF1, k, hk, stK, hwfK, hssK, hstepsK, hopaqueK⟩
+      · exact Or.inl ⟨co1, hext01, hCoWF1, 0, j, hj, stK, hwfK, hssK, by simpa using hstepsK,
+          by rwa [Fin.castSucc_zero, hz0]⟩
       · have hz1 : z ⟨1, by omega⟩ = Lang.encodeState st1 := by
           have hn := hnext 0
           simp only [Fin.succ_zero_eq_one, Fin.castSucc_zero, hz0] at hn
@@ -5083,9 +5862,15 @@ theorem lurkMultiStep_multistep_cek (proj : H → Store) (rc : Nat)
             (fun i => haux i.succ)
             (fun i => by simpa [z', aux', Fin.castSucc_succ] using hsat i.succ)
             (fun i => by simpa [z', aux', Fin.castSucc_succ] using hnext i.succ)
-          with hcol | ⟨co2, hext12, hCoWF2, stEnd, hwfE, hssE, hstepsE, hzE⟩ |
+          with ⟨co2, hext12, hCoWF2, i, j, hj, stK, hwfK, hssK, hstepsK, hcolK⟩ |
+            ⟨co2, hext12, hCoWF2, stEnd, hwfE, hssE, hstepsE, hzE⟩ |
             ⟨co2, hext12, hCoWF2, k, hk, stK, hwfK, hssK, hstepsK, hopaqueK⟩
-        · exact Or.inl hcol
+        · refine Or.inl ⟨co2, LurkProofs.Lang.OracleExtends.trans hext01 hext12, hCoWF2,
+            i.succ, j, hj, stK, hwfK, hssK, ?_, by simpa [z', aux', Fin.castSucc_succ] using hcolK⟩
+          have hadd : rc + (i.val * rc + j) = i.succ.val * rc + j := by
+            simp only [Fin.val_succ]; ring
+          rw [← hadd]
+          exact cek_steps_trans (LurkProofs.Lang.CEK.Steps.mono hext12 hsteps1) hstepsK
         · refine Or.inr (Or.inl ⟨co2, LurkProofs.Lang.OracleExtends.trans hext01 hext12, hCoWF2,
             stEnd, hwfE, hssE, ?_, by simpa [z', Fin.succ_last] using hzE⟩)
           have hadd : rc + C * rc = (C + 1) * rc := by ring
@@ -5100,11 +5885,12 @@ theorem lurkMultiStep_multistep_cek (proj : H → Store) (rc : Nat)
         have hadd : rc + C * rc = (C + 1) * rc := by ring
         omega
 
-/-- **Multi-Frame `BigStep` Bridge (Terminating Value, `rc` frames/cycle, without `hcov`, `AUD-26`)**:
+/-- **Multi-Frame `BigStep` Bridge (Terminating Value, `rc` frames/cycle, `AUD-26`, `AUD-27`)**:
 Chaining `C` satisfied `rc`-frame compiled R1CS cycles from `State.init e` to a terminal value
-state implies either `PoseidonCollision`, or a valid monotonic oracle extension `co'` with
-`BigStep co' [] e (.val v)` and `vPtr = encodeVal v`, or an uncovered lazy opaque compound
-opening at some reachable step `k < C * rc`. -/
+state implies either a concrete finite-query `HasLane1Collision` at some reachable cycle `i : Fin C`
+and frame `j < rc`, or a valid monotonic oracle extension `co'` with `BigStep co' [] e (.val v)`
+and `vPtr = encodeVal v`, or an uncovered lazy opaque compound opening at some reachable step
+`k < C * rc`. -/
 theorem lurkMultiStep_bigStep_val (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co) (rc : Nat)
     {c : Compiled VestaFp H}
@@ -5120,7 +5906,15 @@ theorem lurkMultiStep_bigStep_val (proj : H → Store) (co : Lang.CommOracle)
     (hnext : ∀ i : Fin C, z i.succ =
       evalShape (In := Vec 6) (Env.ofArrays (z i.castSucc).toArray (aux i))
         ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).output 0)) :
-    PoseidonCollision ∨
+    (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
+      CommOracle.WellFormed co' ∧
+      ∃ (i : Fin C) (j : Nat), j < rc ∧ ∃ stK : Lang.State,
+        State.WellFormed stK ∧ State.ShortSyms stK ∧
+        Lang.CEK.Steps co' (i.val * rc + j) (Lang.State.init e) stK ∧
+        HasLane1Collision
+          (stateQueries stK ++ oracleStepQueries co' stK ++
+            circuitPoseidonQueries (Env.ofArrays (z i.castSucc).toArray (aux i))
+              ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).ops 0))) ∨
       (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
         CommOracle.WellFormed co' ∧
         ∃ v : Lang.Val, Lang.Val.WellFormed v ∧ Val.ShortSyms v ∧
@@ -5164,10 +5958,11 @@ theorem lurkMultiStep_bigStep_val (proj : H → Store) (co : Lang.CommOracle)
     exact Or.inr (Or.inl ⟨co', hext, hCoWF', v, hwfN.1, hssN.1, LurkProofs.Lang.BigStep.ofCEK_val hsteps, hvPtrEq⟩)
   · exact Or.inr (Or.inr hopaque)
 
-/-- **Multi-Frame `BigStep` Bridge (Deterministic Error, `rc` frames/cycle, without `hcov`, `AUD-26`)**:
+/-- **Multi-Frame `BigStep` Bridge (Deterministic Error, `rc` frames/cycle, `AUD-26`, `AUD-27`)**:
 Chaining `C` satisfied `rc`-frame compiled R1CS cycles from `State.init e` to `State.errorState`
-implies either `PoseidonCollision`, or a valid monotonic oracle extension `co'` with
-`BigStep co' [] e .err`, or an uncovered lazy opaque compound opening at some step `k < C * rc`. -/
+implies either a concrete finite-query `HasLane1Collision` at some reachable cycle `i : Fin C` and
+frame `j < rc`, or a valid monotonic oracle extension `co'` with `BigStep co' [] e .err`, or an
+uncovered lazy opaque compound opening at some step `k < C * rc`. -/
 theorem lurkMultiStep_bigStep_err (proj : H → Store) (co : Lang.CommOracle)
     (hCoWF : CommOracle.WellFormed co) (rc : Nat)
     {c : Compiled VestaFp H}
@@ -5183,7 +5978,15 @@ theorem lurkMultiStep_bigStep_err (proj : H → Store) (co : Lang.CommOracle)
     (hnext : ∀ i : Fin C, z i.succ =
       evalShape (In := Vec 6) (Env.ofArrays (z i.castSucc).toArray (aux i))
         ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).output 0)) :
-    PoseidonCollision ∨
+    (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
+      CommOracle.WellFormed co' ∧
+      ∃ (i : Fin C) (j : Nat), j < rc ∧ ∃ stK : Lang.State,
+        State.WellFormed stK ∧ State.ShortSyms stK ∧
+        Lang.CEK.Steps co' (i.val * rc + j) (Lang.State.init e) stK ∧
+        HasLane1Collision
+          (stateQueries stK ++ oracleStepQueries co' stK ++
+            circuitPoseidonQueries (Env.ofArrays (z i.castSucc).toArray (aux i))
+              ((lurkMultiStepBody proj rc (PubShape.pubWires (T := Vec 6) 0)).ops 0))) ∨
       (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
         CommOracle.WellFormed co' ∧ LurkProofs.Lang.BigStep co' [] e .err) ∨
       (∃ co' : Lang.CommOracle, LurkProofs.Lang.OracleExtends co co' ∧
@@ -5193,13 +5996,11 @@ theorem lurkMultiStep_bigStep_err (proj : H → Store) (co : Lang.CommOracle)
   have hwf0 : State.WellFormed (Lang.State.init e) := ⟨hwf, trivial, trivial⟩
   have hss0 : State.ShortSyms (Lang.State.init e) := ⟨hss, trivial, trivial⟩
   rcases lurkMultiStep_multistep_cek proj rc hcomp C co hCoWF (Lang.State.init e) z aux
-      hwf0 hss0 hz0 haux hsat hnext with hcol | ⟨co', hext, hCoWF', stN, hwfN, hssN, hsteps, hzN⟩ | hopaque
+      hwf0 hss0 hz0 haux hsat hnext with hcol | ⟨co', hext, hCoWF', stN, _, _, hsteps, hzN⟩ | hopaque
   · exact Or.inl hcol
-  · have heq : Lang.encodeState stN = Lang.encodeState Lang.State.errorState := hzN.symm.trans hzEnd
-    rcases encodeState_eq_imp_eq_or_collision hwfN state_errorState_wf hssN state_errorState_ss heq with
-      rfl | hcol
-    · exact Or.inr (Or.inl ⟨co', hext, hCoWF', LurkProofs.Lang.BigStep.ofCEK_err hsteps⟩)
-    · exact Or.inl hcol
+  · have hstN : stN = Lang.State.errorState := encodeState_eq_errorState (hzN.symm.trans hzEnd)
+    subst hstN
+    exact Or.inr (Or.inl ⟨co', hext, hCoWF', LurkProofs.Lang.BigStep.ofCEK_err hsteps⟩)
   · exact Or.inr (Or.inr hopaque)
 
 end MultiFrameBatching
