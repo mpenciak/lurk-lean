@@ -29,6 +29,22 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-138] Verify native Nova RecursiveSNARK IVC completeness and soundness (AUD-23) (2026-11-24)
+
+- **Multi-step IVC completeness (`proofs/LurkProofs/Nova/IVC.lean`, `CompiledPublicParams`, `IVCVerifyProp`, `IVCInvariant`, `RecursiveSNARK.{proveSteps_complete,verify_eq_ok_iff,verifyChecked_eq_ok_iff}`)**:
+  Inspect the completeness assumptions (`CompiledPublicParams`, deterministic `LawfulStepCircuit`,
+  `PedersenHomomorphic` on both keys, `AUD-20`/`D39` `numSteps * 2^128 < min(Pasta.p, Pasta.q)`)
+  and verify `IVCInvariant` matches `verify`/`verifyChecked` (with private `import all Lurk.Nova.IVC`
+  scoped cleanly inside the proof module).
+- **Constructive inductive algebraic soundness (`proofs/LurkProofs/Nova/IVC.lean`, `NIFSExtractor`, `SoundnessOutcome`, `RecursiveSNARK.{verify_sound,verifyChecked_sound}`)**:
+  Verify the abstract NIFS extraction boundary (`NIFSExtractor pp`, capturing Fiat-Shamir
+  3-challenge rewinding on top of `extract_of_three_challenges`) and confirm the constructive
+  collision disjunct (`PrimaryHashCollision`/`SecondaryHashCollision` witnessing a concrete
+  colliding `(expected, extracted)` `IVCStateHashInput` preimage pair at step `1 ≤ stepIdx ≤ numSteps`)
+  avoids vacuous Pigeonhole existentials.
+- **Root proofs export (`proofs/LurkProofs.lean`)**: Verify `LurkProofs.Nova.IVC` is exported
+  cleanly with zero warnings and standard Lean axioms only (`[propext, Classical.choice, Quot.sound]`).
+
 ## [RG-137] Verify native Nova NIFS and native-to-circuit equivalence (AUD-23) (2026-11-24)
 
 - **Curve homomorphism instantiation & unconditional native-to-circuit equivalence (`proofs/LurkProofs/Nova/NIFS.lean`, `{Pallas,Vesta}.mkCurveHomomorphic`, `{Pallas,Vesta}.NIFS.toCycleInstanceWith_fold_eq_cycleNovaNIFSVerifyWith`)**:
