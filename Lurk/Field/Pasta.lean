@@ -389,7 +389,8 @@ def sqrt (a : PallasFp) : Option PallasFp :=
     let w := powTMinus1Div2 a
     let x := mul a w
     let b := mul x w
-    if b == one then some x
+    if b == one then
+      if sqr x == a then some x else none
     else
       let e := tonelliDlog b 31
       let y := mulRootPow x 0 e 31
@@ -726,7 +727,8 @@ def sqrt (a : VestaFp) : Option VestaFp :=
     let w := powTMinus1Div2 a
     let x := mul a w
     let b := mul x w
-    if b == one then some x
+    if b == one then
+      if sqr x == a then some x else none
     else
       let e := tonelliDlog b 31
       let y := mulRootPow x 0 e 31

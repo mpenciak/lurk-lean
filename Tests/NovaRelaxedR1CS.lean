@@ -240,7 +240,7 @@ private def runPallasTests (expect : String → Bool → IO Unit) : IO Unit := d
     (!Nova.Pallas.isSatRelaxed shape ck { curU with u := curU.u + VestaFp.one } curW)
   expect "Pallas neg: isSatRelaxed rejects undersized ck"
     (!Nova.Pallas.isSatRelaxed shape
-      { ck with gens := ck.gens.extract 0 (shape.minGenerators - 1) } curU curW)
+      (ck.withGens (ck.gens.extract 0 (shape.minGenerators - 1))) curU curW)
   let badShape : R1CSShape VestaFp := ⟨{ shape.r1cs with b := shape.r1cs.b.pop }⟩
   expect "Pallas neg: isSatRelaxed rejects malformed shape"
     (!Nova.Pallas.isSatRelaxed badShape ck curU curW)
@@ -251,6 +251,20 @@ private def runPallasTests (expect : String → Bool → IO Unit) : IO Unit := d
   expect "AUD-25 Pallas: isWellFormed rejects out-of-range column indices in A, B, and C"
     (!badColA.isWellFormed && !badColB.isWellFormed && !badColC.isWellFormed &&
      !Nova.Pallas.isSat badColA ck u2 w2 && !Nova.Pallas.isSatRelaxed badColC ck curU curW)
+  -- AUD-30: isWellFormed rejects dimension counters ≥ 2^64 (preventing .toUInt64 aliasing in Digest)
+  let u64Lim : Nat := UInt64.size
+  let badPub64P : R1CSShape VestaFp := ⟨{ shape.r1cs with numPub := u64Lim }⟩
+  let badAux64P : R1CSShape VestaFp := ⟨{ shape.r1cs with numAux := u64Lim }⟩
+  let badVarsBoundaryP : R1CSShape VestaFp :=
+    ⟨{ shape.r1cs with numAux := u64Lim - 1, numPub := 0 }⟩
+  let badVarsSplitP : R1CSShape VestaFp :=
+    ⟨{ shape.r1cs with numAux := u64Lim / 2, numPub := u64Lim / 2 }⟩
+  let badAliasColP : R1CSShape VestaFp :=
+    ⟨{ shape.r1cs with numAux := u64Lim, a := shape.r1cs.a.set! 0 #[(u64Lim, VestaFp.one)] }⟩
+  expect "AUD-30 Pallas: isWellFormed rejects numPub/numAux/numVars ≥ 2^64 & UInt64-aliased columns"
+    (!badPub64P.isWellFormed && !badAux64P.isWellFormed &&
+     !badVarsBoundaryP.isWellFormed && !badVarsSplitP.isWellFormed &&
+     !badAliasColP.isWellFormed)
 
   -- 7. AUD-21: checked commitment, cross-term, and witness/instance folding guards
   let isErr {α : Type} : Except String α → Bool
@@ -260,9 +274,9 @@ private def runPallasTests (expect : String → Bool → IO Unit) : IO Unit := d
     | .ok v => v == expected
     | .error _ => false
   let smallCkW : Lurk.Pallas.GeneratorParams :=
-    { ck with gens := ck.gens.extract 0 (shape.numAux - 1), packedBases := ByteArray.empty }
+    ck.withGens (ck.gens.extract 0 (shape.numAux - 1))
   let smallCkE : Lurk.Pallas.GeneratorParams :=
-    { ck with gens := ck.gens.extract 0 (shape.numCons - 1), packedBases := ByteArray.empty }
+    ck.withGens (ck.gens.extract 0 (shape.numCons - 1))
   let (tCur, commTCur) := Nova.Pallas.commitT shape ck curU curW u3 w3 (VestaFp.ofNat 55)
   let pAud21Ok :=
     isOkEq #[VestaFp.ofNat 42, VestaFp.ofNat 53]
@@ -464,7 +478,7 @@ private def runVestaTests (expect : String → Bool → IO Unit) : IO Unit := do
     (!Nova.Vesta.isSatRelaxed shape ck { curU with u := curU.u + PallasFp.one } curW)
   expect "Vesta neg: isSatRelaxed rejects undersized ck"
     (!Nova.Vesta.isSatRelaxed shape
-      { ck with gens := ck.gens.extract 0 (shape.minGenerators - 1) } curU curW)
+      (ck.withGens (ck.gens.extract 0 (shape.minGenerators - 1))) curU curW)
   let badShape : R1CSShape PallasFp := ⟨{ shape.r1cs with b := shape.r1cs.b.pop }⟩
   expect "Vesta neg: isSatRelaxed rejects malformed shape"
     (!Nova.Vesta.isSatRelaxed badShape ck curU curW)
@@ -475,6 +489,20 @@ private def runVestaTests (expect : String → Bool → IO Unit) : IO Unit := do
   expect "AUD-25 Vesta: isWellFormed rejects out-of-range column indices in A, B, and C"
     (!badColA.isWellFormed && !badColB.isWellFormed && !badColC.isWellFormed &&
      !Nova.Vesta.isSat badColA ck u2 w2 && !Nova.Vesta.isSatRelaxed badColC ck curU curW)
+  -- AUD-30: isWellFormed rejects dimension counters ≥ 2^64 (preventing .toUInt64 aliasing in Digest)
+  let u64Lim : Nat := UInt64.size
+  let badPub64V : R1CSShape PallasFp := ⟨{ shape.r1cs with numPub := u64Lim }⟩
+  let badAux64V : R1CSShape PallasFp := ⟨{ shape.r1cs with numAux := u64Lim }⟩
+  let badVarsBoundaryV : R1CSShape PallasFp :=
+    ⟨{ shape.r1cs with numAux := u64Lim - 1, numPub := 0 }⟩
+  let badVarsSplitV : R1CSShape PallasFp :=
+    ⟨{ shape.r1cs with numAux := u64Lim / 2, numPub := u64Lim / 2 }⟩
+  let badAliasColV : R1CSShape PallasFp :=
+    ⟨{ shape.r1cs with numAux := u64Lim, a := shape.r1cs.a.set! 0 #[(u64Lim, PallasFp.one)] }⟩
+  expect "AUD-30 Vesta: isWellFormed rejects numPub/numAux/numVars ≥ 2^64 & UInt64-aliased columns"
+    (!badPub64V.isWellFormed && !badAux64V.isWellFormed &&
+     !badVarsBoundaryV.isWellFormed && !badVarsSplitV.isWellFormed &&
+     !badAliasColV.isWellFormed)
 
   -- 7. AUD-21: checked commitment, cross-term, and witness/instance folding guards
   let isErr {α : Type} : Except String α → Bool
@@ -484,9 +512,9 @@ private def runVestaTests (expect : String → Bool → IO Unit) : IO Unit := do
     | .ok v => v == expected
     | .error _ => false
   let smallCkW : Lurk.Vesta.GeneratorParams :=
-    { ck with gens := ck.gens.extract 0 (shape.numAux - 1), packedBases := ByteArray.empty }
+    ck.withGens (ck.gens.extract 0 (shape.numAux - 1))
   let smallCkE : Lurk.Vesta.GeneratorParams :=
-    { ck with gens := ck.gens.extract 0 (shape.numCons - 1), packedBases := ByteArray.empty }
+    ck.withGens (ck.gens.extract 0 (shape.numCons - 1))
   let (tCur, commTCur) := Nova.Vesta.commitT shape ck curU curW u3 w3 (PallasFp.ofNat 55)
   let vAud21Ok :=
     isOkEq #[PallasFp.ofNat 42, PallasFp.ofNat 53]
@@ -629,21 +657,21 @@ private def runDigestTests (expect : String → Bool → IO Unit) : IO Unit := d
 
   -- 7. Sensitivity to ckPrimary and ckSecondary generators (G_i, H, length, isInf) (AUD-19 / D63).
   let ckPGenBump : Lurk.Pallas.GeneratorParams :=
-    { ckP with gens := ckP.gens.set! 0 (ckP.gens[0]!.neg) }
+    ckP.withGens (ckP.gens.set! 0 (ckP.gens[0]!.neg))
   let ckPHBump : Lurk.Pallas.GeneratorParams :=
-    { ckP with h := ckP.h.neg }
+    ckP.withH ckP.h.neg
   let ckPLenBump : Lurk.Pallas.GeneratorParams :=
-    { ckP with gens := ckP.gens.push Lurk.Pallas.Affine.generator }
+    ckP.withGens (ckP.gens.push Lurk.Pallas.Affine.generator)
   let ckPInfBump : Lurk.Pallas.GeneratorParams :=
-    { ckP with h := Lurk.Pallas.Affine.inf }
+    ckP.withH Lurk.Pallas.Affine.inf
   let ckSGenBump : Lurk.Vesta.GeneratorParams :=
-    { ckS with gens := ckS.gens.set! 0 (ckS.gens[0]!.neg) }
+    ckS.withGens (ckS.gens.set! 0 (ckS.gens[0]!.neg))
   let ckSHBump : Lurk.Vesta.GeneratorParams :=
-    { ckS with h := ckS.h.neg }
+    ckS.withH ckS.h.neg
   let ckSLenBump : Lurk.Vesta.GeneratorParams :=
-    { ckS with gens := ckS.gens.push Lurk.Vesta.Affine.generator }
+    ckS.withGens (ckS.gens.push Lurk.Vesta.Affine.generator)
   let ckSInfBump : Lurk.Vesta.GeneratorParams :=
-    { ckS with h := Lurk.Vesta.Affine.inf }
+    ckS.withH Lurk.Vesta.Affine.inf
   let ckSensitive :=
     (#[ckPGenBump, ckPHBump, ckPLenBump, ckPInfBump].all fun ckp =>
       let dp := computePPDigest 2 shapeP shapeS ckp ckS

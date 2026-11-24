@@ -350,7 +350,9 @@ def hashSparseMatrix {F : Type} (toLimbs : F → Limbs4) (mat : Array (Row F)) :
       return Sha256.finalize st
 
 /-- Hash an `R1CSShape F` via SHA-256 with domain tag `ppDigestShapeTag`, hashing matrices
-`A`, `B`, `C` in parallel via `Task.spawn` for non-trivial shapes (`nnz ≥ 4096`). -/
+`A`, `B`, `C` in parallel via `Task.spawn` for non-trivial shapes (`nnz ≥ 4096`).
+Callers must enforce `shape.isWellFormed` (ensuring `numVars`/`numPub`/`numAux`/`numCons` and
+every column index are `< 2^64`) so `.toUInt64` encoding is injective (AUD-30). -/
 def hashR1CSShape {F : Type} (toLimbs : F → Limbs4) (shape : R1CSShape F) : ByteArray :=
   let (hA, hB, hC) :=
     if shape.r1cs.nnz >= 4096 then
@@ -417,7 +419,9 @@ def hashCKSecondary (ck : Lurk.Vesta.GeneratorParams) : ByteArray := Id.run do
 
 Evaluates the four sub-hashes in parallel via `Task.spawn`, combines them with `arity` under
 domain tag `ppDigestRootTag`, and truncates the SHA-256 digest to 250 bits
-(`< 2^250 < min(Pasta.p, Pasta.q)`), producing matching `VestaFp` and `PallasFp` elements. -/
+(`< 2^250 < min(Pasta.p, Pasta.q)`), producing matching `VestaFp` and `PallasFp` elements.
+Callers must validate `shapePrimary.isWellFormed`, `shapeSecondary.isWellFormed`, and
+`arity < 2^64` so all `.toUInt64` encodings are collision-free (AUD-30). -/
 def computePPDigest (arity : Nat)
     (shapePrimary : R1CSShape VestaFp)
     (shapeSecondary : R1CSShape PallasFp)

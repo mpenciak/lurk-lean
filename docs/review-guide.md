@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-128] Harden Pedersen GeneratorParams cache, R1CSShape size bounds, and sqrt/hashToCurve (AUD-28, AUD-30, AUD-31) (2026-11-24)
+
+- **Pedersen `GeneratorParams` cache helpers (`Lurk/Curve/Pedersen.lean`, `Pallas.GeneratorParams`, `Vesta.GeneratorParams`, AUD-28 Option A)**:
+  Verify `ofGens`, `withGens`, `withH`, `normalize`, `isValidPackedBases`, cache-excluding `BEq`,
+  and valid `Inhabited` default; confirm `mk` remains public until follow-up wiring updates
+  `Lurk/Nova/IVC.lean` (`PublicParams.{isValid,fromComponents,fromPrecomputed}`) and
+  `Tests/NovaIVC.lean:280,285`.
+- **R1CS dimension `< 2^64` bounds (`Lurk/Nova/RelaxedR1CS.lean`, `R1CSShape.isWellFormed`; `Lurk/Nova/Digest.lean`, AUD-30)**:
+  Verify all four dimension bounds (`numVars`/`numPub`/`numAux`/`numCons < UInt64.size`) reject
+  `≥ 2^64` values and prevent `.toUInt64` aliasing/truncation in `Digest.lean`, with unit tests in
+  `Tests/NovaRelaxedR1CS.lean`.
+- **Cheap runtime hardening (`Lurk/Field/Pasta.lean`, `PallasFp.sqrt`/`VestaFp.sqrt`; `Lurk/Curve/Pedersen.lean`, `hashToCurveWithParams`, AUD-31)**:
+  Verify `sqr x == a` is checked on the `b == one` fast path of `sqrt` and `p.isOnCurve` is checked
+  before returning `some p` in `hashToCurveWithParams`.
+
 ## [RG-127] Add oracle and forged-witness tests for production MSM paths, mulHi, and Fast gadgets (AUD-34) (2026-11-24)
 
 - **`Limbs4.mulHi` oracle (`Tests/FieldPasta.lean`)**: Verify the direct `Limbs4.mulHi` oracle

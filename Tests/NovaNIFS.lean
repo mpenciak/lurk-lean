@@ -308,7 +308,7 @@ private def runPallasTests (failed : IO.Ref Nat) : IO Unit := do
 
   -- 5h. AUD-21: NIFS.proveChecked agrees with NIFS.prove and rejects undersized ck / mismatched lengths
   let smallCk : Lurk.Pallas.GeneratorParams :=
-    { ck with gens := ck.gens.extract 0 (shape.minGenerators - 1), packedBases := ByteArray.empty }
+    ck.withGens (ck.gens.extract 0 (shape.minGenerators - 1))
   let badShape : R1CSShape VestaFp := ⟨{ shape.r1cs with b := shape.r1cs.b.pop }⟩
   let proveCheckedOk :=
     (match Nova.Pallas.NIFS.proveChecked ppDigest shape ck U1 W1 u2 w2 rT2 with
@@ -510,7 +510,7 @@ private def runVestaTests (failed : IO.Ref Nat) : IO Unit := do
 
   -- 5h. AUD-21: NIFS.proveChecked agrees with NIFS.prove and rejects undersized ck / mismatched lengths
   let smallCk : Lurk.Vesta.GeneratorParams :=
-    { ck with gens := ck.gens.extract 0 (shape.minGenerators - 1), packedBases := ByteArray.empty }
+    ck.withGens (ck.gens.extract 0 (shape.minGenerators - 1))
   let badShape : R1CSShape PallasFp := ⟨{ shape.r1cs with b := shape.r1cs.b.pop }⟩
   let proveCheckedOk :=
     (match Nova.Vesta.NIFS.proveChecked ppDigest shape ck U1 W1 u2 w2 rT2 with

@@ -77,9 +77,15 @@ def rowsInBounds (rows : Array (Row F)) (numVars : Nat) : Bool := Id.run do
       if col >= numVars then return false
   return true
 
-/-- Check that `A`, `B`, and `C` have identical row counts and every sparse matrix entry
-references a valid variable column `col < s.numVars` (AUD-25). -/
+/-- Check that `A`, `B`, and `C` have identical row counts, all dimension counters fit strictly
+below `2^64` (`UInt64.size`, so `.toUInt64` encoding in `Lurk/Nova/Digest.lean` cannot alias or
+truncate, AUD-30), and every sparse matrix entry references a valid variable column
+`col < s.numVars` (AUD-25). -/
 def isWellFormed (s : R1CSShape F) : Bool :=
+  s.numVars < UInt64.size &&
+  s.numPub < UInt64.size &&
+  s.numAux < UInt64.size &&
+  s.numCons < UInt64.size &&
   s.r1cs.a.size == s.r1cs.b.size &&
   s.r1cs.a.size == s.r1cs.c.size &&
   rowsInBounds s.r1cs.a s.numVars &&

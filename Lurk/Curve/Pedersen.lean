@@ -44,7 +44,9 @@ def hashToCurveWithParams (params : PoseidonParams PallasFp 3) (tag idx : Nat) :
       let x := (poseidonPerm params #v[tagF, idxF, PallasFp.ofNat attempt])[1]
       let rhs := x.sqr * x + b
       match rhs.sqrtCanonical with
-      | some y => return some ⟨x, y, false⟩
+      | some y =>
+        let p : Affine := ⟨x, y, false⟩
+        if p.isOnCurve then return some p
       | none => pure ()
     return none
 
@@ -73,7 +75,13 @@ def deriveBlindingGenerator : Affine :=
 
 /-- Pedersen commitment generator parameters `(G_0, ..., G_{n-1}, H)` on Pallas, with a pre-packed
 `64 * gens.size`-byte `ByteArray` cache (`packedBases`) so repeated MSM commitments avoid
-re-packing immutable generator bases. -/
+re-packing immutable generator bases.
+
+**Cache invariant (`AUD-28`)**: `packedBases` is a derived cache of `gens` (`packBases gens`).
+Always construct or update keys via `generate`, `generateChecked`, `ofGens`, `withGens`, `withH`,
+or `normalize` (never raw `{ ck with ... }` updates that leave `packedBases` stale or forged), and
+validate external keys via `isValidPackedBases` / `normalize`. `BEq` compares `(gens, h)` only and
+excludes the derived `packedBases` cache. -/
 structure GeneratorParams where
   /-- Message generators `G_0, ..., G_{n-1}`. -/
   gens : Array Affine
@@ -81,9 +89,40 @@ structure GeneratorParams where
   h : Affine
   /-- Pre-packed little-endian Montgomery limbs `(x, y)` for `gens` (`64` bytes/pt). -/
   packedBases : ByteArray := ByteArray.empty
-  deriving DecidableEq, Inhabited
+
+instance : Inhabited GeneratorParams :=
+  ⟨⟨#[], Affine.inf, ByteArray.empty⟩⟩
+
+/-- Equality on `GeneratorParams` compares `(gens, h)` and excludes the derived `packedBases`
+cache (AUD-28). -/
+instance : BEq GeneratorParams where
+  beq a b := a.gens == b.gens && a.h == b.h
 
 namespace GeneratorParams
+
+/-- Construct `GeneratorParams` from explicit generators `gens` and blinding generator `h`,
+always computing `packedBases := packBases gens` so the cache cannot be stale or forged (AUD-28). -/
+def ofGens (gens : Array Affine) (h : Affine) : GeneratorParams :=
+  ⟨gens, h, packBases gens⟩
+
+/-- Return a copy of `ck` with updated message generators `gens` and freshly recomputed
+`packedBases := packBases gens` (AUD-28). -/
+def withGens (ck : GeneratorParams) (gens : Array Affine) : GeneratorParams :=
+  ofGens gens ck.h
+
+/-- Return a copy of `ck` with updated blinding generator `h` and normalized `packedBases`
+(AUD-28). -/
+def withH (ck : GeneratorParams) (h : Affine) : GeneratorParams :=
+  ofGens ck.gens h
+
+/-- Rebuild `packedBases := packBases ck.gens` so any externally supplied key has a consistent
+pre-packed base table (AUD-28). -/
+def normalize (ck : GeneratorParams) : GeneratorParams :=
+  ofGens ck.gens ck.h
+
+/-- Check whether `ck.packedBases` matches `packBases ck.gens` byte-for-byte (AUD-28). -/
+def isValidPackedBases (ck : GeneratorParams) : Bool :=
+  ck.packedBases == packBases ck.gens
 
 /-- Deterministically generate `n` Pallas Pedersen message generators plus blinding generator `H`,
 returning `.error` if any try-and-increment derivation exhausts its 1024 attempts (AUD-25).
@@ -215,7 +254,9 @@ def hashToCurveWithParams (params : PoseidonParams VestaFp 3) (tag idx : Nat) : 
       let x := (poseidonPerm params #v[tagF, idxF, VestaFp.ofNat attempt])[1]
       let rhs := x.sqr * x + b
       match rhs.sqrtCanonical with
-      | some y => return some ⟨x, y, false⟩
+      | some y =>
+        let p : Affine := ⟨x, y, false⟩
+        if p.isOnCurve then return some p
       | none => pure ()
     return none
 
@@ -244,7 +285,13 @@ def deriveBlindingGenerator : Affine :=
 
 /-- Pedersen commitment generator parameters `(G_0, ..., G_{n-1}, H)` on Vesta, with a pre-packed
 `64 * gens.size`-byte `ByteArray` cache (`packedBases`) so repeated MSM commitments avoid
-re-packing immutable generator bases. -/
+re-packing immutable generator bases.
+
+**Cache invariant (`AUD-28`)**: `packedBases` is a derived cache of `gens` (`packBases gens`).
+Always construct or update keys via `generate`, `generateChecked`, `ofGens`, `withGens`, `withH`,
+or `normalize` (never raw `{ ck with ... }` updates that leave `packedBases` stale or forged), and
+validate external keys via `isValidPackedBases` / `normalize`. `BEq` compares `(gens, h)` only and
+excludes the derived `packedBases` cache. -/
 structure GeneratorParams where
   /-- Message generators `G_0, ..., G_{n-1}`. -/
   gens : Array Affine
@@ -252,9 +299,40 @@ structure GeneratorParams where
   h : Affine
   /-- Pre-packed little-endian Montgomery limbs `(x, y)` for `gens` (`64` bytes/pt). -/
   packedBases : ByteArray := ByteArray.empty
-  deriving DecidableEq, Inhabited
+
+instance : Inhabited GeneratorParams :=
+  ⟨⟨#[], Affine.inf, ByteArray.empty⟩⟩
+
+/-- Equality on `GeneratorParams` compares `(gens, h)` and excludes the derived `packedBases`
+cache (AUD-28). -/
+instance : BEq GeneratorParams where
+  beq a b := a.gens == b.gens && a.h == b.h
 
 namespace GeneratorParams
+
+/-- Construct `GeneratorParams` from explicit generators `gens` and blinding generator `h`,
+always computing `packedBases := packBases gens` so the cache cannot be stale or forged (AUD-28). -/
+def ofGens (gens : Array Affine) (h : Affine) : GeneratorParams :=
+  ⟨gens, h, packBases gens⟩
+
+/-- Return a copy of `ck` with updated message generators `gens` and freshly recomputed
+`packedBases := packBases gens` (AUD-28). -/
+def withGens (ck : GeneratorParams) (gens : Array Affine) : GeneratorParams :=
+  ofGens gens ck.h
+
+/-- Return a copy of `ck` with updated blinding generator `h` and normalized `packedBases`
+(AUD-28). -/
+def withH (ck : GeneratorParams) (h : Affine) : GeneratorParams :=
+  ofGens ck.gens h
+
+/-- Rebuild `packedBases := packBases ck.gens` so any externally supplied key has a consistent
+pre-packed base table (AUD-28). -/
+def normalize (ck : GeneratorParams) : GeneratorParams :=
+  ofGens ck.gens ck.h
+
+/-- Check whether `ck.packedBases` matches `packBases ck.gens` byte-for-byte (AUD-28). -/
+def isValidPackedBases (ck : GeneratorParams) : Bool :=
+  ck.packedBases == packBases ck.gens
 
 /-- Deterministically generate `n` Vesta Pedersen message generators plus blinding generator `H`,
 returning `.error` if any try-and-increment derivation exhausts its 1024 attempts (AUD-25).

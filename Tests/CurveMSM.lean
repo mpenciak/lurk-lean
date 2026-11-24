@@ -512,6 +512,71 @@ def run : IO Nat := do
     ((Vesta.msm vB32k vS32k).eq vExp32k &&
      (Vesta.msmPrepacked (Vesta.packBases vB32k) vS32k).eq vExp32k)
 
+  -- 10. AUD-28: GeneratorParams smart constructors, validation, normalization, & cache-excluding BEq
+  let pForgedZero : Pallas.GeneratorParams :=
+    { pParams16 with packedBases := ByteArray.mk (Array.replicate (16 * 64) 0) }
+  let pStaleCache : Pallas.GeneratorParams :=
+    { pParams16 with gens := pParams16.gens.set! 0 pParams16.gens[0]!.neg }
+  let pWithGens := pParams16.withGens (pParams16.gens.set! 0 pParams16.gens[0]!.neg)
+  let pWithH := pParams16.withH pParams16.h.neg
+  let pOfGens := Pallas.GeneratorParams.ofGens pB2100 pParams16.h
+  let pAud28Ok :=
+    pParams16.isValidPackedBases &&
+    pParams70.isValidPackedBases &&
+    (default : Pallas.GeneratorParams).isValidPackedBases &&
+    !pForgedZero.isValidPackedBases &&
+    !pStaleCache.isValidPackedBases &&
+    !pParams16Unpacked.isValidPackedBases &&
+    pForgedZero.normalize.isValidPackedBases &&
+    pStaleCache.normalize.isValidPackedBases &&
+    pWithGens.isValidPackedBases &&
+    pWithH.isValidPackedBases &&
+    pOfGens.isValidPackedBases &&
+    -- Cache-excluding BEq: identical (gens, h) compare equal even when packedBases differs
+    (pParams16 == pParams16Unpacked) &&
+    (pParams16 == pForgedZero) &&
+    (pParams16 == pForgedZero.normalize) &&
+    (pParams16 != pWithGens) &&
+    (pParams16 != pWithH) &&
+    -- Forged all-zero packedBases yields ∞ commitment until normalized; normalize & withGens commit accurately
+    (Pallas.commit pForgedZero pScalars16).isInf &&
+    (Pallas.commit pForgedZero.normalize pScalars16).eq (Pallas.msmNaive pParams16.gens pScalars16) &&
+    (Pallas.commit pWithGens pScalars16).eq (Pallas.msmNaive pWithGens.gens pScalars16) &&
+    (Pallas.commit pOfGens pS2100).eq pExp2100
+  expect "AUD-28 Pallas: GeneratorParams ofGens/withGens/withH/normalize/isValidPackedBases & cache-excluding BEq"
+    pAud28Ok
+
+  let vForgedZero : Vesta.GeneratorParams :=
+    { vParams16 with packedBases := ByteArray.mk (Array.replicate (16 * 64) 0) }
+  let vStaleCache : Vesta.GeneratorParams :=
+    { vParams16 with gens := vParams16.gens.set! 0 vParams16.gens[0]!.neg }
+  let vWithGens := vParams16.withGens (vParams16.gens.set! 0 vParams16.gens[0]!.neg)
+  let vWithH := vParams16.withH vParams16.h.neg
+  let vOfGens := Vesta.GeneratorParams.ofGens vB2100 vParams16.h
+  let vAud28Ok :=
+    vParams16.isValidPackedBases &&
+    vParams70.isValidPackedBases &&
+    (default : Vesta.GeneratorParams).isValidPackedBases &&
+    !vForgedZero.isValidPackedBases &&
+    !vStaleCache.isValidPackedBases &&
+    !vParams16Unpacked.isValidPackedBases &&
+    vForgedZero.normalize.isValidPackedBases &&
+    vStaleCache.normalize.isValidPackedBases &&
+    vWithGens.isValidPackedBases &&
+    vWithH.isValidPackedBases &&
+    vOfGens.isValidPackedBases &&
+    (vParams16 == vParams16Unpacked) &&
+    (vParams16 == vForgedZero) &&
+    (vParams16 == vForgedZero.normalize) &&
+    (vParams16 != vWithGens) &&
+    (vParams16 != vWithH) &&
+    (Vesta.commit vForgedZero vScalars16).isInf &&
+    (Vesta.commit vForgedZero.normalize vScalars16).eq (Vesta.msmNaive vParams16.gens vScalars16) &&
+    (Vesta.commit vWithGens vScalars16).eq (Vesta.msmNaive vWithGens.gens vScalars16) &&
+    (Vesta.commit vOfGens vS2100).eq vExp2100
+  expect "AUD-28 Vesta:  GeneratorParams ofGens/withGens/withH/normalize/isValidPackedBases & cache-excluding BEq"
+    vAud28Ok
+
   failed.get
 
 end Tests.CurveMSM
