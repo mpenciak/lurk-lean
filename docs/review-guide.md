@@ -29,6 +29,27 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-145] Close 2026-11-23 and 2026-11-24 audits and sync docs (AUD-37) (2026-11-24)
+
+Documentation only (no code or proof changes).
+
+- **Confirmed design decisions (`docs/decisions.md`, `D60` rev., `D62`, `D67`–`D69`)**: Verify the
+  revised `D60` (finite-query `HasLane1Collision`, `RG-143`), updated `D62` (`AUD-18` implemented
+  in `RG-125`), and newly recorded confirmed decisions `D67` (`AUD-26` Option 1 lazy value checks,
+  `RG-134`), `D68` (`AUD-29`/`AUD-33` claim-bound verifiers, fail-closed fuel exhaustion, public
+  `LurkProof` split & verified `reifyVal`, `RG-139`–`RG-141`), and `D69` (`AUD-36` Option 1
+  Neptune-compatible `ioPatternTag` + `IOPattern.valid` + `TranscriptState.remaining`, `RG-129`).
+- **Audit closure & residual scope boundaries (`docs/audit-2026-11-23.md`, `docs/audit-2026-11-24.md`)**:
+  Verify both audits are marked **Closed** with exact `RG` cross-references (`RG-106`,
+  `RG-118`–`RG-145`) and accurately state the remaining scope boundaries (Pasta prime-order
+  hypotheses `#E(𝔽_p) = q`/`#E(𝔽_q) = p`, abstract `NIFSExtractor pp`, `StepOpensOpaqueCompound`
+  residual, differential-tested `ptrStep`, `hide` ZK deferred to `E8`, and optional `C8` refactor).
+- **Updated design specs & status (`docs/README.md`, `docs/TODO.md`, `docs/open-questions.md`, `docs/lurk-design.md`, `docs/log.md`)**:
+  Verify `I32` (`scalarMulBitsOnCurveSpec`) and `I34` (`c = 12` for `2048 ≤ n < 32768`), updated
+  `docs/README.md` metrics (`6,228c` Lurk step, `25,133c` Primary, `16,312c` Secondary,
+  `1,618/1,618` `lake test` checks, `4,377` proof jobs), `docs/lurk-design.md` §5.3 / §7.3 /
+  §8.1–§8.2 sync, and cleaned `docs/TODO.md` (preserving `C8`, `E8`, `E9`, and optional `F5`).
+
 ## [RG-144] Complete end-to-end Lurk-in-Nova IVC composition proofs (AUD-31) (2026-11-24)
 
 - **Honest-step completeness contract (`proofs/LurkProofs/VM/NovaComposition.lean`, `ExactHonestStep`, `exactHonestStep_lurkStep`, `exactHonestStep_lurkMultiStep`; [I36](open-questions.md))**:

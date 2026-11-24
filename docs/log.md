@@ -176,3 +176,18 @@ Chronological log of sessions that changed the design.
   `lurkMultiStepCircuit rc` and connects `verifyClaim*` / `verifyErrorClaim*` to `BigStep` in both
   directions. Completeness uses the new honest-trace contract `ExactHonestStep` instead of
   `StepDeterministic`. `PedersenHomomorphic` is still a hypothesis of the completeness theorems.
+- 2026-11-24. Closed both security audits ([audit-2026-11-23.md](audit-2026-11-23.md) `AUD-18`–
+  `AUD-25` and [audit-2026-11-24.md](audit-2026-11-24.md) `AUD-26`–`AUD-37`) and completed `E7`
+  across `RG-118`–`RG-145`: implemented `D62` per-step IVC state-hash salt (`RG-125`), `D39` step-
+  count guard (`RG-123`), `LawfulStepCircuit` + `validateNoPub` (`RG-124`), checked MSM/Pedersen/
+  R1CS/NIFS/IVC entrypoints + `private mk` `GeneratorParams` + `< 2^64` bounds (`RG-119`–`RG-120`,
+  `RG-128`, `RG-131`), `DomainTag` registry proofs + `D69` SAFE `IOPattern` tracking (`RG-118`,
+  `RG-129`), `limbsMulAddModGrouped` guards + Fast/MSM/`mulHi` oracle tests (`RG-126`–`RG-127`),
+  `D67` lazy value well-formedness checks (`6,228c`, `RG-134`), `AUD-32` runtime `ShortSyms`/
+  `WellFormed` enforcement (`RG-135`), `D68` public `LurkProof` split + verified `reifyVal` +
+  claim-bound verifiers + fail-closed fuel exhaustion (`RG-139`–`RG-140`), `D60` revised
+  finite-query `HasLane1Collision` (`RG-143`), full formal verification of Pasta `sqrt`, curves,
+  MSM/Pedersen, Nova `Augmented`/`RelaxedR1CS`/`NIFS`/`IVC`/`PedersenBridge`, `reifyVal`, and
+  Lurk-in-Nova composition (`RG-122`, `RG-130`, `RG-132`–`RG-133`, `RG-136`–`RG-138`, `RG-141`,
+  `RG-144`), and final `AUD-37` runtime/doc sync (`RG-142`, `RG-145`; 1,618/1,618 `lake test`
+  checks, 4,377 proof jobs, zero `sorry`, standard Lean axioms only).

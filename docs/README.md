@@ -19,28 +19,35 @@ The circuit DSL (with tracked public-input allocation), fast 4-limb Pasta fields
 curves, parallel Pippenger MSM, Pedersen commitments, full cycle-of-curves Nova `RecursiveSNARK`
 (IVC), the Lurk language frontend/DSL/CEK machine/pointer VM/R1CS step circuit/CLI, proof
 automation, end-to-end compiler/witness verification, and the full formal verification suite
-(`BigStep ≃ CEK*`, `PoseidonCollision` extraction, and `lurkStepCircuit` `R1CS.isSat` soundness &
-completeness) are implemented and passing `lake build --wfail`, `lake build --wfail lurk`,
-`lake test` (1,419/1,419 checks), `lake exe bench`, and `cd proofs && lake build --wfail` (zero
-`sorry`, standard Lean axioms only, Lean `module` system enabled across both packages):
+(Pasta fields & Tonelli-Shanks `sqrt`, native Pasta curves & signed-bucket Pippenger MSM /
+Pedersen commitments, Nova augmented circuits / Relaxed R1CS / NIFS / `RecursiveSNARK` IVC,
+`BigStep ≃ CEK*`, finite-query `HasLane1Collision` extraction, `lurkStepCircuit` /
+`lurkMultiStepCircuit` `R1CS.isSat` soundness & completeness, `reifyVal` soundness, and end-to-end
+Lurk-in-Nova `verifyClaim*` ↔ `BigStep` composition) are implemented and passing `lake build --wfail`,
+`lake build --wfail lurk`, `lake build --wfail bench`, `lake test` (**1,618/1,618** checks),
+`lake exe bench`, and `cd proofs && lake build --wfail` (**4,377** jobs, zero `sorry`, standard
+Lean axioms only, Lean `module` system enabled across both packages). Both security audits
+([audit-2026-11-23.md](audit-2026-11-23.md) `AUD-18`–`AUD-25` and
+[audit-2026-11-24.md](audit-2026-11-24.md) `AUD-26`–`AUD-37`) are **closed**.
 
 - **Fast Pasta fields (`Lurk/Field/`)**: `PrimeField` (`Basic.lean`), slow `Nat` reference oracle
   `Fp p` (`Reference.lean`), and verified 4-limb `UInt64` CIOS Montgomery arithmetic (`Limbs4.lean`,
   `Pasta.lean`: `PallasFp` for `Pasta.p` and `VestaFp` for `Pasta.q`) with a single `@[extern]`
-  `mulHi` primitive (D2, D40), zero runtime dependencies (D4), Tonelli-Shanks `sqrt` /
-  `sqrtCanonical` (D46), 3-way differential testing against CompPoly's 8-limb implementation and
-  `Fp` (`Tests/FieldPasta.lean`, `Tests/FieldBench.lean`), and 1.9–4.1× speedups over CompPoly8 /
-  6.6–77× over `Nat` `Fp` (D5; [poc-results.md](poc-results.md)).
+  `mulHi` primitive (D2, D40, audited in `RG-119`/`RG-127`), zero runtime dependencies (D4),
+  verified Tonelli-Shanks `sqrt` / `sqrtCanonical` / `isSquare` (D46, `RG-128`, `RG-133`),
+  branchless masked reduction + 4-bit sliding-window `inv` (`I33`), and differential testing
+  (`Tests/FieldPasta.lean`, `Tests/FieldBench.lean`, [benchmarks.md](benchmarks.md)).
 - **Native Pasta curves, parallel Pippenger MSM & Pedersen commitments (`Lurk/Curve/`)**:
-  `Pasta.lean` (native Pallas & Vesta affine and Jacobian `a = 0` arithmetic: `dbl-2009-l`,
-  `madd-2007-bl`, `add-2007-bl`, Montgomery `batchToAffine`, zero-GMP `scalarMul`, and lossless
-  `CurvePoint` conversions; D42, D45), `MSM.lean` (signed-bucket Pippenger MSM with O(1)-amortized
-  `carryIntoWindow` and `Task.spawn` window parallelism: 70.35 ms for `2^16` points, 8.19×
-  parallel speedup; D43, D48), and `Pedersen.lean` (pure-Lean Neptune Poseidon try-and-increment
-  generator derivation with domain tags in `DomainTag.lean` and `GeneratorParams` / `commit` /
-  `commitBlinded`; D44, D47), differential-tested in `Tests/CurvePasta.lean` and `Tests/CurveMSM.lean`
-  and benchmarked in `Tests/CurveBench.lean`.
-
+  `Pasta.lean` (native Pallas & Vesta affine and flat 12-`UInt64` Jacobian `a = 0` arithmetic:
+  `dbl-2009-l`, `madd-2007-bl`, `add-2007-bl`, Montgomery `batchToAffine`, zero-GMP `scalarMul`,
+  and lossless `CurvePoint` conversions; D42, I34), `MSM.lean` (signed-bucket Pippenger MSM with
+  O(1)-amortized `carryIntoWindow`, `FlatXYZZ` buckets, `Task.spawn` window parallelism, pre-packed
+  bases, and `*Checked` entrypoints: ~26.7 ms for `2^16` points [1.01× Rust]; D43, D48, I34,
+  `RG-115`, `RG-120`), and `Pedersen.lean` (pure-Lean Neptune Poseidon try-and-increment generator
+  derivation with `Option`/`Except` error handling, encapsulated `private mk` `GeneratorParams`
+  binding `packedBases` to `gens`, and `*Checked` commitment entrypoints; D44, D47, `RG-119`–`RG-120`,
+  `RG-128`, `RG-131`), formally verified against Mathlib's `WeierstrassCurve.Affine.Point` in
+  `proofs/LurkProofs/Curve/{Pasta,MSM}.lean` (`RG-122`, `RG-136`).
 - **Circuit DSL (`Lurk/Circuit/`)**: O(N) well-formed `Array`-accumulator builder monad (`Op.fail`
   / `guard` for build-time parameter checks; D22, D16), tracked public-input allocation (`PubShape`
   and `PubCircuit` in `PubInput.lean`, with gadget-type `PubShape` instances in
@@ -51,95 +58,95 @@ completeness) are implemented and passing `lake build --wfail`, `lake build --wf
   validation), checker, and per-scope `BlowupWarning` reports (B2, B3, B8, C3;
   [gadget-guide.md](gadget-guide.md)).
 - **Nova `RecursiveSNARK` IVC (`Lurk/Nova/`)**: complete cycle-of-curves Nova prover and verifier
-  over Pallas/Vesta (D49–D52): native Relaxed R1CS (`RelaxedR1CS.lean`, blinded Pedersen witnesses
-  and cross-term computation per D50), cycle-aware native NIFS (`NIFS.lean`, bit-for-bit aligned
-  with `cycleNovaNIFSVerifyCheckedCompact`), dual-field parallel `t = 5` SAFE Poseidon `ppDigest`
-  (`Digest.lean`, pending D63 byte-hash upgrade), reusable verified augmented-circuit helpers (`AugmentedGadgets.lean`:
-  conditional/unconditional structural assertions, base-case muxes, 250-bit cross-field
-  `ivcStateHashCompact`, and `assertNativeMatchesLimbs`; D62), Primary (`VestaFp`/Pallas, 28,428c
-  for `cubicStep`) and Secondary (`PallasFp`/Vesta, 28,208c) augmented step circuits
-  (`Augmented.lean`, using `compileWithPubShape`), and end-to-end `PublicParams` /
-  `RecursiveSNARK.{proveStep,verify}` (`IVC.lean`, standalone `evalStep` witness execution and
-  `BlindingSchedule`; D64), tested across `Tests/Nova*.lean` and benchmarked in
+  over Pallas/Vesta (D49–D52): native Relaxed R1CS (`RelaxedR1CS.lean`, blinded Pedersen witnesses,
+  unboxed 4-limb/parallel SpMV + cross-term computation, `< 2^64` + column-bounds `isWellFormed`,
+  and `*Checked` folding/commit APIs; D50, `RG-119`–`RG-120`, `RG-128`), cycle-aware native NIFS
+  (`NIFS.lean`, bit-for-bit aligned with `cycleNovaNIFSVerifyCheckedCompact` + `proveChecked`),
+  parallel pure-Lean SHA-256 tree-hashed `ppDigest` binding `arity`, shapes, and full commitment
+  keys (`Digest.lean`, D63, I28, `RG-106`), reusable verified augmented-circuit helpers
+  (`AugmentedGadgets.lean`: conditional/unconditional structural assertions, base-case muxes,
+  250-bit cross-field `ivcStateHashCompact` with D62 per-step blinding salt `r_i`/`r_next`, and
+  `assertNativeMatchesLimbs`; D62, `RG-125`), Primary (`VestaFp`/Pallas, 16,532c for `cubicStep`)
+  and Secondary (`PallasFp`/Vesta, 16,312c) augmented step circuits (`Augmented.lean`, enforcing
+  `validateNoPub` per `AUD-22` / `RG-124`), and encapsulated `PublicParams` /
+  `RecursiveSNARK.{proveStep,verify,verifyChecked}` (`IVC.lean`, enforcing D39 `numSteps * 2^128 <
+  min(p, q)`, `isValidPackedBases`, `arity < 2^64`, and checked keygen/commit/fold wiring; D64,
+  I29, `RG-123`, `RG-125`, `RG-131`), tested across `Tests/Nova*.lean` and benchmarked in
   `Tests/NovaBench.lean` ([benchmarks.md](benchmarks.md), [poc-results.md](poc-results.md)).
 - **Gadget library (`Lurk/Gadgets/`)**: `Basic`, `Bool` (boolean ops, `assertNotZero`, `condSwap`,
-  `divUnchecked`, `divChecked`), `Bits` (`fromBits`, `toBits`, `lessThanConst`, `toBitsStrict`,
-  `toBitsCanonical`, `lessThanUnchecked`, `lessThanChecked`), `Mux` (`mux2`, `mux2Const`,
-  `assertSumOne`, `assertOneHotStrict`, `caseSelect*`), `Cons` (tagged pointers, `assertTag`,
-  `isPtrEqual`, safe tag-checked `uncons`/`carChecked`, `*Unchecked`/`*Toy`), `DomainTag` (central
-  domain-tag registry and SAFE `IOPattern` hasher), `Poseidon` (materialized and
-  zero-extra-constraint `Lin.compact` permutations, Neptune Grain-LFSR / Cauchy-MDS Pasta
-  parameters `neptunePallasT3`/`T5` & `neptuneVestaT3`/`T5` with BLS12-381 `Fr` & Pasta KATs,
-  hashes, non-empty sponge, `unconsPoseidon*`), `Merkle` (generic + Poseidon), `Transcript` (SAFE
-  pattern-bound duplex Poseidon Fiat-Shamir with `absorbLimbs`), `Curve` (in-circuit Pasta curves
-  with canonical `(0, 0, 1)` infinity), `NonNative` (multi-limb modular arithmetic including
-  canonical `limbsMulMod`, `limbsAddMod`, `limbsMulAddMod`, `limbsReduce`, `limbsOfBits`,
-  `limbsToField`, `fieldToLimbs`), and `NovaFold` (single-field `ppDigest`-bound NIFS at 10,383c /
-  checked 10,397c, and cycle-aware non-native NIFS at 21,450c / checked 22,652c on full Pasta
-  parameters).
+  `divUnchecked`, `divChecked`), `Bits` (`fromBits`, `toBits`, `lessThanConst{,Fast}`,
+  `toBitsStrict{,Fast}`, `toBitsCanonical{,Fast}`, `lessThanUnchecked`, `lessThanChecked`), `Mux`
+  (`mux2`, `mux2Const`, `assertSumOne`, `assertOneHotStrict`, `caseSelect*`), `Cons` (tagged
+  pointers, `assertTag`, `isPtrEqual`, safe tag-checked `uncons`/`carChecked`, `*Unchecked`/`*Toy`),
+  `DomainTag` (exported central domain-tag registry with kernel-checked `Nodup` proofs and SAFE
+  `IOPattern` validation with `< 2^31` count bounds; D69, `RG-118`, `RG-129`), `Poseidon`
+  (materialized and zero-extra-constraint `Lin.compact` permutations, Neptune Grain-LFSR /
+  Cauchy-MDS Pasta parameters `neptunePallasT3`/`T5` & `neptuneVestaT3`/`T5` with BLS12-381 `Fr` &
+  Pasta KATs, hashes, non-empty sponge, `unconsPoseidon*`), `Merkle` (generic + Poseidon),
+  `Transcript` (SAFE pattern-bound duplex Poseidon Fiat-Shamir with static `remaining` pattern
+  enforcement and `finishGadget`; D69, `RG-129`), `Curve` (in-circuit Pasta curves with canonical
+  `(0, 0, 1)` infinity, `pointDoubleCanonGadget`, `scalarMulBitsFast`), `NonNative` (multi-limb
+  modular arithmetic including guarded `limbsMulAddModGrouped` / `limbsMulAddModFast`, `I32`,
+  `RG-126`), and `NovaFold` (single-field `ppDigest`-bound NIFS and cycle-aware non-native NIFS
+  `cycleNovaNIFSVerifyCheckedCompact` at 11,104c, total Nova folding overhead 35,217c; `RG-112`).
 - **Verification & automation (`proofs/LurkProofs/`)**: `FieldModel` with prime-field `toNat` laws,
-  kernel-checked Lucas/Pratt primality for `Pasta.p`/`Pasta.q` (`PastaPrime.lean`), and concrete
-  runtime `FieldModel` instances for `Fp p` (`ReferenceField.lean`), `Pasta.PallasScalar`/
-  `VestaScalar`, and fast `PallasFp`/`VestaFp` (`PastaField.lean`, `rfl` runtime `PrimeField`
-  agreement), `Tactics` (`@[lurk_circuit]`, `circuit_sound!`/`complete!`/`implements!`/`use`/`step`/
-  `split`/`causal`, `Loops`, `Causality`), verified witness generation (`Witness.lean`, B4) and R1CS
-  compiler (`Compiler.lean`, B5), Mathlib `WeierstrassCurve.Affine.Point` elliptic-curve group
-  homomorphism (`Gadgets/CurveGroup.lean`, D20), `PoseidonParams.Valid` & bijectivity
-  (`Gadgets/Poseidon.lean`, D21) discharged for all four concrete Neptune Pasta sets on both `Fp`
-  and `PallasFp`/`VestaFp` (`Gadgets/PoseidonPasta.lean`, `PastaField.lean`), tracked public-input
-  soundness/completeness (`PublicInput.lean`, D51), verified Nova augmented-circuit helper gadgets
-  (`Gadgets/NovaAugmented.lean`, `Causality/NovaAugmented.lean`, D52), and `Verified` /
-  `AssertSpec.Verified` bundles + complete causality coverage (`Causality/*.lean`) with end-to-end
-  runtime `Fp p` `R1CS.isSat` soundness and completeness theorems for core gadgets and both
-  single-field and cycle-aware `NovaFold` (`Causality/NovaFold.lean`, AUD-8).
+  kernel-checked Lucas/Pratt primality (`PastaPrime.lean`), concrete `FieldModel` instances for
+  `Fp p` (`ReferenceField.lean`) and fast `PallasFp`/`VestaFp` (`PastaField.lean`, `Field/Sqrt.lean`),
+  native Pasta curves & Pippenger MSM / Pedersen commitments (`Curve/Pasta.lean`, `Curve/MSM.lean`),
+  `Tactics`, verified witness generation (`Witness.lean`), R1CS compiler (`Compiler.lean`), tracked
+  public inputs (`PublicInput.lean`), `Gadgets/*` & `Causality/*` (`Verified` bundles for all core
+  and Nova gadgets), Nova protocol verification (`Nova/StepContract.lean`, `Nova/Augmented.lean`,
+  `Nova/RelaxedR1CS.lean`, `Nova/NIFS.lean`, `Nova/IVC.lean`, `Nova/PedersenBridge.lean`), and the
+  Lurk VM & end-to-end Lurk-in-Nova composition proofs (`Lang/BigStep.lean`, `VM/Collision.lean`,
+  `VM/CircuitGadgets.lean`, `VM/StepOps.lean`, `VM/StepRules.lean`, `VM/StepSoundness.lean`,
+  `VM/ReifySoundness.lean`, `VM/NovaComposition.lean`).
 - **Lurk language, pointer VM, step circuit, & CLI (`Lurk/Lang/`, `Lurk/VM/`, `Lurk/CLI.lean`, `Main.lean`)**:
-  `ParseIt` (`v1.0.0`) `.lurk` parser, `[lurk_sexp| ...]` / `[lurk| ...]` Lean DSL with `$(x)`
-  antiquotations, shared `SurfaceSExpr` → curried de Bruijn `Expr` elaborator, total 1-step
-  `CEK.step?` + `CommMap`-threaded `evalFuel`, 6-wire content-addressed pointer VM (`Tag`, `Store`,
-  `PointerStep`), relocatable conditional & zero-gated `U64` VM gadgets (`CircuitGadgets`),
-  16,452-constraint `lurkStepCircuit : Nova.StepCircuitWithAdvice 6 Store` (`0 blowupWarnings`,
-  Primary 47,253c, Secondary 28,208c, end-to-end Pallas/Vesta Nova `RecursiveSNARK` proofs in
-  `Tests/LurkNovaIVC.lean`), `Tests/LurkBench.lean` + `bench/lurk_beta_compare.rs` end-to-end
-  Lurk-vs-`lurk-beta` benchmarks (`lake exe bench lurk`, [benchmarks.md](benchmarks.md)), and
-  `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL (`D53`–`D60`, `D65`–`D66`).
-- **Known defects (open)**: the 2026-11-24 security audit ([audit-2026-11-24.md](audit-2026-11-24.md),
-  `AUD-26`–`AUD-37` / C7 in [TODO.md](TODO.md)) found that the step circuit accepts commitment
-  payloads that are not values (`AUD-26`, High: false statements verify), that the
-  `PoseidonCollision ∨ …` soundness statements are trivially true as stated (`AUD-27`), that
-  `GeneratorParams.packedBases` is not bound by `ppDigest` (`AUD-28`), and that no verifier binds a
-  proof to "`expr` evaluates to `v`" (`AUD-29`). The soundness and completeness claims above should
-  be read with those in mind until they are fixed.
-- **Not yet built**: Nova protocol audit follow-ups ([audit-2026-11-23.md](audit-2026-11-23.md),
-  `AUD-18`–`AUD-25` / C6 in [TODO.md](TODO.md)), deferred native curve/MSM optimization and
-  verification (`E6`–`E7` per `D42`/`D45`), Nova `CompressedSNARK` via Spartan + IPA (`E8` per
-  `D49`), and optional probabilistic cryptographic soundness modelling via probability monads (`E9`
-  per `D60`).
+  `ParseIt` (`v1.0.0`) `.lurk` parser with 93-byte `ShortSyms` enforcement (`AUD-32`, `RG-135`),
+  `[lurk_sexp| ...]` / `[lurk| ...]` Lean DSL with `$(x)` antiquotations, shared `SurfaceSExpr` →
+  curried de Bruijn `Expr` elaborator, total 1-step 4-hop `CEK.step?` (`I35`, `RG-116`) +
+  `CommMap`-threaded `evalFuel`, 6-wire content-addressed pointer VM (`Tag`, verified re-hashing
+  `Store.reifyVal` per `D68`, `PointerStep` with `checkWellFormedValPtr` parity per `D67`),
+  relocatable conditional & zero-gated `U64` + lazy value well-formedness VM gadgets
+  (`CircuitGadgets`), **6,228-constraint** pooled `lurkStepCircuit : Nova.StepCircuitWithAdvice 6
+  Store` (`0 blowupWarnings`, Primary **25,133c**, Secondary **16,312c**, plus `rc > 1` batched
+  `lurkMultiStepCircuit rc` [`I31`], split public `LurkProof` vs. `LurkProveReport` [`D68`],
+  fail-closed fuel exhaustion, and claim-bound `verifyClaim{,Checked}` / `verifyErrorClaim{,Checked}`),
+  `Tests/LurkBench.lean` + `bench/lurk_beta_compare.rs` end-to-end benchmarks (`lake exe bench lurk`,
+  [benchmarks.md](benchmarks.md)), and `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL
+  (`D53`–`D60`, `D65`–`D69`).
+- **Not yet built**: Nova `CompressedSNARK` via Spartan + IPA (`E8` per `D49`), optional
+  probabilistic cryptographic soundness modelling via probability monads (`E9` per `D60`), optional
+  further VM step-count levers (`F5` AST uncurrying / continuation fusion), and minor proof
+  refactoring follow-ups for `NovaComposition.lean` Section 4 (tracked in [TODO.md](TODO.md)).
 
 Code layout:
 
-- The repository root is the runtime Lake package `lurk`, with no dependencies (D4).
-  `Lurk/Field` is the field interface, slow reference field, and fast 4-limb Montgomery Pasta fields
-  (`Basic`, `Reference`, `Limbs4`, `Pasta`). `Lurk/Curve` is native Pasta curves, parallel
-  signed-bucket Pippenger MSM, and Pedersen commitments (`Pasta`, `MSM`, `Pedersen`).
-  `Lurk/Circuit` is the DSL (`Basic`, `Lin`, `Semantics`, `Spec`, `Compile`, `Check`, `PubInput`).
-  `Lurk/Gadgets` is the gadget library (`Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `DomainTag`,
-  `Poseidon`, `Merkle`, `Transcript`, `Curve`, `NonNative`, `NovaFold`, `PubInput`). `Lurk/Nova` is
-  the cycle-of-curves Nova `RecursiveSNARK` prover and verifier (`RelaxedR1CS`, `NIFS`, `Digest`,
-  `AugmentedGadgets`, `Augmented`, `IVC`). `Tests/` is the modular test and benchmark library
-  (`CircuitPolish`, `PubInput`, `GadgetsBits`, `GadgetsNonNative`, `GadgetsNova`,
-  `GadgetsPoseidon`, `FieldPasta`, `FieldBench`, `CurvePasta`, `CurveMSM`, `CurveBench`,
-  `NovaRelaxedR1CS`, `NovaNIFS`, `NovaAugmentedGadgets`, `NovaAugmented`, `NovaIVC`, `NovaBench`,
-  `LurkBench`) with `Tests/Main.lean` as the test executable and `Tests/BenchMain.lean` as the
-  `bench` executable (`lake exe bench [all|field|curve|nova|lurk|lurk-eval]`), plus
-  `bench/lurk_beta_compare.rs` for reproducing the upstream Rust `lurk-beta` baselines.
+- The repository root is the runtime Lake package `lurk`, with no Mathlib dependency (D4; pure-Lean
+  `lean4-parseit` and `lean4-cli` for the Lurk parser and CLI per `D53`/`D66`). `Lurk/Field` is the
+  field interface, slow reference field, and fast 4-limb Montgomery Pasta fields (`Basic`,
+  `Reference`, `Limbs4`, `Pasta`). `Lurk/Curve` is native Pasta curves, parallel signed-bucket
+  Pippenger MSM, and Pedersen commitments (`Pasta`, `MSM`, `Pedersen`). `Lurk/Circuit` is the DSL
+  (`Basic`, `Lin`, `Semantics`, `Spec`, `Compile`, `Check`, `PubInput`). `Lurk/Gadgets` is the
+  gadget library (`Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `DomainTag`, `Poseidon`, `Merkle`,
+  `Transcript`, `Curve`, `NonNative`, `NovaFold`, `PubInput`). `Lurk/Nova` is the cycle-of-curves
+  Nova `RecursiveSNARK` prover and verifier (`RelaxedR1CS`, `NIFS`, `Digest`, `AugmentedGadgets`,
+  `Augmented`, `IVC`). `Lurk/Lang` and `Lurk/VM` hold the Lurk language frontend/DSL/CEK semantics
+  (`SExpr`, `AST`, `Elaborate`, `Parser`, `DSL`, `CEK`) and 6-wire pointer VM + R1CS step circuit
+  (`Tag`, `Store`, `PointerStep`, `CircuitGadgets`, `StepCircuit`), with `Lurk/CLI.lean` and
+  `Main.lean` providing the `lurk` executable. `Tests/` is the modular test and benchmark library
+  with `Tests/Main.lean` (`lake test`) and `Tests/BenchMain.lean` (`lake exe bench`), plus
+  `bench/lurk_beta_compare.rs` for Rust `lurk-beta` baselines.
 - `proofs/` is a second Lake package, `lurkProofs`, that depends on the runtime and on Mathlib:
-  `PastaPrime.lean` and `PastaField.lean` prove Pasta primality and fast-field `FieldModel`s;
-  `PublicInput.lean` proves `LawfulPubShape` and end-to-end `compileWithPubShape`/`PubCircuit`
-  soundness and completeness; `Gadgets/` holds `Spec`/`AssertSpec` correctness proofs plus
-  `CurveGroup.lean`, `PoseidonPasta.lean`, and `NovaAugmented.lean`; `Causality/` holds per-gadget
-  `GadgetCausal` and `Verified` proofs (`Helpers`, `Basic`, `Bool`, `Bits`, `Mux`, `Cons`, `Curve`,
-  `Transcript`, `Poseidon`, `Merkle`, `NonNative`, `NovaFold`, `NovaAugmented`) re-exported by
-  `Causality.lean`.
+  `PastaPrime.lean`, `PastaField.lean`, and `Field/Sqrt.lean` prove Pasta primality, fast-field
+  `FieldModel`s, and Tonelli-Shanks `sqrt`/`sqrtCanonical`; `Curve/{Pasta,MSM}.lean` verify native
+  Pasta curves, Pippenger MSM, and Pedersen commitments against Mathlib; `PublicInput.lean`,
+  `Witness.lean`, and `Compiler.lean` verify the circuit DSL and compiler; `Gadgets/` and
+  `Causality/` prove `Spec`/`AssertSpec`/`GadgetCausal`/`Verified` for all gadgets (including
+  `CurveGroup`, `PoseidonPasta`, `NovaFold`, `NovaAugmented`, `Transcript`, `VMGadgets`); `Nova/`
+  verifies `StepContract`, `Augmented`, `RelaxedR1CS`, `NIFS`, `IVC`, and `PedersenBridge`;
+  `Lang/BigStep.lean` and `VM/{Collision,CircuitGadgets,StepOps,StepRules,StepSoundness,ReifySoundness,NovaComposition}.lean`
+  verify the Lurk language semantics, step circuit, verified `reifyVal`, and end-to-end
+  Lurk-in-Nova IVC claims.
 
 ## Files in this directory
 
@@ -154,8 +161,8 @@ Code layout:
 | [review-guide.md](review-guide.md) | Per-commit human review guides (`RG` entries). |
 | [gadget-guide.md](gadget-guide.md) | Practical developer guide to writing and verifying gadgets. |
 | [lurk-design.md](lurk-design.md) | Complete specification and implementation blueprint for the Lurk language, VM, step circuit, and proofs (`E5`). |
-| [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` deferred to R4. |
-| [audit-2026-11-23.md](audit-2026-11-23.md) | Full Nova protocol and security audit against the Nova paper and `microsoft/Nova` (`AUD-18`–`AUD-25`; open in `TODO.md` C6). |
-| [audit-2026-11-24.md](audit-2026-11-24.md) | Security audit of all circuits, specifications and cryptographic code at `ddcebe4` (`AUD-26`–`AUD-37`; open in `TODO.md` C7). |
+| [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` done (`RG-112`). |
+| [audit-2026-11-23.md](audit-2026-11-23.md) | Full Nova protocol and security audit against the Nova paper and `microsoft/Nova`: **Closed** (`AUD-18`–`AUD-25` all done across `RG-106`, `RG-118`–`RG-144`). |
+| [audit-2026-11-24.md](audit-2026-11-24.md) | Security audit of all circuits, specifications and cryptographic code at `ddcebe4`: **Closed** (`AUD-26`–`AUD-37` all done across `RG-118`–`RG-145`). |
 | [log.md](log.md) | Chronological log of sessions that changed the design. |
 | [TODO.md](TODO.md) | Planned work and items under consideration. |

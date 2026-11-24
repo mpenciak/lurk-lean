@@ -421,21 +421,22 @@ zero fuel):
      - `evalOp2 op v1 v = .ok v'` → `some ⟨.expr (.val v'), s.env, k⟩`
      - `evalOp2 op v1 v = .error` → `some State.errorState`
    - `.lookup _ _` (unreachable from valid start states) → `some State.errorState`.
-3. **Variable lookup start (`s.control = .expr (.var idx)`, `s.cont ∉ {.terminal, .error}`)**:
-   - `idx = 0`:
-     - `s.env = v :: _` → `some ⟨.expr (.val v), s.env, s.cont⟩`
-     - `s.env = []` → `some State.errorState`
-   - `idx = idx' + 1`:
-     - `s.env = _ :: restEnv` → `some ⟨.lookup idx', restEnv, .lookup s.env s.cont⟩`
-     - `s.env = []` → `some State.errorState`
-4. **Variable lookup hop (`s.control = .lookup idx`, `s.cont ∉ {.terminal, .error}`)**:
+3. **Variable lookup start (`s.control = .expr (.var idx)`, `s.cont ∉ {.terminal, .error}`, 4-hop per `I35` / `RG-116`)**:
+   - `idx ∈ {0, 1, 2, 3}`:
+     - If `s.env[idx]? = some v` → `some ⟨.expr (.val v), s.env, s.cont⟩` (resolved in 1 step
+       without allocating `Cont.lookup`).
+     - Else → `some State.errorState`.
+   - `idx ≥ 4`:
+     - If `s.env.length ≥ 4` → `some ⟨.lookup (idx - 4), s.env.drop 4, .lookup s.env s.cont⟩`.
+     - Else → `some State.errorState`.
+4. **Variable lookup hop (`s.control = .lookup idx`, `s.cont ∉ {.terminal, .error}`, 4-hop per `I35` / `RG-116`)**:
    - If `s.cont = .lookup savedEnv origCont`:
-     - `idx = 0`:
-       - `s.env = v :: _` → `some ⟨.expr (.val v), savedEnv, origCont⟩`
-       - `s.env = []` → `some State.errorState`
-     - `idx = idx' + 1`:
-       - `s.env = _ :: restEnv` → `some ⟨.lookup idx', restEnv, s.cont⟩`
-       - `s.env = []` → `some State.errorState`
+     - `idx ∈ {0, 1, 2, 3}`:
+       - If `s.env[idx]? = some v` → `some ⟨.expr (.val v), savedEnv, origCont⟩`.
+       - Else → `some State.errorState`.
+     - `idx ≥ 4`:
+       - If `s.env.length ≥ 4` → `some ⟨.lookup (idx - 4), s.env.drop 4, s.cont⟩`.
+       - Else → `some State.errorState`.
    - Else (malformed state where `s.cont ≠ .lookup _ _`) → `some State.errorState`.
 5. **Compound expression steps (`s.control = .expr e`, `s.cont ∉ {.terminal, .error}`)**:
    - `.lam body` → `some ⟨.expr (.val (.closure body s.env)), s.env, s.cont⟩`
@@ -638,76 +639,97 @@ never fail R1CS constraints on arbitrary 255-bit wires from other branches**:
    - **`Op1.u64` truncation**: gate `x ← mul activeTrunc v.hash`, decompose `x` with
      `toBitsCanonical` (`255` bits + `< Pasta.q` check), and reconstruct low 64 bits via `fromBits`.
 
-### 7.3 Top-Level Dispatch Structure
+### 7.3 Top-Level Dispatch Structure, Pooling, and Lazy Value Checks (`I30`, `I31`, `I35`, `D67`)
 
 1. Compute boolean tag selectors for `cont.tag` (`isTerminal`, `isError`, `isStutter := isTerminal + isError`
    — disjoint tags so their sum is boolean!) and, when `1 - isStutter`, mutually exclusive active
    selectors `c₁, ..., cₘ` covering every `Control` / `Cont` transition of Section 5.3, verified
    one-hot with `isStutter` via `assertOneHotStrict (isStutter :: [c₁, ..., cₘ])`.
-2. Each rule `r` computes its happy-path candidate `(ctrlᵣ, envᵣ, contᵣ)` and a local boolean error
-   flag `errᵣ` (for type mismatches, unbound `env = envEmpty`, `/ 0`, `% 0`).
-3. If `errᵣ = 1` on the active rule, route the output to constant `State.errorState` pointers
+2. Each rule block pools its mutually exclusive Poseidon `neptuneVestaT5` permutations and `U64`
+   `toBits` slots (`I30`, `RG-110`, upgraded to 4-hop lookup in `I35` / `RG-116`) and computes its
+   happy-path candidate `(ctrlᵣ, envᵣ, contᵣ)` and local boolean error flag `errᵣ` (for type
+   mismatches, unbound `env`, `/ 0`, `% 0`).
+3. **Lazy in-circuit value well-formedness (`D67` / `AUD-26`, `RG-134`)**: every advice-derived
+   pointer entering `ctrl` (`car`/`cdr`/`open`/`secret` payload in `stepOp1`, lookup hits in
+   `stepVarLookup`, and `outCtrl` in `lurkStepBody`) is constrained by `condAssertValTag`
+   (`tag ∈ 0..7`), `condAssertNilCanon` (`nil → hash = 0`), and a single pooled 64-bit `toBits`
+   check over `outU64Hash + secU64Hash` (`condU64HashGate`). Total step circuit size is **6,228
+   constraints** (`0 blowupWarnings`), and `lurkMultiStepCircuit rc` (`I31`, `RG-111`) chains `rc`
+   frames per Nova fold cycle using `D56` stutter padding.
+4. If `errᵣ = 1` on the active rule, route the output to constant `State.errorState` pointers
    `(nilPtr, envEmptyPtr, errorContPtr)`; if `isStutter = 1`, output the input `(ctrl, env, cont)`
    unchanged; otherwise select `(ctrlᵣ, envᵣ, contᵣ)` via `caseSelectOneHot`.
 
-*(Shared Poseidon coprocessor pooling in the style of `lurk-beta`'s `MultiFrame`/slot allocator is
-explicitly deferred to a later verified optimization pass under `R4` / `D59`; even without pooling,
-compacted `neptuneVestaT5` keeps the step circuit around ~8k–12k constraints).*
-
 ---
 
-## 8. Formal Verification Plan and Collision Extraction (`R10`, `D60`, closes `Q5`)
+## 8. Formal Verification and Finite-Query Collision Extraction (`R10`, `D60` rev., `D67`–`D68`)
 
-### 8.1 Unified Poseidon Collision Proposition (`proofs/LurkProofs/VM/Collision.lean`)
+### 8.1 Finite-Query Poseidon Collision Extraction (`proofs/LurkProofs/VM/Collision.lean`)
 
 Because heap pairs (`lane 0 = 15`), commitments (`lane 0 = lurkCommTag`), and chained symbol hashes
 (`lane 0 = lurkSymTag`) all invoke `poseidonPerm neptuneVestaT5` and read lane `1`, every hash
-collision across the entire VM reduces to a single deterministic proposition:
+collision across the entire VM reduces to a **choice-free finite-query collision predicate**
+(revising `D60` per `AUD-27`, `RG-143`):
 
 ```lean
-/-- An explicit second-preimage / collision witness on lane 1 of `neptuneVestaT5`. -/
-def PoseidonCollision : Prop :=
-  ∃ x y : Vector VestaFp 5,
+/-- Active capacity tags used by Lurk's width-5 Poseidon hashes. -/
+def ActiveCapacityTag (c : VestaFp) : Prop :=
+  c = (DomainTag.merkleArity4 : VestaFp) ∨
+  c = (DomainTag.lurkCommTag : VestaFp) ∨
+  c = (DomainTag.lurkSymTag : VestaFp)
+
+/-- Two distinct entries in the explicit finite query list `qs` collide on lane 1. -/
+def HasLane1Collision (qs : List (Vector VestaFp 5)) : Prop :=
+  ∃ x ∈ qs, ∃ y ∈ qs,
+    ActiveCapacityTag x[0] ∧ ActiveCapacityTag y[0] ∧
     x ≠ y ∧ (poseidonPerm neptuneVestaT5 x)[1] = (poseidonPerm neptuneVestaT5 y)[1]
 ```
 
-Prove the structural tree-encoding injectivity theorems:
+*(As `oldPoseidonCollision_provable` machine-checks, an unrestricted closed existential
+`∃ x ≠ y, (poseidonPerm x)[1] = (poseidonPerm y)[1]` is trivially provable by pigeonhole; bounding
+collisions to the explicit finite query list `qs` makes every soundness theorem non-vacuous.)*
+
+Structural tree-encoding injectivity theorems collect the exact finite query lists (`symQueries`,
+`valQueries`, `exprQueries`, `stateQueries`):
 
 - `hashSym_eq_imp_eq_or_collision`:
-  `hashSym s₁ = hashSym s₂ → s₁ = s₂ ∨ PoseidonCollision`
-- `encodeVal_eq_imp_eq_or_collision` (mutually with `encodeExpr`, `encodeEnv`, `encodeCont`,
-  `encodeControl`, `encodeState` on `WellFormed` trees):
-  `encodeState st₁ = encodeState st₂ → st₁ = st₂ ∨ PoseidonCollision`
+  `hashSym s₁ = hashSym s₂ → s₁ = s₂ ∨ HasLane1Collision (symQueries s₁ ++ symQueries s₂)`
+- `encodeState_eq_imp_eq_or_collision` (on `WellFormed` + `ShortSyms` trees):
+  `encodeState st₁ = encodeState st₂ → st₁ = st₂ ∨ HasLane1Collision (stateQueries st₁ ++ stateQueries st₂)`
 - `commitHash_eq_imp_eq_or_collision`:
-  `commitHash s₁ v₁ = commitHash s₂ v₂ → (s₁ = s₂ ∧ v₁ = v₂) ∨ PoseidonCollision`
+  `commitHash s₁ v₁ = commitHash s₂ v₂ → (s₁ = s₂ ∧ v₁ = v₂) ∨ HasLane1Collision (...)`
 
-### 8.2 Store Consistency and Top-Level Step Circuit Theorems (`proofs/LurkProofs/VM/StepSoundness.lean`)
+### 8.2 Step Circuit, Verified Reification, and End-to-End Lurk-in-Nova Theorems (`proofs/LurkProofs/VM/`)
 
-Define `Store.Consistent (store : Store)` (every entry `h ↦ (a, b)` in `store.pairs` satisfies
-`hashPair(a, b) = h` and `U64` bounds, and every entry `h ↦ (s, p)` in `store.comms` decodes to a
-well-formed `v : Val` with `commitHash s v = h`, inducing `store.toCommOracle : CommOracle`).
+`StepSoundness.lean`, `ReifySoundness.lean`, and `NovaComposition.lean` bridge `lurkStepCircuit`,
+`lurkMultiStepCircuit rc`, `Store.reifyVal`, and `Nova.RecursiveSNARK` all the way to `BigStep`
+with zero `sorry` and standard Lean axioms only (`RG-134`, `RG-141`, `RG-143`, `RG-144`):
 
-Prove `Verified` (`Spec.Implements ∧ GadgetCausal`) for `lurkStepCircuit`, yielding two top-level
-theorems bridged all the way to compiled `R1CS.isSat` via `PublicInput.lean` / `Compiler.lean`:
-
-1. **Step Soundness with Collision Extraction (`D60`)**:
-   For any well-formed tree state `st : CEK.State`, consistent `store : Store` (decoding any newly
-   opened commitments into `co : CommOracle`), and **any** R1CS witness satisfying compiled
-   `lurkStepCircuit` on input `encodeState st` with output `zOut`:
-   - **Either** `PoseidonCollision` holds (an explicit collision on `neptuneVestaT5` can be
-     extracted from `st`, `store`, and the R1CS witness),
-   - **Or** there exists a unique well-formed next state `st' : CEK.State` such that
-     `CEK.step? co st = some st'` and `zOut = encodeState st'`.
-2. **Step Completeness**:
-   For any well-formed `st : CEK.State` and `store : Store` containing all pair preimages of
-   `encodeState st` and any commitment preimage opened by `st`, if
-   `CEK.step? store.toCommOracle st = some st'`, then `lurkStepCircuit`'s executable witness
-   generator (`Compiled.witgen`) satisfies all R1CS constraints (`R1CS.isSat`) and outputs
-   `encodeState st'`.
-3. **Multi-Step Corollary (`BigStep` Bridge)**:
-   Chaining `N` satisfied steps from `encodeState (State.init e)` to `⟨vPtr, envEmptyPtr, terminalPtr⟩`
-   implies either `PoseidonCollision` or `BigStep co [] e (.val v)` with `vPtr = encodeVal v`
-   (and similarly for `State.errorState` and `.err`).
+1. **Step Soundness without `hcov` (`D60` rev., `D67`)**:
+   For any well-formed short-symbol `st : CEK.State`, well-formed commitment oracle `co : CommOracle`,
+   and **any** R1CS witness satisfying compiled `lurkStepCircuit` (or `lurkMultiStepCircuit rc`) on
+   `encodeState st` with output `zOut`:
+   - **Either** `HasLane1Collision (witnessQueries ...)` holds over the explicit finite list of
+     inputs hashed by the witness and state,
+   - **Or** there exist a well-formed oracle extension `co'` (`OracleExtends co co'`) and well-formed
+     `st'` with `CEK.step? co' st = some st'` (or `CEK.Steps co' rc st st'`) and `zOut = encodeState st'`,
+   - **Or** `StepOpensOpaqueCompound co' st` (an uncovered `open`/`secret` opening to a well-formed
+     compound/symbol pointer outside the image of `encodeVal`; non-value tags, non-canonical `nil`,
+     and non-canonical `u64` are ruled out unconditionally).
+2. **Direct Honest-Output Completeness (`RG-143`, `I36`)**:
+   For any well-formed short-symbol `st` with `CEK.step? co st = some st'` (or `CEK.Steps co rc st st'`)
+   and `StepStoreReady` advice, if `¬ HasLane1Collision (eqStepQueries st)` (or `cekEqTraceQueries`),
+   then the executable witness generator satisfies all R1CS constraints (`R1CS.isSat`) and outputs
+   `encodeState st'` directly (no false `rc ≤ 1 ∨ ¬ PoseidonCollision` guard).
+3. **Unconditional `reifyVal` Soundness (`ReifySoundness.lean`, `D68`, `RG-141`)**:
+   `Store.reifyVal store fuel p = some v → encodeVal v = p ∧ v.isWellFormed = true ∧ v.hasShortSyms = true`,
+   with zero hash-collision or store-trust assumptions.
+4. **End-to-End Lurk-in-Nova Claim Composition (`NovaComposition.lean`, `RG-144`)**:
+   `lurk{MultiStep,Step}_verify{Error,}Claim{,Checked}_sound` connect `Lurk.VM.verifyClaim*` /
+   `verifyErrorClaim*` (under `CompiledPublicParams` and `NIFSExtractor pp`) directly to
+   `BigStep co' [] expr (.val v / .err)` up to non-vacuous `NovaIVCHashCollision`, finite-query
+   `HasLane1Collision`, or `StepOpensOpaqueCompound`; `lurk{MultiStep,Step}_verify{Error,}Claim_complete`
+   establish end-to-end Nova proving and verification completeness via `ExactHonestStep` (`I36`).
 
 *(Probabilistic / game-based soundness modelling over probability monads is tracked separately as
 future work `E9` in [TODO.md](TODO.md) per `D60`).*

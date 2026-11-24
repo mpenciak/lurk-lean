@@ -34,21 +34,25 @@ None currently awaiting confirmation. Earlier proposals P1 to P8 were confirmed 
   wires per-cycle checkpoints `zNext?` from `ptrRunCheckpoints` into `RecursiveSNARK.{init,step}`,
   and adds `rc`/`numCycles` fields (defaulting to `1`/`numSteps`) to `LurkProof` so
   `LurkProof.verify` checks `numCycles`.
-- **I32. D12-additive `*Fast` Nova folding gadget variants (`toBitsCanonicalFast`, `assertLimbsCanonicalFast`, `limbsMulAddModFast`, `pointDoubleCanonGadget`, `scalarMulBitsFast`) (Implemented, not reviewed, 2026-11-23; implements F1 / C4 / AUD-17).**
-  Optimized gadget implementations satisfying the exact existing `D12` specs are added alongside the
-  baseline gadgets and wired into `cycleNovaNIFSVerify{,Checked}Compact` and `ivcStateHashCompact`,
-  shrinking total Nova folding overhead from `59,009c → 35,217c` (`-23,792c`, `-40.3%`) while
-  keeping baseline gadgets and existing count tests intact.
+- **I32. D12-additive `*Fast` Nova folding gadget variants (`toBitsCanonicalFast`, `assertLimbsCanonicalFast`, `limbsMulAddModFast`, `pointDoubleCanonGadget`, `scalarMulBitsFast`) (Implemented, not reviewed, 2026-11-23; implements F1 / C4 / AUD-17; clarified per AUD-35, RG-126).**
+  Optimized gadget implementations are added alongside the baseline gadgets and wired into
+  `cycleNovaNIFSVerify{,Checked}Compact` and `ivcStateHashCompact`, shrinking total Nova folding
+  overhead from `59,009c → 35,217c` (`-23,792c`, `-40.3%`) while keeping baseline gadgets and
+  existing count tests intact. Four variants satisfy the exact baseline `D12` specs, while
+  `scalarMulBitsFast` implements `scalarMulBitsOnCurveSpec b` (requiring `onCurve b inp.point`,
+  including canonical infinity — discharged at all Nova call sites by `assertOnCurve` /
+  `RunningValid`, documented on `scalarMulBitsFast{,With}` in `RG-126`).
 - **I33. Branchless 64-bit masked `Limbs4` reduction & non-exposed `PallasFp.inv`/`VestaFp.inv` (Implemented, not reviewed, 2026-11-23; implements E6).**
   `Lurk/Field/Limbs4.lean` uses branchless `0 - borrow` 64-bit masks (`condSub`, `subMod`,
   `negMod`) to eliminate 86% of intermediate heap allocations, and `Lurk/Field/Pasta.lean` places
   the 4-bit sliding-window addition-chain `inv` in a non-exposed `public section` with `inv_zero`/
   `inv_of_ne_zero` equational lemmas so downstream proof kernels never zeta-reduce the 27-step DAG.
-- **I34. Flat 12-`UInt64` `Jacobian` + parallel-chunked `ByteArray` / `FlatXYZZ` MSM buckets (Implemented, not reviewed, 2026-11-23; implements E6).**
+- **I34. Flat 12-`UInt64` `Jacobian` + parallel-chunked `ByteArray` / `FlatXYZZ` MSM buckets (Implemented, not reviewed, 2026-11-23; implements E6; clarified per AUD-37).**
   `Lurk/Curve/Pasta.lean` uses a scalar-only 12-`UInt64` `Jacobian` struct, and `Lurk/Curve/MSM.lean`
   packs bases/scalars in parallel into flat `ByteArray`s (read via `USize` `ByteArray.uget` with
   zero atomic RC traffic), mutates 16-`UInt64` `FlatXYZZ` buckets in-place via `Array.modify`, and
-  uses L2-resident windows (`c = 12` at `2^14`, `c = 13` with 3 sub-window splits at `n ≥ 32768`).
+  uses L2-resident windows (`c = 12` for `2048 ≤ n < 32768`, `c = 13` with 3 sub-window splits at
+  `n ≥ 32768`).
 - **I35. 4-hop variable lookup in `CEK.step?` / `ptrStep` / `stepVarLookup` with `VarLookupStoreReady` (Implemented, not reviewed, 2026-11-23; implements F5a).**
   Rules 3/4 resolve `idx ∈ {0..3}` in one step (advancing 4 `envCons` cells per step for `idx ≥ 4`)
   with zero-`toBits` index dispatch, preserving `D55`–`D58` and the `BigStep` relation while

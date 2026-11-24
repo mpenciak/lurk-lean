@@ -739,18 +739,27 @@ Reason: prioritizes clarity and end-to-end formal verification (`R10`); compacte
 (`288` constraints/permutation) keeps even the unpooled step circuit small relative to Nova's
 ~28k-constraint folding verifier.
 
-### D60. Deterministic Poseidon collision extraction for top-level circuit soundness; defer probability monads (Decided, 2026-11-23; was Q5)
+### D60. Finite-query Poseidon collision extraction for top-level circuit soundness; defer probability monads (Decided, 2026-11-23; revised 2026-11-24 per AUD-27, RG-143; was Q5)
 
-Top-level soundness of `lurkStepCircuit` (`R10`, resolving `Q5`; [lurk-design.md](lurk-design.md))
-is stated via **deterministic collision extraction**: any satisfying R1CS witness for one step from
-`encodeState st` either decodes to the unique valid `CEK.step?` transition `encodeState st'` or
-yields an explicit witness to `PoseidonCollision` (`∃ x ≠ y, (poseidonPerm neptuneVestaT5 x)[1] =
-(poseidonPerm neptuneVestaT5 y)[1]`). Probabilistic / game-based cryptographic soundness modelling
-using probability monads is recorded as a future item (`E9`) in [TODO.md](TODO.md).
+Top-level soundness of `lurkStepCircuit`, `lurkMultiStepCircuit rc`, and end-to-end Lurk-in-Nova
+claims (`R10`, resolving `Q5` and `AUD-27`; [lurk-design.md](lurk-design.md)) is stated via
+**explicit finite-query collision extraction**: any satisfying R1CS witness for a step or trace
+either decodes to a valid `CEK.step?` / `BigStep` transition (or `StepOpensOpaqueCompound` under
+`D67`) or witnesses `HasLane1Collision qs` — two distinct entries `x ≠ y` in an explicit,
+choice-free finite list `qs : List (Vector VestaFp 5)` of the inputs actually hashed under the
+three active capacity tags (`merkleArity4`, `lurkCommTag`, `lurkSymTag`) such that
+`(poseidonPerm neptuneVestaT5 x)[1] = (poseidonPerm neptuneVestaT5 y)[1]`. Likewise, `evalFuel`
+theorems in `BigStep.lean` replace the refutable `CommitHashInjective` assumption with finite-query
+collision disjuncts over the actual recorded commitments in `CommMap`. Probabilistic / game-based
+cryptographic soundness modelling using probability monads remains tracked as future work (`E9`) in
+[TODO.md](TODO.md).
 
-Reason: gives a self-contained, standard-axioms-only mathematical theorem over finite `VestaFp`
-without pulling probability/measure theory into `E5`, while cleanly isolating the exact cryptographic
-assumption on `neptuneVestaT5`.
+Reason: as `AUD-27` demonstrated (and `oldPoseidonCollision_provable` machine-checks), the original
+closed existential `∃ x ≠ y, (poseidonPerm x)[1] = (poseidonPerm y)[1]` is unconditionally provable
+from bijectivity by pigeonhole, rendering any `PoseidonCollision ∨ …` statement vacuously true.
+Extracting collisions exclusively from the explicit finite list of queries made by the witness and
+execution keeps the theorem self-contained, non-vacuous, and standard-axioms-only without pulling
+probability/measure theory into the core soundness stack.
 
 ### D61. `PubShape` and `PubCircuit` tracked public-input allocation (Decided, 2026-11-23; was I22)
 
@@ -762,15 +771,18 @@ instances live in `Lurk/Circuit/PubInput.lean`; gadget instances live in `Lurk/G
 to avoid circular imports; low-level `pubInput` and `Circuit.compile` remain intact so existing
 gadget proofs stay unbroken. Verified end-to-end in `proofs/LurkProofs/PublicInput.lean`.
 
-### D62. 250-bit cross-field IVC state hash, `assertNativeMatchesLimbs`, and per-step blinding salt `r_i` (Decided, 2026-11-23; was I23, resolves AUD-18)
+### D62. 250-bit cross-field IVC state hash, `assertNativeMatchesLimbs`, and per-step blinding salt `r_i` (Decided, 2026-11-23; implemented 2026-11-24 in RG-125; was I23, resolves AUD-18)
 
 Primary (`stateArity = arity`) and Secondary (`stateArity = 0`) augmented circuits share
 `ivcStateHashCompact` (`Lurk/Nova/AugmentedGadgets.lean`) absorbing
 `(ppDigest, i, z0, zi, U, r_i)` into a SAFE pattern-bound Neptune Poseidon `t = 3` sponge
-(`"IVCS"`), truncating the output to 250 bits (`< 2^250 < min(Pasta.p, Pasta.q)`), and enforcing
-`assertNativeMatchesLimbs 64 250` in Secondary to prevent `Pasta.q > Pasta.p` wraparound aliasing.
-Per `AUD-18` ([audit-2026-11-23.md](audit-2026-11-23.md)), adding the per-step random blinding salt
-`r_i` / `r_next` (defaulting to `0` in deterministic tests) is confirmed for `C6` so `E8`
+(`"IVCS"`, absorb count `10 + 2*stateArity + ioArity*k`, fitting in the existing rate-2 spare lane
+with zero extra Poseidon permutations or constraints), truncating the output to 250 bits
+(`< 2^250 < min(Pasta.p, Pasta.q)`), and enforcing `assertNativeMatchesLimbs 64 250` in Secondary to
+prevent `Pasta.q > Pasta.p` wraparound aliasing. Per `AUD-18` ([audit-2026-11-23.md](audit-2026-11-23.md)),
+`r_i` / `r_next` are threaded through `PrimaryAdvice`, `SecondaryAdvice`, `BlindingSchedule`
+(`rNext1`/`rNext2`, defaulting to `0` in `BlindingSchedule.zero` for deterministic tests), and
+`RecursiveSNARK` (`ri1`/`ri2`, verified in `RecursiveSNARK.verify`) in `RG-125` so `E8`
 `CompressedSNARK` zero-knowledge is a drop-in addition (`D50`).
 
 ### D63. Fast pure-Lean byte-hashed `ppDigest` binding full commitment keys and `arity` (Decided, 2026-11-23; supersedes I24, resolves AUD-19, AUD-24, F6)
@@ -810,3 +822,65 @@ The `lurk` executable (`Main.lean` + `Lurk/CLI.lean`, tested by `Tests/LurkCLI.l
 `leanprover/lean4-cli` (`v4.36.0`, pure Lean, Mathlib-free per `D4`) for standard CLI subcommands
 (`eval`, `repl`, `prove`, `parse`) and an interactive multi-line REPL mirroring `lurk-beta`'s core
 workflows (`!(def ...)`, `!(defrec ...)`, `!(commit ...)`, `!(prove ...)`, etc.).
+
+### D67. Lazy in-circuit value well-formedness checks on advice-derived pointers (Decided, 2026-11-24; resolves AUD-26, RG-134)
+
+Per `AUD-26` Option 1 ([audit-2026-11-24.md](audit-2026-11-24.md)), `lurkStepCircuit` enforces
+value well-formedness (`condAssertValTag` for `tag ∈ 0..7`, `condAssertNilCanon` for `nil → hash = 0`,
+and a single pooled 64-bit `toBits` check via `condU64HashGate` for `u64 → hash < 2^64`) wherever
+an advice-derived pointer enters the control register (`open` / `secret` payloads and `car`/`cdr`
+results in `stepOp1`, variable-lookup hits in `stepVarLookup`, and `outCtrl` in `lurkStepBody`,
+adding 96 constraints: `6,132c → 6,228c`). `PointerStep.ptrStep` mirrors the same checks
+(`checkWellFormedValPtr`, `checkCanonicalCtrl`). Top-level VM and Lurk-in-Nova soundness theorems
+drop the `CommOracleCoversStep` (`hcov`) assumption: uncovered openings of atomic payloads and
+encoded values monotonically extend the oracle (`OracleExtends co co'`), non-value tags and
+non-canonical `nil`/`u64` are ruled out unconditionally, and uncovered openings to well-formed
+compound/symbol pointers outside the image of `encodeVal` are exposed explicitly as
+`StepOpensOpaqueCompound`.
+
+Reason: closes the `AUD-26` soundness break and binding break with minimal circuit overhead
+(`+1.56%`) while keeping the tree-level CEK semantics (`D57`) intact.
+
+Alternatives rejected:
+- Redefining the formal Lurk semantics over arbitrary raw pointer graphs (as in `lurk-beta`).
+- Restricting `open` to commitments created in the current trace (breaks functional commitments over
+  pre-existing digests).
+
+### D68. Claim-bound Lurk verifiers, fail-closed fuel exhaustion, public `LurkProof` split, and verified `reifyVal` (Decided, 2026-11-24; resolves AUD-29 & AUD-33, RG-139–RG-140)
+
+Per `AUD-29` and `AUD-33` ([audit-2026-11-24.md](audit-2026-11-24.md)):
+1. `LurkProof` (`Lurk/VM/StepCircuit.lean`) contains strictly public proof data (`snark`, `z0`,
+   `zOut`, `numCycles` — no `Store` and no unauthenticated `numSteps`/`rc`), separated from
+   prover-side `LurkProveReport` (explicitly documenting that `hide` provides no zero-knowledge
+   privacy against a `RecursiveSNARK` holder until `E8`).
+2. `Store.reifyVal` / `reifyExpr` / `reifyEnv` (`Lurk/VM/Store.lean`) re-hash every pair and symbol
+   preimage and enforce canonical `nil`/`u64`/short-symbol invariants, proved unconditionally sound
+   (`reifyVal_sound` in `proofs/LurkProofs/VM/ReifySoundness.lean`, `RG-141`).
+3. `ptrRunCheckpoints`, `prepareTrace`, `proveWithRC`, and `prove` fail closed with
+   `INCOMPLETE (fuel exhausted)` when fuel runs out before reaching `Tag.terminal` or `Tag.error`,
+   and the `lurk` CLI exits non-zero (never printing `VERIFIED` for an incomplete run).
+4. Claim-bound verifiers `verifyClaim{,Checked}` and `verifyErrorClaim{,Checked}` enforce
+   `isWellFormed`/`hasShortSyms`, recompute `z0 = encodeState (State.init expr)` and terminal/error
+   `zOut`, and verify the SNARK against those exact endpoints (with CLI `prove` verifying through
+   them).
+
+Reason: binds verification to an actual end-to-end Lurk evaluation claim ("`expr` evaluates to `v`"
+or errors), prevents misleading `VERIFIED` output on truncated runs, and removes the prover's
+private `Store` from public proof objects.
+
+### D69. Neptune-compatible `ioPatternTag` with `< 2^31` count validation and static `TranscriptState.remaining` tracking (Decided, 2026-11-24; resolves AUD-36, RG-129)
+
+Per `AUD-36` Option 1 ([audit-2026-11-24.md](audit-2026-11-24.md)), `DomainTag.ioPatternTag` keeps
+its Neptune/SAFE-compatible wrapping `u128` encoding bit-for-bit identical (preserving upstream
+test-vector compatibility), while `IOPattern.valid` / `ioPatternTag?` reject empty patterns,
+zero-count operations, and raw or coalesced operation counts `≥ 2^31` (`SpongeOp.countBound`), and
+`TranscriptState` carries static `remaining : DomainTag.IOPattern` enforced via compile-time
+`guard`s in `initPatternGadget`, `absorbFieldGadgetWith`, `squeezeFieldGadgetWith`, and
+`finishGadget`.
+
+Reason: prevents silent 31-bit count wraparound and accidental absorb/squeeze pattern drift at
+circuit-construction time with zero constraint overhead and full Neptune compatibility.
+
+Alternatives rejected:
+- Replacing `ioPatternTag`'s wrapping `u128` encoding with a prime-modulus reduction or hash
+  (breaks Neptune SAFE compatibility).
