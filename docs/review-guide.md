@@ -29,6 +29,16 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-142] Apply AUD-37 runtime docstring and unused-constant hygiene (2026-11-24)
+
+- **Docstrings & equality caveats (`Lurk/Gadgets/NovaFold.lean`, `Lurk/Nova/AugmentedGadgets.lean`, `Lurk/Curve/Pasta.lean`)**:
+  Spot-check updated docstrings naming `toBitsCanonicalFast` and `limbsMulAddModFast`, and the
+  clarification on `Lurk.{Pallas,Vesta}.Jacobian` distinguishing derived structural coordinate
+  equality (`DecidableEq`/`BEq`) from projective curve-point equality (`Jacobian.eq`).
+- **Unused exponent constants (`Lurk/Field/Pasta.lean`)**: Spot-check removal of unreferenced
+  `Pasta.{p,q}Minus2Limbs` (and `_toNat`), while retaining `Pasta.{p,q}TMinus1Div2Limbs`
+  (documented as specification constants used by `proofs/LurkProofs/Field/Sqrt.lean`).
+
 ## [RG-141] Add Pedersen-to-Nova bridge and unconditional reify soundness proofs (AUD-31) (2026-11-24)
 
 - **Pedersen homomorphism bridge (`proofs/LurkProofs/Nova/PedersenBridge.lean`, `Lurk.Nova.{Pallas,Vesta}.mkPedersenHomomorphic`, `Lurk.Nova.RecursiveSNARK.proveSteps_complete_of_generators`)**:

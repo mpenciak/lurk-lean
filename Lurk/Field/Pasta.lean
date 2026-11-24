@@ -39,11 +39,9 @@ def pR2Mod : Limbs4 :=
 /-- `-Pasta.p⁻¹ mod 2^64`. -/
 def pNegInv : UInt64 := 0x992d30ecffffffff
 
-/-- Fermat inversion exponent `Pasta.p - 2` in 4 little-endian `UInt64` limbs. -/
-def pMinus2Limbs : Limbs4 :=
-  ⟨0x992d30ecffffffff, 0x224698fc094cf91b, 0x0000000000000000, 0x4000000000000000⟩
-
-/-- Tonelli-Shanks exponent `(t_p - 1) / 2` where `Pasta.p - 1 = 2^32 * t_p` (`t_p` odd). -/
+/-- Tonelli-Shanks exponent `(t_p - 1) / 2` where `Pasta.p - 1 = 2^32 * t_p` (`t_p` odd).
+Kept as a specification constant for `proofs/LurkProofs/Field/Sqrt.lean` (runtime
+`PallasFp.powTMinus1Div2` uses an unrolled addition chain). -/
 def pTMinus1Div2Limbs : Limbs4 :=
   ⟨0x04a67c8dcc969876, 0x0000000011234c7e, 0x0000000000000000, 0x0000000020000000⟩
 
@@ -66,11 +64,9 @@ def qR2Mod : Limbs4 :=
 /-- `-Pasta.q⁻¹ mod 2^64`. -/
 def qNegInv : UInt64 := 0x8c46eb20ffffffff
 
-/-- Fermat inversion exponent `Pasta.q - 2` in 4 little-endian `UInt64` limbs. -/
-def qMinus2Limbs : Limbs4 :=
-  ⟨0x8c46eb20ffffffff, 0x224698fc0994a8dd, 0x0000000000000000, 0x4000000000000000⟩
-
-/-- Tonelli-Shanks exponent `(t_q - 1) / 2` where `Pasta.q - 1 = 2^32 * t_q` (`t_q` odd). -/
+/-- Tonelli-Shanks exponent `(t_q - 1) / 2` where `Pasta.q - 1 = 2^32 * t_q` (`t_q` odd).
+Kept as a specification constant for `proofs/LurkProofs/Field/Sqrt.lean` (runtime
+`VestaFp.powTMinus1Div2` uses an unrolled addition chain). -/
 def qTMinus1Div2Limbs : Limbs4 :=
   ⟨0x04ca546ec6237590, 0x0000000011234c7e, 0x0000000000000000, 0x0000000020000000⟩
 
@@ -85,7 +81,6 @@ theorem pRMod_lt : pRMod.toNat < pLimbs.toNat := by decide
 theorem pR2Mod_toNat : pR2Mod.toNat = (2 ^ 256 * 2 ^ 256) % Pasta.p := by decide
 theorem pR2Mod_lt : pR2Mod.toNat < pLimbs.toNat := by decide
 theorem pNegInv_spec : (pLimbs.l0.toNat * pNegInv.toNat + 1) % 2 ^ 64 = 0 := by decide
-theorem pMinus2Limbs_toNat : pMinus2Limbs.toNat = Pasta.p - 2 := by decide
 theorem pTMinus1Div2Limbs_toNat : pTMinus1Div2Limbs.toNat = ((Pasta.p - 1) / 2 ^ 32 - 1) / 2 := by
   decide
 theorem pRootOfUnityMont_lt : pRootOfUnityMont.toNat < pLimbs.toNat := by decide
@@ -97,7 +92,6 @@ theorem qRMod_lt : qRMod.toNat < qLimbs.toNat := by decide
 theorem qR2Mod_toNat : qR2Mod.toNat = (2 ^ 256 * 2 ^ 256) % Pasta.q := by decide
 theorem qR2Mod_lt : qR2Mod.toNat < qLimbs.toNat := by decide
 theorem qNegInv_spec : (qLimbs.l0.toNat * qNegInv.toNat + 1) % 2 ^ 64 = 0 := by decide
-theorem qMinus2Limbs_toNat : qMinus2Limbs.toNat = Pasta.q - 2 := by decide
 theorem qTMinus1Div2Limbs_toNat : qTMinus1Div2Limbs.toNat = ((Pasta.q - 1) / 2 ^ 32 - 1) / 2 := by
   decide
 theorem qRootOfUnityMont_lt : qRootOfUnityMont.toNat < qLimbs.toNat := by decide

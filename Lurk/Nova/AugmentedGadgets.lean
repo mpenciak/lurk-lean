@@ -364,7 +364,7 @@ Compile-time guards (D16): `hashBits ≤ k * w`, `2 ^ hashBits ≤ PrimeField.mo
     pure ⟨hNative, hLimbs⟩
 
 /-- Concrete Pasta IVC state hash gadget backed by zero-extra-constraint `Lin.compact` Poseidon
-(`poseidonPermCompactGadget`), canonical 255-bit decomposition (`toBitsCanonical 255`),
+(`poseidonPermCompactGadget`), canonical 255-bit decomposition (`toBitsCanonicalFast 255`),
 4 × 64-bit limbs (`limbsOfBits 4 64`), and `hashBits = novaHashBits = 250`. -/
 @[specialize] def ivcStateHashCompact {stateArity ioArity rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1))

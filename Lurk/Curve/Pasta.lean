@@ -46,7 +46,11 @@ structure Affine where
 
 /-- Flat unboxed Jacobian projective point `(X, Y, Z)` on Pallas representing `(X / Z², Y / Z³)`
 when `Z ≠ 0`, and the point at infinity `𝒪` when `Z = 0`. Stored as 12 `UInt64` limbs with erased
-canonical bounds so it compiles to a single 104-byte scalar-only heap block (0 child pointers). -/
+canonical bounds so it compiles to a single 104-byte scalar-only heap block (0 child pointers).
+
+**Equality note (`AUD-37`)**: the derived `DecidableEq`/`BEq` compares raw `(X, Y, Z)` coordinates
+structurally, NOT projective equivalence; use `Jacobian.eq` (or compare after `toAffine`) for
+projective curve-point equality. -/
 structure Jacobian where
   x0 : UInt64
   x1 : UInt64
@@ -364,7 +368,11 @@ structure Affine where
 
 /-- Flat unboxed Jacobian projective point `(X, Y, Z)` on Vesta representing `(X / Z², Y / Z³)`
 when `Z ≠ 0`, and the point at infinity `𝒪` when `Z = 0`. Stored as 12 `UInt64` limbs with erased
-canonical bounds so it compiles to a single 104-byte scalar-only heap block (0 child pointers). -/
+canonical bounds so it compiles to a single 104-byte scalar-only heap block (0 child pointers).
+
+**Equality note (`AUD-37`)**: the derived `DecidableEq`/`BEq` compares raw `(X, Y, Z)` coordinates
+structurally, NOT projective equivalence; use `Jacobian.eq` (or compare after `toAffine`) for
+projective curve-point equality. -/
 structure Jacobian where
   x0 : UInt64
   x1 : UInt64

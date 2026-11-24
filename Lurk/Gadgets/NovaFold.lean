@@ -690,9 +690,9 @@ from the previous verified fold (or the base case). -/
       limbsOfBits' scalarMul' add' mulAddMod' inp
 
 /-- Concrete cycle-aware Nova NIFS verifier backed by zero-extra-constraint `Lin.compact` Poseidon,
-canonical `toBitsCanonical fullBits`, `limbsOfBits k w`, `scalarMulBitsGadget`, `pointAddGadget`
-and `limbsMulAddMod w cw mLimbs`. Unchecked: see `cycleNovaNIFSVerifyGadgetWith` for the caller's
-obligations. -/
+canonical `toBitsCanonicalFast fullBits`, `limbsOfBits k w`, `scalarMulBitsGadget`, `pointAddGadget`
+and `limbsMulAddModFast w cw mLimbs`. Unchecked: see `cycleNovaNIFSVerifyGadgetWith` for the
+caller's obligations. -/
 @[specialize] def cycleNovaNIFSVerifyCompact {arity k rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (w cw : Nat) (mLimbs : Limbs k F)
     (fullBits challBits : Nat) (hle : challBits ≤ fullBits)
