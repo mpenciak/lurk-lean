@@ -207,3 +207,41 @@ five independent optimization targets:
    count, and folding 1 step per Nova cycle pays the full Nova folding overhead on every Lurk step.
 5. **Setup `ppDigest` (`23.5 s`, 95.5% of setup)**: hashing `1.08M` sparse R1CS entries via `t = 5`
    Poseidon accounts for almost the entire `34.7×` setup gap (`24.64 s` vs. `0.71 s`).
+
+---
+
+## Post-Optimization Results (`E6`, `C4`/`AUD-17`, `F1`–`F6`, `RG-106`–`RG-116`) — 2026-11-23
+
+Quiet `lake exe bench all` measurements on the same AMD Ryzen 9 7950X (16 cores / 32 threads) after
+landing all verified optimization tracks (`RG-106`–`RG-116`; zero `sorry`, zero warnings, standard
+Lean axioms only, zero new `@[extern]` beyond `mulHi`):
+
+### 1. Summary: Before (`RG-103`) vs. After (`RG-116`) vs. Rust (`lurk-beta` / `pasta_curves`)
+
+| Metric | Lean Baseline (`RG-103`) | Lean Optimized (`RG-116`) | Speedup / Reduction | Rust Baseline | Lean / Rust |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `PallasFp.inv` (2k) | `6.65 µs` | **`4.98 µs`** | **1.34×** | `4.82 µs` | **1.03×** |
+| `PallasFp.sqrt` (2k) | `10.8 µs` | **`7.2 µs`** | **1.50×** | `4.40 µs` | 1.64× |
+| `Pallas.Jacobian.{double,addMixed,add}` | `168 / 245 / 334 ns` | **`140 / 200 / 274 ns`** | **1.20–1.22×** | `127 / 191 / 253 ns` | **1.05–1.10×** |
+| `MSM 2^16` seq / par (`Task.spawn` vs `rayon`) | `561.9 / 69.0 ms` | **`277.9 / 26.7 ms`** | **2.02× / 2.58×** | `303.0 / 26.3 ms` | **0.92× / 1.01×** |
+| Nova `cubicStep` setup / rec prove / verify | `10,296 / 222.9 / 169.2 ms` | **`348.7 / 59.1 / 30.8 ms`** | **29.5× / 3.77× / 5.49×** | — | — |
+| Lurk step circuit (`rc = 1`) | `16,452`c | **`6,132`c** (`0` warnings) | **2.68× smaller** | `10,973`c | **0.56× (1.79× smaller)** |
+| Nova folding overhead (`Primary - Lurk + Secondary`) | `59,009`c | **`35,217`c** | **1.68× smaller (-40.3%)** | `21,707`c | 1.62× |
+| Combined circuit (`rc = 1`) | `75,461`c | **`41,349`c** | **1.82× smaller** | `32,698`c | 1.26× |
+| Combined circuit (`rc = 10`) | — | **`96,537`c** (`61,320`c step) | — | `130,834`c (`109,127`c step) | **0.74× (1.36× smaller)** |
+| Lurk setup (`rc = 1`, uncached) | `24,639.5 ms` | **`522.1 ms`** (`67.1 ms` digest) | **47.2× faster** | `710.9 ms` | **0.73× (27% faster!)** |
+| Total VM steps (5 benchmarks) | `668` steps | **`535` steps** | **-19.9%** | `339` frames | 1.58× |
+| Lurk prove (`rc = 1`, 5 benchmarks) | `242,069 ms` (`362.4 ms/cyc`) | **`40,226 ms`** (`75.2 ms/cyc`) | **6.02× faster** | `9,843 ms` (`29.0 ms/cyc`) | 4.09× |
+| Lurk prove (`rc = 10`, 5 benchmarks) | `242,069 ms` (`rc = 1` base) | **`8,916 ms`** (`16.7 ms/step`, 56 cyc) | **27.15× faster** | `2,716 ms` | 3.28× |
+| Lurk verify (`rc = 1` / `rc = 10`) | `~207 ms` | **`~34.9 ms` / `~63.5 ms`** | **5.9× faster (`rc = 1`)** | `~18.7 ms` (`rc = 1`) | 1.87× |
+
+### 2. Per-Workload End-to-End Lurk Results (`RG-116`, `rc = 1` and `rc = 10`)
+
+| Benchmark | Steps | `rc = 1` Prove (ms) | `rc = 1` ms/Cycle | `rc = 1` Verify (ms) | `rc = 10` Cycles | `rc = 10` Prove (ms) | `rc = 10` ms/Step | `rc = 10` Verify (ms) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fib-3` | 113 | 8,467.11 | 74.93 | 35.56 | 12 | 1,910.13 | 16.90 | 64.28 |
+| `go-base-10-1` | 92 | 6,911.15 | 75.12 | 35.18 | 10 | 1,581.14 | 17.19 | 63.74 |
+| `func-comm` | 30 | 2,213.85 | 73.79 | 34.51 | 3 | 431.54 | 14.38 | 59.55 |
+| `minroot-vdf-1` | 123 | 9,283.82 | 75.48 | 34.75 | 13 | 2,072.72 | 16.85 | 63.97 |
+| `sha256-mix-1` | 177 | 13,349.98 | 75.42 | 34.60 | 18 | 2,920.89 | 16.50 | 65.82 |
+| **Total / Avg** | **535** | **40,225.91** | **75.19** | **34.92** | **56** | **8,916.43** | **16.67** | **63.47** |

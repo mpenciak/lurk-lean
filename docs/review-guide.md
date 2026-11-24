@@ -29,6 +29,14 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-117] Record post-optimization benchmark results (E6, C4, F1–F6) in docs/benchmarks.md (2026-11-23)
+
+- **Quiet end-to-end benchmark tables (`docs/benchmarks.md`)**: Verify the before (`RG-103`) vs.
+  after (`RG-116`) vs. Rust (`lurk-beta` / `pasta_curves`) comparison tables from `lake exe bench all`
+  (setup `24.64 s → 522.1 ms` [47.2×], `MSM 2^16` par `69.0 → 26.7 ms` [1.01× Rust], Lurk step
+  `16,452c → 6,132c`, Nova folding `59,009c → 35,217c`, Lurk proving `242.1 s → 40.2 s` at `rc = 1`
+  and **`8.92 s`** at `rc = 10` [27.15×]).
+
 ## [RG-116] Upgrade CEK, pointer VM, and step circuit to 4-hop variable lookup (F5a: 668 → 535 steps) (2026-11-23)
 
 - **4-hop variable lookup semantics & pointer VM (`Lurk/Lang/CEK.lean`, `Lurk/VM/PointerStep.lean`)**:
