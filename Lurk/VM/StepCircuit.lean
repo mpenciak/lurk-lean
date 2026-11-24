@@ -687,7 +687,10 @@ def setupWithRC (rc : Nat) : Except String (Nova.PublicParams 6 Store) := do
 
 /-- Run `ptrStep` up to `fuel` steps until reaching `Tag.terminal` or `Tag.error`, recording the
 state vector `z_{(c+1)*rc}` at every `rc`-step Nova IVC cycle boundary (with automatic stutter
-padding of the final cycle on `Tag.terminal`/`Tag.error` when `numSteps % rc ≠ 0`). -/
+padding of the final cycle on `Tag.terminal`/`Tag.error` when `numSteps % rc ≠ 0`).
+
+Returns an `INCOMPLETE (fuel exhausted)` error if `fuel` runs out before reaching `Tag.terminal`
+or `Tag.error` (`AUD-29`). -/
 def ptrRunCheckpoints (rc fuel : Nat) (store : Store) (st : PtrState) :
     Except String (PtrState × Store × Nat × Array (Vector VestaFp 6)) := do
   if rc == 0 then
@@ -703,59 +706,101 @@ where
       else
         match remFuel with
         | 0 =>
-          if steps > 0 && steps % rc != 0 then
-            throw s!"Lurk.VM.ptrRunCheckpoints: fuel exhausted mid-cycle (steps={steps}, rc={rc})"
-          else
-            .ok (cur, s, steps, ckpts)
+          throw s!"INCOMPLETE (fuel exhausted): execution did not reach terminal or error state within {steps} steps (rc={rc}, cont.tag={cur.cont.tag.toNat})"
         | remFuel' + 1 => do
           let (next, s') ← ptrStep s cur
           let steps' := steps + 1
           let ckpts' := if steps' % rc == 0 then ckpts.push next.toVec else ckpts
           go remFuel' steps' s' next ckpts'
 
-/-- Execute `expr` via `ptrRunCheckpoints` with `rc ≥ 1` frames per Nova IVC cycle to collect the
+/-- Pre-executed, completed Lurk pointer-VM trace collected by `prepareTrace` prior to Nova IVC
+proving (`AUD-29`). -/
+structure LurkTrace where
+  z0       : Vector VestaFp 6
+  zOut     : Vector VestaFp 6
+  store    : Store
+  numSteps : Nat
+  rc       : Nat
+  ckpts    : Array (Vector VestaFp 6)
+
+/-- Validate `expr` and `initComms` (`AUD-32`), intern `Lang.State.init expr`, and run the native
+pointer VM via `ptrRunCheckpoints` until reaching `Tag.terminal` or `Tag.error` (`AUD-29`).
+
+Fails fast with an `INCOMPLETE (fuel exhausted)` error if `fuel` runs out before termination so
+callers (such as the CLI) can reject incomplete runs before running Nova setup or proving. -/
+def prepareTrace (rc : Nat) (expr : Lang.Expr) (fuel : Nat)
+    (initComms : Lang.CommMap := {}) : Except String LurkTrace := do
+  if rc == 0 then
+    throw "Lurk.VM.prepareTrace: rc must be > 0"
+  if fuel == 0 then
+    throw "Lurk.VM.prepareTrace: fuel must be > 0"
+  if !expr.isWellFormed then
+    throw "Lurk.VM.prepareTrace: expression fails Expr.isWellFormed (var index >= Pasta.q or unnormalized sym \"nil\")"
+  if !expr.hasShortSyms then
+    throw s!"Lurk.VM.prepareTrace: expression contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
+  for (_, (_, v)) in initComms.toList do
+    if !v.isWellFormed then
+      throw "Lurk.VM.prepareTrace: initComms value fails Val.isWellFormed"
+    if !v.hasShortSyms then
+      throw s!"Lurk.VM.prepareTrace: initComms value contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
+  let baseStore := Store.empty.internCommMap initComms
+  let (z0, store0) := baseStore.internState (Lang.State.init expr)
+  let p0 := PtrState.ofVec z0
+  let (pEnd, fullStore, numSteps, ckpts) ← ptrRunCheckpoints rc fuel store0 p0
+  if numSteps == 0 || ckpts.isEmpty then
+    throw "Lurk.VM.prepareTrace: execution took 0 steps"
+  let completed := pEnd.cont.tag == Tag.terminal || pEnd.cont.tag == Tag.error
+  if !completed then
+    throw s!"INCOMPLETE (fuel exhausted): execution did not reach terminal or error state within {numSteps} steps (rc={rc}, cont.tag={pEnd.cont.tag.toNat})"
+  pure { z0, zOut := pEnd.toVec, store := fullStore, numSteps, rc, ckpts }
+
+/-- Prove a pre-collected `LurkTrace` using `Nova.RecursiveSNARK`, returning a prover-side
+`LurkProveReport` (`AUD-29` / `AUD-33`).
+
+**Zero-knowledge caveat (`AUD-33`)**: Until milestone `E8` (`CompressedSNARK`), `hide` provides no
+zero-knowledge privacy against any party holding the returned `RecursiveSNARK` / `LurkProof`. -/
+def proveTrace (pp : Nova.PublicParams 6 Store) (trace : LurkTrace)
+    (blinding : Nova.BlindingSchedule := {}) : Except String LurkProveReport := do
+  if trace.numSteps == 0 || trace.ckpts.isEmpty then
+    throw "Lurk.VM.proveTrace: trace has 0 steps"
+  let numCycles := trace.ckpts.size
+  let mut snark ← Nova.RecursiveSNARK.init pp trace.z0 trace.store blinding (zNext? := trace.ckpts[0]?)
+  for c in [1:numCycles] do
+    snark ← Nova.RecursiveSNARK.step pp snark trace.store blinding (zNext? := trace.ckpts[c]?)
+  if snark.zi != trace.zOut then
+    throw "Lurk.VM.proveTrace: final Nova IVC state does not match pointer VM output"
+  let completed := trace.zOut[4] == Tag.terminal || trace.zOut[4] == Tag.error
+  if !completed then
+    throw s!"INCOMPLETE (fuel exhausted): trace did not reach terminal or error state (cont.tag={trace.zOut[4].toNat})"
+  pure {
+    proof := { snark, z0 := trace.z0, zOut := trace.zOut, numCycles }
+    store := trace.store
+    numSteps := trace.numSteps
+    rc := trace.rc
+    completed := true
+  }
+
+/-- Execute `expr` via `prepareTrace` with `rc ≥ 1` frames per Nova IVC cycle to collect the
 full content-addressed `Store`, step count `numSteps ≥ 1`, and per-cycle checkpoints `zNext?`,
 then prove all `numCycles = (numSteps + rc - 1) / rc` cycles using `Nova.RecursiveSNARK`.
 
-Returns a prover-side `LurkProveReport` separating the public `proof : LurkProof` from the private
-`store` and local execution metadata (`AUD-33`).
+Fails with an `INCOMPLETE (fuel exhausted)` error if `fuel` runs out before reaching `Tag.terminal`
+or `Tag.error` (`AUD-29`). Returns a prover-side `LurkProveReport` separating the public
+`proof : LurkProof` from the private `store` and local execution metadata (`AUD-33`).
 
 **Zero-knowledge caveat (`AUD-33`)**: Until milestone `E8` (`CompressedSNARK`), `hide` provides no
 zero-knowledge privacy against any party holding the returned `RecursiveSNARK` / `LurkProof`. -/
 def proveWithRC (rc : Nat) (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel : Nat)
     (initComms : Lang.CommMap := {}) (blinding : Nova.BlindingSchedule := {}) :
     Except String LurkProveReport := do
-  if rc == 0 then
-    throw "Lurk.VM.proveWithRC: rc must be > 0"
-  if fuel == 0 then
-    throw "Lurk.VM.proveWithRC: fuel must be > 0"
-  if !expr.isWellFormed then
-    throw "Lurk.VM.proveWithRC: expression fails Expr.isWellFormed (var index >= Pasta.q or unnormalized sym \"nil\")"
-  if !expr.hasShortSyms then
-    throw s!"Lurk.VM.proveWithRC: expression contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
-  for (_, (_, v)) in initComms.toList do
-    if !v.isWellFormed then
-      throw "Lurk.VM.proveWithRC: initComms value fails Val.isWellFormed"
-    if !v.hasShortSyms then
-      throw s!"Lurk.VM.proveWithRC: initComms value contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
-  let baseStore := Store.empty.internCommMap initComms
-  let (z0, store0) := baseStore.internState (Lang.State.init expr)
-  let p0 := PtrState.ofVec z0
-  let (pEnd, fullStore, numSteps, ckpts) ← ptrRunCheckpoints rc fuel store0 p0
-  if numSteps == 0 || ckpts.isEmpty then
-    throw "Lurk.VM.proveWithRC: execution took 0 steps"
-  let numCycles := ckpts.size
-  let mut snark ← Nova.RecursiveSNARK.init pp z0 fullStore blinding (zNext? := ckpts[0]?)
-  for c in [1:numCycles] do
-    snark ← Nova.RecursiveSNARK.step pp snark fullStore blinding (zNext? := ckpts[c]?)
-  let zOut := pEnd.toVec
-  if snark.zi != zOut then
-    throw "Lurk.VM.proveWithRC: final Nova IVC state does not match pointer VM output"
-  let completed := pEnd.cont.tag == Tag.terminal || pEnd.cont.tag == Tag.error
-  pure { proof := { snark, z0, zOut, numCycles }, store := fullStore, numSteps, rc, completed }
+  let trace ← prepareTrace rc expr fuel initComms
+  proveTrace pp trace blinding
 
 /-- Execute `expr` via `ptrRunCheckpoints 1` (`rc = 1`) and prove all `N` steps using
 `Nova.RecursiveSNARK` with `zNext?` pre-supplied from the native pointer VM.
+
+Fails with an `INCOMPLETE (fuel exhausted)` error if `fuel` runs out before reaching `Tag.terminal`
+or `Tag.error` (`AUD-29`).
 
 **Zero-knowledge caveat (`AUD-33`)**: Until milestone `E8` (`CompressedSNARK`), `hide` provides no
 zero-knowledge privacy against any party holding the returned `RecursiveSNARK` / `LurkProof`. -/
@@ -764,15 +809,124 @@ def prove (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel : Nat)
     Except String LurkProveReport :=
   proveWithRC 1 pp expr fuel initComms blinding
 
-/-- Verify a Nova `RecursiveSNARK` against `(pp, numCycles, z0, zOut)`. -/
+/-- Canonical 6-wire terminal state vector for result value `v`:
+`#v[(encodeVal v).tag, (encodeVal v).hash, Tag.envEmpty, 0, Tag.terminal, 0]`, matching
+`Lang.encodeState ⟨.expr (.val v), [], .terminal⟩`. -/
+def encodeTerminalState (v : Lang.Val) : Vector VestaFp 6 :=
+  Lang.encodeState ⟨.expr (.val v), [], .terminal⟩
+
+/-- Low-level transition verifier: verifies that `snark` proves a valid `numCycles`-cycle Nova
+IVC transition `z0 →^{numCycles} zOut` under `pp`.
+
+**Warning (`AUD-29`)**: Checks *only* transition validity between the supplied state vectors `z0`
+and `zOut`; it does **not** bind `z0` to an expression or require `zOut` to be terminal or error.
+For end-to-end Lurk evaluation claims ("`expr` evaluates to `v`" / "`expr` errors"), use
+`verifyClaim` / `verifyClaimChecked` or `verifyErrorClaim` / `verifyErrorClaimChecked`. -/
 def verify (pp : Nova.PublicParams 6 Store) (snark : Nova.RecursiveSNARK 6)
     (numCycles : Nat) (z0 zOut : Vector VestaFp 6) : Bool :=
   match snark.verify pp numCycles z0 with
   | .ok zi => zi == zOut
   | .error _ => false
 
-/-- Convenience verifier for a `LurkProof` bundle (verifies `proof.numCycles` Nova IVC cycles). -/
+/-- Convenience low-level transition verifier for a `LurkProof` bundle.
+
+**Warning (`AUD-29`)**: Verifies only transition validity `proof.z0 →^{proof.numCycles} proof.zOut`
+against the self-reported endpoints in `proof`. It does **not** bind `proof` to an expression or
+require `proof.zOut` to be terminal. For end-to-end evaluation claims, use `Lurk.VM.verifyClaim`
+/ `Lurk.VM.verifyClaimChecked` or `Lurk.VM.verifyErrorClaim` / `Lurk.VM.verifyErrorClaimChecked`. -/
 def LurkProof.verify (pp : Nova.PublicParams 6 Store) (proof : LurkProof) : Bool :=
   Lurk.VM.verify pp proof.snark proof.numCycles proof.z0 proof.zOut
+
+/-- Verify a Lurk evaluation claim "`expr` evaluates to `v`" with full `PublicParams`
+re-validation (`pp.isValid` via `RecursiveSNARK.verifyChecked`, `AUD-29` / `AUD-30` / `AUD-32`).
+
+Checks:
+1. `expr.isWellFormed && expr.hasShortSyms` and `v.isWellFormed && v.hasShortSyms`.
+2. `proof.z0 == Lang.encodeState (Lang.State.init expr)` and
+   `proof.zOut == encodeTerminalState v`.
+3. `pp.isValid` and `proof.snark.verifyChecked pp proof.numCycles expectedZ0 == .ok expectedZOut`. -/
+def verifyClaimChecked (pp : Nova.PublicParams 6 Store) (proof : LurkProof)
+    (expr : Lang.Expr) (v : Lang.Val) : Except String Unit := do
+  if !expr.isWellFormed then
+    throw "Lurk.VM.verifyClaimChecked: expression fails Expr.isWellFormed"
+  if !expr.hasShortSyms then
+    throw s!"Lurk.VM.verifyClaimChecked: expression contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
+  if !v.isWellFormed then
+    throw "Lurk.VM.verifyClaimChecked: value fails Val.isWellFormed"
+  if !v.hasShortSyms then
+    throw s!"Lurk.VM.verifyClaimChecked: value contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
+  let expectedZ0 := Lang.encodeState (Lang.State.init expr)
+  let expectedZOut := encodeTerminalState v
+  if proof.z0 != expectedZ0 then
+    throw "Lurk.VM.verifyClaimChecked: proof.z0 does not match encodeState (State.init expr)"
+  if proof.zOut != expectedZOut then
+    throw "Lurk.VM.verifyClaimChecked: proof.zOut does not match terminal state for claimed value"
+  let zi ← proof.snark.verifyChecked pp proof.numCycles expectedZ0
+  if zi != expectedZOut then
+    throw "Lurk.VM.verifyClaimChecked: verified SNARK output does not match terminal state for claimed value"
+  pure ()
+
+/-- Verify a Lurk evaluation claim "`expr` evaluates to `v`" against trusted `PublicParams`
+(`AUD-29` / `AUD-32`).
+
+Recomputes `expectedZ0 := Lang.encodeState (Lang.State.init expr)` and
+`expectedZOut := encodeTerminalState v`, enforces `isWellFormed` and `hasShortSyms` on both
+`expr` and `v`, checks `proof.z0 == expectedZ0 && proof.zOut == expectedZOut`, and verifies
+`proof.snark.verify pp proof.numCycles expectedZ0 == .ok expectedZOut`.
+
+Callers verifying against untrusted or externally supplied `PublicParams` should use
+`verifyClaimChecked` (which additionally re-validates `pp.isValid`). -/
+def verifyClaim (pp : Nova.PublicParams 6 Store) (proof : LurkProof)
+    (expr : Lang.Expr) (v : Lang.Val) : Bool :=
+  if !expr.isWellFormed || !expr.hasShortSyms || !v.isWellFormed || !v.hasShortSyms then
+    false
+  else
+    let expectedZ0 := Lang.encodeState (Lang.State.init expr)
+    let expectedZOut := encodeTerminalState v
+    if proof.z0 != expectedZ0 || proof.zOut != expectedZOut then
+      false
+    else
+      match proof.snark.verify pp proof.numCycles expectedZ0 with
+      | .ok zi => zi == expectedZOut
+      | .error _ => false
+
+/-- Verify a Lurk error-evaluation claim "`expr` evaluates to `Lang.State.errorState`" with full
+`PublicParams` re-validation (`pp.isValid` via `RecursiveSNARK.verifyChecked`, `AUD-29` / `AUD-30`
+/ `AUD-32`). -/
+def verifyErrorClaimChecked (pp : Nova.PublicParams 6 Store) (proof : LurkProof)
+    (expr : Lang.Expr) : Except String Unit := do
+  if !expr.isWellFormed then
+    throw "Lurk.VM.verifyErrorClaimChecked: expression fails Expr.isWellFormed"
+  if !expr.hasShortSyms then
+    throw s!"Lurk.VM.verifyErrorClaimChecked: expression contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
+  let expectedZ0 := Lang.encodeState (Lang.State.init expr)
+  let expectedZOut := Lang.encodeState Lang.State.errorState
+  if proof.z0 != expectedZ0 then
+    throw "Lurk.VM.verifyErrorClaimChecked: proof.z0 does not match encodeState (State.init expr)"
+  if proof.zOut != expectedZOut then
+    throw "Lurk.VM.verifyErrorClaimChecked: proof.zOut does not match State.errorState"
+  let zi ← proof.snark.verifyChecked pp proof.numCycles expectedZ0
+  if zi != expectedZOut then
+    throw "Lurk.VM.verifyErrorClaimChecked: verified SNARK output does not match State.errorState"
+  pure ()
+
+/-- Verify a Lurk error-evaluation claim "`expr` evaluates to `Lang.State.errorState`" against
+trusted `PublicParams` (`AUD-29` / `AUD-32`).
+
+Callers verifying against untrusted or externally supplied `PublicParams` should use
+`verifyErrorClaimChecked` (which additionally re-validates `pp.isValid`). -/
+def verifyErrorClaim (pp : Nova.PublicParams 6 Store) (proof : LurkProof)
+    (expr : Lang.Expr) : Bool :=
+  if !expr.isWellFormed || !expr.hasShortSyms then
+    false
+  else
+    let expectedZ0 := Lang.encodeState (Lang.State.init expr)
+    let expectedZOut := Lang.encodeState Lang.State.errorState
+    if proof.z0 != expectedZ0 || proof.zOut != expectedZOut then
+      false
+    else
+      match proof.snark.verify pp proof.numCycles expectedZ0 with
+      | .ok zi => zi == expectedZOut
+      | .error _ => false
 
 end Lurk.VM

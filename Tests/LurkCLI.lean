@@ -34,6 +34,8 @@ private def expect (failed : IO.Ref Nat) (name : String) (ok : Bool) : IO Unit :
 
 private def numV (n : Nat) : Val := .num (VestaFp.ofNat n)
 private def u64V (n : UInt64) : Val := .u64 n
+private def containsSubstr (haystack needle : String) : Bool :=
+  (haystack.splitOn needle).length > 1
 
 def run : IO Nat := do
   let failed ← IO.mkRef 0
@@ -237,6 +239,81 @@ def run : IO Nat := do
 
   let evalCode ← lurkCmd.validate ["eval", "(+ 20 22)"]
   check "lurkCmd.validate [\"eval\", \"(+ 20 22)\"] returns 0" (evalCode == 0)
+
+  -- 6. AUD-29: Fuel-exhausted CLI proofs report incomplete and exit non-zero (never VERIFIED)
+  let limit4Code ← lurkCmd.validate ["prove", "--limit", "4", "(if (= (+ 1 2) 4) 111 222)"]
+  check "AUD-29: lurk prove --limit 4 (if (= (+ 1 2) 4) 111 222) exits non-zero" (limit4Code != 0)
+
+  let limit6Code ← lurkCmd.validate ["prove", "--limit", "6", "(if (= (+ 1 2) 4) 111 222)"]
+  check "AUD-29: lurk prove --limit 6 (if (= (+ 1 2) 4) 111 222) exits non-zero" (limit6Code != 0)
+
+  let evalProveLimit4Code ← lurkCmd.validate ["eval", "--prove", "--limit", "4", "(if (= (+ 1 2) 4) 111 222)"]
+  check "AUD-29: lurk eval --prove --limit 4 exits non-zero" (evalProveLimit4Code != 0)
+
+  match parseAndElaborate "(+ 1 2)", parseAndElaborate "(if (= (+ 1 2) 4) 111 222)",
+        parseAndElaborate "(/ 5 0)" with
+  | .ok exprAdd, .ok exprIf, .ok exprDiv0 =>
+    -- Fuel-exhausted `proveAndVerifyExpr none (+ 1 2) 2` must fail as incomplete
+    let resAdd2 ← proveAndVerifyExpr none exprAdd 2
+    check "AUD-29: proveAndVerifyExpr none (+ 1 2) (fuel := 2) is rejected as incomplete"
+      (match resAdd2 with
+       | .error err => containsSubstr err "INCOMPLETE (fuel exhausted)" && !containsSubstr err "VERIFIED"
+       | .ok _ => false)
+
+    -- Completing `proveAndVerifyExpr` verifies claim and prints VERIFIED
+    let resAddFull ← proveAndVerifyExpr none exprAdd 20
+    match resAddFull with
+    | .error err =>
+      IO.println s!"  [aud29] unexpected error on (+ 1 2): {err}"
+      check "AUD-29: proveAndVerifyExpr (+ 1 2) succeeds" false
+    | .ok repAdd =>
+      let fmtOk := formatProveReport repAdd false
+      check "AUD-29: proveAndVerifyExpr (+ 1 2) verifies claim and prints VERIFIED => 3"
+        (repAdd.completed && repAdd.verified && repAdd.finalVal? == some (numV 3) &&
+         containsSubstr fmtOk "VERIFIED" && containsSubstr fmtOk "=> 3")
+
+      let fmtIncomplete := formatProveReport { repAdd with completed := false, verified := false } false
+      check "AUD-29: formatProveReport on incomplete report prints INCOMPLETE and never VERIFIED"
+        (containsSubstr fmtIncomplete "INCOMPLETE (fuel exhausted)" &&
+         containsSubstr fmtIncomplete "<incomplete>" &&
+         !containsSubstr fmtIncomplete "VERIFIED")
+
+      -- Reuse cached `pp` for the remaining AUD-29 CLI cases
+      let resIf4 ← proveAndVerifyExpr (some repAdd.pp) exprIf 4
+      check "AUD-29: proveAndVerifyExpr (if (= (+ 1 2) 4) 111 222) fuel=4 rejected as incomplete"
+        (match resIf4 with
+         | .error err => containsSubstr err "INCOMPLETE (fuel exhausted)"
+         | .ok _ => false)
+
+      let resIf6 ← proveAndVerifyExpr (some repAdd.pp) exprIf 6
+      check "AUD-29: proveAndVerifyExpr (if (= (+ 1 2) 4) 111 222) fuel=6 rejected as incomplete"
+        (match resIf6 with
+         | .error err => containsSubstr err "INCOMPLETE (fuel exhausted)"
+         | .ok _ => false)
+
+      let resIfFull ← proveAndVerifyExpr (some repAdd.pp) exprIf 20
+      check "AUD-29: proveAndVerifyExpr (if (= (+ 1 2) 4) 111 222) fuel=20 verifies => 222"
+        (match resIfFull with
+         | .ok repIf => repIf.completed && repIf.verified && repIf.finalVal? == some (numV 222)
+         | .error _ => false)
+
+      let resErr ← proveAndVerifyExpr (some repAdd.pp) exprDiv0 20
+      check "AUD-29: proveAndVerifyExpr (/ 5 0) verifies error claim => <error>"
+        (match resErr with
+         | .ok repErr =>
+           let fmtErr := formatProveReport repErr true
+           repErr.completed && repErr.isErrorState && repErr.verified && repErr.finalVal? == none &&
+             containsSubstr fmtErr "=> <error>" && containsSubstr fmtErr "VERIFIED"
+         | .error _ => false)
+
+      -- REPL `!(prove ...)` with low fuel limit rejects incomplete run
+      let stReplLow : ReplState := { fuel := 4, ppCache := some repAdd.pp }
+      check "AUD-29: REPL !(prove (if (= (+ 1 2) 4) 111 222)) with fuel=4 fails as incomplete"
+        (match ← evalReplForm stReplLow "!(prove (if (= (+ 1 2) 4) 111 222))" with
+         | .error err => containsSubstr err "INCOMPLETE (fuel exhausted)"
+         | .ok _ => false)
+  | _, _, _ =>
+    check "AUD-29: parse test expressions" false
 
   failed.get
 

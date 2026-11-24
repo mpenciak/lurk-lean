@@ -216,6 +216,8 @@ private def runOne (rc : Nat) (pp : Nova.PublicParams 6 Store) (bc : BenchCase) 
     Lurk.VM.verify pp snark numCycles z0 zOut
   if !verified then
     throw (IO.userError s!"{bc.name} (rc={rc}): Nova IVC verification failed")
+  if !Lurk.VM.verifyClaim pp { snark, z0, zOut, numCycles } expr bc.expected then
+    throw (IO.userError s!"{bc.name} (rc={rc}): Nova IVC claim verification failed")
 
   let finalPtr := PtrState.ofVec zOut
   let isTerm := finalPtr.cont == terminalPtr && finalPtr.env == envEmptyPtr

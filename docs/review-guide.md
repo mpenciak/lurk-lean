@@ -29,6 +29,22 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-140] Add claim-bound verifiers and reject fuel-exhausted proofs (AUD-29) (2026-11-24)
+
+- **Fail-closed fuel exhaustion & claim-bound verifiers (`Lurk/VM/StepCircuit.lean`, `ptrRunCheckpoints`, `prepareTrace`, `proveTrace`, `encodeTerminalState`, `verifyClaim`, `verifyClaimChecked`, `verifyErrorClaim`, `verifyErrorClaimChecked`)**:
+  Verify fuel exhaustion fails closed with `INCOMPLETE (fuel exhausted)`, claim verifiers enforce
+  `isWellFormed`/`hasShortSyms` and recompute `z0 = encodeState (State.init expr)` and
+  terminal/error `zOut`, `*Checked` variants route through `RecursiveSNARK.verifyChecked`
+  (`pp.isValid`), and low-level `Lurk.VM.verify` / `LurkProof.verify` document that they check only
+  transition validity.
+- **CLI & REPL enforcement (`Lurk/CLI.lean`, `proveAndVerifyExpr`, `formatProveReport`, `runRoot`, `runEval`, `runProve`, REPL `!(prove ...)`)**:
+  Verify fuel exhaustion reports `INCOMPLETE (fuel exhausted)` with a non-zero exit code, never
+  prints `VERIFIED` for an intermediate state or unreifiable pointer, and verifies completed outputs
+  via verified `reifyVal` + `verifyClaim` / `verifyErrorClaim`.
+- **Regression tests (`Tests/LurkNovaIVC.lean` section 9, `Tests/LurkCLI.lean` section 6, `Tests/LurkBench.lean`)**:
+  Verify coverage of all AUD-29 reproductions (`--limit 4` / `--limit 6`, `fuel := 2`, and a
+  verifying non-terminal 2-cycle SNARK rejected by `verifyClaim*` / `verifyErrorClaim*`).
+
 ## [RG-139] Split public LurkProof from prover report and verify reifyVal (AUD-33) (2026-11-24)
 
 - **Verified reification (`Lurk/VM/Store.lean`, `lookupVerifiedPair`, `reifyVal`, `reifyExpr`, `reifyEnv`)**:

@@ -219,11 +219,24 @@ structure ProveReport where
   finalVal?    : Option Val
   isErrorState : Bool
 
-/-- Run (or reuse cached) `Lurk.VM.setup`, `Lurk.VM.prove`, and `Lurk.VM.verify` for `expr`,
-returning timing, reified output value, and verification status. -/
+/-- Run (or reuse cached) `Lurk.VM.setup`, `Lurk.VM.prepareTrace`, `Lurk.VM.proveTrace`, and
+claim-bound verification (`Lurk.VM.verifyClaim` / `Lurk.VM.verifyErrorClaim`) for `expr`,
+returning timing, reified output value, and verification status (`AUD-29`).
+
+Rejects fuel-exhausted runs with an `INCOMPLETE (fuel exhausted)` error rather than proving or
+printing `VERIFIED` for an intermediate state. -/
 def proveAndVerifyExpr (ppCache : Option (Nova.PublicParams 6 Store))
     (expr : Expr) (fuel : Nat) (initComms : CommMap := {}) :
     IO (Except String ProveReport) := do
+  -- Fail fast on ill-formed expressions or fuel exhaustion before paying for Nova setup/proving.
+  let trace ←
+    match Lurk.VM.prepareTrace 1 expr fuel initComms with
+    | .ok tr => pure tr
+    | .error err =>
+      if err.startsWith "INCOMPLETE" then
+        return .error err
+      else
+        return .error s!"Nova prove failed: {err}"
   let t0 ← IO.monoMsNow
   let pp ←
     match ppCache with
@@ -234,33 +247,53 @@ def proveAndVerifyExpr (ppCache : Option (Nova.PublicParams 6 Store))
       | .error err => return .error s!"Nova setup failed: {err}"
   let t1 ← IO.monoMsNow
   let setupMs := t1 - t0
-  match Lurk.VM.prove pp expr fuel initComms with
-  | .error err => return .error s!"Nova prove failed: {err}"
+  match Lurk.VM.proveTrace pp trace with
+  | .error err =>
+    if err.startsWith "INCOMPLETE" then
+      return .error err
+    else
+      return .error s!"Nova prove failed: {err}"
   | .ok proveRep =>
     let t2 ← IO.monoMsNow
     let proveMs := t2 - t1
     let proof := proveRep.proof
-    let verified := proof.verify pp
+    let isTerminal := proof.zOut[4] == Tag.terminal
+    let isErrorState := proof.zOut[4] == Tag.error
+    let completed := proveRep.completed && (isTerminal || isErrorState)
+    let finalVal? :=
+      if completed && isTerminal then
+        proveRep.store.reifyVal 1024 ⟨proof.zOut[0], proof.zOut[1]⟩
+      else
+        none
+    let verified :=
+      if !completed then
+        false
+      else if isErrorState then
+        Lurk.VM.verifyErrorClaim pp proof expr
+      else
+        match finalVal? with
+        | some v => Lurk.VM.verifyClaim pp proof expr v
+        | none => false
     let t3 ← IO.monoMsNow
     let verifyMs := t3 - t2
-    let isErrorState := proof.zOut[4] == Tag.error
-    let finalVal? :=
-      if isErrorState then none
-      else proveRep.store.reifyVal 1024 ⟨proof.zOut[0], proof.zOut[1]⟩
     return .ok {
       pp, proof, numSteps := proveRep.numSteps, rc := proveRep.rc,
-      completed := proveRep.completed, verified, setupMs, proveMs, verifyMs,
+      completed, verified, setupMs, proveMs, verifyMs,
       finalVal?, isErrorState
     }
 
-/-- Format a `ProveReport` into a concise human-readable summary. -/
+/-- Format a `ProveReport` into a concise human-readable summary (`AUD-29`). -/
 def formatProveReport (r : ProveReport) (reusedPP : Bool) : String :=
-  let status := if r.verified then "VERIFIED" else "FAILED"
+  let status :=
+    if !r.completed then "INCOMPLETE (fuel exhausted)"
+    else if r.verified then "VERIFIED"
+    else "FAILED"
   let valStr :=
-    if r.isErrorState then "<error>"
+    if !r.completed then "<incomplete>"
+    else if r.isErrorState then "<error>"
     else match r.finalVal? with
       | some v => formatVal v
-      | none => s!"<ptr tag={r.proof.zOut[0].toNat} hash=0x{formatHex r.proof.zOut[1].toNat}>"
+      | none => s!"<unreifiable ptr tag={r.proof.zOut[0].toNat} hash=0x{formatHex r.proof.zOut[1].toNat}>"
   let setupStr := if reusedPP then "cached" else s!"{r.setupMs} ms"
   let primaryCons := r.pp.shapePrimary.numCons
   let secondaryCons := r.pp.shapeSecondary.numCons
@@ -545,7 +578,7 @@ partial def evalMetaCmd (state : ReplState) (cmd : String) (args : List SExpr) :
         let state' := { state with ppCache := some report.pp }
         return .ok (state', {
           output := some (formatProveReport report reusedPP)
-          val? := report.finalVal?
+          val? := if report.completed && report.verified then report.finalVal? else none
           steps? := some report.numSteps
         })
   | "prove", _ =>
@@ -723,7 +756,7 @@ def runRoot (p : Parsed) : IO UInt32 := do
             return 1
           | .ok report =>
             IO.println (formatProveReport report false)
-            return if report.verified then 0 else 1
+            return if report.completed && report.verified then 0 else 1
       else
         match ← evalSource content { fuel } with
         | .error err =>
@@ -770,7 +803,7 @@ def runEval (p : Parsed) : IO UInt32 := do
           return 1
         | .ok report =>
           IO.println (formatProveReport report false)
-          return if report.verified then 0 else 1
+          return if report.completed && report.verified then 0 else 1
     else
       match ← evalSource src { fuel } with
       | .error err =>
@@ -804,7 +837,7 @@ def runProve (p : Parsed) : IO UInt32 := do
         return 1
       | .ok report =>
         IO.println (formatProveReport report false)
-        return if report.verified then 0 else 1
+        return if report.completed && report.verified then 0 else 1
 
 /-- Handler for `lurk parse`. -/
 def runParse (p : Parsed) : IO UInt32 := do
