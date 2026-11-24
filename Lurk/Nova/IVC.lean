@@ -45,8 +45,9 @@ with prover-side user advice `UserH`.
 
 The constructor `PublicParams.mk` is `private` (D63 / AUD-19) so callers cannot forge mismatched
 `(shape, ck, digest)` records: all `PublicParams` values are constructed via `setup`,
-`setupWithAdvice`, `fromComponents`, or `fromPrecomputed`, guaranteeing well-formed shapes,
-sufficiently sized commitment keys, and a `digest` matching `computePPDigest`. -/
+`setupWithAdvice`, `fromComponents`, or `fromPrecomputed`, guaranteeing `arity < 2^64` (AUD-30),
+well-formed shapes, sufficiently sized commitment keys with valid `packedBases` caches (AUD-28),
+and a `digest` matching `computePPDigest`. -/
 structure PublicParams (arity : Nat) (UserH : Type) where
   private mk ::
   /-- Compiled Primary augmented circuit over `VestaFp` (`numPub = 2`). -/
@@ -71,17 +72,26 @@ structure PublicParams (arity : Nat) (UserH : Type) where
 
 namespace PublicParams
 
-/-- Check internal consistency of a `PublicParams` record: both shapes are well-formed, both
-commitment keys cover `minGenerators`, and `digest` matches `computePPDigest`. -/
+/-- Check internal consistency of a `PublicParams` record: `arity < 2^64` (AUD-30), both shapes
+are well-formed, both commitment keys cover `minGenerators` with `< 2^64` generators and valid
+`packedBases` caches matching `packBases gens` (AUD-28), and `digest` matches
+`computePPDigest`. -/
 def isValid {arity : Nat} {UserH : Type} (pp : PublicParams arity UserH) : Bool :=
+  arity < UInt64.size &&
   pp.shapePrimary.isWellFormed &&
   pp.shapeSecondary.isWellFormed &&
   pp.ckPrimary.gens.size >= pp.shapePrimary.minGenerators &&
+  pp.ckPrimary.gens.size < UInt64.size &&
   pp.ckSecondary.gens.size >= pp.shapeSecondary.minGenerators &&
+  pp.ckSecondary.gens.size < UInt64.size &&
+  pp.ckPrimary.isValidPackedBases &&
+  pp.ckSecondary.isValidPackedBases &&
   pp.digest == computePPDigest arity pp.shapePrimary pp.shapeSecondary pp.ckPrimary pp.ckSecondary
 
 /-- Validated constructor assembling `PublicParams` from precompiled circuits and commitment keys,
-deriving `shapePrimary`, `shapeSecondary`, and `digest := computePPDigest ...` internally. -/
+enforcing `arity < 2^64` (AUD-30), shape well-formedness, key size and `packedBases` consistency
+(AUD-28), and deriving `shapePrimary`, `shapeSecondary`, and `digest := computePPDigest ...`
+internally. -/
 def fromComponents {arity : Nat} {UserH : Type}
     (compiledPrimary : Compiled VestaFp (PrimaryAdvice arity UserH))
     (compiledSecondary : Compiled PallasFp SecondaryAdvice)
@@ -90,6 +100,8 @@ def fromComponents {arity : Nat} {UserH : Type}
     (ckPrimary : Lurk.Pallas.GeneratorParams)
     (ckSecondary : Lurk.Vesta.GeneratorParams) :
     Except String (PublicParams arity UserH) := do
+  if arity >= UInt64.size then
+    throw s!"PublicParams.fromComponents: arity ({arity}) exceeds UInt64.size ({UInt64.size})"
   let shapePrimary := R1CSShape.ofCompiled compiledPrimary
   let shapeSecondary := R1CSShape.ofCompiled compiledSecondary
   if !shapePrimary.isWellFormed then
@@ -99,9 +111,19 @@ def fromComponents {arity : Nat} {UserH : Type}
   if ckPrimary.gens.size < shapePrimary.minGenerators then
     throw s!"PublicParams.fromComponents: ckPrimary has {ckPrimary.gens.size} generators, \
       need >= {shapePrimary.minGenerators}"
+  if ckPrimary.gens.size >= UInt64.size then
+    throw s!"PublicParams.fromComponents: ckPrimary generator count ({ckPrimary.gens.size}) \
+      exceeds UInt64.size ({UInt64.size})"
   if ckSecondary.gens.size < shapeSecondary.minGenerators then
     throw s!"PublicParams.fromComponents: ckSecondary has {ckSecondary.gens.size} generators, \
       need >= {shapeSecondary.minGenerators}"
+  if ckSecondary.gens.size >= UInt64.size then
+    throw s!"PublicParams.fromComponents: ckSecondary generator count ({ckSecondary.gens.size}) \
+      exceeds UInt64.size ({UInt64.size})"
+  if !ckPrimary.isValidPackedBases then
+    throw "PublicParams.fromComponents: ckPrimary packedBases cache does not match gens (AUD-28)"
+  if !ckSecondary.isValidPackedBases then
+    throw "PublicParams.fromComponents: ckSecondary packedBases cache does not match gens (AUD-28)"
   let digest := computePPDigest arity shapePrimary shapeSecondary ckPrimary ckSecondary
   pure {
     compiledPrimary
@@ -115,7 +137,8 @@ def fromComponents {arity : Nat} {UserH : Type}
     digest
   }
 
-/-- Validated constructor checking that a precomputed `digest` matches
+/-- Validated constructor checking that `arity < 2^64` (AUD-30), both shapes are well-formed, both
+commitment keys have valid `packedBases` caches (AUD-28), and the precomputed `digest` matches
 `computePPDigest arity shapePrimary shapeSecondary ckPrimary ckSecondary` (D63 / AUD-19). -/
 def fromPrecomputed {arity : Nat} {UserH : Type}
     (compiledPrimary : Compiled VestaFp (PrimaryAdvice arity UserH))
@@ -133,13 +156,15 @@ def fromPrecomputed {arity : Nat} {UserH : Type}
   pure pp
 
 /-- Compile the Primary and Secondary augmented circuits using tracked public-input allocation
-(`compileWithPubShape (In := Vec 2)`, D51), validate that `step` emits no raw `.var (.pub _)`
-references on `.aux` inputs (AUD-22), derive both Pedersen commitment keys in parallel via
-`Task.spawn`, and compute the dual-field `PPDigest` binding `arity`, shapes, and commitment keys
-(D63). -/
+(`compileWithPubShape (In := Vec 2)`, D51), check `arity < 2^64` (AUD-30), validate that `step`
+emits no raw `.var (.pub _)` references on `.aux` inputs (AUD-22), derive both Pedersen commitment
+keys in parallel via `Task.spawn` using checked derivation (`generateChecked`, AUD-21 / AUD-25),
+and compute the dual-field `PPDigest` binding `arity`, shapes, and commitment keys (D63). -/
 def setupWithAdvice {arity : Nat} {UserH : Type}
     (step : StepCircuitWithAdvice arity UserH) :
     Except String (PublicParams arity UserH) := do
+  if arity >= UInt64.size then
+    throw s!"PublicParams.setupWithAdvice: arity ({arity}) exceeds UInt64.size ({UInt64.size})"
   step.validateNoPub
   let secTask : Task (Except String (Compiled PallasFp SecondaryAdvice)) :=
     Task.spawn fun _ => compileWithPubShape (In := Vec 2) secondaryAugmentedBody
@@ -154,11 +179,10 @@ def setupWithAdvice {arity : Nat} {UserH : Type}
   let compiledStep ← compiledStepRes
   let shapePrimary := R1CSShape.ofCompiled compiledPrimary
   let shapeSecondary := R1CSShape.ofCompiled compiledSecondary
-  let ckPrimaryTask : Task Lurk.Pallas.GeneratorParams :=
-    Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generate shapePrimary.minGenerators
-  let ckSecondary : Lurk.Vesta.GeneratorParams :=
-    Lurk.Vesta.GeneratorParams.generate shapeSecondary.minGenerators
-  let ckPrimary : Lurk.Pallas.GeneratorParams := ckPrimaryTask.get
+  let ckPrimaryTask : Task (Except String Lurk.Pallas.GeneratorParams) :=
+    Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generateChecked shapePrimary.minGenerators
+  let ckSecondary ← Lurk.Vesta.GeneratorParams.generateChecked shapeSecondary.minGenerators
+  let ckPrimary ← ckPrimaryTask.get
   fromComponents compiledPrimary compiledSecondary compiledStep stepOutWires ckPrimary ckSecondary
 
 /-- Setup `PublicParams` for a pure `StepCircuit` requiring no external prover advice (`UserH = Unit`). -/
@@ -271,17 +295,17 @@ def proveStep {arity : Nat} {UserH : Type}
     -- Overlap Primary sat check with Pallas witness commitment
     let ok1Task : Task Bool :=
       Task.spawn fun _ => Lurk.Nova.Pallas.isSatConstraintsFast pp.shapePrimary W1 pub1
-    let u1 := Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1
+    let u1 ← Lurk.Nova.Pallas.commitWitnessChecked pp.ckPrimary w1 pub1
     if !ok1Task.get then
       throw "RecursiveSNARK.proveStep (base): Primary augmented circuit not satisfied"
     -- Base Primary fold: rU1/rW1 are identically zero so T1 = 0 and commT1 = [rT1] * H
-    let (T1, commT1) := Lurk.Nova.Pallas.commitT
+    let (T1, commT1) ← Lurk.Nova.Pallas.commitTChecked
       pp.shapePrimary pp.ckPrimary rU1 rW1 u1 w1 blinding.rT1
     let r1 := Lurk.Nova.Pallas.NIFS.challenge pp.digest.secondary rU1 u1 commT1
-    let rU1' := Lurk.Nova.Pallas.RelaxedR1CSInstance.fold rU1 u1 commT1 r1
+    let rU1' ← Lurk.Nova.Pallas.RelaxedR1CSInstance.foldChecked rU1 u1 commT1 r1
     -- Fold Primary witness asynchronously while Secondary runs
-    let rW1Task : Task (RelaxedR1CSWitness VestaFp) :=
-      Task.spawn fun _ => RelaxedR1CSWitness.fold rW1 w1 T1 blinding.rT1 r1
+    let rW1Task : Task (Except String (RelaxedR1CSWitness VestaFp)) :=
+      Task.spawn fun _ => RelaxedR1CSWitness.foldChecked rW1 w1 T1 blinding.rT1 r1
     let h2Out := ivcHashSecondary pp.digest.secondary 1 rU1'.toCycleInstance blinding.rNext2
     let pub2 : Array PallasFp :=
       PubShape.encodePub (T := Vec 2) #v[PallasFp.ofNat h1Out.toNat, h2Out]
@@ -293,12 +317,13 @@ def proveStep {arity : Nat} {UserH : Type}
     -- Overlap Secondary sat check with Vesta witness commitment
     let ok2Task : Task Bool :=
       Task.spawn fun _ => Lurk.Nova.Vesta.isSatConstraintsFast pp.shapeSecondary W2 pub2
-    let l_u2 := Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2
+    let l_u2 ← Lurk.Nova.Vesta.commitWitnessChecked pp.ckSecondary l_w2 pub2
     if !ok2Task.get then
       throw "RecursiveSNARK.proveStep (base): Secondary augmented circuit not satisfied"
+    let rW1' ← rW1Task.get
     pure {
       rU1 := rU1'
-      rW1 := rW1Task.get
+      rW1 := rW1'
       rU2
       rW2
       l_u2
@@ -322,13 +347,13 @@ def proveStep {arity : Nat} {UserH : Type}
       match zNext? with
       | some _ => none
       | none => some (Task.spawn fun _ => pp.evalStep userAdvice s.zi)
-    let (T2, commT2) := Lurk.Nova.Vesta.commitT
+    let (T2, commT2) ← Lurk.Nova.Vesta.commitTChecked
       pp.shapeSecondary pp.ckSecondary s.rU2 s.rW2 s.l_u2 s.l_w2 blinding.rT2
     let r2 := Lurk.Nova.Vesta.NIFS.challenge pp.digest.primary s.rU2 s.l_u2 commT2
-    let rU2' := Lurk.Nova.Vesta.RelaxedR1CSInstance.fold s.rU2 s.l_u2 commT2 r2
+    let rU2' ← Lurk.Nova.Vesta.RelaxedR1CSInstance.foldChecked s.rU2 s.l_u2 commT2 r2
     -- Fold Secondary witness asynchronously while Primary runs
-    let rW2Task : Task (RelaxedR1CSWitness PallasFp) :=
-      Task.spawn fun _ => RelaxedR1CSWitness.fold s.rW2 s.l_w2 T2 blinding.rT2 r2
+    let rW2Task : Task (Except String (RelaxedR1CSWitness PallasFp)) :=
+      Task.spawn fun _ => RelaxedR1CSWitness.foldChecked s.rW2 s.l_w2 T2 blinding.rT2 r2
     let zNext := match zNext? with
       | some z => z
       | none => match zNextTask? with
@@ -354,23 +379,27 @@ def proveStep {arity : Nat} {UserH : Type}
     if !pp.shapePrimary.isWellFormed ||
         W1.size != pp.shapePrimary.numAux || pub1.size != pp.shapePrimary.numPub then
       throw s!"RecursiveSNARK.proveStep (step {s.i}): Primary augmented circuit not satisfied"
+    if s.rW1.W.size != pp.shapePrimary.numAux ||
+        s.rW1.E.size != pp.shapePrimary.numCons ||
+        s.rU1.x.size != pp.shapePrimary.numPub then
+      throw s!"RecursiveSNARK.proveStep (step {s.i}): running Primary witness/instance shape mismatch"
     let w1 : R1CSWitness VestaFp := ⟨W1, blinding.rW1⟩
     -- Twin-MSM + fused sat/cross-term: u1.commW depends only on W1, while T1/ok1/commT1 depend
     -- only on (s.rW1, s.rU1, W1, pub1) — run both Pallas commitments concurrently!
-    let u1Task : Task Lurk.Nova.Pallas.R1CSInstance :=
-      Task.spawn fun _ => Lurk.Nova.Pallas.commitWitness pp.ckPrimary w1 pub1
+    let u1Task : Task (Except String Lurk.Nova.Pallas.R1CSInstance) :=
+      Task.spawn fun _ => Lurk.Nova.Pallas.commitWitnessChecked pp.ckPrimary w1 pub1
     let z1 := R1CSShape.assembleRelaxed s.rW1.W s.rU1.u s.rU1.x
     let z2 := R1CSShape.assemble W1 pub1
     let (T1, ok1) := Lurk.Nova.Pallas.computeCrossTermAndSatFast pp.shapePrimary s.rU1.u z1 z2
     if !ok1 then
       throw s!"RecursiveSNARK.proveStep (step {s.i}): Primary augmented circuit not satisfied"
-    let commT1 := Lurk.Pallas.commitBlindedAffine pp.ckPrimary T1 blinding.rT1
-    let u1 := u1Task.get
+    let commT1 ← Lurk.Pallas.commitBlindedAffineChecked pp.ckPrimary T1 blinding.rT1
+    let u1 ← u1Task.get
     let r1 := Lurk.Nova.Pallas.NIFS.challenge pp.digest.secondary s.rU1 u1 commT1
-    let rU1' := Lurk.Nova.Pallas.RelaxedR1CSInstance.fold s.rU1 u1 commT1 r1
+    let rU1' ← Lurk.Nova.Pallas.RelaxedR1CSInstance.foldChecked s.rU1 u1 commT1 r1
     -- Fold Primary witness asynchronously while Secondary runs
-    let rW1Task : Task (RelaxedR1CSWitness VestaFp) :=
-      Task.spawn fun _ => RelaxedR1CSWitness.fold s.rW1 w1 T1 blinding.rT1 r1
+    let rW1Task : Task (Except String (RelaxedR1CSWitness VestaFp)) :=
+      Task.spawn fun _ => RelaxedR1CSWitness.foldChecked s.rW1 w1 T1 blinding.rT1 r1
     let h2Out := ivcHashSecondary pp.digest.secondary (s.i + 1)
       rU1'.toCycleInstance blinding.rNext2
     let pub2 : Array PallasFp :=
@@ -389,14 +418,16 @@ def proveStep {arity : Nat} {UserH : Type}
     -- Overlap Secondary sat check with Vesta witness commitment
     let ok2Task : Task Bool :=
       Task.spawn fun _ => Lurk.Nova.Vesta.isSatConstraintsFast pp.shapeSecondary W2 pub2
-    let l_u2 := Lurk.Nova.Vesta.commitWitness pp.ckSecondary l_w2 pub2
+    let l_u2 ← Lurk.Nova.Vesta.commitWitnessChecked pp.ckSecondary l_w2 pub2
     if !ok2Task.get then
       throw s!"RecursiveSNARK.proveStep (step {s.i}): Secondary augmented circuit not satisfied"
+    let rW1' ← rW1Task.get
+    let rW2' ← rW2Task.get
     pure {
       rU1 := rU1'
-      rW1 := rW1Task.get
+      rW1 := rW1'
       rU2 := rU2'
-      rW2 := rW2Task.get
+      rW2 := rW2'
       l_u2
       l_w2
       z0 := s.z0
@@ -423,6 +454,12 @@ def step {arity : Nat} {UserH : Type}
   proveStep pp (some snark) snark.z0 userAdvice blinding zNext?
 
 /-- Verify a Nova `RecursiveSNARK` claiming `numSteps` valid iterations starting from `z0`.
+
+**Precondition (`AUD-30`)**: `pp` must come from a trusted `PublicParams.setup`,
+`PublicParams.setupWithAdvice`, `PublicParams.fromComponents`, or `PublicParams.fromPrecomputed`
+call (guaranteeing `pp.isValid = true`). Callers verifying against untrusted or externally
+constructed parameters should call `RecursiveSNARK.verifyChecked`, which re-validates `pp.isValid`
+before running `verify`.
 
 Checks:
 1. `0 < numSteps` and `numSteps * 2 ^ nifsChallBits < min(Pasta.p, Pasta.q)` (D39 cycle no-wrap
@@ -485,6 +522,16 @@ def verify {arity : Nat} {UserH : Type}
   if !satSecFresh then
     throw "RecursiveSNARK.verify: Secondary fresh R1CS witness is not satisfied"
   pure snark.zi
+
+/-- Re-validate `pp.isValid` (`arity < 2^64`, well-formed shapes, generator counts, `packedBases`
+cache consistency, and `pp.digest` recomputation) before verifying `snark` (AUD-30). -/
+def verifyChecked {arity : Nat} {UserH : Type}
+    (pp : PublicParams arity UserH) (snark : RecursiveSNARK arity)
+    (numSteps : Nat) (z0 : Vector VestaFp arity) :
+    Except String (Vector VestaFp arity) := do
+  if !pp.isValid then
+    throw "RecursiveSNARK.verifyChecked: PublicParams failed validity check (pp.isValid = false)"
+  verify pp snark numSteps z0
 
 end RecursiveSNARK
 

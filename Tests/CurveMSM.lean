@@ -1,7 +1,9 @@
 module
 
 public import Lurk.Curve.MSM
-public import Lurk.Curve.Pedersen
+-- `import all` is used strictly in this test module to construct forged/stale `packedBases`
+-- caches against `GeneratorParams`'s `private mk` constructor (AUD-28 defense-in-depth tests).
+import all Lurk.Curve.Pedersen
 
 /-!
 # Differential Tests for Parallel Signed-Bucket Pippenger MSM (`Pallas` and `Vesta`)

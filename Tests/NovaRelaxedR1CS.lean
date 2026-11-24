@@ -213,7 +213,7 @@ private def runPallasTests (expect : String → Bool → IO Unit) : IO Unit := d
   expect "Pallas neg: isSat rejects wrong x length"
     (!Nova.Pallas.isSat shape ck { u2 with x := u2.x.push VestaFp.zero } w2)
   expect "Pallas neg: isSat rejects undersized ck"
-    (!Nova.Pallas.isSat shape { ck with gens := ck.gens.extract 0 (shape.numAux - 1) } u2 w2)
+    (!Nova.Pallas.isSat shape (ck.withGens (ck.gens.extract 0 (shape.numAux - 1))) u2 w2)
 
   expect "Pallas neg: isSatRelaxed rejects wrong commW"
     (!Nova.Pallas.isSatRelaxed shape ck { curU with commW := bumpPt curU.commW } curW)
@@ -451,7 +451,7 @@ private def runVestaTests (expect : String → Bool → IO Unit) : IO Unit := do
   expect "Vesta neg: isSat rejects wrong x length"
     (!Nova.Vesta.isSat shape ck { u2 with x := u2.x.push PallasFp.zero } w2)
   expect "Vesta neg: isSat rejects undersized ck"
-    (!Nova.Vesta.isSat shape { ck with gens := ck.gens.extract 0 (shape.numAux - 1) } u2 w2)
+    (!Nova.Vesta.isSat shape (ck.withGens (ck.gens.extract 0 (shape.numAux - 1))) u2 w2)
 
   expect "Vesta neg: isSatRelaxed rejects wrong commW"
     (!Nova.Vesta.isSatRelaxed shape ck { curU with commW := bumpPt curU.commW } curW)

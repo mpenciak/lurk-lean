@@ -1,7 +1,11 @@
 module
 
 public import Lurk.Circuit.Check
-public import Lurk.Nova.IVC
+-- `import all` is used strictly in this test module to construct forged `GeneratorParams` /
+-- `PublicParams` values against their `private mk` constructors for AUD-28, AUD-30, and AUD-21
+-- negative regression tests.
+import all Lurk.Curve.Pedersen
+import all Lurk.Nova.IVC
 
 /-!
 # End-to-End Tests for Nova RecursiveSNARK (IVC) (`Lurk/Nova/IVC.lean`)
@@ -112,6 +116,11 @@ private def buggyPubAdviceStep : StepCircuitWithAdvice 2 VestaFp where
     let r ← alloc fun h _ => getHint h
     assertEq r (pubInput 0) "illegal raw pubInput in advice step"
     pure #v[r, z[1]]
+
+/-- Step circuit with `arity = UInt64.size` (`2^64`) for AUD-30 `arity < UInt64.size` guard tests.
+`setup` / `setupWithAdvice` reject this before synthesis so no `2^64`-element vector is allocated. -/
+private def hugeArityStep : StepCircuit UInt64.size where
+  synthesize z := pure z
 
 private def nonZeroBlinding (stepIdx : Nat) : BlindingSchedule where
   rW1 := VestaFp.ofNat (0x10001 + stepIdx * 97)
@@ -341,18 +350,78 @@ def run : IO Nat := do
     (!isError (PublicParams.fromPrecomputed ppCubic.compiledPrimary ppCubic.compiledSecondary
       ppCubic.compiledStep ppCubic.stepOutWires ppCubic.ckPrimary ppCubic.ckSecondary ppCubic.digest))
   let shortCkP : Lurk.Pallas.GeneratorParams :=
-    { ppCubic.ckPrimary with gens := ppCubic.ckPrimary.gens.pop }
+    ppCubic.ckPrimary.withGens ppCubic.ckPrimary.gens.pop
   expect "IVC (neg): PublicParams.fromComponents rejects undersized ckPrimary"
     (isError (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
       ppCubic.compiledStep ppCubic.stepOutWires shortCkP ppCubic.ckSecondary))
   let perturbedCkP : Lurk.Pallas.GeneratorParams :=
-    { ppCubic.ckPrimary with h := ppCubic.ckPrimary.h.neg }
+    ppCubic.ckPrimary.withH ppCubic.ckPrimary.h.neg
   let ppPerturbedCK ← unwrap! "PublicParams.fromComponents perturbed ckPrimary"
     (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
       ppCubic.compiledStep ppCubic.stepOutWires perturbedCkP ppCubic.ckSecondary)
   expect "IVC (neg): distinct ckPrimary produces distinct ppDigest and rejects original SNARK"
     (ppPerturbedCK.digest != ppCubic.digest &&
      isError (RecursiveSNARK.verify ppPerturbedCK snarkB2 2 z0))
+
+  -- AUD-28: Forged/stale packedBases cache rejected at fromPrecomputed, fromComponents, isValid,
+  -- and verifyChecked even when the supplied PPDigest matches honest (gens, h).
+  let evilCkP : Lurk.Pallas.GeneratorParams :=
+    { ppCubic.ckPrimary with
+      packedBases := ByteArray.mk (Array.replicate (ppCubic.ckPrimary.gens.size * 64) 0) }
+  let evilCkS : Lurk.Vesta.GeneratorParams :=
+    { ppCubic.ckSecondary with
+      packedBases := ByteArray.mk (Array.replicate (ppCubic.ckSecondary.gens.size * 64) 0) }
+  let staleCkP : Lurk.Pallas.GeneratorParams :=
+    { ppCubic.ckPrimary with
+      gens := ppCubic.ckPrimary.gens.set! 0 ppCubic.ckPrimary.gens[0]!.neg }
+  let ppEvilCkP : PublicParams 1 Unit := { ppCubic with ckPrimary := evilCkP }
+  let ppEvilCkS : PublicParams 1 Unit := { ppCubic with ckSecondary := evilCkS }
+  expect "IVC (neg, AUD-28): fromPrecomputed/fromComponents reject forged all-zero & stale packedBases"
+    (isError (PublicParams.fromPrecomputed ppCubic.compiledPrimary ppCubic.compiledSecondary
+        ppCubic.compiledStep ppCubic.stepOutWires evilCkP ppCubic.ckSecondary ppCubic.digest) &&
+     isError (PublicParams.fromPrecomputed ppCubic.compiledPrimary ppCubic.compiledSecondary
+        ppCubic.compiledStep ppCubic.stepOutWires ppCubic.ckPrimary evilCkS ppCubic.digest) &&
+     isError (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
+        ppCubic.compiledStep ppCubic.stepOutWires evilCkP ppCubic.ckSecondary) &&
+     isError (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
+        ppCubic.compiledStep ppCubic.stepOutWires ppCubic.ckPrimary evilCkS) &&
+     isError (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
+        ppCubic.compiledStep ppCubic.stepOutWires staleCkP ppCubic.ckSecondary) &&
+     !isError (PublicParams.fromPrecomputed ppCubic.compiledPrimary ppCubic.compiledSecondary
+        ppCubic.compiledStep ppCubic.stepOutWires evilCkP.normalize ppCubic.ckSecondary ppCubic.digest) &&
+     !ppEvilCkP.isValid && !ppEvilCkS.isValid)
+
+  -- AUD-30: arity < UInt64.size guard and RecursiveSNARK.verifyChecked
+  let ppTamperedDigest : PublicParams 1 Unit := { ppCubic with digest := badPrimDigest }
+  expect "IVC (AUD-30): setup/setupWithAdvice reject arity >= UInt64.size"
+    (isError (PublicParams.setup hugeArityStep) &&
+     isError (PublicParams.setupWithAdvice hugeArityStep.withUnitAdvice))
+  expect "IVC (AUD-30): verifyChecked accepts honest pp and rejects invalid pp (tampered digest / forged packedBases)"
+    ((match RecursiveSNARK.verifyChecked ppCubic snarkB2 2 z0 with
+      | .ok zi => zi == #v[cubicIter 2 z0[0]]
+      | .error _ => false) &&
+     !ppTamperedDigest.isValid &&
+     isError (RecursiveSNARK.verifyChecked ppTamperedDigest snarkB2 2 z0) &&
+     isError (RecursiveSNARK.verifyChecked ppEvilCkP snarkB2 2 z0) &&
+     isError (RecursiveSNARK.verifyChecked ppEvilCkS snarkB2 2 z0))
+
+  -- AUD-21: proveStep propagates checked commitment / witness-length errors instead of silently truncating
+  let shortCkS : Lurk.Vesta.GeneratorParams :=
+    ppCubic.ckSecondary.withGens ppCubic.ckSecondary.gens.pop
+  let shortCkSW : Lurk.Vesta.GeneratorParams :=
+    ppCubic.ckSecondary.withGens (ppCubic.ckSecondary.gens.extract 0 (ppCubic.shapeSecondary.numAux - 1))
+  let ppShortCkP : PublicParams 1 Unit := { ppCubic with ckPrimary := shortCkP }
+  let ppShortCkS : PublicParams 1 Unit := { ppCubic with ckSecondary := shortCkS }
+  let ppShortCkSW : PublicParams 1 Unit := { ppCubic with ckSecondary := shortCkSW }
+  expect "IVC (neg, AUD-21): proveStep rejects undersized ckPrimary/ckSecondary and mismatched witness lengths"
+    (isError (RecursiveSNARK.init ppShortCkP z0 () {}) &&
+     isError (RecursiveSNARK.step ppShortCkP snarkB1 () {}) &&
+     isError (RecursiveSNARK.init ppShortCkSW z0 () {}) &&
+     isError (RecursiveSNARK.step ppShortCkS snarkB1 () {}) &&
+     isError (RecursiveSNARK.step ppCubic
+       { snarkB1 with rW2 := { snarkB1.rW2 with W := snarkB1.rW2.W.pop } } () {}) &&
+     isError (RecursiveSNARK.step ppCubic
+       { snarkB1 with rW1 := { snarkB1.rW1 with E := snarkB1.rW1.E.pop } } () {}))
   let ppAlt ← unwrap! "PublicParams.setup altCubicStep" (PublicParams.setup altCubicStep)
   expect "IVC (neg): distinct step circuits produce distinct ppDigest"
     (ppAlt.digest != ppCubic.digest)

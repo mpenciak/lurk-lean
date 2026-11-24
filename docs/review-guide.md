@@ -29,6 +29,29 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-131] Harden GeneratorParams, PublicParams, and IVC checked wiring (AUD-28, AUD-30, AUD-21) (2026-11-24)
+
+- **Encapsulated `GeneratorParams` (`Lurk/Curve/Pedersen.lean`, `Pallas.GeneratorParams`, `Vesta.GeneratorParams`, AUD-28)**:
+  Verify both structures use `private mk ::` inside minimal plain `public section` blocks with
+  `@[simp]` `ofGens_{gens,h,packedBases}` equational lemmas, while keeping `poseidonT3Params`,
+  `hashToCurveWithParams`, `deriveGenerator*`, `BEq`, `Inhabited`,
+  `withGens`/`withH`/`normalize`/`isValidPackedBases`, and all `commit*` defs `@[expose]` for
+  downstream proofs (zero test backdoors in `Lurk/`).
+- **`PublicParams` & `verifyChecked` bounds (`Lurk/Nova/IVC.lean`, `PublicParams.{isValid,fromComponents,fromPrecomputed,setupWithAdvice}`, `RecursiveSNARK.{verify,verifyChecked}`, AUD-28, AUD-30)**:
+  Verify `arity < UInt64.size`, `ck*.gens.size < UInt64.size`, and `ck*.isValidPackedBases` are
+  enforced across all construction/validation entry points (rejecting forged `packedBases` at
+  `fromPrecomputed`), and check `verifyChecked` and the `verify` trusted-`pp` precondition
+  docstring.
+- **Checked keygen, commitment & folding wiring (`Lurk/Nova/IVC.lean`, `PublicParams.setupWithAdvice`, `RecursiveSNARK.proveStep`, AUD-21)**:
+  Verify checked key derivation (`generateChecked`) and checked commitment/folding calls
+  (`commitWitnessChecked`, `commitTChecked`, `commitBlindedAffineChecked`,
+  `RelaxedR1CSInstance.foldChecked`, `RelaxedR1CSWitness.foldChecked`) propagate `.error` cleanly
+  while preserving all existing `Task.spawn` concurrency.
+- **Regression tests (`Tests/NovaIVC.lean`, `Tests/CurveMSM.lean`, `Tests/NovaRelaxedR1CS.lean`)**:
+  Verify test-only `import all` regression tests confirm `fromPrecomputed`/`fromComponents`/`isValid`/`verifyChecked`
+  reject forged all-zero & stale `packedBases`, `setup` rejects `arity = UInt64.size`, and
+  `proveStep` rejects undersized keys and mismatched witness lengths.
+
 ## [RG-130] Verify Nova primary and secondary augmented step circuits (2026-11-24)
 
 - **Concrete Pasta parameter instantiations (`proofs/LurkProofs/Nova/Augmented.lean`, AUD-31)**:
