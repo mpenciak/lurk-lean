@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-137] Verify native Nova NIFS and native-to-circuit equivalence (AUD-23) (2026-11-24)
+
+- **Curve homomorphism instantiation & unconditional native-to-circuit equivalence (`proofs/LurkProofs/Nova/NIFS.lean`, `{Pallas,Vesta}.mkCurveHomomorphic`, `{Pallas,Vesta}.NIFS.toCycleInstanceWith_fold_eq_cycleNovaNIFSVerifyWith`)**:
+  Verify the explicit curve-order parameter (`Pasta.q • P = 0` / `Pasta.p • P = 0`) connecting
+  `LurkProofs.Curve.Pasta` to `CurveHomomorphic`, and confirm
+  `toCycleInstanceWith_fold_eq_cycleNovaNIFSVerifyWith` needs no curve-order assumption (proving
+  unconditional bit-for-bit native ↔ in-circuit challenge and fold equivalence under `isOnCurve`,
+  matching `numPub`, and `D39` no-wrap).
+- **NIFS prover/verifier completeness (`proofs/LurkProofs/Nova/NIFS.lean`, `{Pallas,Vesta}.NIFS.{prove_verify_complete,verify_eq_ok_iff,proveChecked_eq_ok_iff}`)**:
+  Inspect preconditions (`isSatRelaxed`, `isSat`, `D39` `u.toNat + 2^128 < min(Pasta.p, Pasta.q)`,
+  `PedersenHomomorphic ck`) and postconditions tying native `NIFS.prove`/`NIFS.verify` to
+  `cycleNovaNIFSVerifyWith`.
+- **Root proofs export (`proofs/LurkProofs.lean`)**: Verify `LurkProofs.Nova.NIFS` is exported
+  cleanly with zero warnings and standard Lean axioms only (`[propext, Classical.choice, Quot.sound]`).
+
 ## [RG-136] Verify signed-bucket Pippenger MSM and Pedersen commitments (AUD-23 / E7) (2026-11-24)
 
 - **Signed-digit recoding & XYZZ algebra (`proofs/LurkProofs/Curve/MSM.lean`, `MSM.signedDigitInt_sum_eq`, `xyzz{Double,AddMixed,Add,ToJac}_spec`, `{Pallas,Vesta}.FlatXYZZ.{Valid,toJacobian_ofFp,toWeierstrass_double,toWeierstrass_addMixed,toWeierstrass_add}`)**:
