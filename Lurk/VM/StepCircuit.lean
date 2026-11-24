@@ -397,36 +397,67 @@ def stepValCont (proj : H → Store) (active : Lin VestaFp)
 
 /-! ## Variable Lookup Start & Hop (`stepVarLookup`) -/
 
-/-- Handle both `Tag.var` (lookup start) and `Tag.lookupCtrl` (lookup hop), sharing a single
-conditional `env` unpack. Returns `(varOut, lookupOut)`. -/
+/-- Handle both `Tag.var` (lookup start) and `Tag.lookupCtrl` (lookup hop) with 4-hop environment
+traversal: indices `0..3` resolve in a single step without allocating `lookupCont`, and indices
+`≥ 4` advance 4 `envCons` cells per step. Uses 4 progressively-gated `condUnconsHash` slots plus
+1 shared `condUnconsOrHash` slot for `lookupCont` hashing/opening. -/
 def stepVarLookup (proj : H → Store) (activeVar activeLookup : Lin VestaFp)
     (ctrl env cont : Ptr (Lin VestaFp)) :
     Circuit VestaFp H (StepOut (Lin VestaFp) × StepOut (Lin VestaFp)) := scope "stepVarLookup" do
   let params := Lang.poseidonT5Params
-  let envIsCons ← isEqual env.tag (.const Tag.envCons)
   let contIsLookup ← isEqual cont.tag (.const Tag.lookupCont)
-  let idxIsZero ← isZero ctrl.hash
-  let lookupOk ← boolAnd contIsLookup envIsCons
-  let activeVarEnv ← boolAnd activeVar envIsCons
-  let activeLookupEnv ← boolAnd activeLookup lookupOk
-  let activeEnvUnpack := activeVarEnv + activeLookupEnv
-  let (headVal, restEnv) ← condUnconsHash proj params activeEnvUnpack env.hash
-  let decIdxCtrl : Ptr (Lin VestaFp) := ⟨.const Tag.lookupCtrl, ctrl.hash - 1⟩
-  -- Shared 2nd Poseidon perm: either open `cont` (`Tag.lookupCtrl` at `idx = 0`) or hash `(env, cont)` (`Tag.var`).
-  let activeLookupContUnpack ← boolAnd activeLookupEnv idxIsZero
+  let is0 ← isZero ctrl.hash
+  let is1 ← isEqual ctrl.hash (.const (VestaFp.ofNat 1))
+  let is2 ← isEqual ctrl.hash (.const (VestaFp.ofNat 2))
+  let is3 ← isEqual ctrl.hash (.const (VestaFp.ofNat 3))
+  let isLt4 := is0 + is1 + is2 + is3
+  let activeLookupContOk ← boolAnd activeLookup contIsLookup
+  let activeAny := activeVar + activeLookupContOk
+  -- Hop 0
+  let c0 ← isEqual env.tag (.const Tag.envCons)
+  let act0 ← boolAnd activeAny c0
+  let (v0, r0) ← condUnconsHash proj params act0 env.hash
+  -- Hop 1
+  let c1 ← isEqual r0.tag (.const Tag.envCons)
+  let need1 ← boolAnd c0 (1 - is0)
+  let ok1 ← boolAnd need1 c1
+  let act1 ← boolAnd activeAny ok1
+  let (v1, r1) ← condUnconsHash proj params act1 r0.hash
+  -- Hop 2
+  let c2 ← isEqual r1.tag (.const Tag.envCons)
+  let need2 ← boolAnd ok1 (1 - is1)
+  let ok2 ← boolAnd need2 c2
+  let act2 ← boolAnd activeAny ok2
+  let (v2, r2) ← condUnconsHash proj params act2 r1.hash
+  -- Hop 3
+  let c3 ← isEqual r2.tag (.const Tag.envCons)
+  let need3 ← boolAnd ok2 (1 - is2)
+  let ok3 ← boolAnd need3 c3
+  let act3 ← boolAnd activeAny ok3
+  let (v3, r3) ← condUnconsHash proj params act3 r2.hash
+  -- Validity (`varOk` is a sum of 4 pairwise-disjoint booleans)
+  let ok0 ← boolAnd is0 c0
+  let ok1Hit ← boolAnd is1 ok1
+  let ok2Hit ← boolAnd is2 ok2
+  let varOk := ok0 + ok1Hit + ok2Hit + ok3
+  let lookupOk ← boolAnd contIsLookup varOk
+  let activeLookupOk ← boolAnd activeLookup lookupOk
+  -- Shared 5th Poseidon perm: either open `cont` (`Tag.lookupCtrl` at `idx < 4`) or hash `(env, cont)` (`Tag.var` at `idx ≥ 4`).
+  let activeLookupContUnpack ← boolAnd activeLookupOk isLt4
   let (savedEnv, origCont, lkContH) ←
     condUnconsOrHash proj params activeLookupContUnpack cont.hash env cont
   let lkContNew : Ptr (Lin VestaFp) := ⟨.const Tag.lookupCont, lkContH⟩
+  let foundVal ← caseSelectPtr [(is0, v0), (is1, v1), (is2, v2), (is3, v3)]
+  let decIdxCtrl : Ptr (Lin VestaFp) := ⟨.const Tag.lookupCtrl, ctrl.hash - .const (VestaFp.ofNat 4)⟩
   -- Tag.var output
-  let varCtrl ← selectPtr idxIsZero headVal decIdxCtrl
-  let varEnv ← selectPtr idxIsZero env restEnv
-  let varCont ← selectPtr idxIsZero cont lkContNew
-  let varOut : StepOut (Lin VestaFp) := ⟨varCtrl, varEnv, varCont, 1 - envIsCons⟩
-  -- Tag.lookupCtrl output
-  let lkCtrl ← selectPtr idxIsZero headVal decIdxCtrl
-  let lkEnv ← selectPtr idxIsZero savedEnv restEnv
-  let lkCont ← selectPtr idxIsZero origCont cont
-  let lookupOut : StepOut (Lin VestaFp) := ⟨lkCtrl, lkEnv, lkCont, 1 - lookupOk⟩
+  let varCtrl ← selectPtr isLt4 foundVal decIdxCtrl
+  let varEnv ← selectPtr isLt4 env r3
+  let varCont ← selectPtr isLt4 cont lkContNew
+  let varOut : StepOut (Lin VestaFp) := ⟨varCtrl, varEnv, varCont, 1 - varOk⟩
+  -- Tag.lookupCtrl output (shares `varCtrl`)
+  let lkEnv ← selectPtr isLt4 savedEnv r3
+  let lkCont ← selectPtr isLt4 origCont cont
+  let lookupOut : StepOut (Lin VestaFp) := ⟨varCtrl, lkEnv, lkCont, 1 - lookupOk⟩
   pure (varOut, lookupOut)
 
 /-! ## Compound Expression Rules (`stepCompoundExpr`) -/

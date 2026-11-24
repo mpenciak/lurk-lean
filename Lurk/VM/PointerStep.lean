@@ -279,27 +279,60 @@ def ptrStep (store : Store) (st : PtrState) : Except String (PtrState × Store) 
       | none => .ok (PtrState.errorState, store)
     else
       .ok (PtrState.errorState, store)
-  -- Rule 3: Variable lookup start
+  -- Rule 3: Variable lookup start (4-hop)
   else if st.ctrl.tag == Tag.var then
     if st.env.tag == Tag.envCons then do
-      let (v, restEnv) ← unpair store "var.envCons" st.env
-      if st.ctrl.hash == 0 then
-        .ok (⟨v, st.env, st.cont⟩, store)
-      else
-        let (lkCont, store1) := store.internPair Tag.lookupCont st.env st.cont
-        .ok (⟨⟨Tag.lookupCtrl, st.ctrl.hash - 1⟩, restEnv, lkCont⟩, store1)
+      let (v0, r0) ← unpair store "var.envCons0" st.env
+      if st.ctrl.hash == VestaFp.ofNat 0 then
+        .ok (⟨v0, st.env, st.cont⟩, store)
+      else if r0.tag == Tag.envCons then do
+        let (v1, r1) ← unpair store "var.envCons1" r0
+        if st.ctrl.hash == VestaFp.ofNat 1 then
+          .ok (⟨v1, st.env, st.cont⟩, store)
+        else if r1.tag == Tag.envCons then do
+          let (v2, r2) ← unpair store "var.envCons2" r1
+          if st.ctrl.hash == VestaFp.ofNat 2 then
+            .ok (⟨v2, st.env, st.cont⟩, store)
+          else if r2.tag == Tag.envCons then do
+            let (v3, r3) ← unpair store "var.envCons3" r2
+            if st.ctrl.hash == VestaFp.ofNat 3 then
+              .ok (⟨v3, st.env, st.cont⟩, store)
+            else
+              let (lkCont, store1) := store.internPair Tag.lookupCont st.env st.cont
+              .ok (⟨⟨Tag.lookupCtrl, st.ctrl.hash - VestaFp.ofNat 4⟩, r3, lkCont⟩, store1)
+          else .ok (PtrState.errorState, store)
+        else .ok (PtrState.errorState, store)
+      else .ok (PtrState.errorState, store)
     else
       .ok (PtrState.errorState, store)
-  -- Rule 4: Variable lookup hop
+  -- Rule 4: Variable lookup hop (4-hop)
   else if st.ctrl.tag == Tag.lookupCtrl then
     if st.cont.tag == Tag.lookupCont then
       if st.env.tag == Tag.envCons then do
-        let (v, restEnv) ← unpair store "lookup.envCons" st.env
-        if st.ctrl.hash == 0 then do
+        let (v0, r0) ← unpair store "lookup.envCons0" st.env
+        if st.ctrl.hash == VestaFp.ofNat 0 then do
           let (savedEnv, origCont) ← unpair store "lookupCont" st.cont
-          .ok (⟨v, savedEnv, origCont⟩, store)
-        else
-          .ok (⟨⟨Tag.lookupCtrl, st.ctrl.hash - 1⟩, restEnv, st.cont⟩, store)
+          .ok (⟨v0, savedEnv, origCont⟩, store)
+        else if r0.tag == Tag.envCons then do
+          let (v1, r1) ← unpair store "lookup.envCons1" r0
+          if st.ctrl.hash == VestaFp.ofNat 1 then do
+            let (savedEnv, origCont) ← unpair store "lookupCont" st.cont
+            .ok (⟨v1, savedEnv, origCont⟩, store)
+          else if r1.tag == Tag.envCons then do
+            let (v2, r2) ← unpair store "lookup.envCons2" r1
+            if st.ctrl.hash == VestaFp.ofNat 2 then do
+              let (savedEnv, origCont) ← unpair store "lookupCont" st.cont
+              .ok (⟨v2, savedEnv, origCont⟩, store)
+            else if r2.tag == Tag.envCons then do
+              let (v3, r3) ← unpair store "lookup.envCons3" r2
+              if st.ctrl.hash == VestaFp.ofNat 3 then do
+                let (savedEnv, origCont) ← unpair store "lookupCont" st.cont
+                .ok (⟨v3, savedEnv, origCont⟩, store)
+              else
+                .ok (⟨⟨Tag.lookupCtrl, st.ctrl.hash - VestaFp.ofNat 4⟩, r3, st.cont⟩, store)
+            else .ok (PtrState.errorState, store)
+          else .ok (PtrState.errorState, store)
+        else .ok (PtrState.errorState, store)
       else
         .ok (PtrState.errorState, store)
     else

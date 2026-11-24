@@ -115,14 +115,13 @@ theorems (`R4`).
   `StepSoundness.lean`. At `rc = 10`, step circuit is `52,340c` (`2.08×` smaller than `lurk-beta`'s
   `109,127c`) and 668 steps prove in 68 cycles in **`18.83 s`** (`28.18 ms/step`, **12.8× faster**
   than the `242.1 s` baseline).
-- **F5. Reduce VM step count (`1.97×` gap: `668` Lean steps vs. `339` `lurk-beta` frames).**
-  - *Scope*: `Lurk/Lang/{AST,Elaborate,CEK}.lean`, `Lurk/VM/{Tag,Store,PointerStep,StepCircuit}.lean`,
-    and `proofs/LurkProofs/{Lang,VM}/*` *(coordinate with `F2`; touches core semantics)*.
-  - *Baseline*: `fib-3` `137` vs. `66`, `go-base-10-1` `124` vs. `53`, `func-comm` `30` vs. `24`,
-    `minroot-vdf-1` `147` vs. `88`, `sha256-mix-1` `230` vs. `108`.
-  - *Levers*: eliminate currying overhead for multi-arg calls / `let` bindings, accelerate de Bruijn
-    variable lookups (multi-hop or grouped frames), and fuse continuation push/pop transitions where
-    net total prover work (`steps × constraints/step`) decreases.
+- **F5. Reduce VM step count (`F5a` 4-hop variable lookup DONE, `RG-116`, `I35`: `668 → 535` steps, `-19.9%`; further AST uncurrying / continuation fusion deferred).**
+  - *Done (`F5a`)*: upgraded `CEK.step?`, `ptrStep`, and `stepVarLookup` to 4-hop variable lookup
+    (`fib-3` `137 → 113`, `go-base-10-1` `124 → 92`, `func-comm` `30 → 30`, `minroot-vdf-1`
+    `147 → 123`, `sha256-mix-1` `230 → 177`), cutting `rc = 10` cycles `68 → 56` and total proving
+    `10.02 s → 8.89 s` while preserving `D55`–`D58` and `BigStep`.
+  - *Remaining optional levers*: multi-arg AST uncurrying (would revisit `D55`) or continuation
+    push/pop fusion if further step reduction is needed.
 - **F6. ~~Accelerate setup `ppDigest`~~ (DONE, `RG-106`, `D63`):** switched `computePPDigest` to
   pure-Lean parallel SHA-256 tree hash binding `arity`, shapes, and full commitment keys (`23,520 ms
   → 87.43 ms`, **269× faster**; total Lurk setup `24.64 s → 1.19 s`).

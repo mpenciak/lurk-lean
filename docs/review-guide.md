@@ -29,6 +29,23 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-116] Upgrade CEK, pointer VM, and step circuit to 4-hop variable lookup (F5a: 668 → 535 steps) (2026-11-23)
+
+- **4-hop variable lookup semantics & pointer VM (`Lurk/Lang/CEK.lean`, `Lurk/VM/PointerStep.lean`)**:
+  Verify rules 3/4 resolve `idx ∈ {0, 1, 2, 3}` in 1 step without allocating `Cont.lookup`, and
+  advance 4 `envCons` cells per step for `idx ≥ 4`, preserving `D55`–`D58` and leaving the
+  inductive `BigStep` relation unchanged (benchmark steps `668 → 535`, `-19.9%`).
+- **4-hop `stepVarLookup` circuit (`Lurk/VM/StepCircuit.lean`)**: Verify 4 progressively gated
+  `condUnconsHash` slots + 1 shared `condUnconsOrHash` slot with zero-`toBits` index dispatch
+  (`isZero` + `isEqual` against `1, 2, 3`; `lurkStepCircuit` `5,234c → 6,132c`, still `1.79×`
+  smaller than `lurk-beta`'s `10,973c`, `0 blowupWarnings`), reducing `rc = 1` proving `49.8 s →
+  40.3 s` and `rc = 10` proving `10.02 s → 8.89 s` (**27.2× faster** than baseline).
+- **Updated formal proofs (`proofs/LurkProofs/Lang/BigStep.lean`, `proofs/LurkProofs/VM/{StepRules,StepSoundness}.lean`, `docs/open-questions.md` `I35`)**:
+  Verify `BigStep` `.var`/`.lookup` adequacy via `Nat.strongRecOn`, `fourHop_resolve` /
+  `VarLookupStoreReady` (`∀ k < 4, st.env.drop k = v :: vs → storeHasPair ...`), and unchanged
+  top-level `lurkStep_compile_sound`/`complete`/`lurkMultiStep_compile_sound`/`complete`/`BigStep`
+  theorem signatures (4,355 jobs, zero `sorry`, zero warnings, standard Lean axioms only).
+
 ## [RG-115] Pre-pack Pedersen generator bases for zero-repack MSM commitments (F3/E6) (2026-11-23)
 
 - **Pre-packed base MSM (`Lurk/Curve/MSM.lean`, `Lurk/Curve/Pedersen.lean`)**: Verify `packBases`,

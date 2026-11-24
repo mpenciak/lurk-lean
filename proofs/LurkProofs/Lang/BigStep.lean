@@ -362,9 +362,12 @@ private theorem step?_nonStop_expr (co : CommOracle) (e : Expr) (env : Env) (k :
         | .terminal | .error => some ⟨.expr (.val v), env, k⟩
       | .var idx =>
         match idx, env with
-        | 0, v :: _ => some ⟨.expr (.val v), env, k⟩
-        | idx' + 1, _ :: restEnv => some ⟨.lookup idx', restEnv, .lookup env k⟩
-        | _, [] => some State.errorState
+        | 0, v0 :: _ => some ⟨.expr (.val v0), env, k⟩
+        | 1, _ :: v1 :: _ => some ⟨.expr (.val v1), env, k⟩
+        | 2, _ :: _ :: v2 :: _ => some ⟨.expr (.val v2), env, k⟩
+        | 3, _ :: _ :: _ :: v3 :: _ => some ⟨.expr (.val v3), env, k⟩
+        | idx' + 4, _ :: _ :: _ :: _ :: rest4 => some ⟨.lookup idx', rest4, .lookup env k⟩
+        | _, _ => some State.errorState
       | .lam body => some ⟨.expr (.val (.closure body env)), env, k⟩
       | .letrec fnBody body => some ⟨.expr body, .recClosure fnBody env :: env, k⟩
       | .app fnE argE => some ⟨.expr fnE, env, .arg argE env k⟩
@@ -384,37 +387,45 @@ private theorem step?_nonStop_expr (co : CommOracle) (e : Expr) (env : Env) (k :
 private theorem lookup_ok_steps {co : CommOracle} {idx : Nat} {env savedEnv : Env}
     {v : Val} {k : Cont} (hget : env[idx]? = some v) :
     ∃ n, CEK.Steps co n ⟨.lookup idx, env, .lookup savedEnv k⟩ ⟨.expr (.val v), savedEnv, k⟩ := by
-  induction idx generalizing env with
-  | zero =>
-    cases env with
-    | nil => simp at hget
-    | cons x rest =>
-      simp only [List.getElem?_cons_zero] at hget
-      cases hget
+  induction idx using Nat.strongRecOn generalizing env with
+  | ind idx ih =>
+    match idx, env with
+    | 0, x :: _ =>
+      simp only [List.getElem?_cons_zero] at hget; cases hget
       exact ⟨1, CEK.Steps.single rfl⟩
-  | succ idx' ih =>
-    cases env with
-    | nil => simp at hget
-    | cons _ rest =>
+    | 1, _ :: x :: _ =>
+      simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hget; cases hget
+      exact ⟨1, CEK.Steps.single rfl⟩
+    | 2, _ :: _ :: x :: _ =>
+      simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hget; cases hget
+      exact ⟨1, CEK.Steps.single rfl⟩
+    | 3, _ :: _ :: _ :: x :: _ =>
+      simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hget; cases hget
+      exact ⟨1, CEK.Steps.single rfl⟩
+    | idx' + 4, _ :: _ :: _ :: _ :: rest4 =>
       simp only [List.getElem?_cons_succ] at hget
-      obtain ⟨n, hn⟩ := ih hget
+      obtain ⟨n, hn⟩ := ih idx' (by omega) hget
       exact ⟨n + 1, CEK.Steps.step rfl hn⟩
+    | _, [] | _ + 1, [_] | _ + 2, [_, _] | _ + 3, [_, _, _] =>
+      simp at hget
 
 private theorem lookup_err_steps {co : CommOracle} {idx : Nat} {env savedEnv : Env}
     {k : Cont} (hget : env[idx]? = none) :
     ∃ n, CEK.Steps co n ⟨.lookup idx, env, .lookup savedEnv k⟩ State.errorState := by
-  induction idx generalizing env with
-  | zero =>
-    cases env with
-    | nil => exact ⟨1, CEK.Steps.single rfl⟩
-    | cons _ _ => simp at hget
-  | succ idx' ih =>
-    cases env with
-    | nil => exact ⟨1, CEK.Steps.single rfl⟩
-    | cons _ rest =>
+  induction idx using Nat.strongRecOn generalizing env with
+  | ind idx ih =>
+    match idx, env with
+    | 0, _ :: _ => simp at hget
+    | 1, _ :: _ :: _ => simp at hget
+    | 2, _ :: _ :: _ :: _ => simp at hget
+    | 3, _ :: _ :: _ :: _ :: _ => simp at hget
+    | idx' + 4, _ :: _ :: _ :: _ :: rest4 =>
       simp only [List.getElem?_cons_succ] at hget
-      obtain ⟨n, hn⟩ := ih hget
+      obtain ⟨n, hn⟩ := ih idx' (by omega) hget
       exact ⟨n + 1, CEK.Steps.step rfl hn⟩
+    | _, [] | _ + 1, [_] | _ + 2, [_, _] | _ + 3, [_, _, _] =>
+      refine ⟨1, CEK.Steps.single ?_⟩
+      simp only [CEK.step?]; try (split <;> first | rfl | omega | (exfalso; simp_all))
 
 /-- Generalized forward adequacy over any non-terminal, non-error continuation `k`. -/
 theorem BigStep.toCEK_cont {co : CommOracle} {env : Env} {e : Expr} {r : Result}
@@ -429,42 +440,46 @@ theorem BigStep.toCEK_cont {co : CommOracle} {env : Env} {e : Expr} {r : Result}
     exact ⟨0, env, CEK.Steps.refl _⟩
   | @var_ok env idx v hget =>
     intro k hk1 hk2
-    cases idx with
-    | zero =>
-      cases env with
-      | nil => simp at hget
-      | cons x rest =>
-        simp only [List.getElem?_cons_zero] at hget
-        cases hget
-        refine ⟨1, v :: rest, CEK.Steps.single ?_⟩
-        rw [step?_nonStop_expr co _ _ k hk1 hk2]
-    | succ idx' =>
-      cases env with
-      | nil => simp at hget
-      | cons x rest =>
-        simp only [List.getElem?_cons_succ] at hget
-        obtain ⟨n, hn⟩ := lookup_ok_steps (co := co) (savedEnv := x :: rest) (k := k) hget
-        refine ⟨n + 1, x :: rest, CEK.Steps.step ?_ hn⟩
-        rw [step?_nonStop_expr co _ _ k hk1 hk2]
+    match idx, env with
+    | 0, x :: rest =>
+      simp only [List.getElem?_cons_zero] at hget; cases hget
+      refine ⟨1, v :: rest, CEK.Steps.single ?_⟩
+      rw [step?_nonStop_expr co _ _ k hk1 hk2]
+    | 1, x0 :: x1 :: rest =>
+      simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hget; cases hget
+      refine ⟨1, x0 :: v :: rest, CEK.Steps.single ?_⟩
+      rw [step?_nonStop_expr co _ _ k hk1 hk2]
+    | 2, x0 :: x1 :: x2 :: rest =>
+      simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hget; cases hget
+      refine ⟨1, x0 :: x1 :: v :: rest, CEK.Steps.single ?_⟩
+      rw [step?_nonStop_expr co _ _ k hk1 hk2]
+    | 3, x0 :: x1 :: x2 :: x3 :: rest =>
+      simp only [List.getElem?_cons_succ, List.getElem?_cons_zero] at hget; cases hget
+      refine ⟨1, x0 :: x1 :: x2 :: v :: rest, CEK.Steps.single ?_⟩
+      rw [step?_nonStop_expr co _ _ k hk1 hk2]
+    | idx' + 4, x0 :: x1 :: x2 :: x3 :: rest4 =>
+      simp only [List.getElem?_cons_succ] at hget
+      obtain ⟨n, hn⟩ := lookup_ok_steps (co := co) (savedEnv := x0 :: x1 :: x2 :: x3 :: rest4) (k := k) hget
+      refine ⟨n + 1, x0 :: x1 :: x2 :: x3 :: rest4, CEK.Steps.step ?_ hn⟩
+      rw [step?_nonStop_expr co _ _ k hk1 hk2]
+    | _, [] | _ + 1, [_] | _ + 2, [_, _] | _ + 3, [_, _, _] =>
+      simp at hget
   | @var_err env idx hget =>
     intro k hk1 hk2
-    cases idx with
-    | zero =>
-      cases env with
-      | nil =>
-        refine ⟨1, CEK.Steps.single ?_⟩
-        rw [step?_nonStop_expr co _ _ k hk1 hk2]
-      | cons _ _ => simp at hget
-    | succ idx' =>
-      cases env with
-      | nil =>
-        refine ⟨1, CEK.Steps.single ?_⟩
-        rw [step?_nonStop_expr co _ _ k hk1 hk2]
-      | cons x rest =>
-        simp only [List.getElem?_cons_succ] at hget
-        obtain ⟨n, hn⟩ := lookup_err_steps (co := co) (savedEnv := x :: rest) (k := k) hget
-        refine ⟨n + 1, CEK.Steps.step ?_ hn⟩
-        rw [step?_nonStop_expr co _ _ k hk1 hk2]
+    match idx, env with
+    | 0, _ :: _ => simp at hget
+    | 1, _ :: _ :: _ => simp at hget
+    | 2, _ :: _ :: _ :: _ => simp at hget
+    | 3, _ :: _ :: _ :: _ :: _ => simp at hget
+    | idx' + 4, x0 :: x1 :: x2 :: x3 :: rest4 =>
+      simp only [List.getElem?_cons_succ] at hget
+      obtain ⟨n, hn⟩ := lookup_err_steps (co := co) (savedEnv := x0 :: x1 :: x2 :: x3 :: rest4) (k := k) hget
+      refine ⟨n + 1, CEK.Steps.step ?_ hn⟩
+      rw [step?_nonStop_expr co _ _ k hk1 hk2]
+    | _, [] | _ + 1, [_] | _ + 2, [_, _] | _ + 3, [_, _, _] =>
+      refine ⟨1, CEK.Steps.single ?_⟩
+      rw [step?_nonStop_expr co _ _ k hk1 hk2]
+      dsimp only; try (split <;> first | rfl | omega | (exfalso; simp_all))
   | lam env body =>
     intro k hk1 hk2
     refine ⟨1, env, CEK.Steps.single ?_⟩
@@ -761,15 +776,14 @@ private theorem CEK.step?_preserves_valid {co : CommOracle} {s1 s2 : State}
         | terminal => exact absurd rfl hinner.ne_terminal
         | error => exact absurd rfl hinner.ne_error
       | var idx =>
-        cases idx with
-        | zero =>
-          cases env with
-          | nil => cases hstep; exact Or.inr (Or.inl rfl)
-          | cons _ _ => cases hstep; exact Or.inr (Or.inr hinner)
-        | succ _ =>
-          cases env with
-          | nil => cases hstep; exact Or.inr (Or.inl rfl)
-          | cons _ _ => cases hstep; exact Or.inr (Or.inr hinner)
+        dsimp only at hstep
+        split at hstep <;> cases hstep
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inl rfl)
       | lam _ => cases hstep; exact Or.inr (Or.inr hinner)
       | letrec _ _ => cases hstep; exact Or.inr (Or.inr hinner)
       | app _ _ => cases hstep; exact Or.inr (Or.inr hinner)
@@ -783,15 +797,13 @@ private theorem CEK.step?_preserves_valid {co : CommOracle} {s1 s2 : State}
       | error => exact absurd rfl hinner.ne_error
       | lookup savedEnv origCont =>
         simp only [CEK.step?] at hstep
-        cases idx with
-        | zero =>
-          cases env with
-          | nil => cases hstep; exact Or.inr (Or.inl rfl)
-          | cons _ _ => cases hstep; exact Or.inr (Or.inr hinner)
-        | succ _ =>
-          cases env with
-          | nil => cases hstep; exact Or.inr (Or.inl rfl)
-          | cons _ _ => cases hstep; exact Or.inr (Or.inr hinner)
+        split at hstep <;> cases hstep
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inr hinner)
+        · exact Or.inr (Or.inl rfl)
       | _ =>
         simp only [CEK.step?] at hstep
         cases hstep
@@ -994,24 +1006,26 @@ theorem StateBigStep.of_step {co : CommOracle} {s1 s2 : State} {rOut : Result}
         | terminal => exact absurd rfl hinner.ne_terminal
         | error => exact absurd rfl hinner.ne_error
       | var idx =>
-        cases idx with
-        | zero =>
-          cases env with
-          | nil =>
-            cases hstep; cases hs2
-            exact ⟨.err, BigStep.var_err rfl, ContBigStep.err_prop hinner.ne_terminal⟩
-          | cons v rest =>
-            cases hstep
-            exact ⟨.val v, BigStep.var_ok rfl, StateBigStep.inner_val hinner hs2⟩
-        | succ idx' =>
-          cases env with
-          | nil =>
-            cases hstep; cases hs2
-            exact ⟨.err, BigStep.var_err rfl, ContBigStep.err_prop hinner.ne_terminal⟩
-          | cons x rest =>
-            cases hstep
-            obtain ⟨rMid, hVar, hk'⟩ := hs2
-            exact ⟨rMid, hVar.var_cons_succ, hk'⟩
+        dsimp only at hstep
+        split at hstep
+        · cases hstep; exact ⟨.val _, BigStep.var_ok rfl, StateBigStep.inner_val hinner hs2⟩
+        · cases hstep; exact ⟨.val _, BigStep.var_ok rfl, StateBigStep.inner_val hinner hs2⟩
+        · cases hstep; exact ⟨.val _, BigStep.var_ok rfl, StateBigStep.inner_val hinner hs2⟩
+        · cases hstep; exact ⟨.val _, BigStep.var_ok rfl, StateBigStep.inner_val hinner hs2⟩
+        · cases hstep
+          obtain ⟨rMid, hVar, hk'⟩ := hs2
+          exact ⟨rMid, hVar.var_cons_succ.var_cons_succ.var_cons_succ.var_cons_succ, hk'⟩
+        · rename_i hne0 hne1 hne2 hne3 hne4
+          cases hstep; cases hs2
+          have hnone : env[idx]? = none := by
+            match idx, env with
+            | 0, _ :: _ => exact False.elim (hne0 _ _ rfl rfl)
+            | 1, _ :: _ :: _ => exact False.elim (hne1 _ _ _ rfl rfl)
+            | 2, _ :: _ :: _ :: _ => exact False.elim (hne2 _ _ _ _ rfl rfl)
+            | 3, _ :: _ :: _ :: _ :: _ => exact False.elim (hne3 _ _ _ _ _ rfl rfl)
+            | _ + 4, _ :: _ :: _ :: _ :: _ => exact False.elim (hne4 _ _ _ _ _ _ rfl rfl)
+            | _, [] | _ + 1, [_] | _ + 2, [_, _] | _ + 3, [_, _, _] => rfl
+          exact ⟨.err, BigStep.var_err hnone, ContBigStep.err_prop hinner.ne_terminal⟩
       | lam body =>
         cases hstep
         exact ⟨.val (.closure body env), BigStep.lam env body, StateBigStep.inner_val hinner hs2⟩
@@ -1090,24 +1104,25 @@ theorem StateBigStep.of_step {co : CommOracle} {s1 s2 : State} {rOut : Result}
       | error => exact absurd rfl hinner.ne_error
       | lookup savedEnv origCont =>
         simp only [CEK.step?] at hstep
-        cases idx with
-        | zero =>
-          cases env with
-          | nil =>
-            cases hstep; cases hs2
-            exact ⟨.err, BigStep.var_err rfl, ContBigStep.err_prop (ContIsInner.ne_terminal (k := origCont) hinner)⟩
-          | cons v rest =>
-            cases hstep
-            exact ⟨.val v, BigStep.var_ok rfl, StateBigStep.inner_val (k := origCont) hinner hs2⟩
-        | succ idx' =>
-          cases env with
-          | nil =>
-            cases hstep; cases hs2
-            exact ⟨.err, BigStep.var_err rfl, ContBigStep.err_prop (ContIsInner.ne_terminal (k := origCont) hinner)⟩
-          | cons x rest =>
-            cases hstep
-            obtain ⟨rMid, hVar, hk'⟩ := hs2
-            exact ⟨rMid, hVar.var_cons_succ, hk'⟩
+        split at hstep
+        · cases hstep; exact ⟨.val _, BigStep.var_ok rfl, StateBigStep.inner_val (k := origCont) hinner hs2⟩
+        · cases hstep; exact ⟨.val _, BigStep.var_ok rfl, StateBigStep.inner_val (k := origCont) hinner hs2⟩
+        · cases hstep; exact ⟨.val _, BigStep.var_ok rfl, StateBigStep.inner_val (k := origCont) hinner hs2⟩
+        · cases hstep; exact ⟨.val _, BigStep.var_ok rfl, StateBigStep.inner_val (k := origCont) hinner hs2⟩
+        · cases hstep
+          obtain ⟨rMid, hVar, hk'⟩ := hs2
+          exact ⟨rMid, hVar.var_cons_succ.var_cons_succ.var_cons_succ.var_cons_succ, hk'⟩
+        · rename_i hne0 hne1 hne2 hne3 hne4
+          cases hstep; cases hs2
+          have hnone : env[idx]? = none := by
+            match idx, env with
+            | 0, _ :: _ => exact False.elim (hne0 _ _ rfl rfl)
+            | 1, _ :: _ :: _ => exact False.elim (hne1 _ _ _ rfl rfl)
+            | 2, _ :: _ :: _ :: _ => exact False.elim (hne2 _ _ _ _ rfl rfl)
+            | 3, _ :: _ :: _ :: _ :: _ => exact False.elim (hne3 _ _ _ _ _ rfl rfl)
+            | _ + 4, _ :: _ :: _ :: _ :: _ => exact False.elim (hne4 _ _ _ _ _ _ rfl rfl)
+            | _, [] | _ + 1, [_] | _ + 2, [_, _] | _ + 3, [_, _, _] => rfl
+          exact ⟨.err, BigStep.var_err hnone, ContBigStep.err_prop (ContIsInner.ne_terminal (k := origCont) hinner)⟩
       | _ =>
         simp only [CEK.step?] at hstep
         cases hstep
@@ -1483,15 +1498,14 @@ private theorem step?_terminal_has_val {co : CommOracle} {s1 s2 : State}
         | terminal => exact absurd rfl hinner.ne_terminal
         | error => exact absurd rfl hinner.ne_error
       | var idx =>
-        cases idx with
-        | zero =>
-          cases env with
-          | nil => cases hstep; cases hTerm2
-          | cons _ _ => cases hstep; exact absurd hTerm2 hinner.ne_terminal
-        | succ _ =>
-          cases env with
-          | nil => cases hstep; cases hTerm2
-          | cons _ _ => cases hstep; cases hTerm2
+        dsimp only at hstep
+        split at hstep <;> cases hstep
+        · exact absurd hTerm2 hinner.ne_terminal
+        · exact absurd hTerm2 hinner.ne_terminal
+        · exact absurd hTerm2 hinner.ne_terminal
+        · exact absurd hTerm2 hinner.ne_terminal
+        · cases hTerm2
+        · cases hTerm2
       | lam _ => cases hstep; exact absurd hTerm2 hinner.ne_terminal
       | letrec _ _ => cases hstep; exact absurd hTerm2 hinner.ne_terminal
       | app _ _ => cases hstep; cases hTerm2
@@ -1505,15 +1519,13 @@ private theorem step?_terminal_has_val {co : CommOracle} {s1 s2 : State}
       | error => exact absurd rfl hinner.ne_error
       | lookup savedEnv origCont =>
         simp only [CEK.step?] at hstep
-        cases idx with
-        | zero =>
-          cases env with
-          | nil => cases hstep; cases hTerm2
-          | cons _ _ => cases hstep; exact absurd hTerm2 (ContIsInner.ne_terminal (k := origCont) hinner)
-        | succ _ =>
-          cases env with
-          | nil => cases hstep; cases hTerm2
-          | cons _ _ => cases hstep; cases hTerm2
+        split at hstep <;> cases hstep
+        · exact absurd hTerm2 (ContIsInner.ne_terminal (k := origCont) hinner)
+        · exact absurd hTerm2 (ContIsInner.ne_terminal (k := origCont) hinner)
+        · exact absurd hTerm2 (ContIsInner.ne_terminal (k := origCont) hinner)
+        · exact absurd hTerm2 (ContIsInner.ne_terminal (k := origCont) hinner)
+        · cases hTerm2
+        · cases hTerm2
       | _ =>
         simp only [CEK.step?] at hstep
         cases hstep; cases hTerm2

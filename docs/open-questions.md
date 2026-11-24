@@ -49,6 +49,10 @@ None currently awaiting confirmation. Earlier proposals P1 to P8 were confirmed 
   packs bases/scalars in parallel into flat `ByteArray`s (read via `USize` `ByteArray.uget` with
   zero atomic RC traffic), mutates 16-`UInt64` `FlatXYZZ` buckets in-place via `Array.modify`, and
   uses L2-resident windows (`c = 12` at `2^14`, `c = 13` with 3 sub-window splits at `n ≥ 32768`).
+- **I35. 4-hop variable lookup in `CEK.step?` / `ptrStep` / `stepVarLookup` with `VarLookupStoreReady` (Implemented, not reviewed, 2026-11-23; implements F5a).**
+  Rules 3/4 resolve `idx ∈ {0..3}` in one step (advancing 4 `envCons` cells per step for `idx ≥ 4`)
+  with zero-`toBits` index dispatch, preserving `D55`–`D58` and the `BigStep` relation while
+  extending `VarLookupStoreReady` to cover the first 4 `envCons` cells (`668 → 535` steps, `-19.9%`).
 
 Earlier choices I1 to I18 were confirmed as D22 to D39, I19 to I21
 were confirmed as D46 to D48, and I22 to I27 were confirmed/resolved as D61 to D66 (see

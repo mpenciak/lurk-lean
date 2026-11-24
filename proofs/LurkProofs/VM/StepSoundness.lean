@@ -269,18 +269,13 @@ theorem cek_step?_preserves_wf_shortSyms {co : Lang.CommOracle} (hCoWF : CommOra
       | error => exact absurd rfl hstop.2
       | lookup savedEnv origCont =>
         simp only [Lang.CEK.step?] at hstep
-        cases idx with
-        | zero =>
-          cases sEnv with
-          | nil => cases hstep; exact ⟨state_errorState_wf, state_errorState_ss⟩
-          | cons v vs => cases hstep; exact ⟨⟨hwEnv.1, hwK.1, hwK.2⟩, ⟨hsEnv.1, hsK.1, hsK.2⟩⟩
-        | succ idx' =>
-          cases sEnv with
-          | nil => cases hstep; exact ⟨state_errorState_wf, state_errorState_ss⟩
-          | cons v vs =>
-            cases hstep
-            exact ⟨⟨Nat.lt_trans (Nat.lt_succ_self idx') hwCtrl, hwEnv.2, hwK⟩,
-              ⟨trivial, hsEnv.2, hsK⟩⟩
+        split at hstep <;> cases hstep
+        · exact ⟨⟨hwEnv.1, hwK.1, hwK.2⟩, ⟨hsEnv.1, hsK.1, hsK.2⟩⟩
+        · exact ⟨⟨hwEnv.2.1, hwK.1, hwK.2⟩, ⟨hsEnv.2.1, hsK.1, hsK.2⟩⟩
+        · exact ⟨⟨hwEnv.2.2.1, hwK.1, hwK.2⟩, ⟨hsEnv.2.2.1, hsK.1, hsK.2⟩⟩
+        · exact ⟨⟨hwEnv.2.2.2.1, hwK.1, hwK.2⟩, ⟨hsEnv.2.2.2.1, hsK.1, hsK.2⟩⟩
+        · exact ⟨⟨Nat.lt_trans (by omega) hwCtrl, hwEnv.2.2.2.2, hwK⟩, ⟨trivial, hsEnv.2.2.2.2, hsK⟩⟩
+        · exact ⟨state_errorState_wf, state_errorState_ss⟩
       | _ =>
         simp only [Lang.CEK.step?] at hstep
         cases hstep
@@ -347,27 +342,25 @@ theorem cek_step?_preserves_wf_shortSyms {co : Lang.CommOracle} (hCoWF : CommOra
           exact ⟨state_errorState_wf, state_errorState_ss⟩
       | var idx =>
         have hstep' : Lang.CEK.step? co ⟨.expr (.var idx), sEnv, k⟩ =
-            match idx, sEnv with
-            | 0, v :: _ => some ⟨.expr (.val v), sEnv, k⟩
-            | idx' + 1, _ :: restEnv => some ⟨.lookup idx', restEnv, .lookup sEnv k⟩
-            | _, [] => some Lang.State.errorState := by
+            match (generalizing := false) idx, sEnv with
+            | 0, v0 :: _ => some ⟨.expr (.val v0), sEnv, k⟩
+            | 1, _ :: v1 :: _ => some ⟨.expr (.val v1), sEnv, k⟩
+            | 2, _ :: _ :: v2 :: _ => some ⟨.expr (.val v2), sEnv, k⟩
+            | 3, _ :: _ :: _ :: v3 :: _ => some ⟨.expr (.val v3), sEnv, k⟩
+            | idx' + 4, _ :: _ :: _ :: _ :: rest4 => some ⟨.lookup idx', rest4, .lookup sEnv k⟩
+            | _, _ => some Lang.State.errorState := by
           cases k with
           | terminal => exact absurd rfl hstop.1
           | error => exact absurd rfl hstop.2
-          | _ => cases idx <;> cases sEnv <;> rfl
+          | _ => rfl
         rw [hstep'] at hstep
-        cases idx with
-        | zero =>
-          cases sEnv with
-          | nil => cases hstep; exact ⟨state_errorState_wf, state_errorState_ss⟩
-          | cons v vs => cases hstep; exact ⟨⟨hwEnv.1, hwEnv, hwK⟩, ⟨hsEnv.1, hsEnv, hsK⟩⟩
-        | succ idx' =>
-          cases sEnv with
-          | nil => cases hstep; exact ⟨state_errorState_wf, state_errorState_ss⟩
-          | cons v vs =>
-            cases hstep
-            exact ⟨⟨Nat.lt_trans (Nat.lt_succ_self idx') hwCtrl, hwEnv.2, hwEnv, hwK⟩,
-              ⟨trivial, hsEnv.2, hsEnv, hsK⟩⟩
+        split at hstep <;> cases hstep
+        · exact ⟨⟨hwEnv.1, hwEnv, hwK⟩, ⟨hsEnv.1, hsEnv, hsK⟩⟩
+        · exact ⟨⟨hwEnv.2.1, hwEnv, hwK⟩, ⟨hsEnv.2.1, hsEnv, hsK⟩⟩
+        · exact ⟨⟨hwEnv.2.2.1, hwEnv, hwK⟩, ⟨hsEnv.2.2.1, hsEnv, hsK⟩⟩
+        · exact ⟨⟨hwEnv.2.2.2.1, hwEnv, hwK⟩, ⟨hsEnv.2.2.2.1, hsEnv, hsK⟩⟩
+        · exact ⟨⟨Nat.lt_trans (by omega) hwCtrl, hwEnv.2.2.2.2, hwEnv, hwK⟩, ⟨trivial, hsEnv.2.2.2.2, hsEnv, hsK⟩⟩
+        · exact ⟨state_errorState_wf, state_errorState_ss⟩
       | lam body =>
         have hstep' : Lang.CEK.step? co ⟨.expr (.lam body), sEnv, k⟩ =
             some ⟨.expr (.val (.closure body sEnv)), sEnv, k⟩ := by
@@ -2074,6 +2067,51 @@ end StepValCont
 
 section LurkStepBody
 
+private theorem stepVarLookup_varOk_isBool (x c0 c1 c2 c3 : VestaFp)
+    (hc0 : IsBool c0) (hc1 : IsBool c1) (hc2 : IsBool c2) (hc3 : IsBool c3) :
+    let i0 : VestaFp := if x = 0 then 1 else 0
+    let i1 : VestaFp := if x = VestaFp.ofNat 1 then 1 else 0
+    let i2 : VestaFp := if x = VestaFp.ofNat 2 then 1 else 0
+    let n1 : VestaFp := if c0 = 1 ∧ 1 - i0 = 1 then 1 else 0
+    let o1 : VestaFp := if n1 = 1 ∧ c1 = 1 then 1 else 0
+    let n2 : VestaFp := if o1 = 1 ∧ 1 - i1 = 1 then 1 else 0
+    let o2 : VestaFp := if n2 = 1 ∧ c2 = 1 then 1 else 0
+    let n3 : VestaFp := if o2 = 1 ∧ 1 - i2 = 1 then 1 else 0
+    let o3 : VestaFp := if n3 = 1 ∧ c3 = 1 then 1 else 0
+    let o0 : VestaFp := if i0 = 1 ∧ c0 = 1 then 1 else 0
+    let o1h : VestaFp := if i1 = 1 ∧ o1 = 1 then 1 else 0
+    let o2h : VestaFp := if i2 = 1 ∧ o2 = 1 then 1 else 0
+    IsBool (o0 + o1h + o2h + o3) := by
+  have h01 : (0 : VestaFp) ≠ VestaFp.ofNat 1 := by
+    have : VestaFp.ofNat 0 ≠ VestaFp.ofNat 1 :=
+      vestaFp_ofNat_ne_of_lt (by decide) (by decide) (by omega)
+    exact this
+  have h02 : (0 : VestaFp) ≠ VestaFp.ofNat 2 := by
+    have : VestaFp.ofNat 0 ≠ VestaFp.ofNat 2 :=
+      vestaFp_ofNat_ne_of_lt (by decide) (by decide) (by omega)
+    exact this
+  have h12 : VestaFp.ofNat 1 ≠ VestaFp.ofNat 2 :=
+    vestaFp_ofNat_ne_of_lt (by decide) (by decide) (by omega)
+  by_cases h0 : x = 0
+  · subst h0; rcases hc0 with rfl | rfl <;> simp [h01, h02, IsBool]
+  · by_cases h1 : x = VestaFp.ofNat 1
+    · subst h1; rcases hc0 with rfl | rfl <;> rcases hc1 with rfl | rfl <;> simp [h0, h12, IsBool]
+    · by_cases h2 : x = VestaFp.ofNat 2
+      · subst h2; rcases hc0 with rfl | rfl <;> rcases hc1 with rfl | rfl <;> rcases hc2 with rfl | rfl <;>
+          simp [h0, h1, IsBool]
+      · rcases hc0 with rfl | rfl <;> rcases hc1 with rfl | rfl <;> rcases hc2 with rfl | rfl <;>
+          rcases hc3 with rfl | rfl <;> simp [h0, h1, h2, IsBool]
+
+private theorem bind_skip_sound {F H α β : Type} [PrimeField F]
+    {c : Circuit F H α} {f : α → Circuit F H β} {P : β → Prop}
+    {n : Nat} {env : Env F}
+    (hc : ConstraintsHold env ((Bind.bind c f).ops n))
+    (hcont : ∀ (a : α) (m : Nat), ConstraintsHold env ((f a).ops m) → P ((f a).output m)) :
+    P ((Bind.bind c f).output n) := by
+  rw [Circuit.constraintsHold_bind_eq] at hc
+  rw [Circuit.output_bind_eq]
+  exact hcont _ _ hc.2
+
 private theorem stepVarLookup_isErr_isBool {H : Type} (proj : H → Store) (n : Nat) (env : Env VestaFp)
     (activeVar activeLookup : Lin VestaFp) (ctrl envPtr cont : Ptr (Lin VestaFp))
     (hc : ConstraintsHold env ((stepVarLookup proj activeVar activeLookup ctrl envPtr cont).ops n)) :
@@ -2083,21 +2121,95 @@ private theorem stepVarLookup_isErr_isBool {H : Type} (proj : H → Store) (n : 
   simp only [constraintsHold_scope, output_scope] at hc ⊢
   let P : StepOut (Lin VestaFp) × StepOut (Lin VestaFp) → Prop := fun res =>
     IsBool (res.1.isErr.eval env) ∧ IsBool (res.2.isErr.eval env)
-  refine bind_sound_step (P := P) (x := (envPtr.tag, .const Tag.envCons))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun envIsCons _ henvIsCons hc => ?_
   refine bind_sound_step (P := P) (x := (cont.tag, .const Tag.lookupCont))
-    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun contIsLookup _ hcontIsLookup hc => ?_
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial
+    fun contIsLookup _ hcontIsLookup hc => ?_
   refine bind_sound_step (P := P) (x := ctrl.hash)
-    (isZero_sound (F := VestaFp) (H := H)) hc trivial fun idxIsZero _ _ hc => ?_
-  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at henvIsCons hcontIsLookup
-  have henvB : IsBool (envIsCons.eval env) := by rw [henvIsCons]; exact isBool_ite_eq _ _
-  have hcontB : IsBool (contIsLookup.eval env) := by rw [hcontIsLookup]; exact isBool_ite_eq _ _
-  refine bind_sound_step (P := P) (x := (contIsLookup, envIsCons))
-    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hcontB, henvB⟩ fun lookupOk _ hlookupOk hc => ?_
+    (isZero_sound (F := VestaFp) (H := H)) hc trivial fun is0 _ his0 hc => ?_
+  refine bind_sound_step (P := P) (x := (ctrl.hash, .const (VestaFp.ofNat 1)))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun is1 _ his1 hc => ?_
+  refine bind_sound_step (P := P) (x := (ctrl.hash, .const (VestaFp.ofNat 2)))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun is2 _ his2 hc => ?_
+  refine bind_skip_sound (P := P) hc fun _ _ hc => ?_ -- is3
+  refine bind_skip_sound (P := P) hc fun _ _ hc => ?_ -- activeLookupContOk
+  simp only [isEqualSpec, isZeroSpec, evalShape_both, evalShape_single, Lin.eval_const]
+    at hcontIsLookup his0 his1 his2
+  have hcontB : IsBool (contIsLookup.eval env) := by rw [hcontIsLookup]; split_ifs <;> simp [IsBool]
+  have his0B : IsBool (is0.eval env) := by rw [his0]; split_ifs <;> simp [IsBool]
+  have his1B : IsBool (is1.eval env) := by rw [his1]; split_ifs <;> simp [IsBool]
+  have his2B : IsBool (is2.eval env) := by rw [his2]; split_ifs <;> simp [IsBool]
+  -- Hop 0
+  refine bind_sound_step (P := P) (x := (envPtr.tag, .const Tag.envCons))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun c0 _ hc0 hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hc0
+  have hc0B : IsBool (c0.eval env) := by rw [hc0]; split_ifs <;> simp [IsBool]
+  refine bind_skip_sound (P := P) hc fun _ _ hc => ?_ -- act0
+  refine bind_skip_sound (P := P) hc fun ⟨_, r0⟩ _ hc => ?_ -- condUnconsHash 0
+  -- Hop 1
+  refine bind_sound_step (P := P) (x := (r0.tag, .const Tag.envCons))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun c1 _ hc1 hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hc1
+  have hc1B : IsBool (c1.eval env) := by rw [hc1]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (c0, 1 - is0))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hc0B, by simpa [Lin.eval_sub, Lin.eval_one] using isBool_one_sub his0B⟩
+    fun need1 _ hneed1 hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_one] at hneed1
+  have hneed1B : IsBool (need1.eval env) := by rw [hneed1]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (need1, c1))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hneed1B, hc1B⟩ fun ok1 _ hok1 hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hok1
+  have hok1B : IsBool (ok1.eval env) := by rw [hok1]; split_ifs <;> simp [IsBool]
+  refine bind_skip_sound (P := P) hc fun _ _ hc => ?_ -- act1
+  refine bind_skip_sound (P := P) hc fun ⟨_, r1⟩ _ hc => ?_ -- condUnconsHash 1
+  -- Hop 2
+  refine bind_sound_step (P := P) (x := (r1.tag, .const Tag.envCons))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun c2 _ hc2 hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hc2
+  have hc2B : IsBool (c2.eval env) := by rw [hc2]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (ok1, 1 - is1))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hok1B, by simpa [Lin.eval_sub, Lin.eval_one] using isBool_one_sub his1B⟩
+    fun need2 _ hneed2 hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_one] at hneed2
+  have hneed2B : IsBool (need2.eval env) := by rw [hneed2]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (need2, c2))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hneed2B, hc2B⟩ fun ok2 _ hok2 hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hok2
+  have hok2B : IsBool (ok2.eval env) := by rw [hok2]; split_ifs <;> simp [IsBool]
+  refine bind_skip_sound (P := P) hc fun _ _ hc => ?_ -- act2
+  refine bind_skip_sound (P := P) hc fun ⟨_, r2⟩ _ hc => ?_ -- condUnconsHash 2
+  -- Hop 3
+  refine bind_sound_step (P := P) (x := (r2.tag, .const Tag.envCons))
+    (isEqual_verified.implements.sound (F := VestaFp) (H := H)) hc trivial fun c3 _ hc3 hc => ?_
+  simp only [isEqualSpec, evalShape_both, evalShape_single, Lin.eval_const] at hc3
+  have hc3B : IsBool (c3.eval env) := by rw [hc3]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (ok2, 1 - is2))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hok2B, by simpa [Lin.eval_sub, Lin.eval_one] using isBool_one_sub his2B⟩
+    fun need3 _ hneed3 hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single, Lin.eval_sub, Lin.eval_one] at hneed3
+  have hneed3B : IsBool (need3.eval env) := by rw [hneed3]; split_ifs <;> simp [IsBool]
+  refine bind_sound_step (P := P) (x := (need3, c3))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hneed3B, hc3B⟩ fun ok3 _ hok3 hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hok3
+  refine bind_skip_sound (P := P) hc fun _ _ hc => ?_ -- act3
+  refine bind_skip_sound (P := P) hc fun ⟨_, _⟩ _ hc => ?_ -- condUnconsHash 3
+  -- Validity
+  refine bind_sound_step (P := P) (x := (is0, c0))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨his0B, hc0B⟩ fun ok0 _ hok0 hc => ?_
+  refine bind_sound_step (P := P) (x := (is1, ok1))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨his1B, hok1B⟩ fun ok1Hit _ hok1Hit hc => ?_
+  refine bind_sound_step (P := P) (x := (is2, ok2))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨his2B, hok2B⟩ fun ok2Hit _ hok2Hit hc => ?_
+  simp only [boolAndSpec, evalShape_both, evalShape_single] at hok0 hok1Hit hok2Hit
+  have hvarOkB : IsBool ((ok0 + ok1Hit + ok2Hit + ok3).eval env) := by
+    simp only [Lin.eval_add, hok0, hok1Hit, hok2Hit, hok3, hneed3, hok2, hneed2, hok1, hneed1,
+      his0, his1, his2]
+    exact stepVarLookup_varOk_isBool _ _ _ _ _ hc0B hc1B hc2B hc3B
+  refine bind_sound_step (P := P) (x := (contIsLookup, ok0 + ok1Hit + ok2Hit + ok3))
+    (boolAnd_sound (F := VestaFp) (H := H)) hc ⟨hcontB, hvarOkB⟩ fun lookupOk _ hlookupOk _ => ?_
   simp only [boolAndSpec, evalShape_both, evalShape_single] at hlookupOk
   have hlkOkB : IsBool (lookupOk.eval env) := by rw [hlookupOk]; split_ifs <;> simp [IsBool]
   simp only [P, Circuit.output_bind_eq, Circuit.output_pure, Lin.eval_sub, Lin.eval_one]
-  exact ⟨isBool_one_sub henvB, isBool_one_sub hlkOkB⟩
+  exact ⟨isBool_one_sub hvarOkB, isBool_one_sub hlkOkB⟩
 
 private theorem stepCompoundExpr_isErr_zero {H : Type} (proj : H → Store) (n : Nat) (env : Env VestaFp)
     (s0 s1 s2 s3 s4 s5 s6 : Lin VestaFp) (ctrl envPtr cont : Ptr (Lin VestaFp)) :
@@ -3482,7 +3594,8 @@ private theorem cek_steps_terminal_has_val {co : Lang.CommOracle} {N : Nat} {s1 
             | terminal => cases hinner
             | error => cases hinner
             | _ =>
-              cases idx <;> cases sEnv <;> simp only [Lang.CEK.step?] at hstep <;> cases hstep <;>
+              simp only [Lang.CEK.step?] at hstep
+              split at hstep <;> cases hstep <;>
                 first | exact Or.inr (Or.inl rfl) | exact Or.inr (Or.inr hinner)
           | lam _ | letrec _ _ | app _ _ | let_ _ _ | if_ _ _ _ | unop _ _ | binop _ _ _ =>
             cases k with
@@ -3494,7 +3607,8 @@ private theorem cek_steps_terminal_has_val {co : Lang.CommOracle} {N : Nat} {s1 
           | terminal => cases hinner
           | error => cases hinner
           | lookup _ _ =>
-            cases idx <;> cases sEnv <;> simp only [Lang.CEK.step?] at hstep <;> cases hstep <;>
+            simp only [Lang.CEK.step?] at hstep
+            split at hstep <;> cases hstep <;>
               first | exact Or.inr (Or.inl rfl) | exact Or.inr (Or.inr hinner)
           | _ => simp only [Lang.CEK.step?] at hstep; cases hstep; exact Or.inr (Or.inl rfl)
     have hTerm' : sb.cont = .terminal → ∃ v, sb.control = .expr (.val v) := by
@@ -3540,8 +3654,8 @@ private theorem cek_steps_terminal_has_val {co : Lang.CommOracle} {N : Nat} {s1 
             | terminal => cases hinner
             | error => cases hinner
             | _ =>
-              cases idx <;> cases sEnv <;> simp only [Lang.CEK.step?] at hstep <;> cases hstep <;>
-                ((try dsimp only at hbt); cases hbt)
+              simp only [Lang.CEK.step?] at hstep
+              split at hstep <;> cases hstep <;> ((try dsimp only at hbt); cases hbt)
           | lam _ | letrec _ _ | app _ _ | let_ _ _ | if_ _ _ _ | unop _ _ | binop _ _ _ =>
             cases k with
             | terminal => cases hinner
@@ -3552,13 +3666,11 @@ private theorem cek_steps_terminal_has_val {co : Lang.CommOracle} {N : Nat} {s1 
           | terminal => cases hinner
           | error => cases hinner
           | lookup _ k' =>
-            cases idx with
-            | zero =>
-              cases sEnv with
-              | nil => simp only [Lang.CEK.step?] at hstep; cases hstep; cases hbt
-              | cons _ _ => simp only [Lang.CEK.step?] at hstep; cases hstep; dsimp only at hbt; cases hbt; simp [Lang.ContIsInner] at hinner
-            | succ _ =>
-              cases sEnv <;> simp only [Lang.CEK.step?] at hstep <;> cases hstep <;> cases hbt
+            simp only [Lang.CEK.step?] at hstep
+            split at hstep <;> cases hstep <;>
+              first
+                | (dsimp only at hbt; cases hbt; simp [Lang.ContIsInner] at hinner)
+                | cases hbt
           | _ => simp only [Lang.CEK.step?] at hstep; cases hstep; cases hbt
     exact ih hvalid' hTerm'
 

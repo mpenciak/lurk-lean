@@ -152,9 +152,14 @@ Chronological log of sessions that changed the design.
   `scalarMulBitsFast` (`Curve`), shrinking `cycleNovaNIFSVerifyCheckedCompact` `22,652c → 11,104c`
   (`-51.0%`) and total Nova folding overhead `59,009c → 35,217c` (`-23,792c`, `-40.3%`) with all
   `Spec`/`AssertSpec`/`GadgetCausal`/`Verified` proofs preserved (zero `sorry`, standard axioms).
-- 2026-11-23. Landed `E6` (`RG-114`, `I33`–`I34`): branchless `Limbs4` reduction, dedicated
+- 2026-11-23. Landed `E6` (`RG-114`–`RG-115`, `I33`–`I34`): branchless `Limbs4` reduction, dedicated
   `montSqr`, 4-bit sliding-window `inv`/`sqrt` addition chains (`inv` `6.73 → 4.91 µs`, `sqrt`
   `10.8 → 7.4 µs`), flat 12-`UInt64` `Jacobian` (`1.10×–1.14×` Rust), and zero-alloc `ByteArray` +
-  `FlatXYZZ` parallel Pippenger MSM (beating Rust `pasta_curves` sequentially at all sizes and
-  reaching `23.24 ms` quiet vs. Rust `rayon` `26.33 ms` at `2^16`, **2.57× faster**), preserving all
-  `PastaField.lean` proofs.
+  `FlatXYZZ` parallel Pippenger MSM + pre-packed `GeneratorParams.packedBases` (beating Rust
+  `pasta_curves` sequentially at all sizes and reaching `23.24 ms` quiet vs. Rust `rayon` `26.33 ms`
+  at `2^16`, **2.57× faster**), preserving all `PastaField.lean` proofs.
+- 2026-11-23. Landed `F5a` (`RG-116`, `I35`): verified 4-hop variable lookup in `CEK.step?`,
+  `ptrStep`, and `stepVarLookup` (`Lurk/Lang/CEK.lean`, `Lurk/VM/{PointerStep,StepCircuit}.lean`,
+  `proofs/LurkProofs/{Lang/BigStep,VM/StepRules,VM/StepSoundness}.lean`), cutting total benchmark
+  steps `668 → 535` (`-19.9%`) and `rc = 10` proving to `8.89 s` (`27.2×` faster than the `242.1 s`
+  baseline) while preserving `D55`–`D58` and the `BigStep` relation.

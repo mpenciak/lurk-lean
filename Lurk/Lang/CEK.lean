@@ -386,20 +386,26 @@ def step? (co : CommOracle) (s : State) : Option State :=
         | .error => some State.errorState
       | .lookup _ _ => some State.errorState
       | .terminal | .error => some s
-    -- Rule 3: Variable lookup start
+    -- Rule 3: Variable lookup start (4-hop: idx ∈ {0,1,2,3} resolves in 1 step; idx ≥ 4 advances 4 cells)
     | .expr (.var idx) =>
       match idx, s.env with
-      | 0, v :: _ => some ⟨.expr (.val v), s.env, s.cont⟩
-      | idx' + 1, _ :: restEnv => some ⟨.lookup idx', restEnv, .lookup s.env s.cont⟩
-      | _, [] => some State.errorState
-    -- Rule 4: Variable lookup hop
+      | 0, v0 :: _ => some ⟨.expr (.val v0), s.env, s.cont⟩
+      | 1, _ :: v1 :: _ => some ⟨.expr (.val v1), s.env, s.cont⟩
+      | 2, _ :: _ :: v2 :: _ => some ⟨.expr (.val v2), s.env, s.cont⟩
+      | 3, _ :: _ :: _ :: v3 :: _ => some ⟨.expr (.val v3), s.env, s.cont⟩
+      | idx' + 4, _ :: _ :: _ :: _ :: rest4 => some ⟨.lookup idx', rest4, .lookup s.env s.cont⟩
+      | _, _ => some State.errorState
+    -- Rule 4: Variable lookup hop (4-hop)
     | .lookup idx =>
       match s.cont with
       | .lookup savedEnv origCont =>
         match idx, s.env with
-        | 0, v :: _ => some ⟨.expr (.val v), savedEnv, origCont⟩
-        | idx' + 1, _ :: restEnv => some ⟨.lookup idx', restEnv, s.cont⟩
-        | _, [] => some State.errorState
+        | 0, v0 :: _ => some ⟨.expr (.val v0), savedEnv, origCont⟩
+        | 1, _ :: v1 :: _ => some ⟨.expr (.val v1), savedEnv, origCont⟩
+        | 2, _ :: _ :: v2 :: _ => some ⟨.expr (.val v2), savedEnv, origCont⟩
+        | 3, _ :: _ :: _ :: v3 :: _ => some ⟨.expr (.val v3), savedEnv, origCont⟩
+        | idx' + 4, _ :: _ :: _ :: _ :: rest4 => some ⟨.lookup idx', rest4, s.cont⟩
+        | _, _ => some State.errorState
       | _ => some State.errorState
     -- Rule 5: Compound expression steps
     | .expr (.lam body) => some ⟨.expr (.val (.closure body s.env)), s.env, s.cont⟩
