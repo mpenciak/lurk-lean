@@ -486,6 +486,29 @@ def run : IO Nat := do
     (e2eC.check () (#[(e2eX1 : Pasta.PallasScalar), (e2eR : Pasta.PallasScalar),
       (e2eX2 : Pasta.PallasScalar)] ++ e2eExp.limbs.toArray)).isEmpty
 
+  -- AUD-35: compile-time parameter guards on limbsMulAddModGrouped
+  expect "AUD-35 guard: limbsMulAddModGrouped rejects k = 0 (1 ≤ k violated)"
+    (isCompileError ((limbsMulAddModGrouped (F := Pasta.PallasScalar) (H := Unit) (k := 0)
+      64 66 ⟨#v[]⟩ (pubLimbs 0 0) (pubLimbs 0 0) (pubLimbs 0 0)).compile 0))
+  expect "AUD-35 guard: limbsMulAddModGrouped rejects w = 0 (1 ≤ w violated)"
+    (isCompileError ((limbsMulAddModGrouped (F := Pasta.PallasScalar) (H := Unit) (k := 2)
+      0 2 ⟨#v[0, 0]⟩ (pubLimbs 2 0) (pubLimbs 2 2) (pubLimbs 2 4)).compile 6))
+  expect "AUD-35 guard: limbsMulAddModGrouped rejects k * 2^w > 2^cw (k=4, w=64, cw=65)"
+    (isCompileError ((limbsMulAddModGrouped (F := Pasta.PallasScalar) (H := Unit) (k := 4)
+      64 65 pLimbs (pubLimbs 4 0) (pubLimbs 4 4) (pubLimbs 4 8)).compile 12))
+  expect "AUD-35 guard: limbsMulAddModGrouped rejects 2^(2*w + cw + 3) > modulus (even when 2^w ≤ modulus)"
+    (isCompileError ((limbsMulAddModGrouped (F := Fp 101) (H := Unit) (k := 2)
+      2 3 (natToLimbs 2 2 5) (pubLimbs 2 0) (pubLimbs 2 2) (pubLimbs 2 4)).compile 6))
+  expect "AUD-35 guard (Pasta): limbsMulAddModGrouped rejects 2^(2*85 + 87 + 3) > Pasta.q"
+    (isCompileError ((limbsMulAddModGrouped (F := Pasta.PallasScalar) (H := Unit) (k := 4)
+      85 87 (natToLimbs 4 85 Pasta.p) (pubLimbs 4 0) (pubLimbs 4 4) (pubLimbs 4 8)).compile 12))
+  expect "AUD-35 guard: limbsMulAddModGrouped rejects zero modulus"
+    (isCompileError ((limbsMulAddModGrouped (F := Pasta.PallasScalar) (H := Unit) (k := 4)
+      64 66 (natToLimbs 4 64 0) (pubLimbs 4 0) (pubLimbs 4 4) (pubLimbs 4 8)).compile 12))
+  expect "AUD-35 guard: limbsMulAddModGrouped rejects out-of-range modulus limb"
+    (isCompileError ((limbsMulAddModGrouped (F := Pasta.PallasScalar) (H := Unit) (k := 2)
+      4 6 ⟨#v[((16 : Nat) : Pasta.PallasScalar), 0]⟩ (pubLimbs 2 0) (pubLimbs 2 2) (pubLimbs 2 4)).compile 6))
+
   failed.get
 
 end Tests.GadgetsNonNative

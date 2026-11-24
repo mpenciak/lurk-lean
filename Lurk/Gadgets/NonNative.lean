@@ -639,9 +639,10 @@ For Pasta (`k = 4, w = 64, cw = 66`): ~845 constraints (vs ~4,300–5,000 for `l
 @[specialize] def limbsMulAddModGrouped (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
     (x₁ r x₂ : Limbs k (Lin F)) : Circuit F H (Limbs k (Lin F)) :=
   scope "limbsMulAddModGrouped" do
-    guard (limbsBoundedBool w mLimbs && limbsToNat w mLimbs != 0 &&
-        2 ^ w ≤ PrimeField.modulus F)
-      s!"limbsMulAddModGrouped: invalid modulus limbs or 2^{w} > modulus {PrimeField.modulus F}"
+    guard (1 ≤ k && 1 ≤ w && k * 2 ^ w ≤ 2 ^ cw &&
+        2 ^ (2 * w + cw + 3) ≤ PrimeField.modulus F &&
+        limbsBoundedBool w mLimbs && limbsToNat w mLimbs != 0)
+      s!"limbsMulAddModGrouped: invalid parameters (k={k}, w={w}, cw={cw}, modulus={PrimeField.modulus F}) or invalid modulus limbs"
     let mNat := limbsToNat w mLimbs
     let bkNat := (2 ^ w) ^ k
     let qLoVec ← allocN k fun _ env =>

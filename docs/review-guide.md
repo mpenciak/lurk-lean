@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-126] Enforce parameter guards in limbsMulAddModGrouped and document scalarMulBitsFast precondition (AUD-35) (2026-11-24)
+
+- **Build-time parameter guards (`Lurk/Gadgets/NonNative.lean`, `limbsMulAddModGrouped`)**: Verify
+  the build-time `guard` now directly enforces `1 ≤ k`, `1 ≤ w`, `k * 2^w ≤ 2^cw`, and
+  `2^(2*w + cw + 3) ≤ PrimeField.modulus F` alongside modulus limb bounds (D16/AUD-4 pattern), with
+  7 negative compile-guard tests in `Tests/GadgetsNonNative.lean`.
+- **Unconditional soundness (`proofs/LurkProofs/Gadgets/NonNative.lean`, `limbsMulAddModGrouped_sound`)**:
+  Verify soundness now holds unconditionally with zero external numeric or limb hypotheses, and
+  `limbsMulAddModGrouped_complete` / `limbsMulAddModFast_implements` discharge cleanly with standard
+  axioms only.
+- **Precondition documentation (`Lurk/Gadgets/Curve.lean`, `scalarMulBitsFastWith`, `scalarMulBitsFast`)**:
+  Verify the docstrings prominently document the `onCurve b inp.point` + canonical infinity
+  precondition (`scalarMulBitsOnCurveSpec b`) required to avoid off-curve / non-canonical-infinity
+  divergence from `scalarMulBitsGadget`.
+
 ## [RG-125] Add per-step blinding salt r_i / r_next to IVC state hashes (AUD-18 / D62) (2026-11-24)
 
 - **State hash salt absorption (`Lurk/Nova/AugmentedGadgets.lean`, `IVCStateHashInput.r`, `ivcStateHashAbsorbCount`, `ivcStateHashFullWith`, `ivcStateHashFullGadgetWith`)**:

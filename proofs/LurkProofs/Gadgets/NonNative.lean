@@ -3528,19 +3528,21 @@ private theorem mulAddSuperColCarryAux_complete {w cw k : Nat}
       FieldModel.cast_toNat] at hcast_eq
     linear_combination hcast_eq
 
-theorem limbsMulAddModGrouped_sound {w cw k : Nat} {mLimbs : Limbs k F}
-    (hk1 : 1 ≤ k) (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw)
-    (hmod : 2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F)
-    (hmBd : limbsBounded w mLimbs) :
+theorem limbsMulAddModGrouped_sound {w cw k : Nat} {mLimbs : Limbs k F} :
     (limbsMulAddModSpec (F := F) (H := H) w mLimbs).Sound
       (fun inp => limbsMulAddModGrouped w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
   intro n env inp hpre hc
   simp only [limbsMulAddModSpec, evalShape_both] at hpre ⊢
-  have hw : 2 ^ w ≤ FieldModel.modulus F :=
-    Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
-  by_cases hguard : (limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0) &&
-      decide (2 ^ w ≤ FieldModel.modulus F)) = true
-  · circuit_simp [limbsMulAddModGrouped, hguard] at hc ⊢
+  by_cases hguard : (decide (1 ≤ k) && decide (1 ≤ w) && decide (k * 2 ^ w ≤ 2 ^ cw) &&
+      decide (2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F) &&
+      limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0)) = true
+  · have hparts := hguard
+    simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at hparts
+    obtain ⟨⟨⟨⟨⟨hk1, hw1⟩, hcw⟩, hmod⟩, hmBool⟩, _hmNe0⟩ := hparts
+    have hmBd : limbsBounded w mLimbs := limbsBoundedBool_eq_true.mp hmBool
+    have hw : 2 ^ w ≤ FieldModel.modulus F :=
+      Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
+    circuit_simp [limbsMulAddModGrouped, hguard] at hc ⊢
     rcases hc with ⟨hcQLo, hcQHi, hcRem, hcCarry, hcP0, hcP1, hcFinal⟩
     set qLo : Limbs k (Lin F) := ⟨Vector.ofFn fun i : Fin k => Lin.var (.aux (n + i.val))⟩
     set qHi : Lin F := Lin.var (.aux (n + k))
@@ -3619,8 +3621,10 @@ theorem limbsMulAddModGrouped_sound {w cw k : Nat} {mLimbs : Limbs k F}
     rw [posSupWeightedSum_eq, negSupWeightedSum_eq] at hFullEq
     refine ⟨hRemCanon.1, ?_⟩
     rw [hFullEq, Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hRemCanon.2]
-  · have hgf : (limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0) &&
-        decide (2 ^ w ≤ FieldModel.modulus F)) = false := Bool.eq_false_iff.mpr hguard
+  · have hgf : (decide (1 ≤ k) && decide (1 ≤ w) && decide (k * 2 ^ w ≤ 2 ^ cw) &&
+        decide (2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F) &&
+        limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0)) = false :=
+      Bool.eq_false_iff.mpr hguard
     circuit_simp [limbsMulAddModGrouped, hgf] at hc
 
 theorem limbsMulAddModGrouped_complete {w cw k : Nat} {mLimbs : Limbs k F}
@@ -3635,8 +3639,10 @@ theorem limbsMulAddModGrouped_complete {w cw k : Nat} {mLimbs : Limbs k F}
     Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
   have hmBool : limbsBoundedBool w mLimbs = true := limbsBoundedBool_eq_true.mpr hmBd
   have hmNe0 : (limbsToNat w mLimbs != 0) = true := by simp [Nat.ne_of_gt hmPos]
-  have hguard : (limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0) &&
-      decide (2 ^ w ≤ FieldModel.modulus F)) = true := by simp [hmBool, hmNe0, hw]
+  have hguard : (decide (1 ≤ k) && decide (1 ≤ w) && decide (k * 2 ^ w ≤ 2 ^ cw) &&
+      decide (2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F) &&
+      limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0)) = true := by
+    simp [hk1, hw1, hcw, hmod, hmBool, hmNe0]
   circuit_simp [limbsMulAddModGrouped, hguard] at hh ⊢
   rcases hh with ⟨hhQLoAlloc, hhQHiAlloc, hhRemAlloc, hhQLo, hhQHi, hhRem, hhCarry, hhP0, hhP1, _⟩
   set x1Val := limbsToNat w (evalShape (In := Limbs k) env inp.1)
@@ -3792,7 +3798,7 @@ theorem limbsMulAddModFast_implements {w cw k : Nat} {mLimbs : Limbs k F}
   · constructor
     · intro n env inp hpre hc
       simp only [limbsMulAddModFast, hfast] at hc ⊢
-      exact limbsMulAddModGrouped_sound hfast.1 hw1 hcw hfast.2.2.2 hmBd n env inp hpre hc
+      exact limbsMulAddModGrouped_sound n env inp hpre hc
     · intro n h env inp hpre hadv hh
       simp only [limbsMulAddModFast, hfast] at hh ⊢
       exact limbsMulAddModGrouped_complete hfast.1 hw1 hcw hfast.2.2.2 hmBd hmPos n h env inp

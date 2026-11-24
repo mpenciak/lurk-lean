@@ -325,8 +325,16 @@ Processes `numWins` full 3-bit windows covering `bits[1 .. 3*numWins]`. -/
     let next ← add' (d3, term)
     scalarMulBitsOddWindowAux double' add' selectPt' bits tbl w (by omega) next
 
-/-- 3-bit signed odd-digit windowed scalar multiplication `[s] · p` for on-curve points `p` on
+/-- 3-bit signed odd-digit windowed scalar multiplication `[s] · p` for **on-curve** points `p` on
 `y² = x³ + b` (`b ≠ 0`, `3 < modulus F`).
+
+**Precondition (`scalarMulBitsOnCurveSpec b`, AUD-35)**: Unlike `scalarMulBitsWith` (which only
+requires boolean `p.isInf` and scalar bits), this gadget relies on the short-Weierstrass curve
+group law and canonical infinity `(0, 0, 1)`. Callers MUST enforce `onCurve b inp.point` (e.g., via
+`assertOnCurve b inp.point`, as `cycleNovaNIFSVerifyCheckedWith` does) and boolean scalar bits
+before calling this gadget; on off-curve inputs or non-canonical infinity `(x, y, 1)` with
+`(x, y) ≠ (0, 0)`, its output can disagree with `scalarMulBitsWith`.
+
 Uses `s = b_0 + 2 * s_hi = (2^{k-1} + Σ_{i=0}^{k-2} (2*b_{i+1} - 1) 2^i) - (1 - b_0)`,
 grouping `b_1..b_{k-1}` into 3-bit signed odd-digit windows over `{±P, ±3P, ±5P, ±7P}`.
 For `k < 4`, falls back to `scalarMulBitsWith`.
@@ -359,7 +367,13 @@ For `k = 128` with `pointDoubleCanonGadget`/`pointAddGadget`/`selectPointIn`: 2,
     else
       scalarMulBitsWith double' add' selectPt' inp
 
-/-- 3-bit signed odd-digit windowed scalar multiplication `[s] · p` for on-curve points.
+/-- 3-bit signed odd-digit windowed scalar multiplication `[s] · p` for **on-curve** points `p`
+with canonical infinity `(0, 0, 1)` (`scalarMulBitsOnCurveSpec b`, AUD-35).
+
+**Precondition**: Callers MUST ensure `onCurve b inp.point` (e.g., via `assertOnCurve b inp.point`
+on `y² = x³ + b` with `b ≠ 0` and `3 < modulus F`) and boolean scalar bits. On off-curve inputs or
+non-canonical infinity `(x, y, 1)` with `(x, y) ≠ (0, 0)`, `pointDoubleCanonGadget` and the signed
+window algebraic identity are not sound and will disagree with `scalarMulBitsGadget`.
 For `k = 128`: 2,400 constraints (vs 3,968 for `scalarMulBitsGadget`). -/
 @[specialize] def scalarMulBitsFast {k : Nat} (inp : ScalarMulInput k (Lin F)) :
     Circuit F H (CurvePoint (Lin F)) :=
