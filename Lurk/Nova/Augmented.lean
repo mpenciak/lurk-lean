@@ -73,8 +73,43 @@ def defaultCycleR1CSInstance {F : Type} [PrimeField F] (arity k : Nat) :
 
 /-! ## User Step Circuit Interface -/
 
+/-- Whether a linear combination `l` references any public-input variable `.var (.pub _)`. -/
+def linHasPub {F : Type} : Lin F → Bool
+  | .var (.pub _) => true
+  | .var (.aux _) => false
+  | .const _ => false
+  | .add a b | .sub a b => linHasPub a || linHasPub b
+  | .neg a | .scale _ a => linHasPub a
+
+/-- Whether a circuit operation references any public-input variable `.var (.pub _)`. -/
+def opHasPub {F H : Type} : Op F H → Bool
+  | .enforce a b c _ => linHasPub a || linHasPub b || linHasPub c
+  | .alloc _ | .allocN _ _ | .enter _ | .exit | .fail _ => false
+
 /-- A user IVC step computation `F : VestaFp^arity → VestaFp^arity` requiring no external prover
-advice (polymorphic in the circuit advice type `H`). -/
+advice (polymorphic in the circuit advice type `H`).
+
+### Dual-synthesis and relocatability contract (AUD-22)
+
+`PublicParams.setup` synthesizes `synthesize` **twice**:
+1. Standalone (`compiledStep`) at starting aux index `0` with `numPub = arity`, passing
+   `zi = PubShape.pubWires (T := Vec arity) 0` (`.var (.pub 0..arity-1)`).
+2. Embedded inside `primaryAugmentedBody` at starting aux index `n₀ > 0` with `numPub = 2`,
+   passing auxiliary wires `zi` where `.var (.pub 0..1)` are the augmented circuit's IVC state
+   hashes.
+
+Every `StepCircuit` MUST therefore satisfy:
+- **No raw `pubInput`**: when given `.aux`-only input wires `zi`, `synthesize` must not emit any
+  `.var (.pub _)` reference in any `Op.enforce` constraint or in any returned output `Lin`. All
+  state inputs must be read exclusively through `zi`.
+- **Relocatable causal witnesses**: every allocation generator `fun h env => ...` must be causal
+  (`GadgetCausal`) and independent of `env.pub` and absolute aux offsets (reading only `zi` and
+  previously allocated wires via `Lin.eval env`), so standalone `evalStep` and embedded synthesis
+  compute identical witnesses and outputs.
+
+The no-raw-`pubInput` syntactic condition is enforced at build time by
+`StepCircuitWithAdvice.validateNoPub` in `PublicParams.setupWithAdvice` and
+`compilePrimaryAugmented`. -/
 structure StepCircuit (arity : Nat) where
   /-- Synthesize one step of `F` in-circuit, mapping `z_i` to `z_{i+1}`. -/
   synthesize : ∀ {H : Type},
@@ -82,7 +117,23 @@ structure StepCircuit (arity : Nat) where
 
 /-- A user IVC step computation `F : VestaFp^arity → VestaFp^arity` that may read prover-side
 advice of type `UserH` via a projection `H → UserH` (for example, a Lurk VM step reading a
-content-addressed cons store). -/
+content-addressed cons store).
+
+### Dual-synthesis and relocatability contract (AUD-22)
+
+`PublicParams.setupWithAdvice` synthesizes `synthesize` both standalone (at aux offset `0` with
+`zi = pubWires 0`, `numPub = arity`) and embedded inside `primaryAugmentedBody` (at aux offset
+`n₀ > 0` with `.aux` input wires `zi` and `numPub = 2`). Implementations MUST satisfy:
+- **No raw `pubInput`**: when given `.aux`-only input wires `zi`, `synthesize` must not emit any
+  `.var (.pub _)` in its operations or output `Lin`s.
+- **Relocatable causal witnesses**: witness generators must be causal (`GadgetCausal`), depend on
+  prover advice only through the supplied `H → UserH` projection, and read wire values only via
+  `Lin.eval env` on `zi` and previously allocated wires (never inspecting `env.pub` or hardcoded
+  aux indices).
+
+The no-raw-`pubInput` check is enforced at setup/compile time by
+`StepCircuitWithAdvice.validateNoPub` (called in `PublicParams.setupWithAdvice` and
+`compilePrimaryAugmented`). -/
 structure StepCircuitWithAdvice (arity : Nat) (UserH : Type) where
   /-- Synthesize one step of `F` in-circuit, given a projection `H → UserH`. -/
   synthesize : ∀ {H : Type},
@@ -92,6 +143,25 @@ structure StepCircuitWithAdvice (arity : Nat) (UserH : Type) where
 def StepCircuit.withUnitAdvice {arity : Nat} (step : StepCircuit arity) :
     StepCircuitWithAdvice arity Unit where
   synthesize _ z := step.synthesize z
+
+/-- Validate at circuit build time that `step.synthesize` emits no raw `.var (.pub _)` references in
+any constraint or output `Lin` when synthesized on fresh `.aux` input wires (AUD-22). -/
+def StepCircuitWithAdvice.validateNoPub {arity : Nat} {UserH : Type}
+    (step : StepCircuitWithAdvice arity UserH) : Except String Unit :=
+  let dummyZi : Vector (Lin VestaFp) arity :=
+    Vector.ofFn fun i : Fin arity => .var (.aux i.val)
+  let (outWires, ops) := (step.synthesize id dummyZi).build arity
+  if ops.any opHasPub then
+    .error "StepCircuitWithAdvice.validateNoPub: step circuit references raw public input (.pub) in constraints"
+  else if outWires.toArray.any linHasPub then
+    .error "StepCircuitWithAdvice.validateNoPub: step circuit references raw public input (.pub) in output wires"
+  else
+    .ok ()
+
+/-- Validate at circuit build time that a pure `StepCircuit` emits no raw `.var (.pub _)` references
+when synthesized on fresh `.aux` input wires (AUD-22). -/
+def StepCircuit.validateNoPub {arity : Nat} (step : StepCircuit arity) : Except String Unit :=
+  step.withUnitAdvice.validateNoPub
 
 /-! ## Witness Allocation Helpers -/
 
@@ -242,10 +312,12 @@ def primaryAugmentedBody {arity : Nat} {UserH : Type}
     assertEq pubIO[1] secOut "secondary forwarded hash"
 
 /-- Compile the Primary augmented step circuit for a `StepCircuitWithAdvice` using tracked
-`PubShape` public-input allocation (`Vec 2`, D51). -/
+`PubShape` public-input allocation (`Vec 2`, D51), first validating that `step` emits no raw
+`.var (.pub _)` references when synthesized on `.aux` input wires (AUD-22). -/
 def compilePrimaryAugmented {arity : Nat} {UserH : Type}
     (step : StepCircuitWithAdvice arity UserH) :
-    Except String (Compiled VestaFp (PrimaryAdvice arity UserH)) :=
+    Except String (Compiled VestaFp (PrimaryAdvice arity UserH)) := do
+  step.validateNoPub
   compileWithPubShape (In := Vec 2) (primaryAugmentedBody step)
 
 /-- Compile the Primary augmented step circuit for a pure `StepCircuit` using tracked `PubShape`

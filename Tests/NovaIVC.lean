@@ -94,6 +94,25 @@ private def sqrtHintStep : StepCircuitWithAdvice 1 VestaFp where
     assertEq r2 z[0] "r^2 = z"
     pure #v[r + .const (VestaFp.ofNat 5)]
 
+/-- Buggy `StepCircuit 2` that illegally references raw `pubInput 0` in its output wires (AUD-22). -/
+private def buggyPubOutStep : StepCircuit 2 where
+  synthesize z := scope "buggyPubOutStep" do
+    let next ← materialize (z[0] + z[1]) "next"
+    pure #v[pubInput 0, next]
+
+/-- Buggy `StepCircuit 2` that illegally references raw `pubInput 1` in a constraint (AUD-22). -/
+private def buggyPubConstraintStep : StepCircuit 2 where
+  synthesize z := scope "buggyPubConstraintStep" do
+    assertEq (pubInput 1) z[1] "illegal raw pubInput reference"
+    pure z
+
+/-- Buggy `StepCircuitWithAdvice 2 VestaFp` referencing raw `pubInput 0` in a constraint (AUD-22). -/
+private def buggyPubAdviceStep : StepCircuitWithAdvice 2 VestaFp where
+  synthesize getHint z := scope "buggyPubAdviceStep" do
+    let r ← alloc fun h _ => getHint h
+    assertEq r (pubInput 0) "illegal raw pubInput in advice step"
+    pure #v[r, z[1]]
+
 private def nonZeroBlinding (stepIdx : Nat) : BlindingSchedule where
   rW1 := VestaFp.ofNat (0x10001 + stepIdx * 97)
   rT1 := VestaFp.ofNat (0x20003 + stepIdx * 131)
@@ -357,6 +376,23 @@ def run : IO Nat := do
      | .error _ => false)
   expect "IVC StepCircuitWithAdvice (neg): invalid prover advice rejected in proveStep"
     (isError (RecursiveSNARK.init ppSqrt z0Sqrt (VestaFp.ofNat 5) {}))
+
+  -- 7. AUD-22: Build-time rejection of step circuits using raw `pubInput`
+  expect "IVC (neg, AUD-22): PublicParams.setup rejects raw pubInput in output wires"
+    (match PublicParams.setup buggyPubOutStep with
+     | .error msg => (msg.splitOn ".pub").length > 1
+     | .ok _ => false)
+  expect "IVC (neg, AUD-22): PublicParams.setup rejects raw pubInput in constraints"
+    (match PublicParams.setup buggyPubConstraintStep with
+     | .error msg => (msg.splitOn ".pub").length > 1
+     | .ok _ => false)
+  expect "IVC (neg, AUD-22): PublicParams.setupWithAdvice rejects raw pubInput"
+    (match PublicParams.setupWithAdvice buggyPubAdviceStep with
+     | .error msg => (msg.splitOn ".pub").length > 1
+     | .ok _ => false)
+  expect "IVC (neg, AUD-22): compilePrimaryAugmentedPure rejects raw pubInput"
+    (isError (compilePrimaryAugmentedPure buggyPubOutStep) &&
+     isError (compilePrimaryAugmentedPure buggyPubConstraintStep))
 
   failed.get
 

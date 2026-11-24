@@ -133,12 +133,14 @@ def fromPrecomputed {arity : Nat} {UserH : Type}
   pure pp
 
 /-- Compile the Primary and Secondary augmented circuits using tracked public-input allocation
-(`compileWithPubShape (In := Vec 2)`, D51), derive both Pedersen commitment keys in parallel via
+(`compileWithPubShape (In := Vec 2)`, D51), validate that `step` emits no raw `.var (.pub _)`
+references on `.aux` inputs (AUD-22), derive both Pedersen commitment keys in parallel via
 `Task.spawn`, and compute the dual-field `PPDigest` binding `arity`, shapes, and commitment keys
 (D63). -/
 def setupWithAdvice {arity : Nat} {UserH : Type}
     (step : StepCircuitWithAdvice arity UserH) :
     Except String (PublicParams arity UserH) := do
+  step.validateNoPub
   let secTask : Task (Except String (Compiled PallasFp SecondaryAdvice)) :=
     Task.spawn fun _ => compileWithPubShape (In := Vec 2) secondaryAugmentedBody
   let stepTask : Task (Vector (Lin VestaFp) arity × Except String (Compiled VestaFp UserH)) :=

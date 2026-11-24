@@ -29,6 +29,20 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-124] Enforce StepCircuit no-raw-pubInput contract and define LawfulStepCircuit (AUD-22) (2026-11-24)
+
+- **Dual-synthesis contract & build-time `.pub`-free validation (`Lurk/Nova/Augmented.lean`, `Lurk/Nova/IVC.lean`)**:
+  Verify the documented dual-synthesis / relocatability / causality / no-raw-`pubInput` contract on
+  `StepCircuit` and `StepCircuitWithAdvice`, and `StepCircuitWithAdvice.validateNoPub` enforced in
+  both `compilePrimaryAugmented` and `PublicParams.setupWithAdvice` (rejecting any `.var (.pub _)`
+  in emitted ops or output `Lin`s when synthesized on fresh `.aux` wires), plus the 4 negative tests
+  in `Tests/NovaIVC.lean`.
+- **Formal `LawfulStepCircuit` specification (`proofs/LurkProofs/Nova/StepContract.lean`, `proofs/LurkProofs.lean`)**:
+  Verify `OpsNoPub`, `OpsAuxOnlyCausal`, `LawfulStepCircuit`, `validateNoPub_ok`,
+  `verified_standalone`, `verified_primary`, `compileStep_{sound,complete}_isSat`, and verified
+  instances `cubicStepCircuit_lawful` / `sqrtHintStepCircuit_lawful` capture index-relocatability
+  and causality cleanly with standard Lean axioms only.
+
 ## [RG-123] Enforce D39 cycle no-wrap step-count bound in RecursiveSNARK (AUD-20) (2026-11-24)
 
 - **Cycle no-wrap step-count guard (`Lurk/Nova/IVC.lean`, `RecursiveSNARK.verify`, `RecursiveSNARK.proveStep`)**:
