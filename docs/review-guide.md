@@ -29,6 +29,11 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-154] Update docs to close E8 CompressedSNARK milestone (2026-11-25)
+
+- **Design-doc closure (`docs/README.md`, `docs/TODO.md`, `docs/log.md`)**:
+  Verify `docs/README.md` (`Where things stand`, `Code layout`, `Files in this directory`, `1,786/1,786` `lake test` checks, `4,403` `proofs/` jobs), deletion of finished `E8a`–`E8e` items in `docs/TODO.md` (leaving `E9` and `F5`), and the `E8a`–`E8e` summary entry in `docs/log.md` (noting pending `I37` review).
+
 ## [RG-153] Add formal verification of Nova CompressedSNARK and Lurk claims (E8e) (2026-11-25)
 
 - **MSB-first MLE & Sumcheck proofs (`proofs/LurkProofs/Nova/MLE.lean`, `proofs/LurkProofs/Nova/Sumcheck.lean`)**:

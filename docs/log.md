@@ -206,3 +206,18 @@ Chronological log of sessions that changed the design.
   `proofs/` scope vs. `E9` probabilistic rewinding, and 33-byte point-compressed serialization +
   `LurkCompressedProof` + CLI `--compress` + `lurk-beta` benchmarks) and wrote the standalone
   implementation blueprint `docs/compressed-snark-design.md`.
+- 2026-11-25. Implemented, benchmarked, and formally verified the full Nova `CompressedSNARK`
+  milestone `E8` (`E8a`–`E8e`, commits `61d03fc`, `7bb268e`, `7d4d7b8`, `764eaaa`, `bc309d6`;
+  `RG-149`–`RG-153`): SHA-256 `ByteTranscript`, MSB-first `EqPoly`/`MLE`, and compressed degree-2/3
+  `Sumcheck` (`61d03fc`); `ipaKeySize` setup keys, `U_ipa` domain tags, and blinded Schnorr ZK-IPA
+  (`7bb268e`); random-instance ZK `RelaxedNIFS`, split-`Z` Relaxed-R1CS `Spartan`, and cycle-of-curves
+  `CompressedSNARK` with `"LRK2CS01"` 33-byte point-compressed wire codec + `I37` `"curve_branch"`
+  transcript fork (`7d4d7b8`); `LurkCompressedProof` (`"LRK2LC01"`), OS-sampled per-cycle
+  `BlindingSchedule`s, CLI `--compress` / REPL `!(prove-compressed ...)`, and `lurk-beta`
+  benchmarks (`764eaaa`: `10,192 B` `cubicStep`, `10,352 B` / `947.81 ms` compress / `116.00 ms`
+  verify at `rc = 1`, `10,932 B` / `2,653.19 ms` / `370.54 ms` at `rc = 10` vs. Rust `lurk-beta`
+  `10,512 B` / `11,136 B`); and full `proofs/` verification (`MLE`, `Sumcheck`, `RelaxedNIFS`
+  3-challenge extraction + `PedersenCollision` + OTP bijection, `IPA`, `CompressedSNARK`, and
+  `CompressedComposition` with zero `PedersenHomomorphic` hypotheses on completeness, `bc309d6`;
+  `1,786/1,786` `lake test` checks, `4,403` proof jobs, zero `sorry`, standard Lean axioms
+  `[propext, Classical.choice, Quot.sound]`). Pending human review: `I37` in `docs/open-questions.md`.
