@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-153] Add formal verification of Nova CompressedSNARK and Lurk claims (E8e) (2026-11-25)
+
+- **MSB-first MLE & Sumcheck proofs (`proofs/LurkProofs/Nova/MLE.lean`, `proofs/LurkProofs/Nova/Sumcheck.lean`)**:
+  Verify `EqPoly.{evals_get_bool,evals_getElem_eq_evalBits,sum_evals}`, `MLE.{eval_bindFirst,eval_eq_dot_evals,eval_padPow2Zero,eval_splitZ,sparseMat_sum_eq,eval_sparseABC_mul_splitZ,satRelaxed_outerSum_eq_zero}`, `UniPolyDeg2`/`UniPolyDeg3.fromEvals_spec` + `toPolynomial_fromEvals_eq`, `Sumcheck.{proveProductDeg2_complete,proveBatchDeg2_complete,proveOuterDeg3_complete}`, and Schwartz-Zippel round-disjunct soundness `outerDeg3_soundness_step_disjunct`.
+- **ZK `RelaxedNIFS` proofs (`proofs/LurkProofs/Nova/RelaxedNIFS.lean`)**:
+  Verify `Pallas`/`Vesta` `computeCrossTermGeneralFast_eq`, `computeRandE_eq`, `sampleRandomSatisfyingRelaxed_complete_of_generators`, constructive 3-challenge extraction `RelaxedNIFS.extract_of_three_challenges` (returning either `(W1, W2, T, rT)` or a concrete `PedersenCollision ck` witness, plus `_of_binding` and `_folded`), `RelaxedNIFS.prove_complete_of_generators`, and `RelaxedNIFS.otp_bijection`.
+- **ZK-IPA proofs (`proofs/LurkProofs/Nova/IPA.lean`)**:
+  Verify `Pallas`/`Vesta.IPA` `batchInvert_spec`, `computeFinalB_eq`, `proveRoundsLoop_round_step`, `verify_eq_ok_iff`, `verify_toMathlib_of_ok`, and `prove_complete_of_generators` (note explicit `deriveU?.isSome = true` hypotheses carried because kernel `decide` stalls on Poseidon hash-to-curve).
+- **Spartan & `CompressedSNARK` proofs (`proofs/LurkProofs/Nova/CompressedSNARK.lean`)**:
+  Verify `Pallas`/`Vesta.RelaxedR1CSSNARK.prove_complete_of_generators`, `RelaxedR1CSSNARKExtractor` (bundling `RelaxedR1CSSNARK.Extractor` + `RelaxedNIFS.Extractor`), `CompressedSNARK.{verify_eq_ok_iff,verifyChecked_eq_ok_iff,prove_complete_of_generators,proveSteps_complete_of_generators}`, and `CompressedSNARK.{verify_sound,verifyChecked_sound}` unwinding into `unwindIVC`.
+- **Lurk compressed claim composition & exports (`proofs/LurkProofs/VM/CompressedComposition.lean`, `proofs/LurkProofs.lean`)**:
+  Verify `lurkStep_setup_isValidForCompression`, `lurkMultiStep_setupWithRC_isValidForCompression`, `lurk{MultiStep,Step}_verifyCompressed{,Error}Claim{,Checked}_{sound,complete}` (zero `PedersenHomomorphic` hypotheses on completeness), zero `sorry`/`admit`/`axiom`/`native_decide`, `[propext, Classical.choice, Quot.sound]` axioms verified, and `cd proofs && lake build --wfail` (4,403 jobs) + `lake test` (`1,786/1,786` checks) clean.
+
 ## [RG-152] Add LurkCompressedProof, CLI --compress, and compression benchmarks (E8d) (2026-11-25)
 
 - **`LurkCompressedProof`, per-cycle OS blinding, & claim-bound verification (`Lurk/VM/StepCircuit.lean`)**:

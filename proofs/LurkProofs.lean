@@ -46,6 +46,11 @@ public import LurkProofs.Nova.RelaxedR1CS
 public import LurkProofs.Nova.NIFS
 public import LurkProofs.Nova.IVC
 public import LurkProofs.Nova.PedersenBridge
+public import LurkProofs.Nova.MLE
+public import LurkProofs.Nova.Sumcheck
+public import LurkProofs.Nova.RelaxedNIFS
+public import LurkProofs.Nova.IPA
+public import LurkProofs.Nova.CompressedSNARK
 public import LurkProofs.Gadgets.Transcript
 public import LurkProofs.Examples.Refinement
 public import LurkProofs.Lang.BigStep
@@ -57,3 +62,4 @@ public import LurkProofs.VM.StepRules
 public import LurkProofs.VM.StepSoundness
 public import LurkProofs.VM.ReifySoundness
 public import LurkProofs.VM.NovaComposition
+public import LurkProofs.VM.CompressedComposition
