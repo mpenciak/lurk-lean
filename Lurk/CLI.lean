@@ -207,26 +207,32 @@ def evalSExprWithState (state : ReplState) (s : SExpr) : Except String EvalResul
 
 /-- Result of running `proveAndVerifyExpr`. -/
 structure ProveReport where
-  pp           : Nova.PublicParams 6 Store
-  proof        : LurkProof
-  numSteps     : Nat
-  rc           : Nat := 1
-  completed    : Bool := true
-  verified     : Bool
-  setupMs      : Nat
-  proveMs      : Nat
-  verifyMs     : Nat
-  finalVal?    : Option Val
-  isErrorState : Bool
+  pp                  : Nova.PublicParams 6 Store
+  proof               : LurkProof
+  numSteps            : Nat
+  rc                  : Nat := 1
+  completed           : Bool := true
+  verified            : Bool
+  setupMs             : Nat
+  proveMs             : Nat
+  verifyMs            : Nat
+  finalVal?           : Option Val
+  isErrorState        : Bool
+  compress            : Bool := false
+  compressMs?         : Option Nat := none
+  compressedVerifyMs? : Option Nat := none
+  compressedBytes?    : Option Nat := none
 
-/-- Run (or reuse cached) `Lurk.VM.setup`, `Lurk.VM.prepareTrace`, `Lurk.VM.proveTrace`, and
-claim-bound verification (`Lurk.VM.verifyClaim` / `Lurk.VM.verifyErrorClaim`) for `expr`,
-returning timing, reified output value, and verification status (`AUD-29`).
+/-- Run (or reuse cached) `Lurk.VM.setup`, `Lurk.VM.prepareTrace`, `Lurk.VM.proveTrace` (or
+per-cycle randomly blinded `proveTraceWithBlinding` + `compressProofIO` when `compress := true`),
+and claim-bound verification (`verifyClaim*` / `verifyCompressedClaim*`) for `expr`, returning
+timing, reified output value, and verification status (`AUD-29`, `D83`).
 
 Rejects fuel-exhausted runs with an `INCOMPLETE (fuel exhausted)` error rather than proving or
 printing `VERIFIED` for an intermediate state. -/
 def proveAndVerifyExpr (ppCache : Option (Nova.PublicParams 6 Store))
-    (expr : Expr) (fuel : Nat) (initComms : CommMap := {}) :
+    (expr : Expr) (fuel : Nat) (initComms : CommMap := {})
+    (compress : Bool := false) :
     IO (Except String ProveReport) := do
   -- Fail fast on ill-formed expressions or fuel exhaustion before paying for Nova setup/proving.
   let trace ←
@@ -245,9 +251,18 @@ def proveAndVerifyExpr (ppCache : Option (Nova.PublicParams 6 Store))
       match Lurk.VM.setup with
       | .ok p => pure p
       | .error err => return .error s!"Nova setup failed: {err}"
+  if compress && !pp.isValidForCompression then
+    return .error "Nova compress failed: PublicParams is not valid for compression (requires ipaKeySize generators)"
   let t1 ← IO.monoMsNow
   let setupMs := t1 - t0
-  match Lurk.VM.proveTrace pp trace with
+  let proveRes ←
+    if compress then
+      let rng ← Nova.SeededRNG.fromOS
+      let (schedules, _) := Lurk.VM.sampleBlindingScheduleArray rng trace.ckpts.size
+      pure (Lurk.VM.proveTraceWithBlinding pp trace (fun c => schedules.getD c Nova.BlindingSchedule.zero))
+    else
+      pure (Lurk.VM.proveTrace pp trace)
+  match proveRes with
   | .error err =>
     if err.startsWith "INCOMPLETE" then
       return .error err
@@ -265,24 +280,53 @@ def proveAndVerifyExpr (ppCache : Option (Nova.PublicParams 6 Store))
         proveRep.store.reifyVal 1024 ⟨proof.zOut[0], proof.zOut[1]⟩
       else
         none
-    let verified :=
-      if !completed then
-        false
-      else if isErrorState then
-        Lurk.VM.verifyErrorClaim pp proof expr
-      else
-        match finalVal? with
-        | some v => Lurk.VM.verifyClaim pp proof expr v
-        | none => false
-    let t3 ← IO.monoMsNow
-    let verifyMs := t3 - t2
-    return .ok {
-      pp, proof, numSteps := proveRep.numSteps, rc := proveRep.rc,
-      completed, verified, setupMs, proveMs, verifyMs,
-      finalVal?, isErrorState
-    }
+    if compress then
+      match ← Lurk.VM.compressProofIO pp proof with
+      | .error err => return .error s!"Nova compress failed: {err}"
+      | .ok compProof =>
+        let t3 ← IO.monoMsNow
+        let compressMs := t3 - t2
+        let compressedBytes := compProof.toBytes.size
+        let t4 ← IO.monoMsNow
+        let verified :=
+          if !completed then
+            false
+          else if isErrorState then
+            (Lurk.VM.verifyCompressedErrorClaimChecked pp compProof expr).isOk
+          else
+            match finalVal? with
+            | some v => (Lurk.VM.verifyCompressedClaimChecked pp compProof expr v).isOk
+            | none => false
+        let t5 ← IO.monoMsNow
+        let compressedVerifyMs := t5 - t4
+        return .ok {
+          pp, proof, numSteps := proveRep.numSteps, rc := proveRep.rc,
+          completed, verified, setupMs, proveMs, verifyMs := compressedVerifyMs,
+          finalVal?, isErrorState,
+          compress := true,
+          compressMs? := some compressMs,
+          compressedVerifyMs? := some compressedVerifyMs,
+          compressedBytes? := some compressedBytes
+        }
+    else
+      let verified :=
+        if !completed then
+          false
+        else if isErrorState then
+          Lurk.VM.verifyErrorClaim pp proof expr
+        else
+          match finalVal? with
+          | some v => Lurk.VM.verifyClaim pp proof expr v
+          | none => false
+      let t3 ← IO.monoMsNow
+      let verifyMs := t3 - t2
+      return .ok {
+        pp, proof, numSteps := proveRep.numSteps, rc := proveRep.rc,
+        completed, verified, setupMs, proveMs, verifyMs,
+        finalVal?, isErrorState
+      }
 
-/-- Format a `ProveReport` into a concise human-readable summary (`AUD-29`). -/
+/-- Format a `ProveReport` into a concise human-readable summary (`AUD-29`, `D83`). -/
 def formatProveReport (r : ProveReport) (reusedPP : Bool) : String :=
   let status :=
     if !r.completed then "INCOMPLETE (fuel exhausted)"
@@ -298,12 +342,18 @@ def formatProveReport (r : ProveReport) (reusedPP : Bool) : String :=
   let primaryCons := r.pp.shapePrimary.numCons
   let secondaryCons := r.pp.shapeSecondary.numCons
   let stepCons := r.pp.compiledStep.shape.numConstraints
-  String.intercalate "\n" [
+  let compressLines :=
+    match r.compressMs?, r.compressedVerifyMs?, r.compressedBytes? with
+    | some cMs, some cvMs, some cBytes =>
+      [s!"Compress    : prove={cMs} ms, verify={cvMs} ms, size={cBytes} B"]
+    | _, _, _ => []
+  String.intercalate "\n" ([
     s!"[{r.numSteps} iterations] => {valStr}",
     s!"Constraints : step={stepCons}, primary={primaryCons}, secondary={secondaryCons}",
-    s!"Timing      : setup={setupStr}, prove={r.proveMs} ms, verify={r.verifyMs} ms",
+    s!"Timing      : setup={setupStr}, prove={r.proveMs} ms, verify={r.verifyMs} ms"
+  ] ++ compressLines ++ [
     s!"Proof       : {status}"
-  ]
+  ])
 
 /-! ## Meta-Command & Expression Execution Engine -/
 
@@ -329,6 +379,7 @@ def replHelpText : String :=
     "  !(hide secret expr)       Hide expr with blinding secret and store preimage",
     "  !(open hash)              Open a stored commitment by digest or comm value",
     "  !(prove expr)             Generate and verify a Nova IVC proof for expr",
+    "  !(prove-compressed expr)  Generate and verify a compressed ZK proof for expr",
     "  !(limit n)                Set maximum evaluation steps (fuel)",
     "  !(clear)                  Clear all REPL bindings and commitments",
     "  !(help)                   Show this help message",
@@ -368,6 +419,23 @@ def evalFailureMsg : EvalResult → String
   | .outOfFuel _ => "evaluation exceeded step limit (out of fuel)"
   | .missingCommitment h => s!"missing commitment preimage for 0x{formatHex h.toNat}"
   | .terminal _ _ _ => "unexpected terminal state"
+
+/-- Shared REPL handler for `!(prove <expr>)` and `!(prove-compressed <expr>)`. -/
+def runReplProve (state : ReplState) (compress : Bool) (exprSexp : SExpr) :
+    IO (Except String (ReplState × ReplStepOutcome)) := do
+  match elaborateWithState state exprSexp with
+  | .error err => return .error err
+  | .ok expr =>
+    let reusedPP := state.ppCache.isSome
+    match ← proveAndVerifyExpr state.ppCache expr state.fuel state.comms (compress := compress) with
+    | .error err => return .error err
+    | .ok report =>
+      let state' := { state with ppCache := some report.pp }
+      return .ok (state', {
+        output := some (formatProveReport report reusedPP)
+        val? := if report.completed && report.verified then report.finalVal? else none
+        steps? := some report.numSteps
+      })
 
 mutual
 
@@ -568,21 +636,13 @@ partial def evalMetaCmd (state : ReplState) (cmd : String) (args : List SExpr) :
   | "open", _ =>
     return .error "usage: !(open <hash-or-comm>)"
   | "prove", [exprSexp] =>
-    match elaborateWithState state exprSexp with
-    | .error err => return .error err
-    | .ok expr =>
-      let reusedPP := state.ppCache.isSome
-      match ← proveAndVerifyExpr state.ppCache expr state.fuel state.comms with
-      | .error err => return .error err
-      | .ok report =>
-        let state' := { state with ppCache := some report.pp }
-        return .ok (state', {
-          output := some (formatProveReport report reusedPP)
-          val? := if report.completed && report.verified then report.finalVal? else none
-          steps? := some report.numSteps
-        })
+    runReplProve state false exprSexp
   | "prove", _ =>
     return .error "usage: !(prove <expr>)"
+  | "prove-compressed", [exprSexp] =>
+    runReplProve state true exprSexp
+  | "prove-compressed", _ =>
+    return .error "usage: !(prove-compressed <expr>)"
   | other, _ =>
     return .error s!"unknown meta-command '!({other} ...)' (try !(help))"
 
@@ -721,6 +781,21 @@ def prepareProofExpr (src : String) (fuel : Nat) :
       | .error err => return .error err
       | .ok expr => return .ok (expr, state.comms)
 
+/-- Prepare, prove (optionally compressing), verify, and print report for CLI commands. -/
+def runProveOnSource (src : String) (fuel : Nat) (compress : Bool) : IO UInt32 := do
+  match ← prepareProofExpr src fuel with
+  | .error err =>
+    IO.eprintln s!"Error: {err}"
+    return 1
+  | .ok (expr, comms) =>
+    match ← proveAndVerifyExpr none expr fuel comms (compress := compress) with
+    | .error err =>
+      IO.eprintln s!"Error: {err}"
+      return 1
+    | .ok report =>
+      IO.println (formatProveReport report false)
+      return if report.completed && report.verified then 0 else 1
+
 /-- Handler for `lurk [FILE]`. -/
 def runRoot (p : Parsed) : IO UInt32 := do
   let fuel := getFuel p
@@ -742,21 +817,11 @@ def runRoot (p : Parsed) : IO UInt32 := do
       IO.eprintln s!"Error: {err}"
       return 1
     | .ok content =>
-      let doProve := p.hasFlag "prove"
+      let doCompress := p.hasFlag "compress"
+      let doProve := p.hasFlag "prove" || doCompress
       let showSteps := p.hasFlag "trace" || p.hasFlag "steps"
       if doProve then
-        match ← prepareProofExpr content fuel with
-        | .error err =>
-          IO.eprintln s!"Error: {err}"
-          return 1
-        | .ok (expr, comms) =>
-          match ← proveAndVerifyExpr none expr fuel comms with
-          | .error err =>
-            IO.eprintln s!"Error: {err}"
-            return 1
-          | .ok report =>
-            IO.println (formatProveReport report false)
-            return if report.completed && report.verified then 0 else 1
+        runProveOnSource content fuel doCompress
       else
         match ← evalSource content { fuel } with
         | .error err =>
@@ -791,19 +856,10 @@ def runEval (p : Parsed) : IO UInt32 := do
     IO.eprintln s!"Error: {err}"
     return 1
   | .ok src =>
-    if p.hasFlag "prove" then
-      match ← prepareProofExpr src fuel with
-      | .error err =>
-        IO.eprintln s!"Error: {err}"
-        return 1
-      | .ok (expr, comms) =>
-        match ← proveAndVerifyExpr none expr fuel comms with
-        | .error err =>
-          IO.eprintln s!"Error: {err}"
-          return 1
-        | .ok report =>
-          IO.println (formatProveReport report false)
-          return if report.completed && report.verified then 0 else 1
+    let doCompress := p.hasFlag "compress"
+    let doProve := p.hasFlag "prove" || doCompress
+    if doProve then
+      runProveOnSource src fuel doCompress
     else
       match ← evalSource src { fuel } with
       | .error err =>
@@ -826,18 +882,7 @@ def runProve (p : Parsed) : IO UInt32 := do
     IO.eprintln s!"Error: {err}"
     return 1
   | .ok src =>
-    match ← prepareProofExpr src fuel with
-    | .error err =>
-      IO.eprintln s!"Error: {err}"
-      return 1
-    | .ok (expr, comms) =>
-      match ← proveAndVerifyExpr none expr fuel comms with
-      | .error err =>
-        IO.eprintln s!"Error: {err}"
-        return 1
-      | .ok report =>
-        IO.println (formatProveReport report false)
-        return if report.completed && report.verified then 0 else 1
+    runProveOnSource src fuel (p.hasFlag "compress")
 
 /-- Handler for `lurk parse`. -/
 def runParse (p : Parsed) : IO UInt32 := do
@@ -875,6 +920,7 @@ def evalCmd : Cmd := `[Cli|
     l, limit : Nat;    "Maximum evaluation steps (default: 100000)."
     e, expr : String;  "Lurk expression to evaluate."
     prove;             "Generate and verify a Nova RecursiveSNARK proof."
+    compress;          "Compress the Nova proof via ZK Spartan + IPA."
 
   ARGS:
     ...input : String; "Lurk expression to evaluate."
@@ -897,6 +943,7 @@ def proveCmd : Cmd := `[Cli|
   FLAGS:
     l, limit : Nat;    "Maximum evaluation steps (default: 100000)."
     e, expr : String;  "Lurk expression to prove (instead of a file)."
+    compress;          "Compress the Nova proof via ZK Spartan + IPA."
 
   ARGS:
     ...target : String; "Path to a .lurk file, or an inline Lurk expression."
@@ -923,6 +970,7 @@ def lurkCmd : Cmd := `[Cli|
   FLAGS:
     l, limit : Nat;    "Maximum evaluation steps (default: 100000)."
     prove;             "Generate and verify a Nova RecursiveSNARK proof."
+    compress;          "Compress the Nova proof via ZK Spartan + IPA."
     trace;             "Print evaluation step count."
     steps;             "Print evaluation step count (alias for --trace)."
 

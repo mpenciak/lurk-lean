@@ -1,20 +1,22 @@
 module
 
 public import Lurk.Circuit.Check
-public import Lurk.Nova.IVC
+public import Lurk.Nova.CompressedSNARK
 
 /-!
-# Nova `RecursiveSNARK` (IVC) End-to-End Benchmarks
+# Nova `RecursiveSNARK` (IVC) and `CompressedSNARK` End-to-End Benchmarks
 
-Benchmarks the full Pallas/Vesta cycle Nova RecursiveSNARK (`Lurk/Nova/IVC.lean`) on a concrete
-cubic step circuit `z ↦ z³ + z + 5` (`arity = 1`):
-- `PublicParams.setup` breakdown (augmented circuit compilation, parallel Pedersen generator
-  derivation, parallel dual-shape `ppDigest`, and total setup time) + R1CS constraint/aux/nnz
-  counts for Primary and Secondary.
+Benchmarks the full Pallas/Vesta cycle Nova stack (`Lurk/Nova/IVC.lean` and
+`Lurk/Nova/CompressedSNARK.lean`) on a concrete cubic step circuit `z ↦ z³ + z + 5` (`arity = 1`):
+- `PublicParams.setup` breakdown (augmented circuit compilation, parallel `ipaKeySize` Pedersen
+  generator derivation, parallel dual-shape `ppDigest`, and total setup time) + R1CS
+  constraint/aux/nnz/generator counts for Primary and Secondary.
 - `RecursiveSNARK.proveStep`: base step (`i = 0 → 1`) and 5 recursive steps (`i = 1 → 6`) with
   non-zero blinding scalars (D50), reporting per-step min/avg/max/total time.
 - `RecursiveSNARK.verify` on the 5-step and 6-step proofs, asserting verification succeeds and
   matches the native iterated step function.
+- `CompressedSNARK.proveIO`, `CompressedSNARK.toBytes` / `ofBytes` wire size & round-trip, and
+  `CompressedSNARK.verifyChecked` on the 6-step blinded `RecursiveSNARK`.
 -/
 
 public section
@@ -93,8 +95,8 @@ def main : IO Unit := do
 
   let (tKeygen, (ckPrimary, ckSecondary)) ← timeRun fun _ =>
     let ckPrimaryTask : Task Lurk.Pallas.GeneratorParams :=
-      Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generate shapePrimary.minGenerators
-    let ckSecondary := Lurk.Vesta.GeneratorParams.generate shapeSecondary.minGenerators
+      Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generate shapePrimary.ipaKeySize
+    let ckSecondary := Lurk.Vesta.GeneratorParams.generate shapeSecondary.ipaKeySize
     (ckPrimaryTask.get, ckSecondary)
 
   let (tDigest, ppRes) ← timeRun fun _ =>
@@ -107,10 +109,10 @@ def main : IO Unit := do
 
   IO.println s!"Primary R1CS:   {shapePrimary.numCons} constraints, {shapePrimary.numAux} aux, \
     {shapePrimary.numPub} pub, {shapePrimary.r1cs.nnz} nnz, \
-    {shapePrimary.minGenerators} Pallas gens"
+    {shapePrimary.ipaKeySize} Pallas gens (min {shapePrimary.minGenerators})"
   IO.println s!"Secondary R1CS: {shapeSecondary.numCons} constraints, {shapeSecondary.numAux} aux, \
     {shapeSecondary.numPub} pub, {shapeSecondary.r1cs.nnz} nnz, \
-    {shapeSecondary.minGenerators} Vesta gens"
+    {shapeSecondary.ipaKeySize} Vesta gens (min {shapeSecondary.minGenerators})"
   IO.println ""
   IO.println "| Stage | Time (ms) |"
   IO.println "| :--- | ---: |"
@@ -174,12 +176,33 @@ def main : IO Unit := do
   let _ ← unwrap! "verify zero-blinded 2-step" (RecursiveSNARK.verify pp zSnark2 2 z0)
   checksum := checksum ^^^ zSnark2.zi[0].val.l0
 
+  -- 4. CompressedSNARK benchmark on the 6-step blinded RecursiveSNARK
+  let tComp0 ← IO.monoNanosNow
+  let compRes ← CompressedSNARK.proveIO pp snark
+  let tComp1 ← IO.monoNanosNow
+  let tCompProve := tComp1 - tComp0
+  let compProof ← unwrap! "CompressedSNARK.proveIO (6-step)" compRes
+  let compBytes := compProof.toBytes
+  let compDecoded ← unwrap! "CompressedSNARK.ofBytes (6-step)"
+    (CompressedSNARK.ofBytes 1 compBytes)
+  if compDecoded != compProof then
+    throw (IO.userError "6-step CompressedSNARK binary round-trip mismatch")
+  let (tCompVerify, compVerRes) ← timeRun fun _ =>
+    CompressedSNARK.verifyChecked pp compDecoded 6 z0
+  let zComp6 ← unwrap! "CompressedSNARK.verifyChecked (6-step)" compVerRes
+  if zComp6 != #v[cubicIter 6 z0[0]] then
+    throw (IO.userError "6-step CompressedSNARK verified output mismatch")
+  checksum := checksum ^^^ zComp6[0].val.l0 ^^^ compBytes.size.toUInt64
+
   IO.println s!"| `proveStep` base (`i = 0 → 1`, blinded) | {fmtMs tBase} |"
   IO.println s!"| `proveStep` recursive (`i = 1 → 6`, blinded, avg of {numRecSteps}) | {fmtMs recAvg} |"
   IO.println s!"| `proveStep` recursive (min / max / total for {numRecSteps}) | {fmtMs recMin} / {fmtMs recMax} / {fmtMs recTotal} |"
   IO.println s!"| `proveStep` base / recursive (zero-blinded) | {fmtMs tZeroBase} / {fmtMs tZeroRec} |"
   IO.println s!"| `verify` (5-step blinded proof) | {fmtMs tVer5} |"
   IO.println s!"| `verify` (6-step blinded proof) | {fmtMs tVer6} |"
+  IO.println s!"| `CompressedSNARK.proveIO` (6-step blinded) | {fmtMs tCompProve} |"
+  IO.println s!"| `CompressedSNARK.verifyChecked` (6-step decoded) | {fmtMs tCompVerify} |"
+  IO.println s!"| `CompressedSNARK.toBytes` size (bytes) | {compBytes.size} B |"
   IO.println s!"  [nova checksum={checksum}]"
 
 end Tests.NovaBench

@@ -15,8 +15,8 @@
 //! # cargo update -p sppark --precise 0.1.8
 //! # cargo update -p ruint --precise 1.12.3
 //! # cargo update -p proptest --precise 1.5.0
-//! # cargo update -p rand_chacha --precise 0.3.1
-//! cargo run --release --example lurk2_compare
+//! # cargo update -p rand_chacha@0.10.0 --precise 0.3.1
+//! cargo +1.91.0 run --release --example lurk2_compare
 //! ```
 
 use bellpepper_core::Circuit;
@@ -152,6 +152,11 @@ fn run_core_suite(rc: usize) {
     let pp = nova::public_params::<PallasScalar, Coproc<PallasScalar>>(rc, lang_rc.clone());
     let t_pp = t_pp0.elapsed();
 
+    let t_pk0 = Instant::now();
+    let _ = pp.pk();
+    let _ = pp.vk();
+    let t_pk = t_pk0.elapsed();
+
     let (prim_cons, sec_cons) = pp.pp.num_constraints();
     let (prim_vars, sec_vars) = pp.pp.num_variables();
     let prim_nova_overhead = prim_cons.saturating_sub(lurk_mf_constraints);
@@ -168,11 +173,12 @@ fn run_core_suite(rc: usize) {
         prim_vars + sec_vars
     );
     println!("  PublicParams setup time:         {:.2} ms", t_pp.as_secs_f64() * 1000.0);
+    println!("  CompressedSNARK pk/vk setup:     {:.2} ms", t_pk.as_secs_f64() * 1000.0);
 
     let prover = NovaProver::<PallasScalar, Coproc<PallasScalar>>::new(rc, lang_rc.clone());
 
-    println!("\n| Benchmark | Frames | Cycles | Eval (ms) | Prove (ms) | ms/Frame | ms/Cycle | Verify (ms) | Result |");
-    println!("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |");
+    println!("\n| Benchmark | Frames | Cycles | Eval (ms) | Prove (ms) | ms/Frame | ms/Cycle | Verify (ms) | Compress (ms) | CompVerify (ms) | Size (B) | Result |");
+    println!("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |");
 
     for case in BENCH_CASES {
         let expr = store.read_with_default_state(case.src).unwrap();
@@ -200,6 +206,20 @@ fn run_core_suite(rc: usize) {
         let t_ver = t_ver0.elapsed();
         assert!(ok, "verification failed for {}", case.name);
 
+        let t_comp0 = Instant::now();
+        let compressed = proof.compress(&pp).unwrap();
+        let t_comp = t_comp0.elapsed();
+
+        let t_cver0 = Instant::now();
+        let comp_ok = compressed.verify(&pp, &z0, &zi).unwrap();
+        let t_cver = t_cver0.elapsed();
+        assert!(comp_ok, "compressed verification failed for {}", case.name);
+
+        let comp_size = match compressed.as_ref() {
+            nova::Proof::Compressed(cs, _, _) => bincode::serialized_size(cs.as_ref()).unwrap(),
+            nova::Proof::Recursive(..) => panic!("expected compressed Nova proof"),
+        };
+
         let out_ptr = frames.last().unwrap().output[0];
         let out_str = if let Some(n) = store.fetch_num(&out_ptr) {
             if let Some(exp) = case.expected_num {
@@ -217,7 +237,7 @@ fn run_core_suite(rc: usize) {
 
         let prove_ms = t_prove.as_secs_f64() * 1000.0;
         println!(
-            "| {} | {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {} |",
+            "| {} | {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {} | {} |",
             case.name,
             num_frames,
             num_steps,
@@ -226,6 +246,9 @@ fn run_core_suite(rc: usize) {
             prove_ms / (num_frames as f64),
             prove_ms / (num_steps as f64),
             t_ver.as_secs_f64() * 1000.0,
+            t_comp.as_secs_f64() * 1000.0,
+            t_cver.as_secs_f64() * 1000.0,
+            comp_size,
             out_str,
         );
     }
@@ -255,6 +278,11 @@ fn run_sha256_coproc(rc: usize) {
     let pp = nova::public_params::<PallasScalar, Sha256Coproc<PallasScalar>>(rc, lang_rc.clone());
     let t_pp = t_pp0.elapsed();
 
+    let t_pk0 = Instant::now();
+    let _ = pp.pk();
+    let _ = pp.vk();
+    let t_pk = t_pk0.elapsed();
+
     let (prim_cons, sec_cons) = pp.pp.num_constraints();
     let (prim_vars, sec_vars) = pp.pp.num_variables();
     let prim_nova_overhead = prim_cons.saturating_sub(lurk_mf_constraints);
@@ -270,6 +298,7 @@ fn run_sha256_coproc(rc: usize) {
         prim_vars + sec_vars
     );
     println!("  PublicParams setup time:            {:.2} ms", t_pp.as_secs_f64() * 1000.0);
+    println!("  CompressedSNARK pk/vk setup:        {:.2} ms", t_pk.as_secs_f64() * 1000.0);
 
     let program = format!(
         r#"
@@ -316,14 +345,31 @@ fn run_sha256_coproc(rc: usize) {
     let t_ver = t_ver0.elapsed();
     assert!(ok, "sha256_ivc verification failed");
 
+    let t_comp0 = Instant::now();
+    let compressed = proof.compress(&pp).unwrap();
+    let t_comp = t_comp0.elapsed();
+
+    let t_cver0 = Instant::now();
+    let comp_ok = compressed.verify(&pp, &z0, &zi).unwrap();
+    let t_cver = t_cver0.elapsed();
+    assert!(comp_ok, "sha256_ivc compressed verification failed");
+
+    let comp_size = match compressed.as_ref() {
+        nova::Proof::Compressed(cs, _, _) => bincode::serialized_size(cs.as_ref()).unwrap(),
+        nova::Proof::Recursive(..) => panic!("expected compressed Nova proof"),
+    };
+
     let prove_ms = t_prove.as_secs_f64() * 1000.0;
     println!(
-        "sha256_ivc_1 (rc={rc}): frames={num_frames}, cycles={num_steps}, eval={:.2} ms, prove={:.2} ms ({:.2} ms/frame, {:.2} ms/cycle), verify={:.2} ms",
+        "sha256_ivc_1 (rc={rc}): frames={num_frames}, cycles={num_steps}, eval={:.2} ms, prove={:.2} ms ({:.2} ms/frame, {:.2} ms/cycle), verify={:.2} ms, compress={:.2} ms, comp_verify={:.2} ms, size={} B",
         t_eval.as_secs_f64() * 1000.0,
         prove_ms,
         prove_ms / (num_frames as f64),
         prove_ms / (num_steps as f64),
         t_ver.as_secs_f64() * 1000.0,
+        t_comp.as_secs_f64() * 1000.0,
+        t_cver.as_secs_f64() * 1000.0,
+        comp_size,
     );
 }
 

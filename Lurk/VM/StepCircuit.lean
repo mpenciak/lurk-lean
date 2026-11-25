@@ -5,13 +5,16 @@ public import Lurk.VM.PointerStep
 public import Lurk.VM.CircuitGadgets
 public import Lurk.Gadgets.Mux
 public import Lurk.Nova.IVC
+public import Lurk.Nova.CompressedSNARK
 
 /-!
 # Lurk CEK Step Circuit and Nova IVC Integration (`Lurk.VM.StepCircuit`)
 
 Implements the 6-wire R1CS step circuit `lurkStepCircuit : Nova.StepCircuitWithAdvice 6 Store`
-and end-to-end Pallas/Vesta Nova `RecursiveSNARK` wrappers (`setup`, `prove`, `verify`) following
-`docs/lurk-design.md` Sections 7.1–7.3 (decisions D58, D59).
+and end-to-end Pallas/Vesta Nova `RecursiveSNARK` and `CompressedSNARK` wrappers (`setup`, `prove`,
+`verify`, `compressProof`, `proveCompressed*`, `verifyCompressedClaim*`) following
+`docs/lurk-design.md` Sections 7.1–7.3 and `docs/compressed-snark-design.md` §9.2 (decisions D58,
+D59, D68, D83).
 
 ## Wire Layout (`arity = 6`)
 `z = #v[ctrl.tag, ctrl.hash, env.tag, env.hash, cont.tag, cont.hash]`
@@ -754,21 +757,22 @@ def prepareTrace (rc : Nat) (expr : Lang.Expr) (fuel : Nat)
     throw s!"INCOMPLETE (fuel exhausted): execution did not reach terminal or error state within {numSteps} steps (rc={rc}, cont.tag={pEnd.cont.tag.toNat})"
   pure { z0, zOut := pEnd.toVec, store := fullStore, numSteps, rc, ckpts }
 
-/-- Prove a pre-collected `LurkTrace` using `Nova.RecursiveSNARK`, returning a prover-side
-`LurkProveReport` (`AUD-29` / `AUD-33`).
-
-**Zero-knowledge caveat (`AUD-33`)**: Until milestone `E8` (`CompressedSNARK`), `hide` provides no
-zero-knowledge privacy against any party holding the returned `RecursiveSNARK` / `LurkProof`. -/
-def proveTrace (pp : Nova.PublicParams 6 Store) (trace : LurkTrace)
-    (blinding : Nova.BlindingSchedule := {}) : Except String LurkProveReport := do
+/-- Prove a pre-collected `LurkTrace` using `Nova.RecursiveSNARK` with an explicit per-cycle
+blinding schedule `schedule : Nat → Nova.BlindingSchedule` (cycle `0` uses `schedule 0`, cycles
+`1 ≤ c < numCycles` use `schedule c`), returning a prover-side `LurkProveReport` (`AUD-18`,
+`AUD-29`, `AUD-33`, `D79`). -/
+def proveTraceWithBlinding (pp : Nova.PublicParams 6 Store) (trace : LurkTrace)
+    (schedule : Nat → Nova.BlindingSchedule) : Except String LurkProveReport := do
   if trace.numSteps == 0 || trace.ckpts.isEmpty then
-    throw "Lurk.VM.proveTrace: trace has 0 steps"
+    throw "Lurk.VM.proveTraceWithBlinding: trace has 0 steps"
   let numCycles := trace.ckpts.size
-  let mut snark ← Nova.RecursiveSNARK.init pp trace.z0 trace.store blinding (zNext? := trace.ckpts[0]?)
+  let mut snark ←
+    Nova.RecursiveSNARK.init pp trace.z0 trace.store (schedule 0) (zNext? := trace.ckpts[0]?)
   for c in [1:numCycles] do
-    snark ← Nova.RecursiveSNARK.step pp snark trace.store blinding (zNext? := trace.ckpts[c]?)
+    snark ←
+      Nova.RecursiveSNARK.step pp snark trace.store (schedule c) (zNext? := trace.ckpts[c]?)
   if snark.zi != trace.zOut then
-    throw "Lurk.VM.proveTrace: final Nova IVC state does not match pointer VM output"
+    throw "Lurk.VM.proveTraceWithBlinding: final Nova IVC state does not match pointer VM output"
   let completed := trace.zOut[4] == Tag.terminal || trace.zOut[4] == Tag.error
   if !completed then
     throw s!"INCOMPLETE (fuel exhausted): trace did not reach terminal or error state (cont.tag={trace.zOut[4].toNat})"
@@ -779,6 +783,16 @@ def proveTrace (pp : Nova.PublicParams 6 Store) (trace : LurkTrace)
     rc := trace.rc
     completed := true
   }
+
+/-- Prove a pre-collected `LurkTrace` using `Nova.RecursiveSNARK` with a uniform `blinding`
+schedule across cycles, returning a prover-side `LurkProveReport` (`AUD-29` / `AUD-33`).
+
+**Zero-knowledge caveat (`AUD-33`)**: `LurkProof` carries raw `RecursiveSNARK` folded witnesses
+in the clear; use `proveTraceCompressedIO` / `compressProofIO` for witness-free zero-knowledge
+proofs (`D79`). -/
+def proveTrace (pp : Nova.PublicParams 6 Store) (trace : LurkTrace)
+    (blinding : Nova.BlindingSchedule := {}) : Except String LurkProveReport :=
+  proveTraceWithBlinding pp trace (fun _ => blinding)
 
 /-- Execute `expr` via `prepareTrace` with `rc ≥ 1` frames per Nova IVC cycle to collect the
 full content-addressed `Store`, step count `numSteps ≥ 1`, and per-cycle checkpoints `zNext?`,
@@ -916,6 +930,266 @@ trusted `PublicParams` (`AUD-29` / `AUD-32`).
 Callers verifying against untrusted or externally supplied `PublicParams` should use
 `verifyErrorClaimChecked` (which additionally re-validates `pp.isValid`). -/
 def verifyErrorClaim (pp : Nova.PublicParams 6 Store) (proof : LurkProof)
+    (expr : Lang.Expr) : Bool :=
+  if !expr.isWellFormed || !expr.hasShortSyms then
+    false
+  else
+    let expectedZ0 := Lang.encodeState (Lang.State.init expr)
+    let expectedZOut := Lang.encodeState Lang.State.errorState
+    if proof.z0 != expectedZ0 || proof.zOut != expectedZOut then
+      false
+    else
+      match proof.snark.verify pp proof.numCycles expectedZ0 with
+      | .ok zi => zi == expectedZOut
+      | .error _ => false
+
+/-! ## Zero-Knowledge `CompressedSNARK` Lurk Wrappers (`E8`, `D79`, `D83`) -/
+
+/-- Witness-free, zero-knowledge compressed proof bundle for a Lurk evaluation (`D83`).
+Contains only the compressed Nova SNARK (`snark`), initial/final 6-wire state endpoints `(z0, zOut)`,
+and cycle count `numCycles` — never the prover's private `Store` or witness vectors. -/
+structure LurkCompressedProof where
+  snark     : Nova.CompressedSNARK 6
+  z0        : Vector VestaFp 6
+  zOut      : Vector VestaFp 6
+  numCycles : Nat
+  deriving BEq, DecidableEq
+
+namespace LurkCompressedProof
+
+def magic : ByteArray := "LRK2LC01".toUTF8
+def maxSnarkBytes : Nat := 4 * 1024 * 1024
+
+def pushUInt64LE (out : ByteArray) (v : UInt64) : ByteArray :=
+  let lo := UInt32.ofNat (v.toNat &&& 0xffffffff)
+  let hi := UInt32.ofNat ((v.toNat >>> 32) &&& 0xffffffff)
+  Nova.CompressedCodec.pushUInt32LE (Nova.CompressedCodec.pushUInt32LE out lo) hi
+
+def readUInt64LEAt (bytes : ByteArray) (pos : Nat) : Except String (Nat × Nat) := do
+  if pos + 8 > bytes.size then
+    throw "LurkCompressedProof.ofBytes: unexpected end of input reading UInt64 numCycles"
+  pure ((Nova.loadUInt64LE bytes pos).toNat, pos + 8)
+
+/-- Serialize a `LurkCompressedProof` into canonical non-malleable binary wire format:
+`"LRK2LC01"` (8B) + `numCycles` (8B LE) + `z0` (6×32B LE) + `zOut` (6×32B LE) +
+`snarkLen` (4B LE) + `snark.toBytes`. -/
+def toBytes (p : LurkCompressedProof) : ByteArray := Id.run do
+  let snarkBytes := p.snark.toBytes
+  let mut out := ByteArray.emptyWithCapacity (404 + snarkBytes.size)
+  out := out.append magic
+  out := pushUInt64LE out p.numCycles.toUInt64
+  for x in p.z0.toArray do
+    out := Nova.CompressedCodec.pushVestaFp32 out x
+  for x in p.zOut.toArray do
+    out := Nova.CompressedCodec.pushVestaFp32 out x
+  out := Nova.CompressedCodec.pushUInt32LE out snarkBytes.size.toUInt32
+  out := out.append snarkBytes
+  return out
+
+/-- Deserialize a `LurkCompressedProof` from `bytes`, strictly validating `"LRK2LC01"` magic,
+canonical `< Pasta.q` endpoints `(z0, zOut)`, bounded `snarkLen`, inner `CompressedSNARK.ofBytes 6`,
+and exact byte consumption (zero trailing bytes). -/
+def ofBytes (bytes : ByteArray) : Except String LurkCompressedProof := do
+  if bytes.size < 404 then
+    throw s!"LurkCompressedProof.ofBytes: input too short ({bytes.size} < 404)"
+  for idx in [0:8] do
+    if bytes.get! idx != magic.get! idx then
+      throw "LurkCompressedProof.ofBytes: invalid magic header (expected LRK2LC01)"
+  let (numCycles, pos0) ← readUInt64LEAt bytes 8
+  let (z0, pos1) ← Nova.CompressedCodec.decodeVestaVectorAt 6 bytes pos0
+  let (zOut, pos2) ← Nova.CompressedCodec.decodeVestaVectorAt 6 bytes pos1
+  let (snarkLen, pos3) ← Nova.CompressedCodec.readUInt32LEAt bytes pos2
+  if snarkLen > maxSnarkBytes then
+    throw s!"LurkCompressedProof.ofBytes: snark length {snarkLen} exceeds bound {maxSnarkBytes}"
+  if pos3 + snarkLen > bytes.size then
+    throw "LurkCompressedProof.ofBytes: truncated inner CompressedSNARK payload"
+  if pos3 + snarkLen != bytes.size then
+    throw s!"LurkCompressedProof.ofBytes: {bytes.size - (pos3 + snarkLen)} trailing unparsed byte(s)"
+  let snarkBytes := bytes.extract pos3 (pos3 + snarkLen)
+  let snark ← Nova.CompressedSNARK.ofBytes 6 snarkBytes
+  pure { snark, z0, zOut, numCycles }
+
+/-- Low-level transition verifier for `LurkCompressedProof` (`proof.z0 →^{proof.numCycles} proof.zOut`).
+For end-to-end Lurk evaluation claims, use `verifyCompressedClaim{,Checked}` or
+`verifyCompressedErrorClaim{,Checked}` (`D68`, `D83`). -/
+def verify (pp : Nova.PublicParams 6 Store) (p : LurkCompressedProof) : Bool :=
+  match p.snark.verify pp p.numCycles p.z0 with
+  | .ok zi => zi == p.zOut
+  | .error _ => false
+
+end LurkCompressedProof
+
+/-- Prover-side report returned by `proveCompressed*` and `proveTraceCompressedIO`, pairing the
+public witness-free `proof : LurkCompressedProof` with the prover's private `store` and execution
+metadata. -/
+structure LurkCompressedProveReport where
+  proof     : LurkCompressedProof
+  store     : Store
+  numSteps  : Nat
+  rc        : Nat := 1
+  completed : Bool := true
+
+/-- Compress a `LurkProof` (`RecursiveSNARK`) into a witness-free `LurkCompressedProof` using
+explicit `CompressRandomness` (`rand := .zero` for deterministic unit tests). -/
+def compressProof (pp : Nova.PublicParams 6 Store) (proof : LurkProof)
+    (rand : Nova.CompressRandomness := Nova.CompressRandomness.zero) :
+    Except String LurkCompressedProof := do
+  if proof.snark.i != proof.numCycles then
+    throw "Lurk.VM.compressProof: LurkProof.numCycles does not match RecursiveSNARK.i"
+  if proof.snark.zi != proof.zOut then
+    throw "Lurk.VM.compressProof: LurkProof.zOut does not match RecursiveSNARK.zi"
+  let snark ← Nova.CompressedSNARK.prove pp proof.snark rand
+  pure { snark, z0 := proof.z0, zOut := proof.zOut, numCycles := proof.numCycles }
+
+/-- Compress a `LurkProof` into a zero-knowledge `LurkCompressedProof` using fresh OS entropy
+(`Nova.CompressedSNARK.proveIO`). -/
+def compressProofIO (pp : Nova.PublicParams 6 Store) (proof : LurkProof) :
+    IO (Except String LurkCompressedProof) := do
+  if proof.snark.i != proof.numCycles then
+    return .error "Lurk.VM.compressProofIO: LurkProof.numCycles does not match RecursiveSNARK.i"
+  if proof.snark.zi != proof.zOut then
+    return .error "Lurk.VM.compressProofIO: LurkProof.zOut does not match RecursiveSNARK.zi"
+  let res ← Nova.CompressedSNARK.proveIO pp proof.snark
+  pure (res.map fun snark =>
+    { snark, z0 := proof.z0, zOut := proof.zOut, numCycles := proof.numCycles })
+
+/-- Sample `numCycles` independent random `BlindingSchedule`s from `SeededRNG` (closing `AUD-18`
+across IVC cycles). -/
+def sampleBlindingScheduleArray (rng : Nova.SeededRNG) (numCycles : Nat) :
+    Array Nova.BlindingSchedule × Nova.SeededRNG := Id.run do
+  let mut out := Array.emptyWithCapacity numCycles
+  let mut cur := rng
+  for _ in [:numCycles] do
+    let (b, nextRng) := Nova.BlindingSchedule.sample cur
+    out := out.push b
+    cur := nextRng
+  return (out, cur)
+
+/-- Prove and compress a pre-collected `LurkTrace` in `IO` with fresh independent OS-sampled
+`BlindingSchedule` per cycle (closing `AUD-18`) and fresh `CompressRandomness` (`D79`, `D83`). -/
+def proveTraceCompressedIO (pp : Nova.PublicParams 6 Store) (trace : LurkTrace) :
+    IO (Except String LurkCompressedProveReport) := do
+  if trace.numSteps == 0 || trace.ckpts.isEmpty then
+    return .error "Lurk.VM.proveTraceCompressedIO: trace has 0 steps"
+  let rng ← Nova.SeededRNG.fromOS
+  let (schedules, _) := sampleBlindingScheduleArray rng trace.ckpts.size
+  match proveTraceWithBlinding pp trace (fun c => schedules.getD c Nova.BlindingSchedule.zero) with
+  | .error err => return .error err
+  | .ok rep =>
+    let compRes ← compressProofIO pp rep.proof
+    pure (compRes.map fun proof =>
+      { proof
+        store := rep.store
+        numSteps := rep.numSteps
+        rc := rep.rc
+        completed := rep.completed })
+
+/-- Execute `expr` with `rc ≥ 1` frames per cycle, prove via `RecursiveSNARK`, and compress into a
+`LurkCompressedProof` using explicit per-cycle `schedule` and `rand`. -/
+def proveCompressedWithRC (rc : Nat) (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr)
+    (fuel : Nat) (initComms : Lang.CommMap := {})
+    (schedule : Nat → Nova.BlindingSchedule := fun _ => {})
+    (rand : Nova.CompressRandomness := {}) :
+    Except String LurkCompressedProveReport := do
+  let trace ← prepareTrace rc expr fuel initComms
+  let rep ← proveTraceWithBlinding pp trace schedule
+  let proof ← compressProof pp rep.proof rand
+  pure {
+    proof
+    store := rep.store
+    numSteps := rep.numSteps
+    rc := rep.rc
+    completed := rep.completed
+  }
+
+/-- Execute `expr` (`rc = 1`), prove via `RecursiveSNARK`, and compress into a `LurkCompressedProof`
+using explicit per-cycle `schedule` and `rand`. -/
+def proveCompressed (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel : Nat)
+    (initComms : Lang.CommMap := {})
+    (schedule : Nat → Nova.BlindingSchedule := fun _ => {})
+    (rand : Nova.CompressRandomness := {}) :
+    Except String LurkCompressedProveReport :=
+  proveCompressedWithRC 1 pp expr fuel initComms schedule rand
+
+/-- Execute `expr` with `rc ≥ 1` frames per cycle and produce a zero-knowledge `LurkCompressedProof`
+with fresh OS-sampled per-cycle `BlindingSchedule`s and `CompressRandomness`. -/
+def proveCompressedWithRCIO (rc : Nat) (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr)
+    (fuel : Nat) (initComms : Lang.CommMap := {}) :
+    IO (Except String LurkCompressedProveReport) := do
+  match prepareTrace rc expr fuel initComms with
+  | .error err => pure (.error err)
+  | .ok trace => proveTraceCompressedIO pp trace
+
+/-- Execute `expr` (`rc = 1`) and produce a zero-knowledge `LurkCompressedProof` with fresh
+OS-sampled per-cycle `BlindingSchedule`s and `CompressRandomness`. -/
+def proveCompressedIO (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel : Nat)
+    (initComms : Lang.CommMap := {}) :
+    IO (Except String LurkCompressedProveReport) :=
+  proveCompressedWithRCIO 1 pp expr fuel initComms
+
+/-- Verify a compressed Lurk evaluation claim "`expr` evaluates to `v`" with full `PublicParams`
+re-validation (`pp.isValidForCompression` via `CompressedSNARK.verifyChecked`, `D68`, `D83`). -/
+def verifyCompressedClaimChecked (pp : Nova.PublicParams 6 Store) (proof : LurkCompressedProof)
+    (expr : Lang.Expr) (v : Lang.Val) : Except String Unit := do
+  if !expr.isWellFormed then
+    throw "Lurk.VM.verifyCompressedClaimChecked: expression fails Expr.isWellFormed"
+  if !expr.hasShortSyms then
+    throw s!"Lurk.VM.verifyCompressedClaimChecked: expression contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
+  if !v.isWellFormed then
+    throw "Lurk.VM.verifyCompressedClaimChecked: value fails Val.isWellFormed"
+  if !v.hasShortSyms then
+    throw s!"Lurk.VM.verifyCompressedClaimChecked: value contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
+  let expectedZ0 := Lang.encodeState (Lang.State.init expr)
+  let expectedZOut := encodeTerminalState v
+  if proof.z0 != expectedZ0 then
+    throw "Lurk.VM.verifyCompressedClaimChecked: proof.z0 does not match encodeState (State.init expr)"
+  if proof.zOut != expectedZOut then
+    throw "Lurk.VM.verifyCompressedClaimChecked: proof.zOut does not match terminal state for claimed value"
+  let zi ← proof.snark.verifyChecked pp proof.numCycles expectedZ0
+  if zi != expectedZOut then
+    throw "Lurk.VM.verifyCompressedClaimChecked: verified SNARK output does not match terminal state for claimed value"
+  pure ()
+
+/-- Verify a compressed Lurk evaluation claim "`expr` evaluates to `v`" against trusted
+compression-valid `PublicParams` (`D68`, `D83`). Use `verifyCompressedClaimChecked` for untrusted
+`PublicParams`. -/
+def verifyCompressedClaim (pp : Nova.PublicParams 6 Store) (proof : LurkCompressedProof)
+    (expr : Lang.Expr) (v : Lang.Val) : Bool :=
+  if !expr.isWellFormed || !expr.hasShortSyms || !v.isWellFormed || !v.hasShortSyms then
+    false
+  else
+    let expectedZ0 := Lang.encodeState (Lang.State.init expr)
+    let expectedZOut := encodeTerminalState v
+    if proof.z0 != expectedZ0 || proof.zOut != expectedZOut then
+      false
+    else
+      match proof.snark.verify pp proof.numCycles expectedZ0 with
+      | .ok zi => zi == expectedZOut
+      | .error _ => false
+
+/-- Verify a compressed Lurk error-evaluation claim "`expr` evaluates to `Lang.State.errorState`"
+with full `PublicParams` re-validation (`pp.isValidForCompression`, `D68`, `D83`). -/
+def verifyCompressedErrorClaimChecked (pp : Nova.PublicParams 6 Store)
+    (proof : LurkCompressedProof) (expr : Lang.Expr) : Except String Unit := do
+  if !expr.isWellFormed then
+    throw "Lurk.VM.verifyCompressedErrorClaimChecked: expression fails Expr.isWellFormed"
+  if !expr.hasShortSyms then
+    throw s!"Lurk.VM.verifyCompressedErrorClaimChecked: expression contains a symbol exceeding {Lang.maxSymUtf8Bytes} UTF-8 bytes"
+  let expectedZ0 := Lang.encodeState (Lang.State.init expr)
+  let expectedZOut := Lang.encodeState Lang.State.errorState
+  if proof.z0 != expectedZ0 then
+    throw "Lurk.VM.verifyCompressedErrorClaimChecked: proof.z0 does not match encodeState (State.init expr)"
+  if proof.zOut != expectedZOut then
+    throw "Lurk.VM.verifyCompressedErrorClaimChecked: proof.zOut does not match State.errorState"
+  let zi ← proof.snark.verifyChecked pp proof.numCycles expectedZ0
+  if zi != expectedZOut then
+    throw "Lurk.VM.verifyCompressedErrorClaimChecked: verified SNARK output does not match State.errorState"
+  pure ()
+
+/-- Verify a compressed Lurk error-evaluation claim "`expr` evaluates to `Lang.State.errorState`"
+against trusted compression-valid `PublicParams` (`D68`, `D83`). Use
+`verifyCompressedErrorClaimChecked` for untrusted `PublicParams`. -/
+def verifyCompressedErrorClaim (pp : Nova.PublicParams 6 Store) (proof : LurkCompressedProof)
     (expr : Lang.Expr) : Bool :=
   if !expr.isWellFormed || !expr.hasShortSyms then
     false

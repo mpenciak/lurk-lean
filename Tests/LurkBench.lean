@@ -5,21 +5,21 @@ public import Lurk.Lang.Parser
 public import Lurk.Circuit.Check
 
 /-!
-# Lurk VM + Nova `RecursiveSNARK` End-to-End Benchmarks (`Tests.LurkBench`)
+# Lurk VM + Nova `RecursiveSNARK` & `CompressedSNARK` End-to-End Benchmarks (`Tests.LurkBench`)
 
-High-water-mark benchmark suite for the Lean Lurk 2.0 VM and Pallas/Vesta Nova `RecursiveSNARK`
-stack, designed for direct comparison against upstream Rust `lurk-beta` (see `docs/benchmarks.md`
-and `bench/lurk_beta_compare.rs`):
+High-water-mark benchmark suite for the Lean Lurk 2.0 VM and Pallas/Vesta Nova `RecursiveSNARK` +
+`CompressedSNARK` stack, designed for direct comparison against upstream Rust `lurk-beta` (see
+`docs/benchmarks.md` and `bench/lurk_beta_compare.rs`):
 
 - **Circuit size breakdown (Lurk / Nova / Both)**:
   - Lurk CEK step circuit alone (`lurkStepCircuit`, 1 step/cycle) plus per-scope breakdown
     (`stepOp1`, `stepOp2`, `stepValCont`, `stepVarLookup`, `stepCompoundExpr`).
   - Primary Nova folding overhead (`Primary - Lurk step`).
   - Primary total (`Lurk + Primary Nova`), Secondary total (`Secondary Nova`), and Combined per
-    Nova IVC cycle (`Primary + Secondary`), with `0 blowupWarnings` assertion.
+    Nova IVC cycle (`Primary + Secondary`), including `ipaKeySize` and `0 blowupWarnings` assertion.
 - **Setup breakdown**:
-  - Augmented + step circuit compilation, parallel Pedersen generator derivation (Pallas + Vesta),
-    and parallel dual-shape `ppDigest`.
+  - Augmented + step circuit compilation, parallel `ipaKeySize` Pedersen generator derivation
+    (Pallas + Vesta), and parallel dual-shape `ppDigest`.
 - **Representative upstream-aligned workloads**:
   1. `fib-3` — iterative Fibonacci (verbatim from `lurk-beta/benches/synthesis.rs`) → `2`
   2. `go-base-10-1` — nested `letrec` accumulator loop (verbatim from `lurk-beta/benches/end2end.rs`) → `24`
@@ -29,8 +29,9 @@ and `bench/lurk_beta_compare.rs`):
      SHA-256 constants (exercises `U64` `+`, `*`, `/`, `%`, `<`, `=` gadgets) → `4244615742u64`
 
 Each benchmark reports step/cycle count, native pointer-VM eval time, Nova IVC base/recursive
-cycle timings (total, base, rec avg/min/max, ms/cycle), and constant-time IVC verify time, using
-non-zero Pedersen blinding scalars (D50).
+cycle timings (using independent OS-sampled per-cycle `BlindingSchedule`s), constant-time IVC
+verify time, and `CompressedSNARK` (`compressProofIO`, `LurkCompressedProof.toBytes`/`ofBytes` size
++ round-trip, and `verifyCompressedClaimChecked` verification time).
 -/
 
 public section
@@ -167,6 +168,10 @@ private structure BenchResult where
   tRecMax : Nat
   tProveTotal : Nat
   tVerify : Nat
+  tCompress : Nat
+  tCompVerify : Nat
+  compSnarkBytes : Nat
+  compLurkBytes : Nat
   checksum : UInt64
 
 /-- Find a direct or nested child scope by name inside `ScopeNode`. -/
@@ -187,8 +192,13 @@ private def runOne (rc : Nat) (pp : Nova.PublicParams 6 Store) (bc : BenchCase) 
   let numCycles := ckpts.size
   let zOut := pEnd.toVec
 
+  -- Sample independent per-cycle BlindingSchedules from OS entropy (AUD-18 / E8d).
+  let rng ← Nova.SeededRNG.fromOS
+  let (schedules, _) := Lurk.VM.sampleBlindingScheduleArray rng numCycles
+  let schedAt (idx : Nat) : Nova.BlindingSchedule := schedules.getD idx (blindingForStep idx)
+
   let (tBase, baseRes) ← timeRun fun _ =>
-    RecursiveSNARK.init pp z0 fullStore (blindingForStep 0) (zNext? := ckpts[0]?)
+    RecursiveSNARK.init pp z0 fullStore (schedAt 0) (zNext? := ckpts[0]?)
   let mut snark ← unwrap! s!"base cycle {bc.name}" baseRes
   let mut recTotal : Nat := 0
   let mut recMin : Nat := 0
@@ -196,7 +206,7 @@ private def runOne (rc : Nat) (pp : Nova.PublicParams 6 Store) (bc : BenchCase) 
   for k in [1:numCycles] do
     let prev := snark
     let (tk, stepRes) ← timeRun fun _ =>
-      RecursiveSNARK.step pp prev fullStore (blindingForStep k) (zNext? := ckpts[k]?)
+      RecursiveSNARK.step pp prev fullStore (schedAt k) (zNext? := ckpts[k]?)
     snark ← unwrap! s!"cycle {k} {bc.name}" stepRes
     recTotal := recTotal + tk
     if k == 1 then
@@ -219,6 +229,24 @@ private def runOne (rc : Nat) (pp : Nova.PublicParams 6 Store) (bc : BenchCase) 
   if !Lurk.VM.verifyClaim pp { snark, z0, zOut, numCycles } expr bc.expected then
     throw (IO.userError s!"{bc.name} (rc={rc}): Nova IVC claim verification failed")
 
+  -- CompressedSNARK proving, canonical serialization round-trip, and claim-bound verification
+  let lurkProof : LurkProof := { snark, z0, zOut, numCycles }
+  let tComp0 ← IO.monoNanosNow
+  let compRes ← Lurk.VM.compressProofIO pp lurkProof
+  let tComp1 ← IO.monoNanosNow
+  let tCompress := tComp1 - tComp0
+  let compProof ← unwrap! s!"compressProofIO {bc.name} (rc={rc})" compRes
+  let compSnarkBytes := compProof.snark.toBytes.size
+  let compWire := compProof.toBytes
+  let compLurkBytes := compWire.size
+  let compDecoded ← unwrap! s!"LurkCompressedProof.ofBytes {bc.name} (rc={rc})"
+    (LurkCompressedProof.ofBytes compWire)
+  if compDecoded != compProof then
+    throw (IO.userError s!"{bc.name} (rc={rc}): LurkCompressedProof binary round-trip mismatch")
+  let (tCompVerify, compVerRes) ← timeRun fun _ =>
+    Lurk.VM.verifyCompressedClaimChecked pp compDecoded expr bc.expected
+  unwrap! s!"verifyCompressedClaimChecked {bc.name} (rc={rc})" compVerRes
+
   let finalPtr := PtrState.ofVec zOut
   let isTerm := finalPtr.cont == terminalPtr && finalPtr.env == envEmptyPtr
   let reified := fullStore.reifyVal 256 finalPtr.ctrl
@@ -226,7 +254,7 @@ private def runOne (rc : Nat) (pp : Nova.PublicParams 6 Store) (bc : BenchCase) 
     throw (IO.userError
       s!"{bc.name}: output mismatch (isTerm={isTerm}, got={repr reified}, expected={repr bc.expected})")
 
-  let cs := zOut[0].val.l0 ^^^ zOut[1].val.l0 ^^^ snark.zi[1].val.l0
+  let cs := zOut[0].val.l0 ^^^ zOut[1].val.l0 ^^^ snark.zi[1].val.l0 ^^^ compLurkBytes.toUInt64
   pure {
     name := bc.name
     numSteps
@@ -238,6 +266,10 @@ private def runOne (rc : Nat) (pp : Nova.PublicParams 6 Store) (bc : BenchCase) 
     tRecMax := recMax
     tProveTotal
     tVerify
+    tCompress
+    tCompVerify
+    compSnarkBytes
+    compLurkBytes
     checksum := cs
   }
 
@@ -270,8 +302,8 @@ private def runSuite (rc : Nat) : IO UInt64 := do
 
   let (tKeygen, (ckPrimary, ckSecondary)) ← timeRun fun _ =>
     let ckPrimaryTask : Task Lurk.Pallas.GeneratorParams :=
-      Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generate shapePrimary.minGenerators
-    let ckSecondary := Lurk.Vesta.GeneratorParams.generate shapeSecondary.minGenerators
+      Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generate shapePrimary.ipaKeySize
+    let ckSecondary := Lurk.Vesta.GeneratorParams.generate shapeSecondary.ipaKeySize
     (ckPrimaryTask.get, ckSecondary)
 
   let (tDigest, ppRes) ← timeRun fun _ =>
@@ -300,13 +332,13 @@ private def runSuite (rc : Nat) : IO UInt64 := do
   let bothNnz := primNnz + secNnz
 
   IO.println "\n#### Circuit Sizes (Lurk / Nova / Both)"
-  IO.println "| Component | Constraints | Aux Vars | Public | NNZ | Generators |"
-  IO.println "| :--- | ---: | ---: | ---: | ---: | ---: |"
-  IO.println s!"| Lurk step circuit (`rc = {rc}`) | {lurkCons} | {lurkAux} | {compiledStep.shape.numPub} | {lurkNnz} | — |"
-  IO.println s!"| Primary Nova overhead (`Primary - Lurk`) | {primNovaCons} | {primNovaAux} | — | {primNovaNnz} | — |"
-  IO.println s!"| **Primary total** (`Lurk + Primary Nova`, `VestaFp`) | **{primCons}** | **{primAux}** | {shapePrimary.numPub} | {primNnz} | {shapePrimary.minGenerators} Pallas |"
-  IO.println s!"| **Secondary total** (`Secondary Nova`, `PallasFp`) | **{secCons}** | **{secAux}** | {shapeSecondary.numPub} | {secNnz} | {shapeSecondary.minGenerators} Vesta |"
-  IO.println s!"| **Combined per cycle** (`Primary + Secondary`) | **{bothCons}** | **{bothAux}** | {shapePrimary.numPub + shapeSecondary.numPub} | {bothNnz} | {shapePrimary.minGenerators + shapeSecondary.minGenerators} |"
+  IO.println "| Component | Constraints | Aux Vars | Public | NNZ | Min Gens | IPA Key Size |"
+  IO.println "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |"
+  IO.println s!"| Lurk step circuit (`rc = {rc}`) | {lurkCons} | {lurkAux} | {compiledStep.shape.numPub} | {lurkNnz} | — | — |"
+  IO.println s!"| Primary Nova overhead (`Primary - Lurk`) | {primNovaCons} | {primNovaAux} | — | {primNovaNnz} | — | — |"
+  IO.println s!"| **Primary total** (`Lurk + Primary Nova`, `VestaFp`) | **{primCons}** | **{primAux}** | {shapePrimary.numPub} | {primNnz} | {shapePrimary.minGenerators} Pallas | {shapePrimary.ipaKeySize} |"
+  IO.println s!"| **Secondary total** (`Secondary Nova`, `PallasFp`) | **{secCons}** | **{secAux}** | {shapeSecondary.numPub} | {secNnz} | {shapeSecondary.minGenerators} Vesta | {shapeSecondary.ipaKeySize} |"
+  IO.println s!"| **Combined per cycle** (`Primary + Secondary`) | **{bothCons}** | **{bothAux}** | {shapePrimary.numPub + shapeSecondary.numPub} | {bothNnz} | {shapePrimary.minGenerators + shapeSecondary.minGenerators} | {shapePrimary.ipaKeySize + shapeSecondary.ipaKeySize} |"
 
   if rc == 1 then
     IO.println "\n#### Lurk Step Circuit Per-Scope Breakdown (`lurkStepCircuit`)"
@@ -347,8 +379,10 @@ private def runSuite (rc : Nat) : IO UInt64 := do
   let mut totalSteps : Nat := 0
   let mut totalCycles : Nat := 0
   let mut totalProveNs : Nat := 0
+  let mut results : Array BenchResult := Array.emptyWithCapacity benchCases.length
   for bc in benchCases do
     let r ← runOne rc pp bc
+    results := results.push r
     checksum := checksum ^^^ r.checksum
     totalSteps := totalSteps + r.numSteps
     totalCycles := totalCycles + r.numCycles
@@ -363,6 +397,26 @@ private def runSuite (rc : Nat) : IO UInt64 := do
   let stepsPerSec := if totalProveNs == 0 then "∞" else fmtFixed2 (totalSteps * 1_000_000_000) totalProveNs
   IO.println s!"\nSummary (rc={rc}): {totalSteps} Lurk steps in {totalCycles} cycles proved in {fmtMs totalProveNs} ms \
     ({fmtMs avgNsPerCycle} ms/cycle, {fmtMs avgNsPerStep} ms/step, {stepsPerSec} steps/sec)"
+
+  IO.println s!"\n#### CompressedSNARK Summary (`Spartan` + ZK-IPA, rc = {rc})"
+  IO.println "| Benchmark | Cycles | Compress (ms) | Compressed Verify (ms) | Proof Size (B) | LurkEnvelope Size (B) |"
+  IO.println "| :--- | ---: | ---: | ---: | ---: | ---: |"
+  let mut totalCompNs : Nat := 0
+  let mut totalCompVerNs : Nat := 0
+  let mut totalSnarkBytes : Nat := 0
+  let mut totalLurkBytes : Nat := 0
+  for r in results do
+    totalCompNs := totalCompNs + r.tCompress
+    totalCompVerNs := totalCompVerNs + r.tCompVerify
+    totalSnarkBytes := totalSnarkBytes + r.compSnarkBytes
+    totalLurkBytes := totalLurkBytes + r.compLurkBytes
+    IO.println s!"| `{r.name}` | {r.numCycles} | {fmtMs r.tCompress} | {fmtMs r.tCompVerify} | {r.compSnarkBytes} | {r.compLurkBytes} |"
+  let nBench := results.size
+  let avgCompNs := if nBench == 0 then 0 else totalCompNs / nBench
+  let avgCompVerNs := if nBench == 0 then 0 else totalCompVerNs / nBench
+  let avgSnarkBytes := if nBench == 0 then 0 else totalSnarkBytes / nBench
+  let avgLurkBytes := if nBench == 0 then 0 else totalLurkBytes / nBench
+  IO.println s!"| **Avg** | — | **{fmtMs avgCompNs}** | **{fmtMs avgCompVerNs}** | **{avgSnarkBytes}** | **{avgLurkBytes}** |"
   pure checksum
 
 /-- Run the Lurk VM + Nova `RecursiveSNARK` benchmark suite for `rc = 1` and `rc = 10`. -/

@@ -24,6 +24,7 @@ public import Tests.LurkParserDSL
 public import Tests.LurkEval
 public import Tests.LurkVM
 public import Tests.LurkNovaIVC
+public import Tests.LurkCompressed
 public import Tests.LurkCLI
 
 /-!
@@ -267,6 +268,9 @@ def main : IO UInt32 := do
 
   let lurkNovaFailed ← Tests.LurkNovaIVC.run
   failed.modify (· + lurkNovaFailed)
+
+  let lurkCompressedFailed ← Tests.LurkCompressed.run
+  failed.modify (· + lurkCompressedFailed)
 
   let lurkCLIFailed ← Tests.LurkCLI.run
   failed.modify (· + lurkCLIFailed)

@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-152] Add LurkCompressedProof, CLI --compress, and compression benchmarks (E8d) (2026-11-25)
+
+- **`LurkCompressedProof`, per-cycle OS blinding, & claim-bound verification (`Lurk/VM/StepCircuit.lean`)**:
+  Verify `proveTraceWithBlinding` (independent per-cycle `BlindingSchedule`s sampled via `SeededRNG.fromOS` / `sampleBlindingScheduleArray` in `proveTraceCompressedIO` and `proveCompressed{,WithRC}IO`), `LurkCompressedProof` (`"LRK2LC01"` 8B magic + 8B LE `numCycles` + `z0` + `zOut` + 4B LE `snarkLen` + `snark.toBytes`, bounded `4MB` check, exact EOF), `compressProof{,IO}`, and `D83` claim-bound verifiers (`verifyCompressedClaim{,Checked}`, `verifyCompressedErrorClaim{,Checked}`).
+- **CLI `--compress` & REPL `!(prove-compressed ...)` (`Lurk/CLI.lean`)**:
+  Verify `--compress` on `evalCmd`, `proveCmd`, and `lurkCmd` (with `--compress` implying prove on `eval`/`lurk`), `ProveReport` fields (`compress`, `compressMs?`, `compressedVerifyMs?`, `compressedBytes?`), `proveAndVerifyExpr` rejecting `!pp.isValidForCompression`, sampling per-cycle OS `BlindingSchedule`s via `proveTraceWithBlinding`, verifying via `verifyCompressed{,Error}ClaimChecked`, `formatProveReport` printing `Compress    : prove=<ms> ms, verify=<ms> ms, size=<bytes> B`, and `evalMetaCmd` / `replHelpText` for `!(prove-compressed <expr>)`.
+- **Compression tests (`Tests/LurkCompressed.lean`, `Tests/LurkCLI.lean`, `Tests/Main.lean`)**:
+  Verify `Tests.LurkCompressed.run` (`rc = 1` & `rc = 3` pure/IO proofs, `(hide ...)` / `(open ...)` functional commitments, error claims, `"LRK2LC01"` malleability rejections, negative claim/`PublicParams` rejections) and CLI/REPL `--compress` & `!(prove-compressed ...)` fail-closed tests (`1,786/1,786` `lake test` checks, `lake build --wfail`, `lurk`, `bench`, and `cd proofs && lake build --wfail` (4,391 jobs) clean with zero warnings).
+- **End-to-end benchmarks (`Tests/NovaBench.lean`, `Tests/LurkBench.lean`, `bench/lurk_beta_compare.rs`, `docs/benchmarks.md`)**:
+  Verify `ipaKeySize` setup / OS-blinded `CompressedSNARK` benchmark paths and `docs/benchmarks.md` Section `RG-152` tables (`10,192 B` `cubicStep`; `10,352 B` / `947.81 ms` prove / `116.00 ms` verify at `rc = 1`; `10,932 B` / `2,653.19 ms` prove / `370.54 ms` verify at `rc = 10` vs. Rust `lurk-beta` `10,512 B` / `11,136 B`).
+
 ## [RG-151] Add ZK RelaxedNIFS, Relaxed-R1CS Spartan, and CompressedSNARK with serialization (E8c) (2026-11-25)
 
 - **Zero-knowledge `RelaxedNIFS` & random-instance sampling (`Lurk/Nova/RelaxedNIFS.lean`)**:

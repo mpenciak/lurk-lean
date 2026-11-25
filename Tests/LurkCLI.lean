@@ -37,6 +37,16 @@ private def u64V (n : UInt64) : Val := .u64 n
 private def containsSubstr (haystack needle : String) : Bool :=
   (haystack.splitOn needle).length > 1
 
+private def captureCLI (args : List String) : IO (UInt32 × String × String) := do
+  let outRef ← IO.mkRef ({} : IO.FS.Stream.Buffer)
+  let errRef ← IO.mkRef ({} : IO.FS.Stream.Buffer)
+  let code ← IO.withStdout (IO.FS.Stream.ofBuffer outRef) <|
+    IO.withStderr (IO.FS.Stream.ofBuffer errRef) <|
+      lurkCmd.validate args
+  let outStr := String.fromUTF8! (← outRef.get).data
+  let errStr := String.fromUTF8! (← errRef.get).data
+  pure (code, outStr, errStr)
+
 def run : IO Nat := do
   let failed ← IO.mkRef 0
   let check := expect failed
@@ -312,8 +322,172 @@ def run : IO Nat := do
         (match ← evalReplForm stReplLow "!(prove (if (= (+ 1 2) 4) 111 222))" with
          | .error err => containsSubstr err "INCOMPLETE (fuel exhausted)"
          | .ok _ => false)
+
+      -- 7. E8d: `--compress` and REPL `!(prove-compressed ...)` positive & negative tests
+      check "E8d: REPL !(help) documents !(prove-compressed ...)"
+        (match ← evalReplForm st0 "!(help)" with
+         | .ok (_, out) => match out.output with
+           | some txt => containsSubstr txt "!(prove-compressed"
+           | none => false
+         | .error _ => false)
+
+      -- Direct `proveAndVerifyExpr (compress := true)` reusing `repAdd.pp`
+      let resCompAdd ← proveAndVerifyExpr (some repAdd.pp) exprAdd 20 (compress := true)
+      check "E8d: proveAndVerifyExpr (+ 1 2) (compress := true) verifies & populates Compress line"
+        (match resCompAdd with
+         | .ok rep =>
+           let fmt := formatProveReport rep true
+           rep.completed && rep.verified && rep.compress &&
+           rep.compressMs?.isSome && rep.compressedVerifyMs?.isSome &&
+           (rep.compressedBytes?.getD 0 > 5000) &&
+           rep.finalVal? == some (numV 3) &&
+           containsSubstr fmt "Compress    : prove=" &&
+           containsSubstr fmt "Proof       : VERIFIED"
+         | .error _ => false)
+
+      let resCompErr ← proveAndVerifyExpr (some repAdd.pp) exprDiv0 20 (compress := true)
+      check "E8d: proveAndVerifyExpr (/ 5 0) (compress := true) verifies error claim"
+        (match resCompErr with
+         | .ok rep =>
+           let fmt := formatProveReport rep true
+           rep.completed && rep.isErrorState && rep.verified && rep.compress &&
+           rep.finalVal? == none &&
+           containsSubstr fmt "=> <error>" &&
+           containsSubstr fmt "Compress    : prove=" &&
+           containsSubstr fmt "Proof       : VERIFIED"
+         | .error _ => false)
+
+      let resCompFuel4 ← proveAndVerifyExpr (some repAdd.pp) exprIf 4 (compress := true)
+      check "E8d: proveAndVerifyExpr (compress := true) fuel=4 fails closed as INCOMPLETE"
+        (match resCompFuel4 with
+         | .error err => containsSubstr err "INCOMPLETE (fuel exhausted)" && !containsSubstr err "VERIFIED"
+         | .ok _ => false)
+
+      let nonCompPP ← match Nova.PublicParams.fromComponents
+          repAdd.pp.compiledPrimary repAdd.pp.compiledSecondary repAdd.pp.compiledStep
+          repAdd.pp.stepOutWires
+          (repAdd.pp.ckPrimary.withGens repAdd.pp.ckPrimary.gens.pop) repAdd.pp.ckSecondary with
+        | .ok p => pure p
+        | .error e => throw (IO.userError s!"nonCompPP failed: {e}")
+      let resNonComp ← proveAndVerifyExpr (some nonCompPP) exprAdd 20 (compress := true)
+      check "E8d: proveAndVerifyExpr (compress := true) rejects PublicParams with < ipaKeySize keys"
+        (match resNonComp with
+         | .error _ => true
+         | .ok _ => false)
+
+      -- REPL `!(prove-compressed ...)` positive (including !(hide ...)) and negative tests
+      let stReplComp : ReplState := { ppCache := some repAdd.pp }
+      check "E8d: REPL !(prove-compressed (+ 1 2)) outputs Compress line & VERIFIED"
+        (match ← evalReplForm stReplComp "!(prove-compressed (+ 1 2))" with
+         | .ok (_, out) =>
+           out.val? == some (numV 3) &&
+           match out.output with
+           | some txt => containsSubstr txt "Compress    : prove=" && containsSubstr txt "Proof       : VERIFIED"
+           | none => false
+         | .error _ => false)
+
+      let hideCompOk ← match ← evalReplForm stReplComp "!(hide 99 42)" with
+        | .ok (sH, out) =>
+          match out.val? with
+          | some (.comm h) =>
+            let hexStr := s!"0x{formatHex h.toNat}"
+            match ← evalReplForm sH s!"!(prove-compressed (open (comm {hexStr})))" with
+            | .ok (_, out2) =>
+              pure (out2.val? == some (numV 42) &&
+                match out2.output with
+                | some txt => containsSubstr txt "Compress    : prove=" && containsSubstr txt "Proof       : VERIFIED"
+                | none => false)
+            | .error _ => pure false
+          | _ => pure false
+        | .error _ => pure false
+      check "E8d: REPL !(hide 99 42) + !(prove-compressed (open ...)) verifies => 42" hideCompOk
+
+      check "E8d: REPL !(prove-compressed ...) rejects fuel exhaustion, bad arity, and unbound symbol"
+        ((match ← evalReplForm stReplLow "!(prove-compressed (if (= (+ 1 2) 4) 111 222))" with
+          | .error err => containsSubstr err "INCOMPLETE (fuel exhausted)"
+          | .ok _ => false) &&
+         (match ← evalReplForm stReplComp "!(prove-compressed 1 2)" with
+          | .error err => containsSubstr err "usage: !(prove-compressed"
+          | .ok _ => false) &&
+         (match ← evalReplForm stReplComp "!(prove-compressed unbound)" with
+          | .error _ => true
+          | .ok _ => false))
   | _, _, _ =>
     check "AUD-29: parse test expressions" false
+
+  -- 8. E8d: CLI subcommand `--compress` end-to-end stdout & exit-code tests
+  let (proveCompCode, proveCompOut, _) ← captureCLI ["prove", "--compress", "(+ 20 22)"]
+  check "E8d: lurk prove --compress \"(+ 20 22)\" exits 0 with Compress line & VERIFIED"
+    (proveCompCode == 0 &&
+     containsSubstr proveCompOut "=> 42" &&
+     containsSubstr proveCompOut "Compress    : prove=" &&
+     containsSubstr proveCompOut "Proof       : VERIFIED")
+
+  let (evalProveCompCode, evalProveCompOut, _) ← captureCLI ["eval", "--prove", "--compress", "(+ 20 22)"]
+  check "E8d: lurk eval --prove --compress \"(+ 20 22)\" exits 0 with Compress line & VERIFIED"
+    (evalProveCompCode == 0 &&
+     containsSubstr evalProveCompOut "=> 42" &&
+     containsSubstr evalProveCompOut "Compress    : prove=" &&
+     containsSubstr evalProveCompOut "Proof       : VERIFIED")
+
+  let (evalCompOnlyCode, evalCompOnlyOut, _) ← captureCLI ["eval", "--compress", "(+ 20 22)"]
+  check "E8d: lurk eval --compress \"(+ 20 22)\" (without --prove) proves, compresses & verifies"
+    (evalCompOnlyCode == 0 &&
+     containsSubstr evalCompOnlyOut "=> 42" &&
+     containsSubstr evalCompOnlyOut "Compress    : prove=" &&
+     containsSubstr evalCompOnlyOut "Proof       : VERIFIED")
+
+  let (fileProveCompCode, fileProveCompOut, _) ← IO.FS.withTempFile fun h path => do
+    h.putStr "!(def base 10)\n(+ base 32)\n"
+    h.flush
+    captureCLI ["--prove", "--compress", path.toString]
+  check "E8d: lurk [FILE] --prove --compress exits 0 with Compress line & VERIFIED"
+    (fileProveCompCode == 0 &&
+     containsSubstr fileProveCompOut "=> 42" &&
+     containsSubstr fileProveCompOut "Compress    : prove=" &&
+     containsSubstr fileProveCompOut "Proof       : VERIFIED")
+
+  let (fileCompOnlyCode, fileCompOnlyOut, _) ← IO.FS.withTempFile fun h path => do
+    h.putStr "(+ 19 23)\n"
+    h.flush
+    captureCLI ["--compress", path.toString]
+  check "E8d: lurk [FILE] --compress (without --prove) proves, compresses & verifies"
+    (fileCompOnlyCode == 0 &&
+     containsSubstr fileCompOnlyOut "=> 42" &&
+     containsSubstr fileCompOnlyOut "Compress    : prove=" &&
+     containsSubstr fileCompOnlyOut "Proof       : VERIFIED")
+
+  -- Negative fail-closed CLI `--compress` tests
+  let (negFuelProveCode, negFuelProveOut, negFuelProveErr) ←
+    captureCLI ["prove", "--compress", "--limit", "4", "(if (= (+ 1 2) 4) 111 222)"]
+  check "E8d: lurk prove --compress --limit 4 exits non-zero with INCOMPLETE & never VERIFIED"
+    (negFuelProveCode != 0 &&
+     containsSubstr negFuelProveErr "INCOMPLETE (fuel exhausted)" &&
+     !containsSubstr negFuelProveOut "VERIFIED")
+
+  let (negFuelEvalCode, negFuelEvalOut, negFuelEvalErr) ←
+    captureCLI ["eval", "--prove", "--compress", "--limit", "4", "(if (= (+ 1 2) 4) 111 222)"]
+  check "E8d: lurk eval --prove --compress --limit 4 exits non-zero with INCOMPLETE & never VERIFIED"
+    (negFuelEvalCode != 0 &&
+     containsSubstr negFuelEvalErr "INCOMPLETE (fuel exhausted)" &&
+     !containsSubstr negFuelEvalOut "VERIFIED")
+
+  let (negFuelFileCode, negFuelFileOut, negFuelFileErr) ← IO.FS.withTempFile fun h path => do
+    h.putStr "(if (= (+ 1 2) 4) 111 222)\n"
+    h.flush
+    captureCLI ["--prove", "--compress", "--limit", "4", path.toString]
+  check "E8d: lurk [FILE] --prove --compress --limit 4 exits non-zero & never VERIFIED"
+    (negFuelFileCode != 0 &&
+     containsSubstr negFuelFileErr "INCOMPLETE (fuel exhausted)" &&
+     !containsSubstr negFuelFileOut "VERIFIED")
+
+  let (negUnboundCode, negUnboundOut, _) ← captureCLI ["prove", "--compress", "(unbound-sym 1)"]
+  let (negParseCode, negParseOut, _) ← captureCLI ["eval", "--compress", "(+ 1 2"]
+  let (negMissingFileCode, _, _) ← captureCLI ["--prove", "--compress", "/tmp/lurk2_nonexistent_file_e8d.lurk"]
+  check "E8d: CLI --compress fails closed on unbound symbol, parse error, and missing file"
+    (negUnboundCode != 0 && !containsSubstr negUnboundOut "VERIFIED" &&
+     negParseCode != 0 && !containsSubstr negParseOut "VERIFIED" &&
+     negMissingFileCode != 0)
 
   failed.get
 

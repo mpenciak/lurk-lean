@@ -245,3 +245,97 @@ Lean axioms only, zero new `@[extern]` beyond `mulHi`):
 | `minroot-vdf-1` | 123 | 9,283.82 | 75.48 | 34.75 | 13 | 2,072.72 | 16.85 | 63.97 |
 | `sha256-mix-1` | 177 | 13,349.98 | 75.42 | 34.60 | 18 | 2,920.89 | 16.50 | 65.82 |
 | **Total / Avg** | **535** | **40,225.91** | **75.19** | **34.92** | **56** | **8,916.43** | **16.67** | **63.47** |
+
+---
+
+## `CompressedSNARK` (Relaxed-R1CS Spartan + Blinded ZK-IPA) Benchmarks (`E8`, `RG-152`) — 2026-11-25
+
+End-to-end `CompressedSNARK` benchmarks comparing Lean `lurk2` (`Tests/NovaBench.lean`,
+`Tests/LurkBench.lean` via `lake exe bench nova && lake exe bench lurk`) against upstream Rust
+`lurk-beta` (`bench/lurk_beta_compare.rs` compiled with `rustc 1.91.0 --release` against
+`lurk-lab/lurk-beta` commit `399c4f3`) on the same AMD Ryzen 9 7950X host:
+
+- **Lean (`lurk2`)**: power-of-two `ipaKeySize` Pedersen keys, independent OS-sampled per-cycle
+  `BlindingSchedule`s (`sampleBlindingScheduleArray`, closing `AUD-18`), Relaxed-R1CS `Spartan` +
+  single-MSM blinded Schnorr ZK-IPA (`CompressedSNARK.proveIO`), canonical 33-byte point-compressed
+  wire round-trip (`toBytes`/`ofBytes`), and full claim-bound verification
+  (`CompressedSNARK.verifyChecked` / `Lurk.VM.verifyCompressedClaimChecked`).
+- **Rust (`lurk-beta`)**: `NovaProof::compress`, `CompressedSNARK::verify`, and
+  `bincode::serialized_size` of the raw `CompressedSNARK` payload (`CompressedSNARK::setup`
+  for `pk`/`vk` pre-initialized and timed separately from per-proof compression/verification).
+
+### 1. Standalone Nova `cubicStep` (`Tests/NovaBench.lean`, arity = 1, 6 blinded steps)
+
+- **Primary R1CS**: `16,532` constraints, `16,526` aux, `2` pub, `262,811` nnz, `32,768` Pallas
+  generators (`minGenerators = 16,532`).
+- **Secondary R1CS**: `16,312` constraints, `16,282` aux, `2` pub, `251,281` nnz, `16,384` Vesta
+  generators (`minGenerators = 16,312`).
+
+| Stage / Metric | Measured |
+| :--- | ---: |
+| Setup: compile Primary + Secondary + `cubicStep` | 139.14 ms |
+| Setup: parallel Pedersen keygen (`ipaKeySize`, Pallas + Vesta) | 193.39 ms |
+| Setup: parallel dual-shape `ppDigest` | 72.60 ms |
+| **Setup total** | **405.13 ms** |
+| `RecursiveSNARK.proveStep` base (`i = 0 → 1`, blinded) | 42.86 ms |
+| `RecursiveSNARK.proveStep` recursive (`i = 1 → 6`, blinded, avg of 5) | 61.66 ms (`57.35`–`63.32` ms) |
+| `RecursiveSNARK.verify` (5-step / 6-step blinded) | 34.04 ms / 33.58 ms |
+| **`CompressedSNARK.proveIO` (6-step blinded)** | **884.72 ms** |
+| **`CompressedSNARK.verifyChecked` (6-step decoded)** | **122.88 ms** |
+| **`CompressedSNARK.toBytes` proof size** | **10,192 B** |
+
+### 2. Lurk VM Circuit Sizes (`ipaKeySize`) & Uncached Setup (`rc = 1` and `rc = 10`)
+
+| Metric | Lean `lurk2` (`rc = 1`) | Rust `lurk-beta` (`rc = 1`) | Lean `lurk2` (`rc = 10`) | Rust `lurk-beta` (`rc = 10`) |
+| :--- | ---: | ---: | ---: | ---: |
+| Lurk step circuit | `6,228`c (`6,235` aux, `136,647` nnz) | `10,973`c (`10,991` MF) | `62,280`c (`62,350` aux, `1,366,470` nnz) | `109,127`c (10 frames) |
+| Primary Nova overhead | `18,905`c (`18,904` aux) | `11,358`c | `18,905`c (`18,904` aux) | `11,358`c |
+| Primary total | `25,133`c (`ipaKeySize = 32,768`) | `22,349`c (`20,321` vars) | `81,185`c (`ipaKeySize = 131,072`) | `120,485`c (`100,205` vars) |
+| Secondary total | `16,312`c (`ipaKeySize = 16,384`) | `10,349`c (`10,329` vars) | `16,312`c (`ipaKeySize = 16,384`) | `10,349`c (`10,329` vars) |
+| Combined per cycle | **`41,445`c** (`49,152` gens) | `32,698`c (`30,650` vars) | **`97,497`c** (`147,456` gens) | `130,834`c (`110,534` vars) |
+| Setup: compile + keygen + `ppDigest` | `269.18 + 248.22 + 85.93` ms | `726.08` + `211.54` ms (`pk`/`vk`) | `1,129.44 + 652.88 + 225.26` ms | `1,027.25` + `843.93` ms (`pk`/`vk`) |
+| **Setup total (compression-ready)** | **`603.33 ms`** (**1.55× faster**) | `937.62 ms` | `2,007.58 ms` | `1,871.18 ms` |
+
+### 3. End-to-End `CompressedSNARK` Comparison Across Workloads (`rc = 1` and `rc = 10`)
+
+At `rc = 1` (`535` total Lean steps / cycles vs. `339` Rust frames / cycles; `RecursiveSNARK` prove
+`44,393.84 ms` / `82.98 ms/cycle`, verify `~40.65 ms` vs. Rust `9,849.49 ms` / `~18.24 ms`):
+
+| Benchmark | Lean Cycles | Rust Cycles | Lean Compress (ms) | Rust Compress (ms) | Ratio | Lean CompVerify (ms) | Rust CompVerify (ms) | Ratio | Lean Proof (B) | Lean Envelope (B) | Rust Proof (B) | Size Ratio |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fib-3` | 113 | 66 | 948.31 | 355.19 | 2.67× | 118.32 | 23.73 | 4.99× | 10,352 | 10,756 | 10,512 | **0.985×** |
+| `go-base-10-1` | 92 | 53 | 937.70 | 357.38 | 2.62× | 117.69 | 22.12 | 5.32× | 10,352 | 10,756 | 10,512 | **0.985×** |
+| `func-comm` | 30 | 24 | 944.40 | 355.77 | 2.65× | 115.07 | 22.78 | 5.05× | 10,352 | 10,756 | 10,512 | **0.985×** |
+| `minroot-vdf-1` | 123 | 88 | 959.46 | 357.25 | 2.69× | 108.59 | 21.86 | 4.97× | 10,352 | 10,756 | 10,512 | **0.985×** |
+| `sha256-mix-1` | 177 | 108 | 949.18 | 372.65 | 2.55× | 120.30 | 21.84 | 5.51× | 10,352 | 10,756 | 10,512 | **0.985×** |
+| **Avg (`rc = 1`)** | — | — | **947.81** | **359.65** | **2.64×** | **116.00** | **22.47** | **5.16×** | **10,352** | **10,756** | **10,512** | **0.985× (-160 B)** |
+
+At `rc = 10` (`535` Lean steps in `56` cycles; `RecursiveSNARK` prove `9,764.59 ms` / `174.37 ms/cycle`
+/ `18.25 ms/step`, verify `~74.82 ms` vs. Rust `2,161.05 ms`, verify `~48.80 ms`):
+
+| Benchmark | Lean Cycles | Rust Cycles | Lean Compress (ms) | Rust Compress (ms) | Ratio | Lean CompVerify (ms) | Rust CompVerify (ms) | Ratio | Lean Proof (B) | Lean Envelope (B) | Rust Proof (B) | Size Ratio |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fib-3` | 12 | 7 | 2,698.65 | 1,019.66 | 2.65× | 357.98 | 64.85 | 5.52× | 10,932 | 11,336 | 11,136 | **0.982×** |
+| `go-base-10-1` | 10 | 6 | 2,643.66 | 998.95 | 2.65× | 365.47 | 63.18 | 5.78× | 10,932 | 11,336 | 11,136 | **0.982×** |
+| `func-comm` | 3 | 3 | 2,682.95 | 1,024.70 | 2.62× | 380.97 | 59.96 | 6.35× | 10,932 | 11,336 | 11,136 | **0.982×** |
+| `minroot-vdf-1` | 13 | 9 | 2,597.61 | 1,031.42 | 2.52× | 374.49 | 63.88 | 5.86× | 10,932 | 11,336 | 11,136 | **0.982×** |
+| `sha256-mix-1` | 18 | 11 | 2,643.07 | 1,045.42 | 2.53× | 373.82 | 60.60 | 6.17× | 10,932 | 11,336 | 11,136 | **0.982×** |
+| **Avg (`rc = 10`)** | — | — | **2,653.19** | **1,024.03** | **2.59×** | **370.54** | **62.49** | **5.93×** | **10,932** | **11,336** | **11,136** | **0.982× (-204 B)** |
+
+Upstream Rust `lurk-beta` `sha256_ivc` coprocessor `CompressedSNARK` baseline (`44` frames):
+
+- **`rc = 1`** (`44` cycles, `pk`/`vk` `363.01 ms`): `eval = 4.60 ms`, `prove = 1,600.76 ms`, `verify = 26.25 ms`, **`compress = 1,010.60 ms`**, **`comp_verify = 60.18 ms`**, **size `11,136 B`**.
+- **`rc = 10`** (`5` cycles, `pk`/`vk` `2,128.18 ms`): `eval = 4.65 ms`, `prove = 620.65 ms`, `verify = 116.72 ms`, **`compress = 7,067.96 ms`**, **`comp_verify = 497.24 ms`**, **size `12,072 B`**.
+
+### 4. Key Takeaways (`E8`)
+
+- **Smaller canonical proofs**: Lean's 33-byte point-compressed `CompressedSNARK` (`10,352 B` at
+  `rc = 1`, `10,932 B` at `rc = 10`) is **160–204 bytes smaller** than `lurk-beta`'s `bincode`
+  `CompressedSNARK` (`10,512 B` / `11,136 B`), while `LurkCompressedProof` (`+404 B` carrying `z0`,
+  `zOut`, and `numCycles`) sits at `10,756–11,336 B`.
+- **Competitive setup and compression latency**: at `rc = 1`, `Lurk.VM.setup` with `ipaKeySize`
+  (`603.33 ms`) is **1.55× faster** than `lurk-beta`'s combined `PublicParams` + `pk`/`vk` setup
+  (`937.62 ms`), and `CompressedSNARK.proveIO` (`947.81 ms` at `rc = 1`, `2,653.19 ms` at `rc = 10`)
+  already runs within **`2.59×–2.64×`** of `lurk-beta` without sumcheck/IPA SIMD or vector
+  parallelization yet (`CompressedSNARK.verifyChecked` at `5.16×–5.93×`, dominated by the single
+  verifier MSM over `ipaKeySize` bases).
