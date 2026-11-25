@@ -953,3 +953,120 @@ satisfies the step constraints and outputs `zNext`, discharged from a real CEK t
 core live in `proofs/LurkProofs/Nova/{StepContract,Augmented,IVC}.lean`, with both
 `StepDeterministic` and Lurk-in-Nova completeness derived as short corollaries and
 `PedersenHomomorphic` discharged via `proofs/LurkProofs/Nova/PedersenBridge.lean`.
+
+### D79. Zero-knowledge Relaxed-R1CS Spartan + batched blinded Schnorr ZK-IPA for Nova `CompressedSNARK` (Decided, 2026-11-25; E8, extends D49, D50, D62, D68)
+
+`CompressedSNARK` ([compressed-snark-design.md](compressed-snark-design.md)) compresses a
+Pallas/Vesta `RecursiveSNARK` into a witness-free, zero-knowledge proof via four stages:
+
+1. **Final Secondary fold**: folds `(l_u2, l_w2)` into `(rU2, rW2)` using existing Poseidon
+   `Vesta.NIFS.{proveChecked, verify}` (`nifsU2`), reducing Secondary to one relaxed obligation.
+2. **Zero-knowledge random-instance folding (`RelaxedNIFS`) + per-cycle IVC blinding**: samples a
+   fresh random satisfying Relaxed R1CS pair `(U_rand, W_rand)` on each curve (`E_rand := Az_rand ∘
+   Bz_rand - u_rand · Cz_rand` with independent Pedersen blindings `rW_rand, rE_rand, rT_rand`) and
+   folds `(U, W)` with `(U_rand, W_rand)` under a non-zero challenge `ρ ∈ Fˣ` before Spartan,
+   one-time-padding `(W*, u*, X*, rW*, rE*)`. In `IO` / CLI compressed proving, every IVC cycle
+   additionally receives a fresh random `BlindingSchedule` (`IO.getRandomBytes`), closing `AUD-18`
+   and `AUD-33` end-to-end so Lurk's `hide` / `commit` are genuinely hiding against proof holders.
+3. **MSB-first split-`Z` Spartan sumchecks**: lays out `Z*_pad = W*_pad ++ UX*_pad` (`2 · N_W`) with
+   zero compiler or circuit changes (`spartanCol` remapping), runs compressed degree-3 outer sumcheck
+   and degree-2 inner sumcheck, and runs one degree-2 evaluation-batching sumcheck reducing
+   `commW*` (at `r'_y`) and `commE*` (at `r_x`) to a single shared evaluation point `r_u`.
+4. **Blinded Schnorr ZK-IPA with single-MSM verification**: opens `commW* + [α] · commE*` at `r_u`
+   in **one** blinded IPA per curve (carrying round blindings on `H` and closing with a 2-scalar
+   Schnorr opening `(R_schnorr, z1, z2)` for standalone HVZK), verified in one `msmPrepacked` call
+   via Montgomery batch-inverted `u_j` challenges and expanded folded scalars.
+
+Reason: random-instance folding masks the witness before Spartan exposes multilinear evaluations and
+sumcheck coefficients; batching `commW*` and `commE*` via a shared-point sumcheck halves IPA curve
+and MSM work (both prover and verifier) and saves ~2.2 KB over 2 separate IPAs per curve; single-MSM
+verification keeps compressed verification at ~25–30 ms independent of step count.
+
+Alternatives rejected:
+- Running Spartan directly without random-instance folding (leaks linear/quadratic equations on `W`
+  through sumcheck polynomials and `(v_A, v_B, v_C)`).
+- Running two unbatched IPAs per curve (`4` total IPAs: 2× slower curve/MSM work and larger proofs).
+- Reusing a single constant/zero `BlindingSchedule` across IVC cycles when producing compressed
+  proofs (leaks `z_1` through `rU2.x[0]` per `AUD-18`).
+
+### D80. Power-of-two `ipaKeySize` in `PublicParams.setup*` and `DomainTag` `U_ipa` derivation (Decided, 2026-11-25; E8, extends D44, D47, D63, D70, D71)
+
+`R1CSShape` defines `paddedCons = nextPow2 (max numCons 2)`, `paddedVarsHalf = nextPow2 (max numAux
+(max (1 + numPub) 2))`, and `ipaKeySize = max paddedCons paddedVarsHalf` (`≥ max minGenerators 2`).
+`PublicParams.setupWithAdvice` / `setup` generate `shapePrimary.ipaKeySize` and
+`shapeSecondary.ipaKeySize` Pedersen generators, while keeping `GeneratorParams`, `computePPDigest`,
+`PublicParams.isValid`, and `CompiledPublicParams` (`gens.size ≥ minGenerators`) backwards-compatible
+and adding `PublicParams.isValidForCompression` (`gens.size ≥ ipaKeySize`). The IPA inner-product
+scaling generators `U_ipa` on Pallas and Vesta are derived deterministically via
+`hashToCurveWithParams` under `DomainTag.ipaInnerProdPallasTag` (`customTag 8`) and
+`DomainTag.ipaInnerProdVestaTag` (`customTag 9`), absorbed into the transcript alongside `pp.digest`,
+and scaled per opening by a non-zero transcript challenge.
+
+Reason: avoids breaking any existing `PublicParams`, `Digest`, or `proofs/LurkProofs/Nova/` APIs,
+adds negligible setup cost (~5 ms for Lurk `rc = 1`, 0 ms per IVC step since `msmPrepacked` slices
+to `scalars.size`), and derives nothing-up-my-sleeve `U_ipa` generators via our audited Poseidon
+hash-to-curve infrastructure.
+
+Alternatives rejected:
+- Adding `uIpa` as a breaking structural field on `GeneratorParams` and changing `computePPDigest`'s
+  wire format.
+- Keeping `setupWithAdvice` at non-power-of-two `minGenerators` and requiring separate setup keys
+  for `CompressedSNARK`.
+
+### D81. Domain-separated SHA-256 `ByteTranscript` for off-circuit `RelaxedNIFS`, Spartan, and IPA (Decided, 2026-11-25; E8, extends D18, D37, D63, D70)
+
+Off-circuit Fiat-Shamir challenges in `RelaxedNIFS`, Spartan, and IPA use `ByteTranscript`
+(`Lurk/Nova/Transcript.lean`), a type-tagged, length-framed, forward-ratcheting transcript built on
+our pure-Lean `Lurk.Nova.Sha256` (`Lurk/Nova/Digest.lean`, zero external dependencies per `D4`) with
+counter-mode rejection sampling producing unbiased challenges in `F` and `Fˣ`. The initial Secondary
+fold `rU2 + l_u2 → rU2'` continues to use existing Poseidon `Vesta.NIFS` so `LurkProofs.Nova.NIFS`
+applies directly without duplication.
+
+Reason: `CompressedSNARK` is never verified inside an R1CS circuit, so SHA-256 is ~60× faster than
+Poseidon across ~130 sumcheck/IPA rounds (<0.2 ms vs. ~9 ms) and absorbs mixed `(PallasFp, VestaFp)`
+coordinates and scalars natively as canonical 32-byte LE `Limbs4` without cross-field limb splitting.
+
+Alternatives rejected:
+- Using SAFE Poseidon for off-circuit Spartan/IPA (~9 ms overhead plus cross-field limb splitting on
+  every IPA curve point).
+- Modulo-reducing 256-bit hashes without rejection sampling (introduces slight challenge bias on
+  255-bit Pasta primes).
+
+### D82. Formal verification scope for `E8`: algebraic MLE / Sumcheck / `RelaxedNIFS` / IPA / Spartan proofs and Lurk claim composition; defer probabilistic rewinding to `E9` (Decided, 2026-11-25; E8, extends D52, D60)
+
+In `E8`, `proofs/LurkProofs/` formally verifies (with zero `sorry` and standard Lean axioms only):
+1. `MLE` / `EqPoly` hypercube Lagrange basis laws, split-`Z` evaluation, and sparse matrix-vector
+   multilinear sum identities (`Nova/MLE.lean`).
+2. Degree-2 and degree-3 `Sumcheck` completeness and the deterministic round-consistency soundness
+   lemma (`Nova/Sumcheck.lean`).
+3. `sampleRandomSatisfyingRelaxed` + `RelaxedNIFS` completeness, 3-challenge Vandermonde witness
+   extraction, and the one-time-pad bijection proving `(W*, u*, X*, rW*, rE*)` uniformity when
+   `ρ ≠ 0` (`Nova/RelaxedNIFS.lean`).
+4. Algebraic completeness of blinded Schnorr ZK-IPA, Spartan, and `CompressedSNARK` (discharged from
+   concrete `GeneratorParams` via `PedersenBridge`), exact `CompressedSNARK.verify{,Checked}` iff
+   specs, and end-to-end `CompressedSNARK.verify_sound` +
+   `lurk{MultiStep,Step}_verifyCompressed{,Error}Claim{,Checked}_{sound,complete}` bridged to
+   `BigStep` (`Nova/{IPA,CompressedSNARK}.lean`, `VM/CompressedComposition.lean`).
+
+Probabilistic Schwartz-Zippel error bounds, Fiat-Shamir random-oracle rewinding, and $2^{\log N}$
+IPA transcript-tree extraction remain deferred to `E9` (`D60`).
+
+Reason: matches the clean deterministic/probabilistic split established in `D60` and `Nova/IVC.lean`,
+giving complete machine-checked algebraic correctness, witness-masking bijection, and end-to-end
+Lurk claim composition without pulling measure/probability theory into `E8`.
+
+### D83. 33-byte point-compressed `CompressedSNARK` serialization, `LurkCompressedProof`, CLI `--compress`, and `lurk-beta` benchmark parity (Decided, 2026-11-25; E8, extends D46, D66, D68)
+
+`CompressedSNARK` provides non-malleable canonical binary serialization (`toBytes`/`ofBytes`, magic
+`"LRK2CS01"`) encoding Pasta affine points in 33 bytes (`flag` byte distinguishing even `y`, odd
+`y ≠ 0`, and canonical infinity `0x80` + 32B LE `x`, decompressed via verified `sqrtCanonical` per
+`D46`) and scalars in 32B canonical LE (~10.3 KB total at `rc = 1`). `Lurk/VM/StepCircuit.lean`
+exposes witness-free `LurkCompressedProof`, `proveCompressed*`, and claim-bound
+`verifyCompressed{,Error}Claim{,Checked}` (`D68`); `Lurk/CLI.lean` adds `--compress` on
+`prove`/`eval`/root commands and `!(prove-compressed <expr>)` in the REPL; and `lake exe bench` +
+`bench/lurk_beta_compare.rs` benchmark compress time, compressed verify time, and byte size against
+`lurk-beta`.
+
+Reason: 33-byte point compression halves curve-point wire size at ~0.5 ms total decompression cost
+using `sqrtCanonical`, strict canonical flag/range checks prevent proof malleability, and parallel
+CLI/benchmark integration directly measures end-to-end compression parity with `lurk-beta`.

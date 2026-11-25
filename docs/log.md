@@ -199,3 +199,10 @@ Chronological log of sessions that changed the design.
   corollaries of `RecursiveSNARK.*_complete_exact` (deleting ~1,130 duplicated lines), and wired
   `PedersenBridge.lean`'s `proveSteps_complete_exact_of_generators` so the top-level Lurk-in-Nova
   completeness theorems no longer take abstract `PedersenHomomorphic` hypotheses.
+- 2026-11-25. Settled full design for Nova `CompressedSNARK` via zero-knowledge Spartan + IPA (`E8`,
+  `RG-148`): recorded decisions `D79`–`D83` (random-instance `RelaxedNIFS` folding + per-cycle IVC
+  blinding + MSB-first split-`Z` Spartan + shared-point batched blinded Schnorr ZK-IPA, power-of-two
+  `ipaKeySize` + `DomainTag` `U_ipa` derivation, off-circuit SHA-256 `ByteTranscript`, algebraic
+  `proofs/` scope vs. `E9` probabilistic rewinding, and 33-byte point-compressed serialization +
+  `LurkCompressedProof` + CLI `--compress` + `lurk-beta` benchmarks) and wrote the standalone
+  implementation blueprint `docs/compressed-snark-design.md`.

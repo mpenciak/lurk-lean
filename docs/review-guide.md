@@ -29,6 +29,31 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-148] Add Nova CompressedSNARK design (E8) (2026-11-25)
+
+Documentation only (no code or proof changes).
+
+- **Authoritative `E8` design blueprint (`docs/compressed-snark-design.md`)**: Verify the end-to-end
+  Nova `CompressedSNARK` specification before implementation (`E8a`–`E8e`):
+  - *MSB-first indexing & split-`Z` layout* (§3): uniform big-endian variable convention across
+    `MLE`, `EqPoly`, `Sumcheck`, and `IPA` (`Z*_pad = W*_pad ++ UX*_pad`, `spartanCol` column
+    remapping, and zero-padded `ipaKeySize` compatibility with `PublicParams.isValid`).
+  - *Off-circuit Fiat-Shamir & ZK random folding* (§4–§5): type-tagged, length-framed SHA-256
+    `ByteTranscript` with unbiased rejection-sampled challenges (`F` / `Fˣ`), per-cycle IVC
+    `BlindingSchedule.sampleIO` (closing `AUD-18`/`AUD-33`), and general `RelaxedNIFS` folding with
+    `sampleRandomSatisfyingRelaxed` before Spartan.
+  - *Spartan sumchecks, 1-IPA batching, & serialization* (§6–§9): compressed `UniPolyDeg2`/
+    `UniPolyDeg3`, outer (deg-3) + inner (deg-2) + shared-point evaluation-batching (deg-2)
+    sumchecks, blinded Schnorr ZK-IPA with single-`msmPrepacked` verification (`customTag 8..9` for
+    `U_ipa`), non-malleable 33-byte point-compressed wire format (`"LRK2CS01"`), and
+    `LurkCompressedProof` / `verifyCompressedClaim*` / CLI `--compress` interfaces.
+  - *Formal `proofs/` targets* (§10): `MLE`/`Sumcheck` laws, `RelaxedNIFS` 3-challenge extraction +
+    one-time-pad witness-hiding bijection, `IPA`/`Spartan`/`CompressedSNARK` completeness, and
+    `verifyCompressedClaim*` ↔ `BigStep` composition (deferring probabilistic rewinding to `E9`).
+- **Confirmed decisions, roadmap, & log (`docs/decisions.md` `D79`–`D83`, `docs/TODO.md`, `docs/README.md`, `docs/log.md`)**:
+  Verify `D79`–`D83` record the five confirmed choices and rejected alternatives, `TODO.md` splits
+  `E8` into `E8a`–`E8e`, and `README.md` / `log.md` link `compressed-snark-design.md`.
+
 ## [RG-147] Deduplicate `ExactHonestStep` completeness and wire `PedersenBridge` in Lurk completeness (C8) (2026-11-24)
 
 - **Shared `ExactHonestStep` Nova completeness core (`proofs/LurkProofs/Nova/{StepContract,Augmented,IVC}.lean`)**:

@@ -114,10 +114,10 @@ Lean axioms only, Lean `module` system enabled across both packages). Both secur
   `Tests/LurkBench.lean` + `bench/lurk_beta_compare.rs` end-to-end benchmarks (`lake exe bench lurk`,
   [benchmarks.md](benchmarks.md)), and `lean4-cli` (`v4.36.0`) `lurk` CLI & interactive REPL
   (`D53`–`D60`, `D65`–`D69`).
-- **Not yet built**: Nova `CompressedSNARK` via Spartan + IPA (`E8` per `D49`), optional
-  probabilistic cryptographic soundness modelling via probability monads (`E9` per `D60`), and
-  optional further VM step-count levers (`F5` AST uncurrying / continuation fusion; tracked in
-  [TODO.md](TODO.md)).
+- **Not yet built**: Nova `CompressedSNARK` via Spartan + IPA (`E8` per `D49`, design settled in
+  `D79`–`D83` and [compressed-snark-design.md](compressed-snark-design.md)), optional probabilistic
+  cryptographic soundness modelling via probability monads (`E9` per `D60`), and optional further VM
+  step-count levers (`F5` AST uncurrying / continuation fusion; tracked in [TODO.md](TODO.md)).
 
 Code layout:
 
@@ -161,6 +161,7 @@ Code layout:
 | [review-guide.md](review-guide.md) | Per-commit human review guides (`RG` entries). |
 | [gadget-guide.md](gadget-guide.md) | Practical developer guide to writing and verifying gadgets. |
 | [lurk-design.md](lurk-design.md) | Complete specification and implementation blueprint for the Lurk language, VM, step circuit, and proofs (`E5`). |
+| [compressed-snark-design.md](compressed-snark-design.md) | Complete specification and implementation blueprint for Nova `CompressedSNARK` via zero-knowledge Spartan + IPA (`E8`). |
 | [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` done (`RG-112`). |
 | [audit-2026-11-23.md](audit-2026-11-23.md) | Full Nova protocol and security audit against the Nova paper and `microsoft/Nova`: **Closed** (`AUD-18`–`AUD-25` all done across `RG-106`, `RG-118`–`RG-144`). |
 | [audit-2026-11-24.md](audit-2026-11-24.md) | Security audit of all circuits, specifications and cryptographic code at `ddcebe4`: **Closed** (`AUD-26`–`AUD-37` all done across `RG-118`–`RG-145`). |
