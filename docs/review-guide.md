@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-149] Add SHA-256 ByteTranscript, MSB-first MLE, and Sumcheck (E8a) (2026-11-25)
+
+- **Power-of-two `R1CSShape` sizing & MSB-first split-`Z` MLE (`Lurk/Nova/RelaxedR1CS.lean`, `Lurk/Nova/MLE.lean`)**:
+  Verify `nextPow2`, `log2Pow2`, `R1CSShape.{paddedCons,paddedVarsHalf,ipaKeySize,numRoundsX,numRoundsW,numRoundsY,numRoundsK,spartanCol}` match `docs/compressed-snark-design.md` §3.1/§3.3 (`spartanCol` mapping `W` to `[0, N_W)` and `(u, X)` to `[N_W, 2 N_W)`), and confirm `EqPoly.{eval,evalBits,evals}` (recursive `evalsFrom` keeping `r[0]` as outermost split) and `MLE.{bindFirst,eval,padPow2Zero,liftPointMSB,assembleSplitZ,evalUX,evalSparseABC,buildBoundMatrixRowComb}` strictly enforce MSB-first indexing.
+- **Domain-separated SHA-256 `ByteTranscript`, `TranscriptField`, & `SeededRNG` (`Lurk/Nova/Transcript.lean`)**:
+  Verify `ByteTranscript` wire tags (`0x00` init, `0x01..0x05` scalars/points, `0x10 ||| elemTag` arrays, `0xFE` ratchet), 8B LE length framing, `"lurk2/nova/tr_ratchet/v1"` / `"lurk2/nova/tr_expand/v01"` domain separators, canonical 65B point encoding (`isInf` forcing `(0, 0)`), `byte[31] &&& 0x7f` rejection sampling (`≠ 0` for `squeezeNonZero*`), Montgomery-form entry via `Limbs4.montMul` with `qR2Mod`/`pR2Mod`, `decide`-proved `vestaInv2`/`vestaInv6`/`pallasInv2`/`pallasInv6`, and `SeededRNG.fromOS`.
+- **Compressed Sumcheck polynomials & provers/verifiers (`Lurk/Nova/Sumcheck.lean`)**:
+  Verify `UniPolyDeg2.{c1,eval,fromEvals}` and `UniPolyDeg3.{c1,eval,fromEvals}` match §6.1, and `Sumcheck.{proveProductDeg2,proveBatchDeg2,proveOuterDeg3,verifyDeg2,verifyDeg3}` enforce array/round length checks and share identical `roundLabel` (`s!"{label}_{round}"`) and `#[c0, c2[, c3]]` transcript absorption.
+- **Exports, module encapsulation, & tests (`Lurk.lean`, `Tests/NovaSumcheck.lean`, `Tests/Main.lean`)**:
+  Confirm all new `.lean` files start with `module` (D31) with zero Mathlib imports (D4) and zero new `@[extern]` primitives (D2/D40), and check `Tests.NovaSumcheck` coverage across both `VestaFp` and `PallasFp` (`1,681/1,681` `lake test` checks, `lake build --wfail` and `cd proofs && lake build --wfail` clean).
+
 ## [RG-148] Add Nova CompressedSNARK design (E8) (2026-11-25)
 
 Documentation only (no code or proof changes).

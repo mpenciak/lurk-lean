@@ -38,6 +38,16 @@ Pedersen commitments `commW = Commit(ck, W, rW)` and `commE = Commit(ck, E, rE)`
 
 namespace Lurk.Nova
 
+/-! ## Power-of-Two Sizing Helpers -/
+
+/-- Smallest power of two `≥ max n 1`. -/
+@[inline] def nextPow2 (n : Nat) : Nat :=
+  if n ≤ 1 then 1 else 2 ^ (Nat.log2 (n - 1) + 1)
+
+/-- Base-2 logarithm of a power of two. -/
+@[inline] def log2Pow2 (n : Nat) : Nat :=
+  Nat.log2 n
+
 /-! ## Field-Generic Relaxed R1CS Shapes, Cross-Terms, and Witnesses -/
 
 /-- Wrapper around a compiled `R1CS F` shape providing Nova Relaxed R1CS operations. -/
@@ -68,6 +78,39 @@ variable {F H : Type}
 
 /-- Minimum number of Pedersen message generators required to commit to both `W` and `E`. -/
 @[inline] def minGenerators (s : R1CSShape F) : Nat := max s.numAux s.numCons
+
+/-- Padded constraint count `M = 2^{s_x} ≥ max numCons 2`. -/
+@[inline] def paddedCons (s : R1CSShape F) : Nat :=
+  nextPow2 (max s.numCons 2)
+
+/-- Padded half-width of the split-`Z` vector `N_W = 2^{s_w} ≥ max numAux (1 + numPub) 2`. -/
+@[inline] def paddedVarsHalf (s : R1CSShape F) : Nat :=
+  nextPow2 (max s.numAux (max (1 + s.numPub) 2))
+
+/-- Power-of-two IPA generator vector size `K = max paddedCons paddedVarsHalf`. -/
+@[inline] def ipaKeySize (s : R1CSShape F) : Nat :=
+  max s.paddedCons s.paddedVarsHalf
+
+/-- Number of outer Spartan sumcheck rounds (`s_x = log₂ paddedCons ≥ 1`). -/
+@[inline] def numRoundsX (s : R1CSShape F) : Nat :=
+  log2Pow2 s.paddedCons
+
+/-- Number of rounds for `W_pad` and `UX_pad` (`s_w = log₂ paddedVarsHalf ≥ 1`). -/
+@[inline] def numRoundsW (s : R1CSShape F) : Nat :=
+  log2Pow2 s.paddedVarsHalf
+
+/-- Number of inner Spartan sumcheck rounds over `Z_pad = W_pad ++ UX_pad` (`s_y = s_w + 1`). -/
+@[inline] def numRoundsY (s : R1CSShape F) : Nat :=
+  s.numRoundsW + 1
+
+/-- Number of IPA halving / batching sumcheck rounds (`k = log₂ ipaKeySize ≥ 1`). -/
+@[inline] def numRoundsK (s : R1CSShape F) : Nat :=
+  log2Pow2 s.ipaKeySize
+
+/-- Map R1CS column index `j` into the split-`Z` layout `Z_pad = W_pad ++ UX_pad` of width
+`2 * paddedVarsHalf`. -/
+@[inline] def spartanCol (numAux paddedVarsHalf j : Nat) : Nat :=
+  if j < numAux then j else paddedVarsHalf + (j - numAux)
 
 /-- Check that every sparse matrix entry `(col, _)` references a valid variable column
 `col < numVars`. -/

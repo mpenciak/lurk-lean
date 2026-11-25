@@ -17,6 +17,7 @@ public import Tests.NovaNIFS
 public import Tests.NovaAugmentedGadgets
 public import Tests.NovaAugmented
 public import Tests.NovaIVC
+public import Tests.NovaSumcheck
 public import Tests.LurkParserDSL
 public import Tests.LurkEval
 public import Tests.LurkVM
@@ -243,6 +244,9 @@ def main : IO UInt32 := do
 
   let ivcFailed ← Tests.NovaIVC.run
   failed.modify (· + ivcFailed)
+
+  let novaSumcheckFailed ← Tests.NovaSumcheck.run
+  failed.modify (· + novaSumcheckFailed)
 
   let lurkParserFailed ← Tests.LurkParserDSL.run
   failed.modify (· + lurkParserFailed)
