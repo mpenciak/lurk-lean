@@ -34,6 +34,9 @@ public import Lurk.Nova.Transcript
 public import Lurk.Nova.MLE
 public import Lurk.Nova.Sumcheck
 public import Lurk.Nova.IPA
+public import Lurk.Nova.RelaxedNIFS
+public import Lurk.Nova.Spartan
+public import Lurk.Nova.CompressedSNARK
 public import Lurk.Nova.AugmentedGadgets
 public import Lurk.Nova.Augmented
 public import Lurk.Nova.IVC

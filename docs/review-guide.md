@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-151] Add ZK RelaxedNIFS, Relaxed-R1CS Spartan, and CompressedSNARK with serialization (E8c) (2026-11-25)
+
+- **Zero-knowledge `RelaxedNIFS` & random-instance sampling (`Lurk/Nova/RelaxedNIFS.lean`)**:
+  Verify `RandomRelaxedSeed`, `sampleRandomSatisfyingRelaxed` (`ERand = Az ∘ Bz - u · Cz`, zero-seed fast path, shape/key/length checks), and `Pallas`/`Vesta.RelaxedNIFS.{prove,verify}` (`E* = E1 + ρ · T + ρ² · E2`, `commE* = commE1 + [ρ] · commT + [ρ²] · commE2`, `isOnCurve` on all 5 commitments, arity match, and `ρ ≠ 0`).
+- **Relaxed-R1CS Spartan SNARK (`Lurk/Nova/Spartan.lean`)**:
+  Verify `SpartanCore.{checkProveInputs,checkVerifyInputs,verifyOuterStage,verifyInnerStage,verifyBatchStage,verifyIPAStage,proveWith,verifyWith}` and `Pallas`/`Vesta.RelaxedR1CSSNARK` against `docs/compressed-snark-design.md` §6.2–§6.4 (`shape.isWellFormed`, `gens.size ≥ ipaKeySize`, `isOnCurve` on `commW`/`commE`, split-`Z` `evalSparseABC` + `evalUX`, MSB-first `liftPointMSB` batching, and single `commW + [α] · commE` IPA opening).
+- **`CompressedSNARK`, `I37` transcript fork, & 33B wire codec (`Lurk/Nova/CompressedSNARK.lean`, `docs/open-questions.md`)**:
+  Verify `validateIVCHeader` parity with `RecursiveSNARK.verify` (`D39`, `rU1.u < Pasta.p`, `rU2.u + 2^128 < min(p, q)`, curve checks, `ivcHashPrimary`/`ivcHashSecondary`), `Vesta.NIFS` fold, unreviewed choice **`I37`** (`"curve_branch"` `0`/`1` transcript fork enabling concurrent `Task.spawn` proving/verifying), `isValidForCompression` in `prove`/`verifyChecked`, and non-malleable `"LRK2CS01"` binary serialization (`< modulus`, canonical `0x00`/`0x01`/`0x80` point flags rejecting `flag == 0x01 && yEven == 0` and non-zero `0x80`, pre-allocation length bounds, and zero trailing bytes).
+- **Exports & tests (`Lurk.lean`, `Tests/NovaCompressed.lean`, `Tests/Main.lean`)**:
+  Verify `Tests.NovaCompressed` coverage across `RelaxedNIFS`, asymmetric `s_x ≠ s_w` `Spartan`, `cubicStep` (1/2/5 steps, `10,192 B` binary round-trip, witness-hiding `proveIO`), `fibStep` (`arity = 2`), `sqrtHintStep` advice, and negative tamper/malleability/OOM rejections (`lake build --wfail`, `1,741/1,741` `lake test` checks, and `cd proofs && lake build --wfail` clean).
+
 ## [RG-150] Add ipaKeySize setup, U_ipa domain tags, and blinded Schnorr ZK-IPA (E8b) (2026-11-25)
 
 - **`DomainTag` `U_ipa` tags & `ipaKeySize` setup upgrade (`Lurk/Gadgets/DomainTag.lean`, `Lurk/Nova/IVC.lean`)**:
