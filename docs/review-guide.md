@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-150] Add ipaKeySize setup, U_ipa domain tags, and blinded Schnorr ZK-IPA (E8b) (2026-11-25)
+
+- **`DomainTag` `U_ipa` tags & `ipaKeySize` setup upgrade (`Lurk/Gadgets/DomainTag.lean`, `Lurk/Nova/IVC.lean`)**:
+  Verify `ipaInnerProdPallasTag := customTag 8` and `ipaInnerProdVestaTag := customTag 9` in `customTags` (`customTags_distinct` and `registryTags_distinct` pass `decide`), confirm `PublicParams.setupWithAdvice` generates `shapePrimary.ipaKeySize` / `shapeSecondary.ipaKeySize` keys while keeping `PublicParams.isValid` and `PublicParams.fromComponents` backwards-compatible (`minGenerators`, D80), and check `PublicParams.isValidForCompression` enforces `gens.size ≥ ipaKeySize`.
+- **Blinded Schnorr ZK-IPA (`Lurk/Nova/IPA.lean`)**:
+  Verify `batchInvert` (single inversion, zero-preserving), `IPARandomness.{zero,sampleVesta,samplePallas}`, MSB-first `foldGenScalars` and `computeFinalB`, and `Pallas.IPA` / `Vesta.IPA` (`deriveU?`, `prove`, `verify`) against `docs/compressed-snark-design.md` §7: exact transcript labels (`"ipa_U"`, `"ipa_C"`, `"ipa_v"`, `"ipa_u_scale"`, `"ipa_L"`, `"ipa_R"`, `"ipa_round"`, `"ipa_schnorr"`), `1 ≤ k ≤ 62`, `2^k ≤ gens.size`, `isOnCurve` checks on `U`, `ck.h`, `C`, `rSchnorr`, every `L[j]` and `R[j]`, and single-MSM `ck.commitChecked s'`.
+- **Formal `IVC` setup proofs (`proofs/LurkProofs/Nova/IVC.lean`)**:
+  Verify `R1CSShape.minGenerators_le_ipaKeySize`, `PublicParams.isValidForCompression_eq_true_iff`, `PublicParams.setupWithAdvice_isValidForCompression`, and the `ipaKeySize` update in `PublicParams.setupWithAdvice_compiled` (preserving signature, zero `sorry`, standard Lean axioms only).
+- **Exports & tests (`Lurk.lean`, `Tests/NovaIPA.lean`, `Tests/NovaIVC.lean`, `Tests/Main.lean`)**:
+  Verify `Tests.NovaIPA` positive/negative suites (`k = 1..10`, zero/random-blinded, oversized key prefix slicing) and the `Tests/NovaIVC.lean` update (`shortCkP`/`shortCkS` using `.extract 0 (minGenerators - 1)` instead of `.pop` plus the `D80` `isValid` vs `isValidForCompression` check; `lake build --wfail`, `1,706/1,706` `lake test` checks, and `cd proofs && lake build --wfail` clean).
+
 ## [RG-149] Add SHA-256 ByteTranscript, MSB-first MLE, and Sumcheck (E8a) (2026-11-25)
 
 - **Power-of-two `R1CSShape` sizing & MSB-first split-`Z` MLE (`Lurk/Nova/RelaxedR1CS.lean`, `Lurk/Nova/MLE.lean`)**:

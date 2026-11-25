@@ -4,6 +4,7 @@ public import LurkProofs.Nova.NIFS
 public import LurkProofs.Nova.Augmented
 public import Lurk.Nova.IVC
 import all Lurk.Nova.IVC
+import all Lurk.Curve.Pedersen
 
 /-!
 # Formal Verification of Nova `RecursiveSNARK` IVC (AUD-23)
@@ -220,7 +221,339 @@ private theorem ivcHashSecondary_eq_hNative (ppDigest : PallasFp) (i : Nat)
     ivcHashSecondary ppDigest i U1 r =
       (secondaryIVCHashOut ppDigest (PallasFp.ofNat i) U1 r).hNative := rfl
 
+private theorem le_nextPow2 (n : Nat) : n ≤ nextPow2 n := by
+  unfold nextPow2
+  split_ifs with h
+  · exact h
+  · have hlt : n - 1 < 2 ^ (Nat.log2 (n - 1) + 1) := by
+      rw [Nat.log2_eq_log_two]
+      exact Nat.lt_pow_succ_log_self (by decide) (n - 1)
+    omega
+
+private theorem except_bind_ok {ε α β : Type} (x : Except ε α) (f : α → Except ε β) {b : β}
+    (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem except_forIn_list_step_size {α : Type}
+    (xs : List Nat) (init : Array α)
+    (step : Nat → Array α → Except String (ForInStep (Array α)))
+    (hstep : ∀ i acc s, step i acc = .ok s →
+      ∃ acc', s = .yield acc' ∧ acc'.size = acc.size + 1)
+    {res : Array α}
+    (h : forIn (m := Except String) xs init step = .ok res) :
+    res.size = init.size + xs.length := by
+  induction xs generalizing init with
+  | nil =>
+      simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      simp
+  | cons x xs ih =>
+      rw [List.forIn_cons] at h
+      cases hx : step x init with
+      | error e =>
+          simp [hx, bind, Except.bind] at h
+      | ok s =>
+          obtain ⟨acc', rfl, hsz⟩ := hstep x init s hx
+          simp only [hx, bind, Except.bind] at h
+          have hrest := ih acc' h
+          simp only [hsz, List.length_cons] at hrest ⊢
+          omega
+
+private theorem forIn_list_yield_foldl {m : Type → Type} [Monad m] [LawfulMonad m]
+    {α β : Type} (xs : List α) (init : β) (f : α → β → β)
+    (step : α → β → m (ForInStep β))
+    (hstep : ∀ a b, step a b = pure (ForInStep.yield (f a b))) :
+    forIn (m := m) xs init step = pure (xs.foldl (fun b a => f a b) init) := by
+  have hfun : step = fun a b => pure (ForInStep.yield (f a b)) := by
+    funext a b
+    exact hstep a b
+  rw [hfun, List.forIn_pure_yield_eq_foldl]
+
+private theorem except_forIn_tasks_step_sum {α : Type}
+    (tasks : List (Task (Except String (Array α × ByteArray))))
+    (sizes : List Nat)
+    (hmatch : tasks.length = sizes.length)
+    (hget : ∀ i (hi : i < tasks.length),
+      ∀ p, tasks[i].get = .ok p → p.1.size = sizes[i]'(hmatch ▸ hi))
+    (step : Task (Except String (Array α × ByteArray)) → Array α × ByteArray →
+      Except String (ForInStep (Array α × ByteArray)))
+    (hstep : ∀ t acc s, step t acc = .ok s →
+      ∃ p, t.get = .ok p ∧ s = .yield (acc.1 ++ p.1, acc.2 ++ p.2))
+    (init : Array α × ByteArray) {res : Array α × ByteArray}
+    (h : forIn (m := Except String) tasks init step = .ok res) :
+    res.1.size = init.1.size + sizes.sum := by
+  induction tasks generalizing sizes init with
+  | nil =>
+      cases sizes with
+      | nil =>
+          simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          simp
+      | cons _ _ => simp at hmatch
+  | cons t ts ih =>
+      cases sizes with
+      | nil => simp at hmatch
+      | cons s ss =>
+          rw [List.forIn_cons] at h
+          cases ht : step t init with
+          | error e =>
+              simp [ht, bind, Except.bind] at h
+          | ok st =>
+              obtain ⟨p, hpget, rfl⟩ := hstep t init st ht
+              simp only [ht, bind, Except.bind] at h
+              have hs : p.1.size = s := hget 0 (by simp) p hpget
+              have hts : ts.length = ss.length := by simpa using hmatch
+              have hrest := ih ss hts (fun i hi q hq => by
+                simpa using hget (i + 1) (Nat.succ_lt_succ hi) q hq)
+                (init.1 ++ p.1, init.2 ++ p.2) h
+              simp only [Array.size_append, hs, List.sum_cons] at hrest ⊢
+              omega
+
+private theorem generateChecked_tasks_sizes {α : Type}
+    (n numChunks chunkSize : Nat)
+    (mkTask : Nat → Nat → Task (Except String (Array α × ByteArray)))
+    (hbody : ∀ lo hi p, lo < hi → hi ≤ n → (mkTask lo hi).get = .ok p → p.1.size = hi - lo)
+    (k : Nat) :
+      let tasks := (List.range' 0 k).foldl
+        (fun (tasks : Array (Task (Except String (Array α × ByteArray)))) t =>
+          let lo := t * chunkSize
+          let hi := min n (lo + chunkSize)
+          if lo < hi then tasks.push (mkTask lo hi) else tasks)
+        (Array.emptyWithCapacity numChunks)
+      ∃ sizes : List Nat,
+        ∃ hlen : tasks.toList.length = sizes.length,
+          (∀ i (hi : i < tasks.toList.length),
+            ∀ p, tasks.toList[i].get = .ok p → p.1.size = sizes[i]'(hlen ▸ hi)) ∧
+          sizes.sum = min n (k * chunkSize) := by
+  induction k with
+  | zero =>
+      refine ⟨[], by simp, fun i hi => by simp at hi, by simp⟩
+  | succ k ih =>
+      obtain ⟨sizes, hlen, hget, hsum⟩ := ih
+      rw [show List.range' 0 (k + 1) = List.range' 0 k ++ [k] from by
+        rw [← List.range'_append]; simp]
+      rw [List.foldl_append, List.foldl_cons, List.foldl_nil]
+      dsimp only at hlen hget ⊢
+      set lo := k * chunkSize
+      set hi := min n (lo + chunkSize)
+      have hsucc : (k + 1) * chunkSize = lo + chunkSize := by
+        simp only [lo, Nat.add_mul, Nat.one_mul]
+      by_cases hlt : lo < hi
+      · simp only [hlt, ↓reduceIte, Array.toList_push]
+        refine ⟨sizes ++ [hi - lo], by simp only [List.length_append, List.length_singleton, hlen], ?_, ?_⟩
+        · intro i hi_lt p hp
+          by_cases hi_old : i < sizes.length
+          · have hi_t : i < _ := hlen.symm ▸ hi_old
+            rw [List.getElem_append_left hi_t] at hp
+            rw [List.getElem_append_left hi_old]
+            exact hget i hi_t p hp
+          · simp only [List.length_append, List.length_singleton] at hi_lt
+            have hi_eq : i = sizes.length := by omega
+            subst hi_eq
+            have hi_ge : (List.foldl
+                (fun (tasks : Array (Task (Except String (Array α × ByteArray)))) t =>
+                  if t * chunkSize < min n (t * chunkSize + chunkSize) then
+                    tasks.push (mkTask (t * chunkSize) (min n (t * chunkSize + chunkSize)))
+                  else tasks)
+                (Array.emptyWithCapacity numChunks) (List.range' 0 k)).toList.length ≤ sizes.length := by
+              omega
+            rw [List.getElem_append_right hi_ge] at hp
+            have hsub : sizes.length - (List.foldl
+                (fun (tasks : Array (Task (Except String (Array α × ByteArray)))) t =>
+                  if t * chunkSize < min n (t * chunkSize + chunkSize) then
+                    tasks.push (mkTask (t * chunkSize) (min n (t * chunkSize + chunkSize)))
+                  else tasks)
+                (Array.emptyWithCapacity numChunks) (List.range' 0 k)).toList.length = 0 := by
+              omega
+            simp only [hsub, List.getElem_singleton] at hp
+            simp only [List.getElem_append_right (le_refl _), Nat.sub_self,
+              List.getElem_singleton]
+            exact hbody lo hi p hlt (Nat.min_le_left _ _) hp
+        · rw [List.sum_append, List.sum_singleton, hsum, hsucc]
+          have hmin : min n lo = lo := by omega
+          rw [hmin]
+          omega
+      · simp only [hlt, ↓reduceIte]
+        refine ⟨sizes, hlen, hget, ?_⟩
+        rw [hsum, hsucc]
+        omega
+
+private theorem generateChecked_dispatch {α GP : Type}
+    (n : Nat) (if0 : GP)
+    (step : Nat → Array α → Except String (ForInStep (Array α)))
+    (pack : Array α → ByteArray)
+    (wrapSmall : Array α → GP)
+    (taskStep : Task (Except String (Array α × ByteArray)) → Array α × ByteArray →
+      Except String (ForInStep (Array α × ByteArray)))
+    (wrapLarge : Array α × ByteArray → GP)
+    (getGens : GP → Array α)
+    (h0 : getGens if0 = #[])
+    (hwrapSmall : ∀ a, getGens (wrapSmall a) = a)
+    (hwrapLarge : ∀ p, getGens (wrapLarge p) = p.1)
+    (hstep : ∀ i acc s, step i acc = .ok s →
+      ∃ acc', s = .yield acc' ∧ acc'.size = acc.size + 1)
+    (htaskStep : ∀ t acc s, taskStep t acc = .ok s →
+      ∃ p, t.get = .ok p ∧ s = .yield (acc.1 ++ p.1, acc.2 ++ p.2))
+    {ck : GP}
+    (h : ((if n == 0 then pure if0
+      else if n < 64 then do
+        let __s ← forIn (m := Except String) [:n] (Array.mkEmpty n) step
+        pure (wrapSmall __s)
+      else
+        let numChunks := min 16 ((n + 15) / 16)
+        let chunkSize := (n + numChunks - 1) / numChunks
+        do
+          let __s ← forIn (m := Except String) [:numChunks] (Array.mkEmpty numChunks) (fun t __s =>
+            if t * chunkSize < min n (t * chunkSize + chunkSize) then
+              pure (ForInStep.yield (__s.push (Task.spawn fun _ => do
+                let __s ← forIn (m := Except String)
+                  [t * chunkSize : min n (t * chunkSize + chunkSize)]
+                  (Array.mkEmpty (min n (t * chunkSize + chunkSize) - t * chunkSize))
+                  step
+                pure (__s, pack __s))))
+            else
+              pure (ForInStep.yield __s))
+          let __s ← forIn (m := Except String) __s
+            (Array.mkEmpty n, ByteArray.emptyWithCapacity (n * 64)) taskStep
+          pure (wrapLarge __s)) : Except String GP) = .ok ck) :
+    (getGens ck).size = n := by
+  by_cases hn0 : n = 0
+  · subst hn0
+    simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    simp [h0]
+  · have hn0b : (n == 0) = false := beq_false_of_ne hn0
+    simp only [hn0b, Bool.false_eq_true, ↓reduceIte] at h
+    by_cases hn64 : n < 64
+    · simp only [hn64, ↓reduceIte] at h
+      rw [Std.Legacy.Range.forIn_eq_forIn_range'] at h
+      simp only [Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one] at h
+      obtain ⟨gens, hloop, hmk⟩ := except_bind_ok _ _ h
+      simp only [pure, Except.pure, Except.ok.injEq] at hmk
+      subst hmk
+      rw [hwrapSmall]
+      have hsz := except_forIn_list_step_size (List.range' 0 n) (Array.mkEmpty n)
+        step hstep hloop
+      simpa using hsz
+    · simp only [hn64, ↓reduceIte] at h
+      set numChunks := min 16 ((n + 15) / 16)
+      set chunkSize := (n + numChunks - 1) / numChunks
+      have hnt : 1 ≤ numChunks := by dsimp [numChunks]; omega
+      have hcover : n ≤ numChunks * chunkSize := by
+        dsimp [chunkSize]
+        have hdiv := (Nat.div_add_mod (n + numChunks - 1) numChunks).symm
+        have hmod := Nat.mod_lt (n + numChunks - 1) (by omega : 0 < numChunks)
+        omega
+      let mkTask : Nat → Nat → Task (Except String (Array α × ByteArray)) :=
+        fun lo hi => Task.spawn fun _ => do
+          let __s ← forIn (m := Except String) [lo:hi] (Array.mkEmpty (hi - lo)) step
+          pure (__s, pack __s)
+      have hbody : ∀ lo hi p, lo < hi → hi ≤ n →
+          (mkTask lo hi).get = .ok p → p.1.size = hi - lo := by
+        intro lo hi p _ _ hb
+        have hsp : (mkTask lo hi).get = (do
+            let __s ← forIn (m := Except String) [lo:hi] (Array.mkEmpty (hi - lo)) step
+            pure (__s, pack __s)) := rfl
+        rw [hsp] at hb
+        rw [Std.Legacy.Range.forIn_eq_forIn_range'] at hb
+        simp only [Std.Legacy.Range.size, Nat.add_sub_cancel, Nat.div_one] at hb
+        obtain ⟨ch, hloop, hmk⟩ := except_bind_ok _ _ hb
+        simp only [pure, Except.pure, Except.ok.injEq] at hmk
+        subst hmk
+        have hsz := except_forIn_list_step_size (List.range' lo (hi - lo))
+          (Array.mkEmpty (hi - lo)) step hstep hloop
+        simpa using hsz
+      obtain ⟨sizes, hlen, hget, hsum⟩ :=
+        generateChecked_tasks_sizes n numChunks chunkSize mkTask hbody numChunks
+      rw [Std.Legacy.Range.forIn_eq_forIn_range'] at h
+      simp only [Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one] at h
+      have hfold : forIn (m := Except String) (List.range' 0 numChunks)
+          (Array.mkEmpty numChunks)
+          (fun t __s =>
+            if t * chunkSize < min n (t * chunkSize + chunkSize) then
+              pure (ForInStep.yield (__s.push (mkTask (t * chunkSize) (min n (t * chunkSize + chunkSize)))))
+            else pure (ForInStep.yield __s)) =
+          pure ((List.range' 0 numChunks).foldl
+            (fun (tasks : Array (Task (Except String (Array α × ByteArray)))) t =>
+              let lo := t * chunkSize
+              let hi := min n (lo + chunkSize)
+              if lo < hi then tasks.push (mkTask lo hi) else tasks)
+            (Array.mkEmpty numChunks)) := by
+        apply forIn_list_yield_foldl
+        intro a b
+        dsimp only
+        split_ifs <;> rfl
+      change (forIn (m := Except String) (List.range' 0 numChunks)
+          (Array.mkEmpty numChunks) _ >>= _) = .ok ck at h
+      rw [hfold] at h
+      simp only [pure_bind] at h
+      rw [← Array.forIn_toList] at h
+      obtain ⟨res, hloop, hmk⟩ := except_bind_ok _ _ h
+      simp only [pure, Except.pure, Except.ok.injEq] at hmk
+      subst hmk
+      rw [hwrapLarge]
+      have hres := except_forIn_tasks_step_sum _ sizes hlen hget taskStep htaskStep
+        (Array.mkEmpty n, ByteArray.emptyWithCapacity (n * 64)) hloop
+      have hmin : min n (numChunks * chunkSize) = n := Nat.min_eq_left hcover
+      simpa [hsum, hmin] using hres
+
+private theorem pallas_generateChecked_gens_size {n : Nat} {ck : Lurk.Pallas.GeneratorParams}
+    (h : Lurk.Pallas.GeneratorParams.generateChecked n = .ok ck) :
+    ck.gens.size = n := by
+  unfold Lurk.Pallas.GeneratorParams.generateChecked at h
+  dsimp only at h
+  split at h
+  · refine generateChecked_dispatch n _ _ Lurk.Pallas.packBases _ _ _
+      Lurk.Pallas.GeneratorParams.gens rfl (fun _ => rfl) (fun _ => rfl) ?_ ?_ h
+    · intro i acc s hs
+      split at hs
+      · simp only [pure, Except.pure, Except.ok.injEq] at hs
+        subst hs
+        exact ⟨acc.push _, rfl, by simp⟩
+      · simp [throw, throwThe, MonadExceptOf.throw] at hs
+    · intro t acc s hs
+      cases ht : t.get with
+      | error e => simp [ht, bind, Except.bind] at hs
+      | ok p =>
+          simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hs
+          subst hs
+          exact ⟨p, rfl, rfl⟩
+  · cases h
+
+private theorem vesta_generateChecked_gens_size {n : Nat} {ck : Lurk.Vesta.GeneratorParams}
+    (h : Lurk.Vesta.GeneratorParams.generateChecked n = .ok ck) :
+    ck.gens.size = n := by
+  unfold Lurk.Vesta.GeneratorParams.generateChecked at h
+  dsimp only at h
+  split at h
+  · refine generateChecked_dispatch n _ _ Lurk.Vesta.packBases _ _ _
+      Lurk.Vesta.GeneratorParams.gens rfl (fun _ => rfl) (fun _ => rfl) ?_ ?_ h
+    · intro i acc s hs
+      split at hs
+      · simp only [pure, Except.pure, Except.ok.injEq] at hs
+        subst hs
+        exact ⟨acc.push _, rfl, by simp⟩
+      · simp [throw, throwThe, MonadExceptOf.throw] at hs
+    · intro t acc s hs
+      cases ht : t.get with
+      | error e => simp [ht, bind, Except.bind] at hs
+      | ok p =>
+          simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hs
+          subst hs
+          exact ⟨p, rfl, rfl⟩
+  · cases h
+
 end Helpers
+
+/-- Any `R1CSShape` requires at least `minGenerators ≤ ipaKeySize` Pedersen generators. -/
+theorem R1CSShape.minGenerators_le_ipaKeySize {F : Type} (s : R1CSShape F) :
+    s.minGenerators ≤ s.ipaKeySize := by
+  unfold R1CSShape.minGenerators R1CSShape.ipaKeySize R1CSShape.paddedCons R1CSShape.paddedVarsHalf
+  have hc := le_nextPow2 (max s.numCons 2)
+  have hv := le_nextPow2 (max s.numAux (max (1 + s.numPub) 2))
+  omega
 
 /-! ### Multi-Step Execution Chain Predicates -/
 
@@ -289,6 +622,17 @@ theorem isValid_eq_true_iff {arity : Nat} {UserH : Type} (pp : PublicParams arit
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
   tauto
 
+/-- Exact iff characterization of `PublicParams.isValidForCompression`. -/
+theorem isValidForCompression_eq_true_iff {arity : Nat} {UserH : Type}
+    (pp : PublicParams arity UserH) :
+    pp.isValidForCompression = true ↔
+      pp.isValid = true ∧
+      pp.ckPrimary.gens.size ≥ pp.shapePrimary.ipaKeySize ∧
+      pp.ckSecondary.gens.size ≥ pp.shapeSecondary.ipaKeySize := by
+  unfold PublicParams.isValidForCompression
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  tauto
+
 /-- Every `PublicParams` returned by `PublicParams.fromComponents` satisfies `pp.isValid = true`
 and binds `shapePrimary`, `shapeSecondary`, `compiledPrimary`, `compiledSecondary`, `compiledStep`,
 and `stepOutWires` directly to its inputs. -/
@@ -344,15 +688,58 @@ theorem fromComponents_spec {arity : Nat} {UserH : Type}
                     exact ⟨by omega, hwf1, hwf2, by omega, by omega, by omega, by omega,
                       hpb1, hpb2, rfl⟩
 
-/-- Any `PublicParams` returned by `PublicParams.setupWithAdvice step` on a `LawfulStepCircuit`
-satisfies `CompiledPublicParams step pp`. -/
-theorem setupWithAdvice_compiled {arity : Nat} {UserH : Type}
+private theorem fromComponents_ck {arity : Nat} {UserH : Type}
+    {compiledPrimary : Compiled VestaFp (PrimaryAdvice arity UserH)}
+    {compiledSecondary : Compiled PallasFp SecondaryAdvice}
+    {compiledStep : Compiled VestaFp UserH}
+    {stepOutWires : Vector (Lin VestaFp) arity}
+    {ckPrimary : Lurk.Pallas.GeneratorParams}
+    {ckSecondary : Lurk.Vesta.GeneratorParams}
+    {pp : PublicParams arity UserH}
+    (h : fromComponents compiledPrimary compiledSecondary compiledStep stepOutWires
+      ckPrimary ckSecondary = .ok pp) :
+    pp.ckPrimary = ckPrimary ∧ pp.ckSecondary = ckSecondary := by
+  unfold fromComponents at h
+  by_cases ha : arity ≥ UInt64.size
+  · simp [ha, throw, throwThe, MonadExceptOf.throw, except_error_bind_ivc] at h
+  · simp only [ha, ↓reduceIte] at h
+    cases hwf1 : (R1CSShape.ofCompiled compiledPrimary).isWellFormed
+    · simp [hwf1, throw, throwThe, MonadExceptOf.throw, except_error_bind_ivc] at h
+    · simp only [hwf1, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases hwf2 : (R1CSShape.ofCompiled compiledSecondary).isWellFormed
+      · simp [hwf2, throw, throwThe, MonadExceptOf.throw, except_error_bind_ivc] at h
+      · simp only [hwf2, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        by_cases hck1 : ckPrimary.gens.size < (R1CSShape.ofCompiled compiledPrimary).minGenerators
+        · simp [hck1, throw, throwThe, MonadExceptOf.throw, except_error_bind_ivc] at h
+        · simp only [hck1, ↓reduceIte] at h
+          by_cases hck1u : ckPrimary.gens.size ≥ UInt64.size
+          · simp [hck1u, throw, throwThe, MonadExceptOf.throw, except_error_bind_ivc] at h
+          · simp only [hck1u, ↓reduceIte] at h
+            by_cases hck2 : ckSecondary.gens.size < (R1CSShape.ofCompiled compiledSecondary).minGenerators
+            · simp [hck2, throw, throwThe, MonadExceptOf.throw, except_error_bind_ivc] at h
+            · simp only [hck2, ↓reduceIte] at h
+              by_cases hck2u : ckSecondary.gens.size ≥ UInt64.size
+              · simp [hck2u, throw, throwThe, MonadExceptOf.throw, except_error_bind_ivc] at h
+              · simp only [hck2u, ↓reduceIte] at h
+                cases hpb1 : ckPrimary.isValidPackedBases
+                · simp [hpb1, throw, throwThe, MonadExceptOf.throw, except_error_bind_ivc] at h
+                · simp only [hpb1, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                  cases hpb2 : ckSecondary.isValidPackedBases
+                  · simp [hpb2, throw, throwThe, MonadExceptOf.throw] at h
+                  · simp only [hpb2, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+                      pure, Except.pure, Except.ok.injEq] at h
+                    subst h
+                    exact ⟨rfl, rfl⟩
+
+private theorem setupWithAdvice_unpack {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
     (hStep : LawfulStepCircuit step stepSpec)
     {pp : PublicParams arity UserH}
     (hsetup : setupWithAdvice step = .ok pp) :
-    CompiledPublicParams step pp := by
+    CompiledPublicParams step pp ∧
+      pp.ckPrimary.gens.size ≥ pp.shapePrimary.ipaKeySize ∧
+      pp.ckSecondary.gens.size ≥ pp.shapeSecondary.ipaKeySize := by
   unfold setupWithAdvice at hsetup
   by_cases ha : arity ≥ UInt64.size
   · simp [ha, throw, throwThe, MonadExceptOf.throw, except_error_bind_ivc] at hsetup
@@ -389,29 +776,57 @@ theorem setupWithAdvice_compiled {arity : Nat} {UserH : Type}
         | ok cStep =>
           rw [hst] at hsetup
           dsimp only at hsetup
-          cases hck2 : Lurk.Vesta.GeneratorParams.generateChecked (R1CSShape.ofCompiled cSec).minGenerators with
+          cases hck2 : Lurk.Vesta.GeneratorParams.generateChecked (R1CSShape.ofCompiled cSec).ipaKeySize with
           | error e => simp [hck2] at hsetup
           | ok ck2 =>
             rw [hck2] at hsetup
             dsimp only at hsetup
             have hck1Task :
                 (Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generateChecked
-                  (R1CSShape.ofCompiled cPrim).minGenerators).get =
+                  (R1CSShape.ofCompiled cPrim).ipaKeySize).get =
                 Lurk.Pallas.GeneratorParams.generateChecked
-                  (R1CSShape.ofCompiled cPrim).minGenerators := rfl
+                  (R1CSShape.ofCompiled cPrim).ipaKeySize := rfl
             rw [hck1Task] at hsetup
-            cases hck1 : Lurk.Pallas.GeneratorParams.generateChecked (R1CSShape.ofCompiled cPrim).minGenerators with
+            cases hck1 : Lurk.Pallas.GeneratorParams.generateChecked (R1CSShape.ofCompiled cPrim).ipaKeySize with
             | error e => simp [hck1] at hsetup
             | ok ck1 =>
               rw [hck1] at hsetup
               dsimp only at hsetup
+              have hck1Sz := pallas_generateChecked_gens_size hck1
+              have hck2Sz := vesta_generateChecked_gens_size hck2
               obtain ⟨hval, hp1, hp2, hp3, hp4, hp5, hp6⟩ := fromComponents_spec hsetup
+              obtain ⟨hpp_ck1, hpp_ck2⟩ := fromComponents_ck hsetup
               have hprim' : compilePrimaryAugmented step = .ok cPrim := by
                 rw [compilePrimaryAugmented_eq_compileWithPubShape hStep]; exact hprim
               have hstep' : compileWithPubShape (In := Vec arity) (step.synthesize id) = .ok cStep := by
                 unfold compileWithPubShape Circuit.compile
                 simpa [pubWidth_vec] using hst
-              exact ⟨hval, hp1 ▸ hprim', hp2 ▸ hsec, hp3 ▸ hstep', hp4, hp1 ▸ hp5, hp2 ▸ hp6⟩
+              refine ⟨⟨hval, hp1 ▸ hprim', hp2 ▸ hsec, hp3 ▸ hstep', hp4, hp1 ▸ hp5, hp2 ▸ hp6⟩, ?_, ?_⟩
+              · rw [hpp_ck1, hp5, hck1Sz]
+              · rw [hpp_ck2, hp6, hck2Sz]
+
+/-- Any `PublicParams` returned by `PublicParams.setupWithAdvice step` on a `LawfulStepCircuit`
+satisfies `CompiledPublicParams step pp`. -/
+theorem setupWithAdvice_compiled {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    (hStep : LawfulStepCircuit step stepSpec)
+    {pp : PublicParams arity UserH}
+    (hsetup : setupWithAdvice step = .ok pp) :
+    CompiledPublicParams step pp :=
+  (setupWithAdvice_unpack hStep hsetup).1
+
+/-- Any `PublicParams` returned by `PublicParams.setupWithAdvice step` on a `LawfulStepCircuit`
+has power-of-two commitment keys satisfying `pp.isValidForCompression = true`. -/
+theorem setupWithAdvice_isValidForCompression {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    (hStep : LawfulStepCircuit step stepSpec)
+    {pp : PublicParams arity UserH}
+    (hsetup : setupWithAdvice step = .ok pp) :
+    pp.isValidForCompression = true := by
+  obtain ⟨hcomp, h1, h2⟩ := setupWithAdvice_unpack hStep hsetup
+  exact (isValidForCompression_eq_true_iff pp).mpr ⟨hcomp.valid, h1, h2⟩
 
 /-- `PublicParams.evalStep` respects `stepSpec.post` for any `LawfulStepCircuit` whenever
 `stepSpec.pre z` and `stepSpec.advice adv z` hold. -/

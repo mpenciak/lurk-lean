@@ -63,9 +63,11 @@ structure PublicParams (arity : Nat) (UserH : Type) where
   shapePrimary : R1CSShape VestaFp
   /-- Secondary R1CS shape (`PallasFp`). -/
   shapeSecondary : R1CSShape PallasFp
-  /-- Pallas Pedersen commitment key for Primary witnesses/errors (`≥ shapePrimary.minGenerators`). -/
+  /-- Pallas Pedersen commitment key for Primary witnesses/errors (`≥ shapePrimary.minGenerators`;
+  `setup*` generates `shapePrimary.ipaKeySize` for `CompressedSNARK`, D80). -/
   ckPrimary : Lurk.Pallas.GeneratorParams
-  /-- Vesta Pedersen commitment key for Secondary witnesses/errors (`≥ shapeSecondary.minGenerators`). -/
+  /-- Vesta Pedersen commitment key for Secondary witnesses/errors (`≥ shapeSecondary.minGenerators`;
+  `setup*` generates `shapeSecondary.ipaKeySize` for `CompressedSNARK`, D80). -/
   ckSecondary : Lurk.Vesta.GeneratorParams
   /-- Dual-field cryptographic digest binding `arity`, both shapes, and both commitment keys. -/
   digest : PPDigest
@@ -87,6 +89,13 @@ def isValid {arity : Nat} {UserH : Type} (pp : PublicParams arity UserH) : Bool 
   pp.ckPrimary.isValidPackedBases &&
   pp.ckSecondary.isValidPackedBases &&
   pp.digest == computePPDigest arity pp.shapePrimary pp.shapeSecondary pp.ckPrimary pp.ckSecondary
+
+/-- Check that `pp` is valid for IVC (`pp.isValid`) AND both commitment keys have power-of-two
+size `≥ ipaKeySize` required by Spartan/IPA `CompressedSNARK` (D80). -/
+def isValidForCompression {arity : Nat} {UserH : Type} (pp : PublicParams arity UserH) : Bool :=
+  pp.isValid &&
+  pp.ckPrimary.gens.size >= pp.shapePrimary.ipaKeySize &&
+  pp.ckSecondary.gens.size >= pp.shapeSecondary.ipaKeySize
 
 /-- Validated constructor assembling `PublicParams` from precompiled circuits and commitment keys,
 enforcing `arity < 2^64` (AUD-30), shape well-formedness, key size and `packedBases` consistency
@@ -157,9 +166,10 @@ def fromPrecomputed {arity : Nat} {UserH : Type}
 
 /-- Compile the Primary and Secondary augmented circuits using tracked public-input allocation
 (`compileWithPubShape (In := Vec 2)`, D51), check `arity < 2^64` (AUD-30), validate that `step`
-emits no raw `.var (.pub _)` references on `.aux` inputs (AUD-22), derive both Pedersen commitment
-keys in parallel via `Task.spawn` using checked derivation (`generateChecked`, AUD-21 / AUD-25),
-and compute the dual-field `PPDigest` binding `arity`, shapes, and commitment keys (D63). -/
+emits no raw `.var (.pub _)` references on `.aux` inputs (AUD-22), derive both power-of-two
+(`ipaKeySize`, D80) Pedersen commitment keys in parallel via `Task.spawn` using checked derivation
+(`generateChecked`, AUD-21 / AUD-25), and compute the dual-field `PPDigest` binding `arity`,
+shapes, and commitment keys (D63). -/
 def setupWithAdvice {arity : Nat} {UserH : Type}
     (step : StepCircuitWithAdvice arity UserH) :
     Except String (PublicParams arity UserH) := do
@@ -180,8 +190,8 @@ def setupWithAdvice {arity : Nat} {UserH : Type}
   let shapePrimary := R1CSShape.ofCompiled compiledPrimary
   let shapeSecondary := R1CSShape.ofCompiled compiledSecondary
   let ckPrimaryTask : Task (Except String Lurk.Pallas.GeneratorParams) :=
-    Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generateChecked shapePrimary.minGenerators
-  let ckSecondary ← Lurk.Vesta.GeneratorParams.generateChecked shapeSecondary.minGenerators
+    Task.spawn fun _ => Lurk.Pallas.GeneratorParams.generateChecked shapePrimary.ipaKeySize
+  let ckSecondary ← Lurk.Vesta.GeneratorParams.generateChecked shapeSecondary.ipaKeySize
   let ckPrimary ← ckPrimaryTask.get
   fromComponents compiledPrimary compiledSecondary compiledStep stepOutWires ckPrimary ckSecondary
 

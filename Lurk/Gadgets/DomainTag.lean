@@ -348,6 +348,12 @@ def lurkCommTag : Nat := customTag 6
 /-- Custom domain tag for Lurk chained symbol hashing `hashSym(name)` (`id = 7`, D58). -/
 def lurkSymTag : Nat := customTag 7
 
+/-- Custom domain tag for Pallas IPA inner-product generator `U_ipa` (`id = 8`, D80). -/
+def ipaInnerProdPallasTag : Nat := customTag 8
+
+/-- Custom domain tag for Vesta IPA inner-product generator `U_ipa` (`id = 9`, D80). -/
+def ipaInnerProdVestaTag : Nat := customTag 9
+
 /-- Standard SAFE I/O pattern for single-field Nova NIFS: `ppDigest` (1 field element), `running`
 (`commW` and `commE` as 3 elements each, plus `u` and `x`: 8), `fresh` (`commW` as 3 elements plus
 `x`: 4) and `commT` (3 elements) are absorbed (16 elements in total), followed by 1 squeezed
@@ -392,7 +398,9 @@ def customTags : List (String × Nat) :=
   , ("pedersenGenVesta", pedersenGenVestaTag)
   , ("pedersenGenVestaBlinding", pedersenGenVestaBlindingTag)
   , ("lurkComm", lurkCommTag)
-  , ("lurkSym", lurkSymTag) ]
+  , ("lurkSym", lurkSymTag)
+  , ("ipaInnerProdPallas", ipaInnerProdPallasTag)
+  , ("ipaInnerProdVesta", ipaInnerProdVestaTag) ]
 
 /-- Complete named list of all Poseidon capacity tags registered in `DomainTag`:
 Neptune fixed/constant-length/encryption/custom tags, raw `UInt32` separator values, and

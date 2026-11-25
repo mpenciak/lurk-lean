@@ -350,10 +350,24 @@ def run : IO Nat := do
     (!isError (PublicParams.fromPrecomputed ppCubic.compiledPrimary ppCubic.compiledSecondary
       ppCubic.compiledStep ppCubic.stepOutWires ppCubic.ckPrimary ppCubic.ckSecondary ppCubic.digest))
   let shortCkP : Lurk.Pallas.GeneratorParams :=
-    ppCubic.ckPrimary.withGens ppCubic.ckPrimary.gens.pop
+    ppCubic.ckPrimary.withGens (ppCubic.ckPrimary.gens.extract 0 (ppCubic.shapePrimary.minGenerators - 1))
   expect "IVC (neg): PublicParams.fromComponents rejects undersized ckPrimary"
     (isError (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
       ppCubic.compiledStep ppCubic.stepOutWires shortCkP ppCubic.ckSecondary))
+  let nonCompCkP : Lurk.Pallas.GeneratorParams :=
+    ppCubic.ckPrimary.withGens ppCubic.ckPrimary.gens.pop
+  let nonCompCkS : Lurk.Vesta.GeneratorParams :=
+    ppCubic.ckSecondary.withGens ppCubic.ckSecondary.gens.pop
+  let ppNonCompP ← unwrap! "PublicParams.fromComponents ipaKeySize-1 ckPrimary"
+    (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
+      ppCubic.compiledStep ppCubic.stepOutWires nonCompCkP ppCubic.ckSecondary)
+  let ppNonCompS ← unwrap! "PublicParams.fromComponents ipaKeySize-1 ckSecondary"
+    (PublicParams.fromComponents ppCubic.compiledPrimary ppCubic.compiledSecondary
+      ppCubic.compiledStep ppCubic.stepOutWires ppCubic.ckPrimary nonCompCkS)
+  expect "IVC (D80): setup passes isValidForCompression; minGenerators ≤ gens < ipaKeySize passes isValid only"
+    (ppCubic.isValidForCompression &&
+     ppNonCompP.isValid && !ppNonCompP.isValidForCompression &&
+     ppNonCompS.isValid && !ppNonCompS.isValidForCompression)
   let perturbedCkP : Lurk.Pallas.GeneratorParams :=
     ppCubic.ckPrimary.withH ppCubic.ckPrimary.h.neg
   let ppPerturbedCK ← unwrap! "PublicParams.fromComponents perturbed ckPrimary"
@@ -407,7 +421,7 @@ def run : IO Nat := do
 
   -- AUD-21: proveStep propagates checked commitment / witness-length errors instead of silently truncating
   let shortCkS : Lurk.Vesta.GeneratorParams :=
-    ppCubic.ckSecondary.withGens ppCubic.ckSecondary.gens.pop
+    ppCubic.ckSecondary.withGens (ppCubic.ckSecondary.gens.extract 0 (ppCubic.shapeSecondary.minGenerators - 1))
   let shortCkSW : Lurk.Vesta.GeneratorParams :=
     ppCubic.ckSecondary.withGens (ppCubic.ckSecondary.gens.extract 0 (ppCubic.shapeSecondary.numAux - 1))
   let ppShortCkP : PublicParams 1 Unit := { ppCubic with ckPrimary := shortCkP }
