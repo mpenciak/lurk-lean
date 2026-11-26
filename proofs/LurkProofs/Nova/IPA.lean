@@ -1470,7 +1470,6 @@ sufficient to verify all operations of `IPACore`. -/
 structure IPACoreModel (Affine Jacobian Scalar G : Type) [FieldModel Scalar] [AddCommGroup G] where
   ops : IPACurveOps Affine Jacobian Scalar
   tf : TranscriptField Scalar
-  primeField_eq : tf.toPrimeField = Fp.fieldModelToPrimeField Scalar
   squeezeNonZero_ne_zero : ∀ tr label, (tf.squeezeNonZero tr label).1 ≠ 0
   maxLen : Nat
   isOnJac : Jacobian → Prop
@@ -1507,13 +1506,11 @@ structure IPACoreModel (Affine Jacobian Scalar G : Type) [FieldModel Scalar] [Ad
           toG (bs[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))
 
 private theorem tf_beq_zero_eq_false {Scalar : Type} [FieldModel Scalar]
-    (tf : TranscriptField Scalar) (hpf : tf.toPrimeField = Fp.fieldModelToPrimeField Scalar)
     {x : Scalar} (hx : x ≠ 0) :
-    (@BEq.beq Scalar (@instBEqOfDecidableEq Scalar (@PrimeField.decEq Scalar tf.toPrimeField))
-      x (@OfNat.ofNat Scalar 0 (@Zero.toOfNat0 Scalar (@PrimeField.toZero Scalar tf.toPrimeField)))) =
-      false := by
-  rw [hpf]
-  exact beq_false_of_ne hx
+    (@BEq.beq Scalar (@instBEqOfDecidableEq Scalar (@PrimeField.decEq Scalar (Fp.fieldModelToPrimeField Scalar)))
+      x (@OfNat.ofNat Scalar 0 (@Zero.toOfNat0 Scalar (@PrimeField.toZero Scalar (Fp.fieldModelToPrimeField Scalar))))) =
+      false :=
+  beq_false_of_ne hx
 
 private theorem task_get_spawn_ipa {α : Type} (f : Unit → α) : (Task.spawn f).get = f () := rfl
 
@@ -1716,7 +1713,7 @@ theorem replayRoundsLoop_spec {Affine Jacobian Scalar G : Type} [FieldModel Scal
     ∀ (j : Nat) (_hj : j ≤ ls.size) (tr : ByteTranscript) (usAcc : Array Scalar)
       (_hacc : ∀ t (ht : t < usAcc.size), usAcc[t] ≠ 0),
       ∃ (usTail : Array Scalar) (trOut : ByteTranscript),
-        @IPACore.replayRoundsLoop Affine Scalar M.tf M.ops.absorbPoint side ls rs j tr usAcc =
+        @IPACore.replayRoundsLoop Affine Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops.absorbPoint side ls rs j tr usAcc =
           Except.ok (usAcc ++ usTail, trOut) ∧
         usTail.size = ls.size - j ∧
         (∀ t (ht : t < usTail.size), usTail[t] ≠ 0) := by
@@ -1737,7 +1734,7 @@ theorem replayRoundsLoop_spec {Affine Jacobian Scalar G : Type} [FieldModel Scal
       set tr2 := M.ops.absorbPoint tr1 "ipa_R" rs[j]
       set sq := M.tf.squeezeNonZero tr2 "ipa_round"
       have hnz : sq.1 ≠ 0 := M.squeezeNonZero_ne_zero tr2 "ipa_round"
-      have hbeq := tf_beq_zero_eq_false M.tf M.primeField_eq hnz
+      have hbeq := tf_beq_zero_eq_false hnz
       have hacc' : ∀ t (ht : t < (usAcc.push sq.1).size), (usAcc.push sq.1)[t] ≠ 0 := by
         intro t ht
         rw [Array.size_push] at ht
@@ -1750,8 +1747,8 @@ theorem replayRoundsLoop_spec {Affine Jacobian Scalar G : Type} [FieldModel Scal
       refine ⟨#[sq.1] ++ usTail, trOut, ?_, by simp [hsz]; omega, ?_⟩
       · unfold IPACore.replayRoundsLoop
         simp only [hjlt, hrj, ↓reduceDIte]
-        change (if (@BEq.beq Scalar (@instBEqOfDecidableEq Scalar (@PrimeField.decEq Scalar M.tf.toPrimeField))
-            sq.1 (@OfNat.ofNat Scalar 0 (@Zero.toOfNat0 Scalar (@PrimeField.toZero Scalar M.tf.toPrimeField)))) = true
+        change (if (@BEq.beq Scalar (@instBEqOfDecidableEq Scalar (@PrimeField.decEq Scalar (Fp.fieldModelToPrimeField Scalar)))
+            sq.1 (@OfNat.ofNat Scalar 0 (@Zero.toOfNat0 Scalar (@PrimeField.toZero Scalar (Fp.fieldModelToPrimeField Scalar))))) = true
           then _ else _) = _
         rw [hbeq]
         simp only [Bool.false_eq_true, ↓reduceIte, tr1, tr2, sq] at hrec ⊢
@@ -1768,7 +1765,7 @@ theorem replayVerifyTranscript_spec {Affine Jacobian Scalar G : Type} [FieldMode
     (tr : ByteTranscript) (U C : Affine) (rPoint : Array Scalar) (vEval : Scalar)
     (proof : IPAProof Affine Scalar) (hls : proof.L.size = proof.R.size) :
     ∃ (w : Scalar) (us : Array Scalar) (c : Scalar) (trOut : ByteTranscript),
-      @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
+      @IPACore.replayVerifyTranscript Affine Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       w ≠ 0 ∧ us.size = proof.L.size ∧ (∀ j (hj : j < us.size), us[j] ≠ 0) := by
   let tr1 := M.ops.absorbPoint tr "ipa_U" U
@@ -1777,7 +1774,7 @@ theorem replayVerifyTranscript_spec {Affine Jacobian Scalar G : Type} [FieldMode
   let tr4 := M.tf.absorb tr3 "ipa_v" vEval
   let sqW := M.tf.squeezeNonZero tr4 "ipa_u_scale"
   have hw_nz : sqW.1 ≠ 0 := M.squeezeNonZero_ne_zero tr4 "ipa_u_scale"
-  have hw_beq := tf_beq_zero_eq_false M.tf M.primeField_eq hw_nz
+  have hw_beq := tf_beq_zero_eq_false hw_nz
   obtain ⟨us, tr5, hrep, hsz, hnz⟩ :=
     replayRoundsLoop_spec M side proof.L proof.R hls 0 (Nat.zero_le _) sqW.2 #[]
       (fun t ht => by simp at ht)
@@ -1786,15 +1783,15 @@ theorem replayVerifyTranscript_spec {Affine Jacobian Scalar G : Type} [FieldMode
   let sqC := M.tf.squeeze tr6 "ipa_schnorr"
   refine ⟨sqW.1, us, sqC.1, sqC.2, ?_, hw_nz, by omega, hnz⟩
   unfold IPACore.replayVerifyTranscript
-  change (if (@BEq.beq Scalar (@instBEqOfDecidableEq Scalar (@PrimeField.decEq Scalar M.tf.toPrimeField))
-      sqW.1 (@OfNat.ofNat Scalar 0 (@Zero.toOfNat0 Scalar (@PrimeField.toZero Scalar M.tf.toPrimeField)))) = true
+  change (if (@BEq.beq Scalar (@instBEqOfDecidableEq Scalar (@PrimeField.decEq Scalar (Fp.fieldModelToPrimeField Scalar)))
+      sqW.1 (@OfNat.ofNat Scalar 0 (@Zero.toOfNat0 Scalar (@PrimeField.toZero Scalar (Fp.fieldModelToPrimeField Scalar))))) = true
     then _ else _) = _
   rw [hw_beq]
   simp only [Bool.false_eq_true, ↓reduceIte]
   have hcap : Array.emptyWithCapacity proof.L.size = (#[] : Array Scalar) := by
     apply Array.toList_inj.mp; rfl
   change (Except.bind
-      (@IPACore.replayRoundsLoop Affine Scalar M.tf M.ops.absorbPoint side proof.L proof.R 0 sqW.2
+      (@IPACore.replayRoundsLoop Affine Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops.absorbPoint side proof.L proof.R 0 sqW.2
         (Array.emptyWithCapacity proof.L.size))
       fun ⟨us, tr5⟩ => pure (sqW.1, us, (M.tf.squeeze (M.ops.absorbPoint tr5 "ipa_schnorr" proof.rSchnorr) "ipa_schnorr").1,
         (M.tf.squeeze (M.ops.absorbPoint tr5 "ipa_schnorr" proof.rSchnorr) "ipa_schnorr").2)) = _
@@ -2219,8 +2216,7 @@ private theorem tf_beq_zero_eq_false_mk {Scalar : Type} [FieldModel Scalar]
     (sq sqNZ : ByteTranscript → String → Scalar × ByteTranscript) (i2 i6 : Scalar)
     {x : Scalar} (hx : x ≠ 0) :
     let _tf : TranscriptField Scalar :=
-      { toPrimeField := Fp.fieldModelToPrimeField Scalar,
-        absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
+      { absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
         inv2 := i2, inv6 := i6 }
     (x == 0) = false := by
   dsimp only
@@ -2245,14 +2241,13 @@ private theorem proveRoundsLoop_spec_aux {Affine Jacobian Scalar G : Type}
       (_hls : lsAcc.size = j) (_hrs : rsAcc.size = j) (_hus : usAcc.size = j)
       (_hg_on : ∀ i (hi : i < gCur.size), M.ops.affineIsOnCurve gCur[i] = true),
       let tf0 : TranscriptField Scalar :=
-        { toPrimeField := Fp.fieldModelToPrimeField Scalar,
-          absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
+        { absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
           inv2 := i2, inv6 := i6 }
       ∃ (lsTail rsTail : Array Affine) (usTail : Array Scalar)
         (aFinal bFinal : Array Scalar) (gFinal : Array Affine) (rAFinal : Scalar) (trOut : ByteTranscript),
-        @IPACore.proveRoundsLoop Affine Jacobian Scalar tf0 M.ops uScaled ckH rand k j tr aCur bCur gCur rACur lsAcc rsAcc =
+        @IPACore.proveRoundsLoop Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops uScaled ckH rand k j tr aCur bCur gCur rACur lsAcc rsAcc =
           Except.ok (lsAcc ++ lsTail, rsAcc ++ rsTail, aFinal, bFinal, gFinal, rAFinal, trOut) ∧
-        @IPACore.replayRoundsLoop Affine Scalar tf0 M.ops.absorbPoint side (lsAcc ++ lsTail) (rsAcc ++ rsTail) j tr usAcc =
+        @IPACore.replayRoundsLoop Affine Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops.absorbPoint side (lsAcc ++ lsTail) (rsAcc ++ rsTail) j tr usAcc =
           Except.ok (usAcc ++ usTail, trOut) ∧
         lsTail.size = n ∧
         rsTail.size = n ∧
@@ -2292,8 +2287,7 @@ private theorem proveRoundsLoop_spec_aux {Affine Jacobian Scalar G : Type}
             MLE.innerProd (foldGenScalars (1 : Scalar) usTail (usTail.map (·⁻¹))) bCur) := by
   intro n
   let tf0 : TranscriptField Scalar :=
-    { toPrimeField := Fp.fieldModelToPrimeField Scalar,
-      absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
+    { absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
       inv2 := i2, inv6 := i6 }
   induction n with
   | zero =>
@@ -2441,7 +2435,7 @@ private theorem proveRoundsLoop_spec_aux {Affine Jacobian Scalar G : Type}
         dsimp only
         rw [hbeq0]
         simp only [Bool.false_eq_true, ↓reduceIte]
-        change @IPACore.proveRoundsLoop Affine Jacobian Scalar tf0 M.ops uScaled ckH rand k (j + 1)
+        change @IPACore.proveRoundsLoop Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops uScaled ckH rand k (j + 1)
             tr3 aNext bNext gNext rANext (lsAcc.push lj) (rsAcc.push rj) =
           Except.ok (lsAcc ++ lsTail, rsAcc ++ rsTail, aFinal, bFinal, gFinal, rAFinal, trOut)
         rw [hprove_rec, Array.push_eq_append, Array.push_eq_append, Array.append_assoc, Array.append_assoc]
@@ -2650,7 +2644,7 @@ private theorem proveRoundsLoop_spec_aux {Affine Jacobian Scalar G : Type}
 theorem proveRoundsLoop_spec {Affine Jacobian Scalar G : Type}
     [FieldModel Scalar] [AddCommGroup G]
     (M : IPACoreModel Affine Jacobian Scalar G)
-    (side : String) (uScaled ckH : Affine) (rand : @IPARandomness Scalar M.tf.toZero) (k : Nat)
+    (side : String) (uScaled ckH : Affine) (rand : IPARandomness Scalar) (k : Nat)
     (huScaled : M.ops.affineIsOnCurve uScaled = true)
     (hckH : M.ops.affineIsOnCurve ckH = true) :
     ∀ (n j : Nat) (_hn : n = k - j) (_hj : j ≤ k) (_hmax : 2 ^ n ≤ M.maxLen)
@@ -2661,9 +2655,9 @@ theorem proveRoundsLoop_spec {Affine Jacobian Scalar G : Type}
       (_hg_on : ∀ i (hi : i < gCur.size), M.ops.affineIsOnCurve gCur[i] = true),
       ∃ (lsTail rsTail : Array Affine) (usTail : Array Scalar)
         (aFinal bFinal : Array Scalar) (gFinal : Array Affine) (rAFinal : Scalar) (trOut : ByteTranscript),
-        @IPACore.proveRoundsLoop Affine Jacobian Scalar M.tf M.ops uScaled ckH rand k j tr aCur bCur gCur rACur lsAcc rsAcc =
+        @IPACore.proveRoundsLoop Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops uScaled ckH rand k j tr aCur bCur gCur rACur lsAcc rsAcc =
           Except.ok (lsAcc ++ lsTail, rsAcc ++ rsTail, aFinal, bFinal, gFinal, rAFinal, trOut) ∧
-        @IPACore.replayRoundsLoop Affine Scalar M.tf M.ops.absorbPoint side (lsAcc ++ lsTail) (rsAcc ++ rsTail) j tr usAcc =
+        @IPACore.replayRoundsLoop Affine Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops.absorbPoint side (lsAcc ++ lsTail) (rsAcc ++ rsTail) j tr usAcc =
           Except.ok (usAcc ++ usTail, trOut) ∧
         lsTail.size = n ∧
         rsTail.size = n ∧
@@ -2703,15 +2697,12 @@ theorem proveRoundsLoop_spec {Affine Jacobian Scalar G : Type}
             MLE.innerProd (foldGenScalars (1 : Scalar) usTail (usTail.map (·⁻¹))) bCur) := by
   intro n j hn hj hmax tr aCur bCur gCur rACur lsAcc rsAcc usAcc ha hb hg hls hrs hus hg_on
   revert rand
-  rcases htf : M.tf with @⟨pf, abs, absArr, sq, sqNZ, i2, i6⟩
-  have hpf : pf = Fp.fieldModelToPrimeField Scalar := by
-    have h := M.primeField_eq; rw [htf] at h; exact h
+  rcases htf : M.tf with ⟨abs, absArr, sq, sqNZ, i2, i6⟩
   have hsqNZ : ∀ tr label, (sqNZ tr label).1 ≠ 0 := by
     intro tr' label
     have h := M.squeezeNonZero_ne_zero tr' label
     rw [htf] at h
     exact h
-  rw [hpf]
   intro rand
   exact proveRoundsLoop_spec_aux M abs absArr sq sqNZ i2 i6 hsqNZ side uScaled ckH rand k
     huScaled hckH n j hn hj hmax tr aCur bCur gCur rACur lsAcc rsAcc usAcc ha hb hg hls hrs hus hg_on
@@ -2740,8 +2731,7 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
         (FieldModel.toNat (a[i.val]'(ha_sz.symm ▸ i.isLt))) • M.toG (gens[i.val]'(by omega)) +
       (FieldModel.toNat rA) • M.toG ckH) :
     let tf0 : TranscriptField Scalar :=
-      { toPrimeField := Fp.fieldModelToPrimeField Scalar,
-        absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
+      { absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
         inv2 := i2, inv6 := i6 }
     let tr1 := M.ops.absorbPoint tr "ipa_U" U
     let tr2 := M.ops.absorbPoint tr1 "ipa_C" C
@@ -2751,9 +2741,9 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
     let uScaled := M.ops.jacToAffine (M.ops.affineScalarMul U w)
     ∃ (proof : IPAProof Affine Scalar) (trOut : ByteTranscript) (us : Array Scalar)
       (c a0 b0 rAFinal : Scalar) (g0 : Affine),
-      @IPACore.proveWith Affine Jacobian Scalar tf0 M.ops side deriveU? gens ckH tr C rPoint vEval a rA rand =
+      @IPACore.proveWith Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops side deriveU? gens ckH tr C rPoint vEval a rA rand =
         Except.ok (proof, trOut) ∧
-      @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint side tr U C rPoint vEval proof =
+      @IPACore.replayVerifyTranscript Affine Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops.absorbPoint side tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -2795,8 +2785,7 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
           (FieldModel.toNat (proof.z1 * b0)) • ((FieldModel.toNat w) • M.toG U) +
           (FieldModel.toNat proof.z2) • M.toG ckH) := by
   let tf0 : TranscriptField Scalar :=
-    { toPrimeField := Fp.fieldModelToPrimeField Scalar,
-      absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
+    { absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
       inv2 := i2, inv6 := i6 }
   let k := rPoint.size
   let tr1 := M.ops.absorbPoint tr "ipa_U" U
@@ -2881,7 +2870,7 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
     dsimp only [b0]
     rw [hb_loop (by omega), huInvs_eq]
     exact computeFinalB_eq_innerProd_evals hus_sz (by rw [Array.size_map, hus_sz])
-  have hprove_ok : @IPACore.proveWith Affine Jacobian Scalar tf0 M.ops side deriveU? gens ckH tr C rPoint vEval a rA rand =
+  have hprove_ok : @IPACore.proveWith Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops side deriveU? gens ckH tr C rPoint vEval a rA rand =
       Except.ok (proof, tr8) := by
     unfold IPACore.proveWith
     have hk0 : (rPoint.size == 0) = false := beq_false_of_ne (by omega)
@@ -2900,7 +2889,7 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
     rw [hw_beq]
     simp only [Bool.false_eq_true, ↓reduceIte]
     change (do
-      let __x ← @IPACore.proveRoundsLoop Affine Jacobian Scalar tf0 M.ops uScaled ckH rand k 0 tr5 a b g rA
+      let __x ← @IPACore.proveRoundsLoop Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops uScaled ckH rand k 0 tr5 a b g rA
         (Array.emptyWithCapacity k) (Array.emptyWithCapacity k)
       match __x with
       | (ls, rs, aFinal, bFinal, gFinal, rAFinal, tr6) =>
@@ -2928,7 +2917,7 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
     have hpairC : sq tr7 "ipa_schnorr" = (c, tr8) := Prod.mk.eta.symm
     rw [hpairC]
     rfl
-  have hrep_ok : @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint side tr U C rPoint vEval proof =
+  have hrep_ok : @IPACore.replayVerifyTranscript Affine Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops.absorbPoint side tr U C rPoint vEval proof =
       Except.ok (w, us, c, tr8) := by
     unfold IPACore.replayVerifyTranscript
     have hw_beq := tf_beq_zero_eq_false_mk abs absArr sq sqNZ i2 i6 hw_nz
@@ -2941,7 +2930,7 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
     rw [hw_beq]
     simp only [Bool.false_eq_true, ↓reduceIte]
     change (do
-      let __x ← @IPACore.replayRoundsLoop Affine Scalar tf0 M.ops.absorbPoint side ls rs 0 tr5
+      let __x ← @IPACore.replayRoundsLoop Affine Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops.absorbPoint side ls rs 0 tr5
         (Array.emptyWithCapacity ls.size)
       match __x with
       | (us, tr6) =>
@@ -3073,7 +3062,7 @@ theorem proveWith_complete {Affine Jacobian Scalar G : Type}
     (hU : deriveU? = some U) (hU_on : M.ops.affineIsOnCurve U = true)
     (gens : Array Affine) (ckH : Affine) (tr : ByteTranscript) (C : Affine)
     (rPoint : Array Scalar) (vEval : Scalar) (a : Array Scalar) (rA : Scalar)
-    (rand : @IPARandomness Scalar M.tf.toZero)
+    (rand : IPARandomness Scalar)
     (hk_pos : 1 ≤ rPoint.size) (hk_le : rPoint.size ≤ 62)
     (ha_sz : a.size = 2 ^ rPoint.size) (hgens_le : 2 ^ rPoint.size ≤ gens.size)
     (hmax : 2 ^ rPoint.size ≤ M.maxLen)
@@ -3093,9 +3082,9 @@ theorem proveWith_complete {Affine Jacobian Scalar G : Type}
     let uScaled := M.ops.jacToAffine (M.ops.affineScalarMul U w)
     ∃ (proof : IPAProof Affine Scalar) (trOut : ByteTranscript) (us : Array Scalar)
       (c a0 b0 rAFinal : Scalar) (g0 : Affine),
-      @IPACore.proveWith Affine Jacobian Scalar M.tf M.ops side deriveU? gens ckH tr C rPoint vEval a rA rand =
+      @IPACore.proveWith Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops side deriveU? gens ckH tr C rPoint vEval a rA rand =
         Except.ok (proof, trOut) ∧
-      @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
+      @IPACore.replayVerifyTranscript Affine Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -3107,8 +3096,8 @@ theorem proveWith_complete {Affine Jacobian Scalar G : Type}
       M.ops.affineIsOnCurve proof.rSchnorr = true ∧
       M.ops.affineIsOnCurve g0 = true ∧
       b0 = computeFinalB rPoint us (batchInvert us) ∧
-      proof.z1 = c * a0 + @IPARandomness.schnorrD Scalar M.tf.toZero rand ∧
-      proof.z2 = c * rAFinal + @IPARandomness.schnorrS Scalar M.tf.toZero rand ∧
+      proof.z1 = c * a0 + rand.schnorrD ∧
+      proof.z2 = c * rAFinal + rand.schnorrS ∧
       M.toG uScaled = (FieldModel.toNat w) • M.toG U ∧
       (∀ (z : Scalar) (hu : us.size = rPoint.size),
         (FieldModel.toNat z) • M.toG g0 =
@@ -3137,15 +3126,12 @@ theorem proveWith_complete {Affine Jacobian Scalar G : Type}
           (FieldModel.toNat (proof.z1 * b0)) • ((FieldModel.toNat w) • M.toG U) +
           (FieldModel.toNat proof.z2) • M.toG ckH) := by
   revert rand
-  rcases htf : M.tf with @⟨pf, abs, absArr, sq, sqNZ, i2, i6⟩
-  have hpf : pf = Fp.fieldModelToPrimeField Scalar := by
-    have h := M.primeField_eq; rw [htf] at h; exact h
+  rcases htf : M.tf with ⟨abs, absArr, sq, sqNZ, i2, i6⟩
   have hsqNZ : ∀ tr label, (sqNZ tr label).1 ≠ 0 := by
     intro tr' label
     have h := M.squeezeNonZero_ne_zero tr' label
     rw [htf] at h
     exact h
-  rw [hpf]
   intro rand
   exact proveWith_complete_aux M abs absArr sq sqNZ i2 i6 hsqNZ side deriveU? U hU hU_on
     gens ckH tr C rPoint vEval a rA rand hk_pos hk_le ha_sz hgens_le hmax hgens_on hckH hC_on
@@ -3286,10 +3272,9 @@ private theorem verifyWith_eq_ok_iff_aux {Affine Jacobian Scalar G : Type}
     (hcommit_ok : ∀ s' : Array Scalar, s'.size = 2 ^ rPoint.size → 2 ^ rPoint.size ≤ gensCount →
       ∃ gAcc, commitChecked s' = Except.ok gAcc ∧ M.isOnJac gAcc) :
     let tf0 : TranscriptField Scalar :=
-      { toPrimeField := Fp.fieldModelToPrimeField Scalar,
-        absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
+      { absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
         inv2 := i2, inv6 := i6 }
-    (@IPACore.verifyWith Affine Jacobian Scalar tf0 M.ops side deriveU? gensCount ckH commitChecked tr C rPoint vEval proof =
+    (@IPACore.verifyWith Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops side deriveU? gensCount ckH commitChecked tr C rPoint vEval proof =
       Except.ok trOut) ↔
       1 ≤ rPoint.size ∧ rPoint.size ≤ 62 ∧ 2 ^ rPoint.size ≤ gensCount ∧
       proof.L.size = rPoint.size ∧ proof.R.size = rPoint.size ∧
@@ -3301,7 +3286,7 @@ private theorem verifyWith_eq_ok_iff_aux {Affine Jacobian Scalar G : Type}
         (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), M.ops.affineIsOnCurve proof.L[i] = true) ∧
         (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), M.ops.affineIsOnCurve proof.R[i] = true) ∧
         ∃ (w : Scalar) (us : Array Scalar) (c : Scalar) (gAcc : Jacobian),
-          @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint side tr U C rPoint vEval proof =
+          @IPACore.replayVerifyTranscript Affine Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops.absorbPoint side tr U C rPoint vEval proof =
             Except.ok (w, us, c, trOut) ∧
           us.size = rPoint.size ∧
           commitChecked (foldGenScalars proof.z1 us (batchInvert us)) = Except.ok gAcc ∧
@@ -3319,11 +3304,10 @@ private theorem verifyWith_eq_ok_iff_aux {Affine Jacobian Scalar G : Type}
               M.toGJ gAcc + (FieldModel.toNat (proof.z1 * b0)) • ((FieldModel.toNat w) • M.toG U) +
                 (FieldModel.toNat proof.z2) • M.toG ckH) := by
   let tf0 : TranscriptField Scalar :=
-    { toPrimeField := Fp.fieldModelToPrimeField Scalar,
-      absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
+    { absorb := abs, absorbArray := absArr, squeeze := sq, squeezeNonZero := sqNZ,
       inv2 := i2, inv6 := i6 }
   let M' : IPACoreModel Affine Jacobian Scalar G :=
-    { M with tf := tf0, primeField_eq := rfl, squeezeNonZero_ne_zero := hsqNZ }
+    { M with tf := tf0, squeezeNonZero_ne_zero := hsqNZ }
   constructor
   · intro hv
     unfold IPACore.verifyWith at hv
@@ -3367,7 +3351,7 @@ private theorem verifyWith_eq_ok_iff_aux {Affine Jacobian Scalar G : Type}
         obtain ⟨w, us, c, tr', hrep, _hw_nz, hus_szL, _hus_nz⟩ :=
           replayVerifyTranscript_spec M' side tr U C rPoint vEval proof (hL.trans hR.symm)
         have hus_sz : us.size = rPoint.size := hus_szL.trans hL
-        have hrep0 : @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint
+        have hrep0 : @IPACore.replayVerifyTranscript Affine Scalar (Fp.fieldModelToPrimeField Scalar) tf0 M.ops.absorbPoint
             side tr U C rPoint vEval proof = Except.ok (w, us, c, tr') := hrep
         rw [hrep0] at hv
         dsimp only [Bind.bind, Except.bind] at hv
@@ -3455,7 +3439,7 @@ theorem verifyWith_eq_ok_iff {Affine Jacobian Scalar G : Type}
     (proof : IPAProof Affine Scalar) (trOut : ByteTranscript)
     (hcommit_ok : ∀ s' : Array Scalar, s'.size = 2 ^ rPoint.size → 2 ^ rPoint.size ≤ gensCount →
       ∃ gAcc, commitChecked s' = Except.ok gAcc ∧ M.isOnJac gAcc) :
-    (@IPACore.verifyWith Affine Jacobian Scalar M.tf M.ops side deriveU? gensCount ckH commitChecked tr C rPoint vEval proof =
+    (@IPACore.verifyWith Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops side deriveU? gensCount ckH commitChecked tr C rPoint vEval proof =
       Except.ok trOut) ↔
       1 ≤ rPoint.size ∧ rPoint.size ≤ 62 ∧ 2 ^ rPoint.size ≤ gensCount ∧
       proof.L.size = rPoint.size ∧ proof.R.size = rPoint.size ∧
@@ -3467,7 +3451,7 @@ theorem verifyWith_eq_ok_iff {Affine Jacobian Scalar G : Type}
         (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), M.ops.affineIsOnCurve proof.L[i] = true) ∧
         (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), M.ops.affineIsOnCurve proof.R[i] = true) ∧
         ∃ (w : Scalar) (us : Array Scalar) (c : Scalar) (gAcc : Jacobian),
-          @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
+          @IPACore.replayVerifyTranscript Affine Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
             Except.ok (w, us, c, trOut) ∧
           us.size = rPoint.size ∧
           commitChecked (foldGenScalars proof.z1 us (batchInvert us)) = Except.ok gAcc ∧
@@ -3484,15 +3468,12 @@ theorem verifyWith_eq_ok_iff {Affine Jacobian Scalar G : Type}
               M.toG proof.rSchnorr =
               M.toGJ gAcc + (FieldModel.toNat (proof.z1 * b0)) • ((FieldModel.toNat w) • M.toG U) +
                 (FieldModel.toNat proof.z2) • M.toG ckH) := by
-  rcases htf : M.tf with @⟨pf, abs, absArr, sq, sqNZ, i2, i6⟩
-  have hpf : pf = Fp.fieldModelToPrimeField Scalar := by
-    have h := M.primeField_eq; rw [htf] at h; exact h
+  rcases htf : M.tf with ⟨abs, absArr, sq, sqNZ, i2, i6⟩
   have hsqNZ : ∀ tr label, (sqNZ tr label).1 ≠ 0 := by
     intro tr' label
     have h := M.squeezeNonZero_ne_zero tr' label
     rw [htf] at h
     exact h
-  rw [hpf]
   exact verifyWith_eq_ok_iff_aux M abs absArr sq sqNZ i2 i6 hsqNZ side deriveU? gensCount ckH
     commitChecked tr C rPoint vEval proof trOut hcommit_ok
 
@@ -3505,7 +3486,7 @@ theorem verifyWith_toMathlib_of_ok {Affine Jacobian Scalar G : Type}
     (proof : IPAProof Affine Scalar) (trOut : ByteTranscript)
     (hcommit_ok : ∀ s' : Array Scalar, s'.size = 2 ^ rPoint.size → 2 ^ rPoint.size ≤ gensCount →
       ∃ gAcc, commitChecked s' = Except.ok gAcc ∧ M.isOnJac gAcc)
-    (hv : @IPACore.verifyWith Affine Jacobian Scalar M.tf M.ops side deriveU? gensCount ckH
+    (hv : @IPACore.verifyWith Affine Jacobian Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops side deriveU? gensCount ckH
       commitChecked tr C rPoint vEval proof = Except.ok trOut) :
     1 ≤ rPoint.size ∧ rPoint.size ≤ 62 ∧ 2 ^ rPoint.size ≤ gensCount ∧
     proof.L.size = rPoint.size ∧ proof.R.size = rPoint.size ∧
@@ -3517,7 +3498,7 @@ theorem verifyWith_toMathlib_of_ok {Affine Jacobian Scalar G : Type}
       (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), M.ops.affineIsOnCurve proof.L[i] = true) ∧
       (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), M.ops.affineIsOnCurve proof.R[i] = true) ∧
       ∃ (w : Scalar) (us : Array Scalar) (c : Scalar) (gAcc : Jacobian),
-        @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
+        @IPACore.replayVerifyTranscript Affine Scalar (Fp.fieldModelToPrimeField Scalar) M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
           Except.ok (w, us, c, trOut) ∧
         us.size = rPoint.size ∧
         commitChecked (foldGenScalars proof.z1 us (batchInvert us)) = Except.ok gAcc ∧
@@ -3655,7 +3636,6 @@ noncomputable def Pallas.IPA.mkCoreModel (hch : Pallas.CurveHomomorphic) (maxLen
     IPACoreModel Lurk.Pallas.Affine Lurk.Pallas.Jacobian VestaFp Pallas.PallasCurve where
   ops := Pallas.IPA.ops
   tf := inferInstance
-  primeField_eq := rfl
   squeezeNonZero_ne_zero := squeezeNonZeroVesta_ne_zero
   maxLen := maxLen
   isOnJac := fun J => J.isOnCurve = true
@@ -4365,7 +4345,6 @@ noncomputable def Vesta.IPA.mkCoreModel (hch : Vesta.CurveHomomorphic) (maxLen :
     IPACoreModel Lurk.Vesta.Affine Lurk.Vesta.Jacobian PallasFp Vesta.VestaCurve where
   ops := Vesta.IPA.ops
   tf := inferInstance
-  primeField_eq := rfl
   squeezeNonZero_ne_zero := squeezeNonZeroPallas_ne_zero
   maxLen := maxLen
   isOnJac := fun J => J.isOnCurve = true

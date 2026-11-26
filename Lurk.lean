@@ -1,6 +1,7 @@
 module
 
 public import Lurk.Field.Basic
+public import Lurk.Util.Parallel
 public import Lurk.Field.Reference
 public import Lurk.Field.Limbs4
 public import Lurk.Field.Pasta

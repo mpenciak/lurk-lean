@@ -38,7 +38,7 @@ private def isOkEq {α : Type} [BEq α] (r : Except String α) (expected : α) :
   | .ok v => v == expected
   | .error _ => false
 
-private def transcriptEq (F : Type) [TranscriptField F] (a b : ByteTranscript) : Bool :=
+private def transcriptEq (F : Type) [PrimeField F] [TranscriptField F] (a b : ByteTranscript) : Bool :=
   (TranscriptField.squeeze (F := F) a "nova_compressed_eq_probe").1 ==
   (TranscriptField.squeeze (F := F) b "nova_compressed_eq_probe").1
 

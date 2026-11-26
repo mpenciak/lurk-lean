@@ -48,7 +48,7 @@ def eval {F : Type} [PrimeField F] (p : UniPolyDeg2 F) (claim x : F) : F :=
   p.c0 + x * (c1 + x * p.c2)
 
 /-- Interpolate compressed `(c0, c2)` from evaluations `(y0, y1, y2) = (g(0), g(1), g(2))`. -/
-def fromEvals {F : Type} [TranscriptField F] (y0 y1 y2 : F) : UniPolyDeg2 F :=
+def fromEvals {F : Type} [PrimeField F] [TranscriptField F] (y0 y1 y2 : F) : UniPolyDeg2 F :=
   let c0 := y0
   let c2 := (TranscriptField.inv2 : F) * (y2 - y1 - y1 + y0)
   { c0, c2 }
@@ -75,7 +75,7 @@ def eval {F : Type} [PrimeField F] (p : UniPolyDeg3 F) (claim x : F) : F :=
   p.c0 + x * (c1 + x * (p.c2 + x * p.c3))
 
 /-- Interpolate compressed `(c0, c2, c3)` from `(y0, y1, y2, y3) = (g(0), g(1), g(2), g(3))`. -/
-def fromEvals {F : Type} [TranscriptField F] (y0 y1 y2 y3 : F) : UniPolyDeg3 F :=
+def fromEvals {F : Type} [PrimeField F] [TranscriptField F] (y0 y1 y2 y3 : F) : UniPolyDeg3 F :=
   let c0 := y0
   let threeY2 := y2 + y2 + y2
   let threeY1 := y1 + y1 + y1
@@ -211,7 +211,7 @@ termination_by half - i
 
 /-- Generic Sumcheck prover round loop parameterized by table-size validation, univariate round
 polynomial construction, transcript serialization, and state folding (`MLE.bindFirst`). -/
-@[specialize] def proveRoundsAux {F P S : Type} [TranscriptField F]
+@[specialize] def proveRoundsAux {F P S : Type} [PrimeField F] [TranscriptField F]
     (fnName : String)
     (checkSize : S → Nat → Bool)
     (roundPoly : S → Nat → P)
@@ -239,7 +239,7 @@ termination_by numRounds - j
 
 /-- Generic Sumcheck verifier round loop replaying compressed round polynomials against
 `ByteTranscript` and updating the running claim. -/
-@[specialize] def verifyRoundsAux {F P : Type} [TranscriptField F]
+@[specialize] def verifyRoundsAux {F P : Type} [PrimeField F] [TranscriptField F]
     (encodePoly : P → Array F) (evalPoly : P → F → F → F)
     (label : String) (polys : Array P) (j : Nat)
     (claim : F) (rs : Array F) (tr : ByteTranscript) :
@@ -258,7 +258,7 @@ termination_by polys.size - j
 /-- Prove a degree-2 product sumcheck for `∑_{x ∈ {0,1}^numRounds} a[x] * b[x]`.
 Absorbs `#[poly.c0, poly.c2]` per round under `roundLabel label j` and folds `a, b` via
 `MLE.bindFirst`. Returns `(proof, r, a[0], b[0], tr')`. -/
-def proveProductDeg2 {F : Type} [TranscriptField F]
+def proveProductDeg2 {F : Type} [PrimeField F] [TranscriptField F]
     (tr : ByteTranscript) (label : String) (numRounds : Nat)
     (a b : Array F) :
     Except String (SumcheckProofDeg2 F × Array F × F × F × ByteTranscript) := do
@@ -287,7 +287,7 @@ def proveProductDeg2 {F : Type} [TranscriptField F]
 /-- Prove a degree-2 batched evaluation sumcheck for
 `∑_{u ∈ {0,1}^numRounds} (w[u] * bW[u] + beta * e[u] * bE[u])` (Stage 3 shared-point batching).
 Returns `(proof, r, w[0], e[0], tr')`. -/
-def proveBatchDeg2 {F : Type} [TranscriptField F]
+def proveBatchDeg2 {F : Type} [PrimeField F] [TranscriptField F]
     (tr : ByteTranscript) (label : String) (numRounds : Nat)
     (w e bW bE : Array F) (beta : F) :
     Except String (SumcheckProofDeg2 F × Array F × F × F × ByteTranscript) := do
@@ -320,7 +320,7 @@ def proveBatchDeg2 {F : Type} [TranscriptField F]
 /-- Prove the Stage 1 degree-3 outer Spartan sumcheck for
 `∑_{x ∈ {0,1}^numRounds} eqTau[x] * (az[x] * bz[x] - u * cz[x] - e[x])`.
 Binds all 5 tables via `MLE.bindFirst` and returns `(proof, r, az[0], bz[0], cz[0], e[0], tr')`. -/
-def proveOuterDeg3 {F : Type} [TranscriptField F]
+def proveOuterDeg3 {F : Type} [PrimeField F] [TranscriptField F]
     (tr : ByteTranscript) (label : String) (numRounds : Nat)
     (eqTau az bz cz e : Array F) (u : F) :
     Except String (SumcheckProofDeg3 F × Array F × F × F × F × F × ByteTranscript) := do
@@ -360,7 +360,7 @@ def proveOuterDeg3 {F : Type} [TranscriptField F]
 
 /-- Verify a degree-2 Sumcheck proof against `initialClaim` by replaying `numRounds` rounds
 with `ByteTranscript`. Checks `proof.polys.size == numRounds` and returns `(r, finalEval, tr')`. -/
-def verifyDeg2 {F : Type} [TranscriptField F]
+def verifyDeg2 {F : Type} [PrimeField F] [TranscriptField F]
     (tr : ByteTranscript) (label : String) (numRounds : Nat)
     (initialClaim : F) (proof : SumcheckProofDeg2 F) :
     Except String (Array F × F × ByteTranscript) := do
@@ -371,7 +371,7 @@ def verifyDeg2 {F : Type} [TranscriptField F]
 
 /-- Verify a degree-3 Sumcheck proof against `initialClaim` by replaying `numRounds` rounds
 with `ByteTranscript`. Checks `proof.polys.size == numRounds` and returns `(r, finalEval, tr')`. -/
-def verifyDeg3 {F : Type} [TranscriptField F]
+def verifyDeg3 {F : Type} [PrimeField F] [TranscriptField F]
     (tr : ByteTranscript) (label : String) (numRounds : Nat)
     (initialClaim : F) (proof : SumcheckProofDeg3 F) :
     Except String (Array F × F × ByteTranscript) := do

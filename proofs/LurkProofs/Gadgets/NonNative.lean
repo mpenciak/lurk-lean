@@ -3280,15 +3280,8 @@ private theorem mulAddSuperColCarryAux_sound {w cw k : Nat}
       have hrng := assertRangeBits_sound (H := H) hcw2_mod _ env cOutW trivial hcRng
       simpa only [assertRangeBitsSpec, evalShape_single, FieldModel.primeField_toNat] using hrng
     circuit_simp [assertEq, eq_constraint_iff] at hcEq
-    have hEqF :
-        (Lin.compact (pos0 + Lin.scale ((2 ^ w : Nat) : F) pos1) + cIn +
-          Lin.const (((2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F))).eval env =
-        (Lin.compact (mulAddNegColLin mLimbs qLo qHi rem (2 * m) +
-          Lin.scale ((2 ^ w : Nat) : F) (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1))) +
-          Lin.const (((2 ^ (cw + 1) : Nat) : F)) + Lin.scale ((2 ^ (2 * w) : Nat) : F) cOutW).eval env :=
-      hcEq
-    simp only [Lin.eval_add, Lin.eval_compact, Lin.eval_scale, Lin.eval_const,
-      pos0, pos1, hP0, hP1, eval_mulAddNegColLin, Nat.cast_mul] at hEqF
+    have hEqF := hcEq
+    simp only [pos0, pos1, hP0, hP1, eval_mulAddNegColLin, Nat.cast_mul] at hEqF
     set P_m := mulAddPosSupNat w (evalShape (In := Limbs k) env x₁)
       (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m
     set N_m := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
@@ -3410,14 +3403,12 @@ private theorem mulAddSuperColCarryAux_complete {w cw k : Nat}
       have : 2 ^ (cw + 1) * 2 ^ (2 * w) ≤ 2 ^ (2 * w + cw + 3) := by
         rw [← Nat.pow_add]; exact Nat.pow_le_pow_right (by omega) (by omega)
       omega
-    have hpSup_eval : (Lin.compact (pos0 + .scale ((2 ^ w : Nat) : F) pos1)).eval env = (P_m : F) := by
-      simp only [Lin.eval_compact, Lin.eval_add, Lin.eval_scale, hP0, hP1, P_m, mulAddPosSupNat,
-        Nat.cast_add, Nat.cast_mul]
-    have hnSup_eval : (Lin.compact (mulAddNegColLin mLimbs qLo qHi rem (2 * m) +
-        .scale ((2 ^ w : Nat) : F) (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)))).eval env =
+    have hpSup_eval : pos0.eval env + ((2 ^ w : Nat) : F) * pos1.eval env = (P_m : F) := by
+      simp only [hP0, hP1, P_m, mulAddPosSupNat, Nat.cast_add, Nat.cast_mul]
+    have hnSup_eval : (mulAddNegColLin mLimbs qLo qHi rem (2 * m)).eval env +
+        ((2 ^ w : Nat) : F) * (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)).eval env =
         (N_m : F) := by
-      simp only [Lin.eval_compact, Lin.eval_add, Lin.eval_scale, eval_mulAddNegColLin, N_m,
-        mulAddNegSupNat, Nat.cast_add, Nat.cast_mul]
+      simp only [eval_mulAddNegColLin, N_m, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul]
     have hP_tail_dvd : (2 ^ (2 * w)) ^ (m + 1) ∣
         (posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
           (evalShape (In := Limbs k) env x₂) k -
@@ -3516,8 +3507,7 @@ private theorem mulAddSuperColCarryAux_complete {w cw k : Nat}
         exact hq_lt) trivial hhRng
     refine ⟨hcPrev, hcP0, hcP1, hcRng, ?_⟩
     circuit_simp [assertEq, eq_constraint_iff]
-    simp only [Lin.eval_compact, Lin.eval,
-      hP0, hP1, eval_mulAddNegColLin, hAllocEq, Nat.cast_mul]
+    simp only [hP0, hP1, eval_mulAddNegColLin, hAllocEq, Nat.cast_mul]
     have hnat_eq : P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
         N_m + 2 ^ (cw + 1) + ((lhs - rhs) / 2 ^ (2 * w)) * 2 ^ (2 * w) := by
       have h1 : lhs = rhs + ((lhs - rhs) / 2 ^ (2 * w)) * 2 ^ (2 * w) := by
@@ -3569,8 +3559,7 @@ theorem limbsMulAddModGrouped_sound {w cw k : Nat} {mLimbs : Limbs k F} :
         ((P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F) =
         ((N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) : Nat) : F) := by
       circuit_simp [assertEq, eq_constraint_iff] at hcFinal
-      simp only [Lin.eval_add, Lin.eval_compact, Lin.eval_scale,
-        hP0, hP1, eval_mulAddNegColLin, Nat.cast_add, Nat.cast_mul] at hcFinal
+      simp only [hP0, hP1, eval_mulAddNegColLin, Nat.cast_add, Nat.cast_mul] at hcFinal
       simp only [P_last, N_last, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul,
         FieldModel.cast_toNat]
       linear_combination hcFinal
@@ -3747,8 +3736,7 @@ theorem limbsMulAddModGrouped_complete {w cw k : Nat} {mLimbs : Limbs k F}
   · circuit_simp [assertBool]
     exact bool_constraint_iff.mpr hqHiBool
   · circuit_simp [assertEq, eq_constraint_iff]
-    simp only [Lin.eval_add, Lin.eval_compact, Lin.eval_scale,
-      eval_mulAddNegColLin, Nat.cast_add, Nat.cast_mul]
+    simp only [eval_mulAddNegColLin, Nat.cast_add, Nat.cast_mul]
     erw [hP0, hP1]
     have hk_eq : k - 1 + 1 = k := by omega
     have htot' :

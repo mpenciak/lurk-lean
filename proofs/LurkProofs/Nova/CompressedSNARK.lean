@@ -1409,7 +1409,7 @@ theorem spartan_stages123_complete
       wU = MLE.eval (MLE.padPow2Zero W.W shape.ipaKeySize) rU ∧
       eU = MLE.eval (MLE.padPow2Zero W.E shape.ipaKeySize) rU ∧
       (∀ ipaRand : IPARandomness Scalar,
-        @SpartanCore.proveWith Affine Jacobian Scalar CK Inst tf ops side shape ck tr U W ipaRand =
+        @SpartanCore.proveWith Affine Jacobian Scalar CK Inst (Lurk.Fp.fieldModelToPrimeField Scalar) tf ops side shape ck tr U W ipaRand =
           let c := SpartanCore.combineCommitments ops.ipaOps (ops.instCommW U) (ops.instCommE U) alpha
           let vU := wU + alpha * eU
           let aVec := vecAddScaled (MLE.padPow2Zero W.W shape.ipaKeySize)
@@ -1419,7 +1419,7 @@ theorem spartan_stages123_complete
             let (ipaProof, tr8) ← ops.ipaProve ck tr7 c rU vU aVec rA ipaRand
             pure (RelaxedR1CSSNARK.mk outerProof vA vB vC vE innerProof vW batchProof wU eU ipaProof, tr8))) ∧
       (∀ ipaProof : IPAProof Affine Scalar,
-        @SpartanCore.verifyWith Affine Jacobian Scalar CK Inst tf ops side shape ck tr U
+        @SpartanCore.verifyWith Affine Jacobian Scalar CK Inst (Lurk.Fp.fieldModelToPrimeField Scalar) tf ops side shape ck tr U
             (RelaxedR1CSSNARK.mk outerProof vA vB vC vE innerProof vW batchProof wU eU ipaProof) =
           let c := SpartanCore.combineCommitments ops.ipaOps (ops.instCommW U) (ops.instCommE U) alpha
           let vU := wU + alpha * eU
@@ -1427,7 +1427,7 @@ theorem spartan_stages123_complete
   let tf : TranscriptField Scalar :=
     @TranscriptField.mk Scalar (Lurk.Fp.fieldModelToPrimeField Scalar)
       abs absArr sq sqNz inv2 inv6
-  have hLaw : @LawfulTranscriptField Scalar fm tf := ⟨rfl, h2mul, h6mul⟩
+  have hLaw : @LawfulTranscriptField Scalar fm tf := ⟨h2mul, h6mul⟩
   rcases hsat with ⟨hwf, hW, hE, hX, hrows⟩
   have hsat' : shape.SatRelaxedConstraints W.W W.E (ops.instU U) (ops.instX U) :=
     ⟨hwf, hW, hE, hX, hrows⟩
@@ -1439,7 +1439,7 @@ theorem spartan_stages123_complete
   have hWle : W.W.size ≤ shape.paddedVarsHalf := by rw [hW]; exact hvars.2.1
   have hEle : W.E.size ≤ shape.paddedCons := by rw [hE]; exact hcons.2.1
   -- Bind O(1) shape dimensions and public instance U before squeezing tau
-  let tr0 := @SpartanCore.absorbStatement Affine Jacobian Scalar CK Inst tf ops shape tr U
+  let tr0 := @SpartanCore.absorbStatement Affine Jacobian Scalar CK Inst (Lurk.Fp.fieldModelToPrimeField Scalar) tf ops shape tr U
   -- Stage 1: outer sumcheck
   let pTau := ops.squeezeArray tr0 "outer_tau" shape.numRoundsX
   let tau := pTau.1

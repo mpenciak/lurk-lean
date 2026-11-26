@@ -152,7 +152,7 @@ theorem eval_ofTerms (env : Env F) (ts : List (Option Var × F)) :
           rfl
 
 /-- Zero-constraint `Lin.compact` preserves `Lin.eval` under every assignment. -/
-@[simp] theorem Lin.eval_compact (env : Env F) (l : Lin F) :
+@[simp, lurk_circuit, grind =] theorem Lin.eval_compact (env : Env F) (l : Lin F) :
     l.compact.eval env = l.eval env := by
   unfold Lin.compact
   rw [eval_ofTerms, termsEval_mergeSortedAux]
@@ -161,31 +161,64 @@ theorem eval_ofTerms (env : Env F) (ts : List (Option Var × F)) :
   simp
 
 /-- `Lin.compactIfLarge` preserves `Lin.eval` under every assignment. -/
-@[simp] theorem Lin.eval_compactIfLarge (env : Env F) (threshold : Nat) (l : Lin F) :
+@[simp, lurk_circuit, grind =] theorem Lin.eval_compactIfLarge (env : Env F) (threshold : Nat)
+    (l : Lin F) :
     (l.compactIfLarge threshold).eval env = l.eval env := by
   unfold Lin.compactIfLarge
   split_ifs
   · rfl
   · exact Lin.eval_compact env l
 
-/-- Every term key in a flattened term list has its auxiliary variable `< k`. -/
-private def termAuxBelow (k : Nat) : Option Var × F → Prop
-  | (none, _) => True
-  | (some (.pub _), _) => True
-  | (some (.aux i), _) => i < k
+end Compact
 
-private theorem flattenTerms_auxBelow (k : Nat) (l : Lin F) (coef : F)
+section CompactStructural
+
+variable {F : Type}
+
+/-- Every variable appearing in `l` satisfies predicate `P`. -/
+def Lin.varPred (P : Var → Prop) : Lin F → Prop
+  | .var v => P v
+  | .const _ => True
+  | .add a b => a.varPred P ∧ b.varPred P
+  | .sub a b => a.varPred P ∧ b.varPred P
+  | .neg a => a.varPred P
+  | .scale _ a => a.varPred P
+
+@[simp] theorem Lin.varPred_var (P : Var → Prop) (v : Var) :
+    (Lin.var v : Lin F).varPred P ↔ P v := Iff.rfl
+
+@[simp] theorem Lin.varPred_const (P : Var → Prop) (c : F) :
+    (Lin.const c).varPred P ↔ True := Iff.rfl
+
+@[simp] theorem Lin.varPred_add (P : Var → Prop) (a b : Lin F) :
+    (a + b).varPred P ↔ a.varPred P ∧ b.varPred P := Iff.rfl
+
+@[simp] theorem Lin.varPred_sub (P : Var → Prop) (a b : Lin F) :
+    (a - b).varPred P ↔ a.varPred P ∧ b.varPred P := Iff.rfl
+
+@[simp] theorem Lin.varPred_neg (P : Var → Prop) (a : Lin F) :
+    (-a).varPred P ↔ a.varPred P := Iff.rfl
+
+@[simp] theorem Lin.varPred_scale (P : Var → Prop) (c : F) (a : Lin F) :
+    (Lin.scale c a).varPred P ↔ a.varPred P := Iff.rfl
+
+variable [PrimeField F]
+
+/-- Every term key in a flattened term list satisfies predicate `P` on its variable (if any). -/
+private def termVarPred (P : Var → Prop) : Option Var × F → Prop
+  | (none, _) => True
+  | (some v, _) => P v
+
+private theorem flattenTerms_varPred (P : Var → Prop) (l : Lin F) (coef : F)
     (acc : List (Option Var × F))
-    (hl : l.auxBelow k) (hacc : ∀ t ∈ acc, termAuxBelow k t) :
-    ∀ t ∈ l.flattenTerms coef acc, termAuxBelow k t := by
+    (hl : l.varPred P) (hacc : ∀ t ∈ acc, termVarPred P t) :
+    ∀ t ∈ l.flattenTerms coef acc, termVarPred P t := by
   induction l generalizing coef acc with
   | var v =>
       intro t ht
       simp only [Lin.flattenTerms, List.mem_cons] at ht
       rcases ht with rfl | ht
-      · cases v with
-        | pub _ => trivial
-        | aux _ => exact hl
+      · exact hl
       · exact hacc t ht
   | const _ =>
       intro t ht
@@ -202,15 +235,15 @@ private theorem flattenTerms_auxBelow (k : Nat) (l : Lin F) (coef : F)
   | scale c a iha =>
       exact iha (coef * c) acc hl hacc
 
-private theorem mergeSortedAux_auxBelow (k : Nat) (rest acc : List (Option Var × F))
-    (hacc : ∀ t ∈ acc, termAuxBelow k t) (hrest : ∀ t ∈ rest, termAuxBelow k t) :
-    ∀ t ∈ Lin.mergeSortedAux acc rest, termAuxBelow k t := by
+private theorem mergeSortedAux_varPred (P : Var → Prop) (rest acc : List (Option Var × F))
+    (hacc : ∀ t ∈ acc, termVarPred P t) (hrest : ∀ t ∈ rest, termVarPred P t) :
+    ∀ t ∈ Lin.mergeSortedAux acc rest, termVarPred P t := by
   induction rest generalizing acc with
   | nil => exact hacc
   | cons hd tl ih =>
       rcases hd with ⟨key, c⟩
-      have hhd : termAuxBelow k (key, c) := hrest (key, c) (List.mem_cons_self ..)
-      have htl : ∀ t ∈ tl, termAuxBelow k t := fun t ht => hrest t (List.mem_cons_of_mem _ ht)
+      have hhd : termVarPred P (key, c) := hrest (key, c) (List.mem_cons_self ..)
+      have htl : ∀ t ∈ tl, termVarPred P t := fun t ht => hrest t (List.mem_cons_of_mem _ ht)
       cases acc with
       | nil =>
           simp only [Lin.mergeSortedAux]
@@ -219,8 +252,8 @@ private theorem mergeSortedAux_auxBelow (k : Nat) (rest acc : List (Option Var �
           · exact ih [(key, c)] (by simpa using hhd) htl
       | cons hd' tail =>
           rcases hd' with ⟨key', c'⟩
-          have hhd' : termAuxBelow k (key', c') := hacc (key', c') (List.mem_cons_self ..)
-          have htail : ∀ t ∈ tail, termAuxBelow k t :=
+          have hhd' : termVarPred P (key', c') := hacc (key', c') (List.mem_cons_self ..)
+          have htail : ∀ t ∈ tail, termVarPred P t :=
             fun t ht => hacc t (List.mem_cons_of_mem _ ht)
           simp only [Lin.mergeSortedAux]
           split_ifs
@@ -231,7 +264,7 @@ private theorem mergeSortedAux_auxBelow (k : Nat) (rest acc : List (Option Var �
             rcases ht with rfl | ht
             · cases key' with
               | none => trivial
-              | some v => cases v <;> exact hhd'
+              | some _ => exact hhd'
             · exact htail t ht
           · exact ih ((key', c') :: tail) hacc htl
           · refine ih ((key, c) :: (key', c') :: tail) ?_ htl
@@ -241,39 +274,67 @@ private theorem mergeSortedAux_auxBelow (k : Nat) (rest acc : List (Option Var �
             · exact hhd
             · exact hacc t (List.mem_cons.mpr ht)
 
-private theorem termToLin_auxBelow (k : Nat) (t : Option Var × F) (ht : termAuxBelow k t) :
-    (Lin.termToLin t).auxBelow k := by
+private theorem termToLin_varPred (P : Var → Prop) (t : Option Var × F) (ht : termVarPred P t) :
+    (Lin.termToLin t).varPred P := by
   rcases t with ⟨key, c⟩
   cases key with
   | none => trivial
   | some v =>
       simp only [Lin.termToLin]
-      split_ifs <;> cases v <;> exact ht
+      split_ifs <;> exact ht
 
-private theorem ofTerms_auxBelow (k : Nat) (ts : List (Option Var × F))
-    (hts : ∀ t ∈ ts, termAuxBelow k t) :
-    (Lin.ofTerms ts).auxBelow k := by
+private theorem ofTerms_varPred (P : Var → Prop) (ts : List (Option Var × F))
+    (hts : ∀ t ∈ ts, termVarPred P t) :
+    (Lin.ofTerms ts).varPred P := by
   induction ts with
   | nil => trivial
   | cons t ts ih =>
-      have ht := termToLin_auxBelow k t (hts t (List.mem_cons_self ..))
+      have ht := termToLin_varPred P t (hts t (List.mem_cons_self ..))
       cases ts with
       | nil => exact ht
       | cons t' ts' =>
           exact ⟨ht, ih fun x hx => hts x (List.mem_cons_of_mem _ hx)⟩
 
-/-- `Lin.compact` preserves `Lin.auxBelow k`, so compaction preserves circuit causality. -/
-theorem Lin.auxBelow_compact (k : Nat) {l : Lin F} (hl : l.auxBelow k) :
-    l.compact.auxBelow k := by
+/-- `Lin.compact` preserves any variable predicate `P : Var → Prop` over any `[PrimeField F]`. -/
+theorem Lin.varPred_compact (P : Var → Prop) {l : Lin F} (hl : l.varPred P) :
+    l.compact.varPred P := by
   unfold Lin.compact
-  apply ofTerms_auxBelow
-  apply mergeSortedAux_auxBelow
+  apply ofTerms_varPred
+  apply mergeSortedAux_varPred
   · intro t ht; cases ht
   · intro t ht
     have hmem := (List.mergeSort_perm _ _).subset ht
-    exact flattenTerms_auxBelow k l 1 [] hl (fun _ h => by cases h) t hmem
+    exact flattenTerms_varPred P l 1 [] hl (fun _ h => by cases h) t hmem
 
-/-- `Lin.compactIfLarge` preserves `Lin.auxBelow k`. -/
+/-- `Lin.compactIfLarge` preserves any variable predicate `P : Var → Prop` over any
+`[PrimeField F]`. -/
+theorem Lin.varPred_compactIfLarge (P : Var → Prop) (threshold : Nat) {l : Lin F}
+    (hl : l.varPred P) :
+    (l.compactIfLarge threshold).varPred P := by
+  unfold Lin.compactIfLarge
+  split_ifs
+  · exact hl
+  · exact Lin.varPred_compact P hl
+
+omit [PrimeField F] in
+private theorem lin_auxBelow_iff_varPred (k : Nat) (l : Lin F) :
+    l.auxBelow k ↔ l.varPred (fun v => match v with | .pub _ => True | .aux i => i < k) := by
+  induction l with
+  | var v => cases v <;> rfl
+  | const _ => rfl
+  | add _ _ iha ihb => exact and_congr iha ihb
+  | sub _ _ iha ihb => exact and_congr iha ihb
+  | neg _ iha => exact iha
+  | scale _ _ iha => exact iha
+
+/-- `Lin.compact` preserves `Lin.auxBelow k` over any `[PrimeField F]`, so compaction preserves
+circuit causality without requiring `FieldModel`. -/
+theorem Lin.auxBelow_compact (k : Nat) {l : Lin F} (hl : l.auxBelow k) :
+    l.compact.auxBelow k :=
+  (lin_auxBelow_iff_varPred k l.compact).mpr
+    (Lin.varPred_compact _ ((lin_auxBelow_iff_varPred k l).mp hl))
+
+/-- `Lin.compactIfLarge` preserves `Lin.auxBelow k` over any `[PrimeField F]`. -/
 theorem Lin.auxBelow_compactIfLarge (k threshold : Nat) {l : Lin F} (hl : l.auxBelow k) :
     (l.compactIfLarge threshold).auxBelow k := by
   unfold Lin.compactIfLarge
@@ -281,7 +342,7 @@ theorem Lin.auxBelow_compactIfLarge (k threshold : Nat) {l : Lin F} (hl : l.auxB
   · exact hl
   · exact Lin.auxBelow_compact k hl
 
-end Compact
+end CompactStructural
 
 /-! ## Assembled variable vector lookups -/
 

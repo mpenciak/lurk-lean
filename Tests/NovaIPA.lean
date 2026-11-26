@@ -45,11 +45,11 @@ private def natArray {F : Type} [PrimeField F] (len stride offset : Nat) : Array
 private def prodArray {F : Type} [PrimeField F] (xs : Array F) : F :=
   xs.foldl (· * ·) 1
 
-private def transcriptEq (F : Type) [TranscriptField F] (a b : ByteTranscript) : Bool :=
+private def transcriptEq (F : Type) [PrimeField F] [TranscriptField F] (a b : ByteTranscript) : Bool :=
   (TranscriptField.squeeze (F := F) a "ipa_eq_probe").1 ==
   (TranscriptField.squeeze (F := F) b "ipa_eq_probe").1
 
-structure IPATestBundle (Affine Jacobian Scalar CK : Type) [TranscriptField Scalar] where
+structure IPATestBundle (Affine Jacobian Scalar CK : Type) [PrimeField Scalar] [TranscriptField Scalar] where
   name : String
   ops : IPACurveOps Affine Jacobian Scalar
   beqAff : BEq Affine
@@ -150,7 +150,7 @@ private def vestaBundle :
      singleRes == #[singleVal⁻¹] && singleVal * singleRes[0]! == 1 && mixedOk)
 
 @[noinline] def runIPABasicAndRoundTripTests {Affine Jacobian Scalar CK : Type}
-    [TranscriptField Scalar] [Inhabited Affine]
+    [PrimeField Scalar] [TranscriptField Scalar] [Inhabited Affine]
     (b : IPATestBundle Affine Jacobian Scalar CK) (ck : CK) (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
   let _ := b.beqAff
@@ -265,7 +265,7 @@ private def vestaBundle :
     (prefixAgreeOk && zeroInfOk)
 
 @[noinline] def runIPANegativeTests {Affine Jacobian Scalar CK : Type}
-    [TranscriptField Scalar] [Inhabited Affine]
+    [PrimeField Scalar] [TranscriptField Scalar] [Inhabited Affine]
     (b : IPATestBundle Affine Jacobian Scalar CK) (ck : CK) (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
   let _ := b.beqAff

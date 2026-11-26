@@ -202,7 +202,7 @@ namespace IPACore
   ops.batchToAffine jacPts
 
 /-- Execute the `k` IPA halving rounds recursively from round `j` to `k - 1`. -/
-@[specialize] def proveRoundsLoop {Affine Jacobian Scalar : Type} [TranscriptField Scalar]
+@[specialize] def proveRoundsLoop {Affine Jacobian Scalar : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (ops : IPACurveOps Affine Jacobian Scalar)
     (uScaled ckH : Affine) (rand : IPARandomness Scalar) (k j : Nat)
     (tr : ByteTranscript) (aCur bCur : Array Scalar) (gCur : Array Affine) (rACur : Scalar)
@@ -255,7 +255,7 @@ namespace IPACore
 termination_by k - j
 
 /-- Generic blinded Schnorr ZK-IPA prover parameterized by `IPACurveOps`. -/
-@[specialize] def proveWith {Affine Jacobian Scalar : Type} [TranscriptField Scalar]
+@[specialize] def proveWith {Affine Jacobian Scalar : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (ops : IPACurveOps Affine Jacobian Scalar) (side : String)
     (deriveU? : Option Affine) (gens : Array Affine) (ckH : Affine)
     (tr : ByteTranscript) (C : Affine) (rPoint : Array Scalar) (vEval : Scalar)
@@ -310,7 +310,7 @@ termination_by k - j
     throw s!"{side}.IPA.prove: empty witness vector after folding"
 
 /-- Tail-recursive verifier transcript replay over `j = 0 .. proof.L.size - 1`. -/
-@[specialize] def replayRoundsLoop {Affine Scalar : Type} [TranscriptField Scalar]
+@[specialize] def replayRoundsLoop {Affine Scalar : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (absorbPoint : ByteTranscript → String → Affine → ByteTranscript)
     (side : String) (ls rs : Array Affine) (j : Nat) (tr : ByteTranscript) (us : Array Scalar) :
     Except String (Array Scalar × ByteTranscript) :=
@@ -330,7 +330,7 @@ termination_by k - j
 termination_by ls.size - j
 
 /-- Replay the complete IPA Fiat-Shamir transcript and return `(w, us, c, tr')`. -/
-@[specialize] def replayVerifyTranscript {Affine Scalar : Type} [TranscriptField Scalar]
+@[specialize] def replayVerifyTranscript {Affine Scalar : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (absorbPoint : ByteTranscript → String → Affine → ByteTranscript)
     (side : String) (tr : ByteTranscript) (U C : Affine) (rPoint : Array Scalar) (vEval : Scalar)
     (proof : IPAProof Affine Scalar) :
@@ -364,7 +364,7 @@ termination_by ls.size - j
 termination_by min ls.size (min rs.size (min us.size uInvs.size)) - j
 
 /-- Generic blinded Schnorr ZK-IPA verifier parameterized by `IPACurveOps`. -/
-@[specialize] def verifyWith {Affine Jacobian Scalar : Type} [TranscriptField Scalar]
+@[specialize] def verifyWith {Affine Jacobian Scalar : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (ops : IPACurveOps Affine Jacobian Scalar) (side : String)
     (deriveU? : Option Affine) (gensCount : Nat) (ckH : Affine)
     (commitChecked : Array Scalar → Except String Jacobian)

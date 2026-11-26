@@ -85,7 +85,7 @@ private def spartanSplitZEval {F : Type} [PrimeField F] (x0 x1 : F) : F :=
 
 /-! ## Part 1: `EqPoly` & `MLE` Tests (generic over `VestaFp` and `PallasFp`) -/
 
-@[noinline] def runMLETestsFor (F : Type) [TranscriptField F] (fieldName : String)
+@[noinline] def runMLETestsFor (F : Type) [PrimeField F] [TranscriptField F] (fieldName : String)
     (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
 
@@ -465,11 +465,11 @@ private def manualSqueezePallas (st : Sha256.State) (label : String) :
 
 /-! ## Part 3: `Sumcheck` Positive & Negative Tests (generic over `VestaFp` and `PallasFp`) -/
 
-private def transcriptEq (F : Type) [TranscriptField F] (a b : ByteTranscript) : Bool :=
+private def transcriptEq (F : Type) [PrimeField F] [TranscriptField F] (a b : ByteTranscript) : Bool :=
   (TranscriptField.squeeze (F := F) a "eq_probe").1 ==
   (TranscriptField.squeeze (F := F) b "eq_probe").1
 
-@[noinline] def runPolyInterpTests (F : Type) [TranscriptField F] (fieldName : String)
+@[noinline] def runPolyInterpTests (F : Type) [PrimeField F] [TranscriptField F] (fieldName : String)
     (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
 
@@ -500,7 +500,7 @@ private def transcriptEq (F : Type) [TranscriptField F] (a b : ByteTranscript) :
   expect s!"{fieldName} UniPolyDeg2/Deg3: fromEvals & eval interpolation exact"
     (deg2PolyOk && deg3PolyOk)
 
-@[noinline] def runSumcheckRoundTripTests (F : Type) [TranscriptField F] (fieldName : String)
+@[noinline] def runSumcheckRoundTripTests (F : Type) [PrimeField F] [TranscriptField F] (fieldName : String)
     (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
   let tr0 := ByteTranscript.init s!"sumcheck_{fieldName}"
@@ -599,7 +599,7 @@ private def transcriptEq (F : Type) [TranscriptField F] (a b : ByteTranscript) :
   expect s!"{fieldName} Sumcheck: proveOuterDeg3/verifyDeg3 round-trips claim=0 (s=0..5)" outerZeroOk
   expect s!"{fieldName} Sumcheck: proveOuterDeg3/verifyDeg3 round-trips claim≠0 (s=0..5)" outerNonZeroOk
 
-@[noinline] def runSumcheckNegativeTests (F : Type) [TranscriptField F] (fieldName : String)
+@[noinline] def runSumcheckNegativeTests (F : Type) [PrimeField F] [TranscriptField F] (fieldName : String)
     (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
   let tr0 := ByteTranscript.init s!"sumcheck_{fieldName}"
@@ -711,7 +711,7 @@ private def transcriptEq (F : Type) [TranscriptField F] (a b : ByteTranscript) :
   expect s!"{fieldName} Sumcheck (neg): provers reject array length mismatches" proverMismatchOk
 
   -- 3d. End-to-end 3-stage Spartan sumcheck pipeline on concrete relaxed R1CS instance
-@[noinline] def runSpartanPipelineTest (F : Type) [TranscriptField F] (fieldName : String)
+@[noinline] def runSpartanPipelineTest (F : Type) [PrimeField F] [TranscriptField F] (fieldName : String)
     (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
   let tr0 := ByteTranscript.init s!"sumcheck_spartan_{fieldName}"

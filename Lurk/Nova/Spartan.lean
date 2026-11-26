@@ -118,7 +118,7 @@ namespace SpartanCore
 
 /-- Absorb O(1) R1CS shape dimensions and public Relaxed R1CS instance `U` into `tr` before
 squeezing `tau`, binding standalone Spartan proofs to `(shape, U)`. -/
-@[inline] def absorbStatement {Affine Jacobian Scalar CK Inst : Type} [TranscriptField Scalar]
+@[inline] def absorbStatement {Affine Jacobian Scalar CK Inst : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (ops : SpartanOps Affine Jacobian Scalar CK Inst)
     (shape : R1CSShape Scalar) (tr : ByteTranscript) (U : Inst) : ByteTranscript :=
   let tr1 := tr.absorbU64 "spartan_numCons" shape.numCons.toUInt64
@@ -130,7 +130,7 @@ squeezing `tau`, binding standalone Spartan proofs to `(shape, U)`. -/
   TranscriptField.absorbArray tr6 "spartan_U_x" (ops.instX U)
 
 /-- Stage 1 verifier: replay the outer degree-3 sumcheck and check `eOuter` against `eq~(tau, r_x)`. -/
-@[specialize] def verifyOuterStage {Affine Jacobian Scalar CK Inst : Type} [TranscriptField Scalar]
+@[specialize] def verifyOuterStage {Affine Jacobian Scalar CK Inst : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (ops : SpartanOps Affine Jacobian Scalar CK Inst) (side : String)
     (shape : R1CSShape Scalar) (tr : ByteTranscript) (u : Scalar)
     (proof : RelaxedR1CSSNARK Affine Scalar) :
@@ -146,7 +146,7 @@ squeezing `tau`, binding standalone Spartan proofs to `(shape, U)`. -/
   pure (rX, tr2')
 
 /-- Stage 2 verifier: replay the inner degree-2 sumcheck and check `eInner` via `evalSparseABC` + `evalUX`. -/
-@[specialize] def verifyInnerStage {Affine Scalar : Type} [TranscriptField Scalar]
+@[specialize] def verifyInnerStage {Affine Scalar : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (side : String) (shape : R1CSShape Scalar) (tr2' : ByteTranscript)
     (u : Scalar) (x : Array Scalar) (rX : Array Scalar)
     (proof : RelaxedR1CSSNARK Affine Scalar) :
@@ -171,7 +171,7 @@ squeezing `tau`, binding standalone Spartan proofs to `(shape, U)`. -/
 
 /-- Stage 3 verifier: lift `r'Y` and `rX` to `k` variables, replay the batching degree-2 sumcheck,
 and check `eBatch` against `wU * eq~(rHatW, r_u) + beta * eU * eq~(rHatE, r_u)`. -/
-@[specialize] def verifyBatchStage {Affine Scalar : Type} [TranscriptField Scalar]
+@[specialize] def verifyBatchStage {Affine Scalar : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (side : String) (shape : R1CSShape Scalar) (tr4' : ByteTranscript)
     (rX r'Y : Array Scalar) (proof : RelaxedR1CSSNARK Affine Scalar) :
     Except String (Array Scalar × ByteTranscript) := do
@@ -189,7 +189,7 @@ and check `eBatch` against `wU * eq~(rHatW, r_u) + beta * eU * eq~(rHatE, r_u)`.
   pure (rU, tr6')
 
 /-- Stage 4 verifier: squeeze `alpha`, combine `U.commW + [alpha] · U.commE`, and verify one IPA opening. -/
-@[specialize] def verifyIPAStage {Affine Jacobian Scalar CK Inst : Type} [TranscriptField Scalar]
+@[specialize] def verifyIPAStage {Affine Jacobian Scalar CK Inst : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (ops : SpartanOps Affine Jacobian Scalar CK Inst)
     (ck : CK) (tr6' : ByteTranscript) (U : Inst) (rU : Array Scalar)
     (proof : RelaxedR1CSSNARK Affine Scalar) : Except String ByteTranscript := do
@@ -199,7 +199,7 @@ and check `eBatch` against `wU * eq~(rHatW, r_u) + beta * eU * eq~(rHatE, r_u)`.
   ops.ipaVerify ck tr7 c rU vU proof.ipaProof
 
 /-- Generic Relaxed-R1CS Spartan prover parameterized by `SpartanOps`. -/
-@[specialize] def proveWith {Affine Jacobian Scalar CK Inst : Type} [TranscriptField Scalar]
+@[specialize] def proveWith {Affine Jacobian Scalar CK Inst : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (ops : SpartanOps Affine Jacobian Scalar CK Inst) (side : String)
     (shape : R1CSShape Scalar) (ck : CK) (tr : ByteTranscript)
     (U : Inst) (W : RelaxedR1CSWitness Scalar)
@@ -272,7 +272,7 @@ and check `eBatch` against `wU * eq~(rHatW, r_u) + beta * eU * eq~(rHatE, r_u)`.
   }, tr8)
 
 /-- Generic Relaxed-R1CS Spartan verifier parameterized by `SpartanOps`. -/
-@[specialize] def verifyWith {Affine Jacobian Scalar CK Inst : Type} [TranscriptField Scalar]
+@[specialize] def verifyWith {Affine Jacobian Scalar CK Inst : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (ops : SpartanOps Affine Jacobian Scalar CK Inst) (side : String)
     (shape : R1CSShape Scalar) (ck : CK) (tr : ByteTranscript)
     (U : Inst) (proof : RelaxedR1CSSNARK Affine Scalar) :

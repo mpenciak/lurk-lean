@@ -287,7 +287,7 @@ theorem pallas_six_mul_inv6 : ((6 : Nat) : PallasFp) * pallasInv6 = 1 := by deci
 
 /-- Operational typeclass pairing a `PrimeField` with `ByteTranscript` absorption/squeezing and
 precomputed `2⁻¹`, `6⁻¹` constants for compressed Sumcheck round-polynomial interpolation. -/
-class TranscriptField (F : Type) extends PrimeField F where
+class TranscriptField (F : Type) [PrimeField F] where
   absorb : ByteTranscript → String → F → ByteTranscript
   absorbArray : ByteTranscript → String → Array F → ByteTranscript
   squeeze : ByteTranscript → String → F × ByteTranscript

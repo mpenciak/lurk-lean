@@ -38,10 +38,8 @@ section LawfulTF
 set_option linter.overlappingInstances false
 
 /-- Bridges a runtime `[TranscriptField F]` instance with `[FieldModel F]`, certifying that
-`PrimeField` operations agree and that `inv2`, `inv6` are exact multiplicative inverses of `2` and
-`6` in `F`. -/
+`inv2`, `inv6` are exact multiplicative inverses of `2` and `6` in `F`. -/
 class LawfulTranscriptField (F : Type) [FieldModel F] [tf : TranscriptField F] : Prop where
-  primeField_eq : tf.toPrimeField = Fp.fieldModelToPrimeField F
   two_mul_inv2 : (2 : F) * tf.inv2 = 1
   six_mul_inv6 : (6 : F) * tf.inv6 = 1
 
@@ -65,7 +63,6 @@ theorem three_ne_zero {F : Type} [FieldModel F] [TranscriptField F]
 end LawfulTranscriptField
 
 instance : LawfulTranscriptField VestaFp where
-  primeField_eq := VestaFp.primeField_from_fieldModel_eq_runtime.symm
   two_mul_inv2 := by
     rw [show (2 : VestaFp) = ((2 : Nat) : VestaFp) from by simp]
     change ((2 : Nat) : VestaFp) * vestaInv2 = 1
@@ -76,7 +73,6 @@ instance : LawfulTranscriptField VestaFp where
     exact vesta_six_mul_inv6
 
 instance : LawfulTranscriptField PallasFp where
-  primeField_eq := PallasFp.primeField_from_fieldModel_eq_runtime.symm
   two_mul_inv2 := by
     rw [show (2 : PallasFp) = ((2 : Nat) : PallasFp) from by simp]
     change ((2 : Nat) : PallasFp) * pallasInv2 = 1
@@ -102,19 +98,13 @@ theorem UniPolyDeg2.fromEvals_spec (y0 y1 y2 : F) :
     let p := UniPolyDeg2.fromEvals y0 y1 y2
     let claim := y0 + y1
     p.eval claim 0 = y0 ∧ p.eval claim 1 = y1 ∧ p.eval claim 2 = y2 := by
-  revert hLaw
-  cases tf with | @mk pf abs absArr sq sqNz inv2 inv6 =>
-  intro hLaw
-  rcases hLaw with ⟨hpf, h2, h6⟩
-  dsimp only at hpf h2 h6
-  subst hpf
   dsimp only [UniPolyDeg2.fromEvals, UniPolyDeg2.eval, UniPolyDeg2.c1]
   refine ⟨?_, ?_, ?_⟩
   · ring
   · ring
-  · have h2mul : (2 : F) * inv2 = 1 := h2
-    calc y0 + 2 * (y0 + y1 - y0 - y0 - inv2 * (y2 - y1 - y1 + y0) + 2 * (inv2 * (y2 - y1 - y1 + y0)))
-        = 2 * y1 - y0 + ((2 : F) * inv2) * (y2 - y1 - y1 + y0) := by ring
+  · have h2mul : (2 : F) * tf.inv2 = 1 := hLaw.two_mul_inv2
+    calc y0 + 2 * (y0 + y1 - y0 - y0 - tf.inv2 * (y2 - y1 - y1 + y0) + 2 * (tf.inv2 * (y2 - y1 - y1 + y0)))
+        = 2 * y1 - y0 + ((2 : F) * tf.inv2) * (y2 - y1 - y1 + y0) := by ring
       _ = 2 * y1 - y0 + 1 * (y2 - y1 - y1 + y0) := by rw [h2mul]
       _ = y2 := by ring
 
@@ -124,42 +114,36 @@ theorem UniPolyDeg3.fromEvals_spec (y0 y1 y2 y3 : F) :
     let p := UniPolyDeg3.fromEvals y0 y1 y2 y3
     let claim := y0 + y1
     p.eval claim 0 = y0 ∧ p.eval claim 1 = y1 ∧ p.eval claim 2 = y2 ∧ p.eval claim 3 = y3 := by
-  revert hLaw
-  cases tf with | @mk pf abs absArr sq sqNz inv2 inv6 =>
-  intro hLaw
-  rcases hLaw with ⟨hpf, h2, h6⟩
-  dsimp only at hpf h2 h6
-  subst hpf
   dsimp only [UniPolyDeg3.fromEvals, UniPolyDeg3.eval, UniPolyDeg3.c1]
-  have h2mul : (2 : F) * inv2 = 1 := h2
-  have h6mul : (6 : F) * inv6 = 1 := h6
+  have h2mul : (2 : F) * tf.inv2 = 1 := hLaw.two_mul_inv2
+  have h6mul : (6 : F) * tf.inv6 = 1 := hLaw.six_mul_inv6
   refine ⟨?_, ?_, ?_, ?_⟩
   · ring
   · ring
-  · set c3 := inv6 * (y3 - (y2 + y2 + y2) + (y1 + y1 + y1) - y0)
-    set c2 := inv2 * (y2 - y1 - y1 + y0) - (c3 + c3 + c3)
+  · set c3 := tf.inv6 * (y3 - (y2 + y2 + y2) + (y1 + y1 + y1) - y0)
+    set c2 := tf.inv2 * (y2 - y1 - y1 + y0) - (c3 + c3 + c3)
     have h2c2 : 2 * c2 = y2 - 2 * y1 + y0 - 6 * c3 := by
       dsimp only [c2]
-      calc 2 * (inv2 * (y2 - y1 - y1 + y0) - (c3 + c3 + c3))
-          = ((2 : F) * inv2) * (y2 - y1 - y1 + y0) - 6 * c3 := by ring
+      calc 2 * (tf.inv2 * (y2 - y1 - y1 + y0) - (c3 + c3 + c3))
+          = ((2 : F) * tf.inv2) * (y2 - y1 - y1 + y0) - 6 * c3 := by ring
         _ = 1 * (y2 - y1 - y1 + y0) - 6 * c3 := by rw [h2mul]
         _ = y2 - 2 * y1 + y0 - 6 * c3 := by ring
     calc y0 + 2 * (y0 + y1 - y0 - y0 - c2 - c3 + 2 * (c2 + 2 * c3))
         = 2 * y1 - y0 + 2 * c2 + 6 * c3 := by ring
       _ = 2 * y1 - y0 + (y2 - 2 * y1 + y0 - 6 * c3) + 6 * c3 := by rw [h2c2]
       _ = y2 := by ring
-  · set c3 := inv6 * (y3 - (y2 + y2 + y2) + (y1 + y1 + y1) - y0)
-    set c2 := inv2 * (y2 - y1 - y1 + y0) - (c3 + c3 + c3)
+  · set c3 := tf.inv6 * (y3 - (y2 + y2 + y2) + (y1 + y1 + y1) - y0)
+    set c2 := tf.inv2 * (y2 - y1 - y1 + y0) - (c3 + c3 + c3)
     have h6c3 : 6 * c3 = y3 - 3 * y2 + 3 * y1 - y0 := by
       dsimp only [c3]
-      calc 6 * (inv6 * (y3 - (y2 + y2 + y2) + (y1 + y1 + y1) - y0))
-          = ((6 : F) * inv6) * (y3 - (y2 + y2 + y2) + (y1 + y1 + y1) - y0) := by ring
+      calc 6 * (tf.inv6 * (y3 - (y2 + y2 + y2) + (y1 + y1 + y1) - y0))
+          = ((6 : F) * tf.inv6) * (y3 - (y2 + y2 + y2) + (y1 + y1 + y1) - y0) := by ring
         _ = 1 * (y3 - (y2 + y2 + y2) + (y1 + y1 + y1) - y0) := by rw [h6mul]
         _ = y3 - 3 * y2 + 3 * y1 - y0 := by ring
     have h6c2 : 6 * c2 = 3 * (y2 - 2 * y1 + y0) - 18 * c3 := by
       dsimp only [c2]
-      calc 6 * (inv2 * (y2 - y1 - y1 + y0) - (c3 + c3 + c3))
-          = 3 * (((2 : F) * inv2) * (y2 - y1 - y1 + y0)) - 18 * c3 := by ring
+      calc 6 * (tf.inv2 * (y2 - y1 - y1 + y0) - (c3 + c3 + c3))
+          = 3 * (((2 : F) * tf.inv2) * (y2 - y1 - y1 + y0)) - 18 * c3 := by ring
         _ = 3 * (1 * (y2 - y1 - y1 + y0)) - 18 * c3 := by rw [h2mul]
         _ = 3 * (y2 - 2 * y1 + y0) - 18 * c3 := by ring
     calc y0 + 3 * (y0 + y1 - y0 - y0 - c2 - c3 + 3 * (c2 + 3 * c3))
@@ -247,14 +231,6 @@ private theorem card_roots_ge_of_finset {p : Polynomial F} (S : Finset F)
 theorem UniPolyDeg2.toPolynomial_fromEvals_eq [tf : TranscriptField F] [hLaw : LawfulTranscriptField F]
     (g : Polynomial F) (hdeg : g.natDegree ≤ 2) :
     (UniPolyDeg2.fromEvals (g.eval 0) (g.eval 1) (g.eval 2)).toPolynomial (g.eval 0 + g.eval 1) = g := by
-  revert hLaw
-  cases tf with | @mk pf abs absArr sq sqNz inv2 inv6 =>
-  intro hLaw
-  have h2mul := hLaw.two_mul_inv2
-  have h6mul := hLaw.six_mul_inv6
-  have hpf := hLaw.primeField_eq; dsimp only at hpf h2mul h6mul; subst hpf
-  let _instTF : TranscriptField F := ⟨abs, absArr, sq, sqNz, inv2, inv6⟩
-  let _instLaw : LawfulTranscriptField F := ⟨rfl, h2mul, h6mul⟩
   have hspec := UniPolyDeg2.fromEvals_spec (g.eval 0) (g.eval 1) (g.eval 2)
   rcases hspec with ⟨he0, he1, he2⟩
   set p := UniPolyDeg2.fromEvals (g.eval 0) (g.eval 1) (g.eval 2)
@@ -287,14 +263,6 @@ theorem UniPolyDeg3.toPolynomial_fromEvals_eq [tf : TranscriptField F] [hLaw : L
     (g : Polynomial F) (hdeg : g.natDegree ≤ 3) :
     (UniPolyDeg3.fromEvals (g.eval 0) (g.eval 1) (g.eval 2) (g.eval 3)).toPolynomial
       (g.eval 0 + g.eval 1) = g := by
-  revert hLaw
-  cases tf with | @mk pf abs absArr sq sqNz inv2 inv6 =>
-  intro hLaw
-  have h2mul := hLaw.two_mul_inv2
-  have h6mul := hLaw.six_mul_inv6
-  have hpf := hLaw.primeField_eq; dsimp only at hpf h2mul h6mul; subst hpf
-  let _instTF : TranscriptField F := ⟨abs, absArr, sq, sqNz, inv2, inv6⟩
-  let _instLaw : LawfulTranscriptField F := ⟨rfl, h2mul, h6mul⟩
   have hspec := UniPolyDeg3.fromEvals_spec (g.eval 0) (g.eval 1) (g.eval 2) (g.eval 3)
   rcases hspec with ⟨he0, he1, he2, he3⟩
   set p := UniPolyDeg3.fromEvals (g.eval 0) (g.eval 1) (g.eval 2) (g.eval 3)
@@ -462,7 +430,7 @@ namespace Sumcheck
 
 section VerifySpec
 
-variable {F : Type} [tf : TranscriptField F]
+variable {F : Type} [PrimeField F] [tf : TranscriptField F]
 
 /-- Single Fiat-Shamir verification round for a generic compressed polynomial type `P`. -/
 def verifyStepAux {P : Type} (encodePoly : P → Array F) (evalPoly : P → F → F → F)
@@ -1062,7 +1030,6 @@ set_option linter.overlappingInstances false
 
 variable {F : Type} [FieldModel F] [tf : TranscriptField F]
 
-omit [FieldModel F] in
 /-- Shared completeness and verifier-replay invariant for `Sumcheck.proveRoundsAux`. -/
 private theorem proveRoundsAux_complete_aux {P S : Type}
     (fnName : String)
@@ -1210,16 +1177,6 @@ theorem proveProductDeg2_complete (tr : ByteTranscript) (label : String) (numRou
       bFinal = MLE.eval b r ∧
       Sumcheck.verifyDeg2 tr label numRounds (MLE.innerProd a b) proof =
         .ok (r, aFinal * bFinal, tr') := by
-  revert hLaw
-  cases tf with | @mk pf abs absArr sq sqNz inv2 inv6 =>
-  intro hLaw
-  have h2mul := hLaw.two_mul_inv2
-  have h6mul := hLaw.six_mul_inv6
-  have hpf := hLaw.primeField_eq
-  dsimp only at hpf h2mul h6mul
-  subst hpf
-  let _instTF : TranscriptField F := ⟨abs, absArr, sq, sqNz, inv2, inv6⟩
-  let _instLaw : LawfulTranscriptField F := ⟨rfl, h2mul, h6mul⟩
   let validState : Array F × Array F → Nat → Prop :=
     fun (ca, cb) k => ca.size = 2 ^ k ∧ cb.size = 2 ^ k
   let stateClaim : Array F × Array F → F :=
@@ -1327,16 +1284,6 @@ theorem proveBatchDeg2_complete (tr : ByteTranscript) (label : String) (numRound
       Sumcheck.verifyDeg2 tr label numRounds
           (MLE.innerProd w bW + beta * MLE.innerProd e bE) proof =
         .ok (r, wFinal * MLE.eval bW r + beta * eFinal * MLE.eval bE r, tr') := by
-  revert hLaw
-  cases tf with | @mk pf abs absArr sq sqNz inv2 inv6 =>
-  intro hLaw
-  have h2mul := hLaw.two_mul_inv2
-  have h6mul := hLaw.six_mul_inv6
-  have hpf := hLaw.primeField_eq
-  dsimp only at hpf h2mul h6mul
-  subst hpf
-  let _instTF : TranscriptField F := ⟨abs, absArr, sq, sqNz, inv2, inv6⟩
-  let _instLaw : LawfulTranscriptField F := ⟨rfl, h2mul, h6mul⟩
   let S := Array F × Array F × Array F × Array F
   let validState : S → Nat → Prop :=
     fun (cw, ce, cbW, cbE) k =>
@@ -1477,16 +1424,6 @@ theorem proveOuterDeg3_complete (tr : ByteTranscript) (label : String) (numRound
            u * cz[i.val]'(by omega) - e[i.val]'(by omega))
       Sumcheck.verifyDeg3 tr label numRounds initialClaim proof =
         .ok (r, MLE.eval eqTau r * (vA * vB - u * vC - vE), tr') := by
-  revert hLaw
-  cases tf with | @mk pf abs absArr sq sqNz inv2 inv6 =>
-  intro hLaw
-  have h2mul := hLaw.two_mul_inv2
-  have h6mul := hLaw.six_mul_inv6
-  have hpf := hLaw.primeField_eq
-  dsimp only at hpf h2mul h6mul
-  subst hpf
-  let _instTF : TranscriptField F := ⟨abs, absArr, sq, sqNz, inv2, inv6⟩
-  let _instLaw : LawfulTranscriptField F := ⟨rfl, h2mul, h6mul⟩
   let S := Array F × Array F × Array F × Array F × Array F
   let validState : S → Nat → Prop :=
     fun (cq, ca, cb, cc, ce) k =>
@@ -1792,7 +1729,7 @@ private theorem soundness_step_disjunct_aux {P : Type}
 /-- **Generic degree-2 Sumcheck soundness step disjunct**: if `initialClaim ≠ trueSum` and
 `verifyDeg2` outputs `finalEval = trueEvalAtR`, there exists a round `j < numRounds` where the
 prover's compressed polynomial (`natDegree ≤ 2`) differs from `truePoly j` yet agrees at `rs[j]`. -/
-theorem soundness_step_disjunct_deg2 [hLaw : LawfulTranscriptField F]
+theorem soundness_step_disjunct_deg2 [_hLaw : LawfulTranscriptField F]
     (tr : ByteTranscript) (label : String) (numRounds : Nat)
     (initialClaim : F) (proof : SumcheckProofDeg2 F)
     (rs : Array F) (finalEval : F) (tr' : ByteTranscript)
@@ -1818,11 +1755,6 @@ theorem soundness_step_disjunct_deg2 [hLaw : LawfulTranscriptField F]
         rw [verifyDeg2_rs_size tr label numRounds initialClaim proof rs finalEval tr' hok]
         exact hj)) ∧
       proverPoly.natDegree ≤ 2 := by
-  revert hLaw
-  cases tf with | @mk pf abs absArr sq sqNz inv2 inv6 =>
-  intro hLaw
-  have hpf := hLaw.primeField_eq; dsimp only at hpf; subst hpf
-  let _instTF : TranscriptField F := ⟨abs, absArr, sq, sqNz, inv2, inv6⟩
   rcases (verifyDeg2_eq_ok_iff tr label numRounds initialClaim proof rs finalEval tr').mp hok with
     ⟨hpSz, hrep⟩
   obtain ⟨j, hj, hne, hev⟩ := soundness_step_disjunct_aux
@@ -1835,7 +1767,7 @@ theorem soundness_step_disjunct_deg2 [hLaw : LawfulTranscriptField F]
 /-- **Generic degree-3 Sumcheck soundness step disjunct**: if `initialClaim ≠ trueSum` and
 `verifyDeg3` outputs `finalEval = trueEvalAtR`, there exists a round `j < numRounds` where the
 prover's compressed polynomial (`natDegree ≤ 3`) differs from `truePoly j` yet agrees at `rs[j]`. -/
-theorem soundness_step_disjunct_deg3 [hLaw : LawfulTranscriptField F]
+theorem soundness_step_disjunct_deg3 [_hLaw : LawfulTranscriptField F]
     (tr : ByteTranscript) (label : String) (numRounds : Nat)
     (initialClaim : F) (proof : SumcheckProofDeg3 F)
     (rs : Array F) (finalEval : F) (tr' : ByteTranscript)
@@ -1861,11 +1793,6 @@ theorem soundness_step_disjunct_deg3 [hLaw : LawfulTranscriptField F]
         rw [verifyDeg3_rs_size tr label numRounds initialClaim proof rs finalEval tr' hok]
         exact hj)) ∧
       proverPoly.natDegree ≤ 3 := by
-  revert hLaw
-  cases tf with | @mk pf abs absArr sq sqNz inv2 inv6 =>
-  intro hLaw
-  have hpf := hLaw.primeField_eq; dsimp only at hpf; subst hpf
-  let _instTF : TranscriptField F := ⟨abs, absArr, sq, sqNz, inv2, inv6⟩
   rcases (verifyDeg3_eq_ok_iff tr label numRounds initialClaim proof rs finalEval tr').mp hok with
     ⟨hpSz, hrep⟩
   obtain ⟨j, hj, hne, hev⟩ := soundness_step_disjunct_aux

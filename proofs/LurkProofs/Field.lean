@@ -3,7 +3,7 @@ module
 public meta import Lean.Meta.Tactic.Simp
 public import Mathlib.Algebra.Field.Basic
 public import Mathlib.Algebra.Field.ZMod
-public import Mathlib.Algebra.CharP.Defs
+public import Mathlib.Algebra.CharP.Basic
 public import Mathlib.Tactic.Ring
 public import Mathlib.Tactic.LinearCombination
 public import Lurk.Field.Basic
@@ -61,6 +61,8 @@ namespace FieldModel
 
 variable {F : Type} [FieldModel F]
 
+attribute [grind hom_pred] FieldModel.toNat_lt
+
 /-- Bridge lemma rewriting the runtime projection `PrimeField.modulus` to `FieldModel.modulus`. -/
 @[simp] theorem primeField_modulus : PrimeField.modulus F = FieldModel.modulus F := rfl
 
@@ -92,10 +94,10 @@ theorem one_lt_modulus : 1 < modulus F := by
   have heq : toNat (0 : F) = toNat (1 : F) := by omega
   exact zero_ne_one (toNat_injective heq)
 
-@[simp] theorem toNat_zero : toNat (0 : F) = 0 := by
+@[simp, grind =] theorem toNat_zero : toNat (0 : F) = 0 := by
   simpa using toNat_natCast (F := F) 0
 
-@[simp] theorem toNat_one : toNat (1 : F) = 1 := by
+@[simp, grind =] theorem toNat_one : toNat (1 : F) = 1 := by
   have h := toNat_natCast (F := F) 1
   simp only [Nat.cast_one] at h
   rw [h, Nat.mod_eq_of_lt (one_lt_modulus (F := F))]
@@ -103,7 +105,7 @@ theorem one_lt_modulus : 1 < modulus F := by
 @[simp] theorem toNat_eq_zero {x : F} : toNat x = 0 ↔ x = 0 := by
   rw [← toNat_zero (F := F), toNat_eq_iff]
 
-theorem toNat_natCast_of_lt {n : ℕ} (hn : n < modulus F) : toNat (n : F) = n := by
+@[grind =] theorem toNat_natCast_of_lt {n : ℕ} (hn : n < modulus F) : toNat (n : F) = n := by
   rw [toNat_natCast, Nat.mod_eq_of_lt hn]
 
 theorem natCast_eq_iff {a b : ℕ} : (a : F) = (b : F) ↔ a % modulus F = b % modulus F := by
@@ -114,7 +116,7 @@ theorem natCast_eq_zero_iff {n : ℕ} : (n : F) = 0 ↔ modulus F ∣ n := by
   simp only [Nat.cast_zero, Nat.zero_mod] at h
   rw [h, Nat.dvd_iff_mod_eq_zero]
 
-theorem natCast_injective_of_lt {a b : ℕ} (ha : a < modulus F) (hb : b < modulus F)
+@[grind →] theorem natCast_injective_of_lt {a b : ℕ} (ha : a < modulus F) (hb : b < modulus F)
     (h : (a : F) = (b : F)) : a = b := by
   have hmod := (natCast_eq_iff (F := F)).mp h
   rwa [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] at hmod
@@ -134,9 +136,10 @@ theorem three_ne_zero (h : 3 < modulus F) : (3 : F) ≠ 0 := by
 theorem charP : CharP F (modulus F) :=
   ⟨fun _ => natCast_eq_zero_iff (F := F)⟩
 
-theorem modulus_prime : Nat.Prime (modulus F) := by
-  have : CharP F (modulus F) := charP (F := F)
-  exact (CharP.char_is_prime_of_pos F (modulus F)).out
+instance instCharP : CharP F (modulus F) := charP
+
+theorem modulus_prime : Nat.Prime (modulus F) :=
+  (CharP.char_is_prime_of_pos F (modulus F)).out
 
 theorem toNat_add (x y : F) : toNat (x + y) = (toNat x + toNat y) % modulus F := by
   conv_lhs => rw [← cast_toNat x, ← cast_toNat y, ← Nat.cast_add]
@@ -150,11 +153,11 @@ theorem toNat_pow (x : F) (k : ℕ) : toNat (x ^ k) = (toNat x ^ k) % modulus F 
   conv_lhs => rw [← cast_toNat x, ← Nat.cast_pow]
   exact toNat_natCast _
 
-theorem toNat_add_of_lt {x y : F} (h : toNat x + toNat y < modulus F) :
+@[grind =] theorem toNat_add_of_lt {x y : F} (h : toNat x + toNat y < modulus F) :
     toNat (x + y) = toNat x + toNat y := by
   rw [toNat_add, Nat.mod_eq_of_lt h]
 
-theorem toNat_mul_of_lt {x y : F} (h : toNat x * toNat y < modulus F) :
+@[grind =] theorem toNat_mul_of_lt {x y : F} (h : toNat x * toNat y < modulus F) :
     toNat (x * y) = toNat x * toNat y := by
   rw [toNat_mul, Nat.mod_eq_of_lt h]
 

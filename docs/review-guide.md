@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-161] Modernize Wave 1 core foundations (G1a, ArrayLemmas, Util.Parallel) (2026-11-26)
+
+- **`TranscriptField` typeclass diamond fix (`Lurk/Nova/Transcript.lean`, `Lurk/Nova/{Sumcheck,IPA,Spartan}.lean`, `Tests/Nova{Sumcheck,IPA,Compressed}.lean`, `proofs/LurkProofs/Nova/{Sumcheck,IPA,CompressedSNARK}.lean`)**:
+  Verify changing `class TranscriptField (F : Type) extends PrimeField F` to `class TranscriptField (F : Type) [PrimeField F]` breaks the `[PrimeField F]`/`[FieldModel F]` instance diamond (eliminating `primeField_eq`/`toPrimeField`/`subst hpf` workarounds in Nova proofs) without changing transcript methods or runtime behavior.
+- **`FieldModel.charP` instance & `@[grind]` API (`proofs/LurkProofs/Field.lean`)**:
+  Verify replacing `Mathlib.Algebra.CharP.Defs` with `Mathlib.Algebra.CharP.Basic`, promoting `FieldModel.instCharP : CharP F (modulus F)`, and adding `@[grind hom_pred]` on `toNat_lt`, `@[simp, grind =]` on `toNat_{zero,one}`, `@[grind =]` on `toNat_{add_of_lt,mul_of_lt,natCast_of_lt}`, and `@[grind →]` on `natCast_injective_of_lt`.
+- **`Lin.compact` typeclass scope & `@[lurk_circuit, grind =]` (`proofs/LurkProofs/Compiler.lean`, `proofs/LurkProofs/Gadgets/NonNative.lean`)**:
+  Verify `Lin.eval_compact` / `Lin.eval_compactIfLarge` carry `@[simp, lurk_circuit, grind =]`, `Lin.auxBelow_compact` / `Lin.auxBelow_compactIfLarge` are weakened to `[PrimeField F]` via generic `Lin.varPred` / `Lin.varPred_compact`, and the 5-site `circuit_simp` adjustment in `Gadgets/NonNative.lean` preserves all top-level specs.
+- **Nova array/padding `@[grind]` lemmas (`proofs/LurkProofs/Nova/ArrayLemmas.lean`, `proofs/LurkProofs.lean`)**:
+  Verify leaf `@[grind =]` / `@[grind .]` rules for `Array.getInternal`/`getD`, `MLE.padPow2Zero`, `extract`, and `R1CSShape` padding bounds (`numAux_le_ipaKeySize`, `numCons_le_ipaKeySize`, `minGenerators_le_ipaKeySize`).
+- **Shared parallel chunking & equivalence proofs (`Lurk/Util/Parallel.lean`, `Lurk.lean`, `proofs/LurkProofs/Util/Parallel.lean`, `proofs/LurkProofs.lean`)**:
+  Verify `@[inline, specialize]` combinators (`mapRange`, `allRange`, `parallelChunks`, `parallelChunkAll`, `parallelMap`, `parallelAll`) introduce zero Mathlib/external/`@[extern]` dependencies, and verify observational-equivalence theorem statements `parallelChunks_eq_seq`, `parallelChunkAll_eq_seq`, `parallelMap_eq_ofFn`, and `parallelAll_eq_true_iff`.
+
 ## [RG-160] Add proof modernization design and decisions D85–D88 (2026-11-26)
 
 Documentation only (no code or proof changes).
