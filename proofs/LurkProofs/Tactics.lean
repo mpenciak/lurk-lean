@@ -5,8 +5,11 @@ public import Mathlib.Algebra.Field.Basic
 public import Mathlib.Tactic.Ring
 public import Mathlib.Tactic.LinearCombination
 public import LurkProofs.Field
+public import LurkProofs.Shape
+public import LurkProofs.CircuitWP
 public import LurkProofs.Tactics.Loops
 public import LurkProofs.Tactics.Causality
+public import LurkProofs.Tactics.Sym
 public import Lurk.Circuit.Spec
 
 /-!
@@ -229,6 +232,34 @@ theorem select_eq_of_constraint {c a b r : F} (hc : c = 0 ∨ c = 1)
     exact sub_eq_zero.mp heq.symm
   · simp only [one_mul, one_ne_zero, ↓reduceIte] at heq ⊢
     linear_combination -heq
+
+/-- Two boolean field elements whose sum is also boolean have zero product (provided `(2 : F) ≠ 0`,
+which rules out `1 + 1 = 0` in characteristic 2). -/
+@[grind →] theorem isBool_mul_zero_of_sum_isBool {a b : F}
+    (ha : a = 0 ∨ a = 1) (hb : b = 0 ∨ b = 1) (hs : a + b = 0 ∨ a + b = 1)
+    (h2 : (2 : F) ≠ 0) : a * b = 0 := by
+  rcases ha with rfl | rfl <;> rcases hb with rfl | rfl
+  · simp
+  · simp
+  · simp
+  · rcases hs with h0 | h1
+    · exfalso
+      apply h2
+      rw [← one_add_one_eq_two]
+      exact h0
+    · exfalso
+      simp at h1
+
+/-- Two boolean field elements whose sum is `1` have zero product (holds in every field,
+including characteristic 2). -/
+@[grind →] theorem isBool_mul_zero_of_sum_eq_one {a b : F}
+    (ha : a = 0 ∨ a = 1) (hb : b = 0 ∨ b = 1) (hs : a + b = 1) : a * b = 0 := by
+  rcases ha with rfl | rfl <;> rcases hb with rfl | rfl
+  · simp
+  · simp
+  · simp
+  · exfalso
+    simp at hs
 
 end FieldHelpers
 

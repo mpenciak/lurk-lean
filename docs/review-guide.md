@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-162] Add 4-mode Circuit WPMonad, LawfulShape, and SymM verification tactics (2026-11-26)
+
+- **4-mode `Circuit` WP semantics & `RelocVerified` specs (`proofs/LurkProofs/CircuitWP.lean`, `proofs/LurkProofs.lean`)**:
+  Verify `CMode`, `cwp`, `instWPMonadCircuit`, `Spec.RelocVerified`, `AssertSpec.RelocVerified` (and `.verified` projections), `cwp_to_relocVerified` / `cwp_to_assert_relocVerified`, and the `@[spec]` library (core primitives, `for*`/`fold*`/`map*` collection combinators, child gadget lifters, and `LawfulShapeOps` generic shape specs). Confirm all four modes (`.sound`, `.complete`, `.causal false`, `.causal true`) accurately capture soundness, completeness, gadget causality, and relocation safety (`.pub`-free + aux-only causal), and that `@[spec]` preconditions keep `∧` and `∀ out m, n ≤ m → ...` outside `match mode with` (§3.3).
+- **Witness `@[grind]` & relocation predicates (`proofs/LurkProofs/Witness.lean`)**:
+  Verify `@[grind =]` rules on `Env.get_{pub,aux}` / `Lin.eval_*`, `@[grind →]` on `Lin.{auxBelow,wfBelow}_mono`, `Lin.noPub`, `Lin.wfBelow`, `Lurk.Reloc.{OpNoPub,OpsNoPub,AgreeAuxBelow,GenAuxOnlyCausal,OpsAuxOnlyCausal}` (matching `Lurk.Nova.Ops{NoPub,AuxOnlyCausal}` semantics without name collisions), and `GenWf`.
+- **`LawfulShape` & generic shape traversals (`proofs/LurkProofs/Shape.lean`, `proofs/LurkProofs.lean`)**:
+  Verify `LawfulShape` laws and instances across all Lurk/Nova shapes, `LawfulPubShape` offset/`wfBelow` lemmas, and `ShapeOps` generic operations (`assertShapeEq`, `condAssertShapeEq`, `selectShape`).
+- **`SymM` verification pipeline & boolean `@[grind]` helpers (`proofs/LurkProofs/Tactics/Sym.lean`, `proofs/LurkProofs/Tactics.lean`, `proofs/LurkProofs.lean`)**:
+  Verify `register_sym_simp lurk_sym_simp` (confirming `lurk_sym_circuit` excludes `Std.WP.WP.wp` / `cwp`), `sym_lift_lets`, `split_cmode`, `circuit_verify`, and that `isBool_mul_zero_of_sum_isBool` explicitly requires `(2 : F) ≠ 0`.
+- **Single-pass 4-mode end-to-end validation (`proofs/LurkProofs/Examples/Refinement.lean`)**:
+  Verify `isZeroNaive_relocVerified`, `isEqualWith_relocVerified`, `isEqualNaive_relocVerified`, and structured-shape `ptrMuxChecked_relocVerified` discharge all 4 modes in a single `vcgen`/`circuit_verify` + `grind` pass with standard Lean axioms only.
+
 ## [RG-161] Modernize Wave 1 core foundations (G1a, ArrayLemmas, Util.Parallel) (2026-11-26)
 
 - **`TranscriptField` typeclass diamond fix (`Lurk/Nova/Transcript.lean`, `Lurk/Nova/{Sumcheck,IPA,Spartan}.lean`, `Tests/Nova{Sumcheck,IPA,Compressed}.lean`, `proofs/LurkProofs/Nova/{Sumcheck,IPA,CompressedSNARK}.lean`)**:

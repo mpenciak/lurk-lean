@@ -35,6 +35,11 @@ Key definitions and theorems:
 
 namespace Lurk
 
+attribute [grind =]
+  Env.get_pub Env.get_aux
+  Lin.eval_var Lin.eval_const Lin.eval_add Lin.eval_sub Lin.eval_neg Lin.eval_scale
+  Lin.eval_zero Lin.eval_one Lin.eval_natCast
+
 section EnvAgreement
 
 variable {F H α β γ : Type}
@@ -97,7 +102,7 @@ def Lin.auxBelow (k : Nat) : Lin F → Prop
 @[simp] theorem Lin.auxBelow_one [One F] (k : Nat) :
     (1 : Lin F).auxBelow k ↔ True := Iff.rfl
 
-theorem Lin.auxBelow_mono {k₁ k₂ : Nat} (hle : k₁ ≤ k₂) :
+@[grind →] theorem Lin.auxBelow_mono {k₁ k₂ : Nat} (hle : k₁ ≤ k₂) :
     ∀ {l : Lin F}, l.auxBelow k₁ → l.auxBelow k₂ := by
   intro l hl
   induction l with
@@ -114,6 +119,119 @@ theorem Lin.auxBelow_mono {k₁ k₂ : Nat} (hle : k₁ ≤ k₂) :
 theorem Lin.auxBelow.mono {k₁ k₂ : Nat} {l : Lin F} (hl : l.auxBelow k₁) (hle : k₁ ≤ k₂) :
     l.auxBelow k₂ :=
   Lin.auxBelow_mono hle hl
+
+/-- Every variable appearing in `l` is an auxiliary variable (no `.var (.pub _)` references). -/
+def Lin.noPub : Lin F → Prop
+  | .var (.pub _) => False
+  | .var (.aux _) => True
+  | .const _ => True
+  | .add a b => a.noPub ∧ b.noPub
+  | .sub a b => a.noPub ∧ b.noPub
+  | .neg a => a.noPub
+  | .scale _ a => a.noPub
+
+@[simp, grind =] theorem Lin.noPub_var_pub (i : Nat) :
+    (Lin.var (.pub i) : Lin F).noPub ↔ False := Iff.rfl
+
+@[simp, grind =] theorem Lin.noPub_var_aux (i : Nat) :
+    (Lin.var (.aux i) : Lin F).noPub ↔ True := Iff.rfl
+
+@[simp, grind =] theorem Lin.noPub_const (c : F) :
+    (Lin.const c).noPub ↔ True := Iff.rfl
+
+@[simp, grind =] theorem Lin.noPub_add (a b : Lin F) :
+    (a + b).noPub ↔ a.noPub ∧ b.noPub := Iff.rfl
+
+@[simp, grind =] theorem Lin.noPub_sub (a b : Lin F) :
+    (a - b).noPub ↔ a.noPub ∧ b.noPub := Iff.rfl
+
+@[simp, grind =] theorem Lin.noPub_neg (a : Lin F) :
+    (-a).noPub ↔ a.noPub := Iff.rfl
+
+@[simp, grind =] theorem Lin.noPub_scale (c : F) (a : Lin F) :
+    (Lin.scale c a).noPub ↔ a.noPub := Iff.rfl
+
+@[simp, grind =] theorem Lin.noPub_zero [Zero F] :
+    (0 : Lin F).noPub ↔ True := Iff.rfl
+
+@[simp, grind =] theorem Lin.noPub_one [One F] :
+    (1 : Lin F).noPub ↔ True := Iff.rfl
+
+@[simp, grind =] theorem Lin.noPub_natCast [NatCast F] (m : Nat) :
+    ((m : Lin F)).noPub ↔ True := Iff.rfl
+
+/-- Unified wire well-formedness below aux watermark `n`:
+- when `noPub = false`, every auxiliary variable in `l` has index `< n` (`l.auxBelow n`);
+- when `noPub = true`, `l` additionally contains no `.var (.pub _)` references (`l.noPub`). -/
+def Lin.wfBelow (noPub : Bool) (n : Nat) (l : Lin F) : Prop :=
+  (if noPub then l.noPub else True) ∧ l.auxBelow n
+
+@[simp, grind =] theorem Lin.wfBelow_false (n : Nat) (l : Lin F) :
+    l.wfBelow false n ↔ l.auxBelow n := by
+  simp [Lin.wfBelow]
+
+@[simp, grind =] theorem Lin.wfBelow_true (n : Nat) (l : Lin F) :
+    l.wfBelow true n ↔ l.noPub ∧ l.auxBelow n := by
+  simp [Lin.wfBelow]
+
+@[simp, grind =] theorem Lin.wfBelow_var_pub (noPub : Bool) (n i : Nat) :
+    (Lin.var (.pub i) : Lin F).wfBelow noPub n ↔ noPub = false := by
+  cases noPub <;> simp [Lin.wfBelow]
+
+@[simp, grind =] theorem Lin.wfBelow_var_aux (noPub : Bool) (n i : Nat) :
+    (Lin.var (.aux i) : Lin F).wfBelow noPub n ↔ i < n := by
+  cases noPub <;> simp [Lin.wfBelow]
+
+@[simp, grind =] theorem Lin.wfBelow_const (noPub : Bool) (n : Nat) (c : F) :
+    (Lin.const c).wfBelow noPub n ↔ True := by
+  cases noPub <;> simp [Lin.wfBelow]
+
+@[simp, grind =] theorem Lin.wfBelow_zero [Zero F] (noPub : Bool) (n : Nat) :
+    (0 : Lin F).wfBelow noPub n ↔ True := by
+  cases noPub <;> simp [Lin.wfBelow]
+
+@[simp, grind =] theorem Lin.wfBelow_one [One F] (noPub : Bool) (n : Nat) :
+    (1 : Lin F).wfBelow noPub n ↔ True := by
+  cases noPub <;> simp [Lin.wfBelow]
+
+@[simp, grind =] theorem Lin.wfBelow_natCast [NatCast F] (noPub : Bool) (n m : Nat) :
+    ((m : Lin F)).wfBelow noPub n ↔ True := by
+  cases noPub <;> exact ⟨fun _ => trivial, fun _ => ⟨trivial, trivial⟩⟩
+
+@[simp, grind =] theorem Lin.wfBelow_add (noPub : Bool) (n : Nat) (a b : Lin F) :
+    (a + b).wfBelow noPub n ↔ a.wfBelow noPub n ∧ b.wfBelow noPub n := by
+  cases noPub
+  · simp [Lin.wfBelow]
+  · simp only [Lin.wfBelow, ↓reduceIte, Lin.noPub_add, Lin.auxBelow_add]; tauto
+
+@[simp, grind =] theorem Lin.wfBelow_sub (noPub : Bool) (n : Nat) (a b : Lin F) :
+    (a - b).wfBelow noPub n ↔ a.wfBelow noPub n ∧ b.wfBelow noPub n := by
+  cases noPub
+  · simp [Lin.wfBelow]
+  · simp only [Lin.wfBelow, ↓reduceIte, Lin.noPub_sub, Lin.auxBelow_sub]; tauto
+
+@[simp, grind =] theorem Lin.wfBelow_neg (noPub : Bool) (n : Nat) (a : Lin F) :
+    (-a).wfBelow noPub n ↔ a.wfBelow noPub n := by
+  cases noPub <;> simp [Lin.wfBelow]
+
+@[simp, grind =] theorem Lin.wfBelow_scale (noPub : Bool) (n : Nat) (c : F) (a : Lin F) :
+    (Lin.scale c a).wfBelow noPub n ↔ a.wfBelow noPub n := by
+  cases noPub <;> simp [Lin.wfBelow]
+
+@[grind →] theorem Lin.wfBelow_mono {noPub : Bool} {k₁ k₂ : Nat} {l : Lin F}
+    (hle : k₁ ≤ k₂) (hl : l.wfBelow noPub k₁) : l.wfBelow noPub k₂ :=
+  ⟨hl.1, Lin.auxBelow_mono hle hl.2⟩
+
+theorem Lin.wfBelow.mono {noPub : Bool} {k₁ k₂ : Nat} {l : Lin F}
+    (hl : l.wfBelow noPub k₁) (hle : k₁ ≤ k₂) : l.wfBelow noPub k₂ :=
+  Lin.wfBelow_mono hle hl
+
+theorem Lin.wfBelow.auxBelow {noPub : Bool} {k : Nat} {l : Lin F}
+    (hl : l.wfBelow noPub k) : l.auxBelow k :=
+  hl.2
+
+theorem Lin.wfBelow.noPub {k : Nat} {l : Lin F} (hl : l.wfBelow true k) : l.noPub :=
+  hl.1
 
 /-- A linear combination mentioning only auxiliary variables `< k` evaluates identically on any
 two environments agreeing below `k`. -/
@@ -652,5 +770,316 @@ theorem Compiled.witgen_honest_of_extract [PrimeField F] (c : Compiled F H)
   exact (opsCausal_iff_witStepsCausal 0 ops).mp hcausal
 
 end WitSteps
+
+/-! ## Relocation-safe `.pub`-freedom & aux-only causality (`Reloc.*`, `GenWf`)
+
+Placed in `Lurk.Reloc` so downstream `Lurk.Nova.StepContract` (`Lurk.Nova.OpsNoPub`,
+`Lurk.Nova.OpsAuxOnlyCausal`) has zero identifier ambiguity when both `Lurk` and `Lurk.Nova` are
+opened simultaneously. -/
+
+namespace Reloc
+
+section RelocPredicates
+
+variable {F H α β γ : Type}
+
+/-- An operation is `.pub`-free when none of its linear combinations reference `.var (.pub _)`. -/
+def OpNoPub : Op F H → Prop
+  | .enforce a b c _ => a.noPub ∧ b.noPub ∧ c.noPub
+  | .alloc _ | .allocN _ _ | .enter _ | .exit | .fail _ => True
+
+@[simp] theorem opNoPub_alloc (gen : H → Env F → F) : OpNoPub (.alloc gen) ↔ True := Iff.rfl
+@[simp] theorem opNoPub_allocN (k : Nat) (gen : H → Env F → Vector F k) :
+    OpNoPub (.allocN k gen) ↔ True := Iff.rfl
+@[simp] theorem opNoPub_enforce (a b c : Lin F) (l : String) :
+    OpNoPub (H := H) (.enforce a b c l) ↔ a.noPub ∧ b.noPub ∧ c.noPub := Iff.rfl
+@[simp] theorem opNoPub_enter (s : String) : OpNoPub (F := F) (H := H) (.enter s) ↔ True := Iff.rfl
+@[simp] theorem opNoPub_exit : OpNoPub (F := F) (H := H) .exit ↔ True := Iff.rfl
+@[simp] theorem opNoPub_fail (msg : String) : OpNoPub (F := F) (H := H) (.fail msg) ↔ True :=
+  Iff.rfl
+
+/-- Every operation in `ops` is free of `.var (.pub _)` references. -/
+def OpsNoPub : List (Op F H) → Prop
+  | [] => True
+  | op :: ops => OpNoPub op ∧ OpsNoPub ops
+
+@[simp] theorem opsNoPub_nil : OpsNoPub ([] : List (Op F H)) := trivial
+
+@[simp] theorem opsNoPub_cons (op : Op F H) (ops : List (Op F H)) :
+    OpsNoPub (op :: ops) ↔ OpNoPub op ∧ OpsNoPub ops := Iff.rfl
+
+@[simp] theorem opsNoPub_append (as bs : List (Op F H)) :
+    OpsNoPub (as ++ bs) ↔ OpsNoPub as ∧ OpsNoPub bs := by
+  induction as with
+  | nil => simp
+  | cons a as ih => simp [ih, and_assoc]
+
+@[simp] theorem opsNoPub_pure (n : Nat) (a : α) :
+    OpsNoPub ((pure a : Circuit F H α).ops n) := by
+  simp [Circuit.ops_pure]
+
+@[simp] theorem opsNoPub_bind (n : Nat) (c : Circuit F H α) (f : α → Circuit F H β) :
+    OpsNoPub ((c >>= f).ops n) ↔
+      OpsNoPub (c.ops n) ∧ OpsNoPub ((f (c.output n)).ops (n + c.size n)) := by
+  simp [Circuit.ops_bind]
+
+@[simp] theorem opsNoPub_scope (n : Nat) (s : String) (c : Circuit F H α) :
+    OpsNoPub ((scope s c).ops n) ↔ OpsNoPub (c.ops n) := by
+  simp [ops_scope]
+
+@[simp] theorem opsNoPub_alloc_circuit (n : Nat) (gen : H → Env F → F) :
+    OpsNoPub ((alloc gen).ops n) := by
+  simp [ops_alloc]
+
+@[simp] theorem opsNoPub_allocN_circuit (n k : Nat) (gen : H → Env F → Vector F k) :
+    OpsNoPub ((allocN k gen).ops n) := by
+  simp [ops_allocN]
+
+@[simp] theorem opsNoPub_enforce_circuit (n : Nat) (a b c : Lin F) (l : String) :
+    OpsNoPub ((enforce (H := H) a b c l).ops n) ↔ a.noPub ∧ b.noPub ∧ c.noPub := by
+  simp [ops_enforce]
+
+@[simp] theorem opsNoPub_fail_circuit (n : Nat) (msg : String) :
+    OpsNoPub ((fail (F := F) (H := H) msg).ops n) := by
+  simp [ops_fail]
+
+/-- Two environments agree on all auxiliary variables with index `< k` (with arbitrary `pub`). -/
+def AgreeAuxBelow (k : Nat) (e₁ e₂ : Env F) : Prop :=
+  ∀ i, i < k → e₁.aux i = e₂.aux i
+
+theorem AgreeAuxBelow.refl (k : Nat) (e : Env F) : AgreeAuxBelow k e e :=
+  fun _ _ => rfl
+
+theorem AgreeAuxBelow.symm {k : Nat} {e₁ e₂ : Env F} (h : AgreeAuxBelow k e₁ e₂) :
+    AgreeAuxBelow k e₂ e₁ :=
+  fun i hi => (h i hi).symm
+
+theorem AgreeAuxBelow.trans {k : Nat} {e₁ e₂ e₃ : Env F}
+    (h₁₂ : AgreeAuxBelow k e₁ e₂) (h₂₃ : AgreeAuxBelow k e₂ e₃) :
+    AgreeAuxBelow k e₁ e₃ :=
+  fun i hi => (h₁₂ i hi).trans (h₂₃ i hi)
+
+theorem AgreeAuxBelow.mono {k₁ k₂ : Nat} {e₁ e₂ : Env F}
+    (hle : k₁ ≤ k₂) (h : AgreeAuxBelow k₂ e₁ e₂) : AgreeAuxBelow k₁ e₁ e₂ :=
+  fun i hi => h i (Nat.lt_of_lt_of_le hi hle)
+
+theorem AgreeAuxBelow.of_agreeBelow {k : Nat} {e₁ e₂ : Env F} (h : Env.AgreeBelow k e₁ e₂) :
+    AgreeAuxBelow k e₁ e₂ := h.2
+
+/-- A `.pub`-free linear combination with auxiliary indices `< k` evaluates identically on any two
+environments agreeing on aux indices `< k`, regardless of `env.pub`. -/
+theorem lin_eval_eq_of_agreeAuxBelow [PrimeField F] {k : Nat} {e₁ e₂ : Env F}
+    (hagree : AgreeAuxBelow k e₁ e₂) :
+    ∀ {l : Lin F}, l.noPub → l.auxBelow k → l.eval e₁ = l.eval e₂ := by
+  intro l hnp haux
+  induction l with
+  | var v =>
+      cases v with
+      | pub _ => exact False.elim hnp
+      | aux i => exact hagree i haux
+  | const _ => rfl
+  | add a b iha ihb =>
+      simp only [Lin.eval, iha hnp.1 haux.1, ihb hnp.2 haux.2]
+  | sub a b iha ihb =>
+      simp only [Lin.eval, iha hnp.1 haux.1, ihb hnp.2 haux.2]
+  | neg a iha =>
+      simp only [Lin.eval, iha hnp haux]
+  | scale c a iha =>
+      simp only [Lin.eval, iha hnp haux]
+
+/-- A witness generator is aux-only causal at index `k` if its output depends only on advice `h` and
+auxiliary variables strictly below `k` (never on `env.pub`). -/
+def GenAuxOnlyCausal (k : Nat) (gen : H → Env F → α) : Prop :=
+  ∀ (h : H) (e₁ e₂ : Env F), AgreeAuxBelow k e₁ e₂ → gen h e₁ = gen h e₂
+
+theorem GenAuxOnlyCausal.toGenCausal {k : Nat} {gen : H → Env F → α}
+    (h : GenAuxOnlyCausal k gen) : GenCausal k gen :=
+  fun adv e₁ e₂ hagree => h adv e₁ e₂ hagree.2
+
+theorem GenAuxOnlyCausal.mono {k₁ k₂ : Nat} {gen : H → Env F → α}
+    (hle : k₁ ≤ k₂) (hc : GenAuxOnlyCausal k₁ gen) : GenAuxOnlyCausal k₂ gen :=
+  fun h e₁ e₂ hagree => hc h e₁ e₂ (hagree.mono hle)
+
+theorem GenAuxOnlyCausal.const (k : Nat) (f : H → α) :
+    GenAuxOnlyCausal (F := F) k (fun h _ => f h) :=
+  fun _ _ _ _ => rfl
+
+theorem GenAuxOnlyCausal.comp {k : Nat} {gen : H → Env F → α} (f : H → α → β)
+    (hc : GenAuxOnlyCausal k gen) : GenAuxOnlyCausal k (fun h env => f h (gen h env)) :=
+  fun h e₁ e₂ hagree => by dsimp only; rw [hc h e₁ e₂ hagree]
+
+theorem GenAuxOnlyCausal.comp₂ {k : Nat} {g₁ : H → Env F → α} {g₂ : H → Env F → β}
+    (f : H → α → β → γ) (h₁ : GenAuxOnlyCausal k g₁) (h₂ : GenAuxOnlyCausal k g₂) :
+    GenAuxOnlyCausal k (fun h env => f h (g₁ h env) (g₂ h env)) :=
+  fun h e₁ e₂ hagree => by dsimp only; rw [h₁ h e₁ e₂ hagree, h₂ h e₁ e₂ hagree]
+
+theorem GenAuxOnlyCausal.of_lin [PrimeField F] {k : Nat} {l : Lin F}
+    (hnp : l.noPub) (haux : l.auxBelow k) :
+    GenAuxOnlyCausal (H := H) k (fun _ env => l.eval env) :=
+  fun _ _ _ hagree => lin_eval_eq_of_agreeAuxBelow hagree hnp haux
+
+/-- Every allocation generator in `ops` (starting at index `n`) is aux-only causal at its
+allocation index. -/
+def OpsAuxOnlyCausal : Nat → List (Op F H) → Prop
+  | _, [] => True
+  | n, .alloc gen :: ops => GenAuxOnlyCausal n gen ∧ OpsAuxOnlyCausal (n + 1) ops
+  | n, .allocN k gen :: ops => GenAuxOnlyCausal n gen ∧ OpsAuxOnlyCausal (n + k) ops
+  | n, .enforce .. :: ops => OpsAuxOnlyCausal n ops
+  | n, .enter _ :: ops => OpsAuxOnlyCausal n ops
+  | n, .exit :: ops => OpsAuxOnlyCausal n ops
+  | n, .fail _ :: ops => OpsAuxOnlyCausal n ops
+
+theorem OpsAuxOnlyCausal.toOpsCausal {n : Nat} {ops : List (Op F H)}
+    (h : OpsAuxOnlyCausal n ops) : OpsCausal n ops := by
+  induction ops generalizing n with
+  | nil => trivial
+  | cons op rest ih =>
+      cases op with
+      | alloc gen => exact ⟨h.1.toGenCausal, ih h.2⟩
+      | allocN k gen => exact ⟨h.1.toGenCausal, ih h.2⟩
+      | enforce _ _ _ _ => exact ih h
+      | enter _ => exact ih h
+      | exit => exact ih h
+      | fail _ => exact ih h
+
+@[simp] theorem opsAuxOnlyCausal_nil (n : Nat) :
+    OpsAuxOnlyCausal n ([] : List (Op F H)) := trivial
+
+@[simp] theorem opsAuxOnlyCausal_alloc (n : Nat) (gen : H → Env F → F) (ops : List (Op F H)) :
+    OpsAuxOnlyCausal n (.alloc gen :: ops) ↔
+      GenAuxOnlyCausal n gen ∧ OpsAuxOnlyCausal (n + 1) ops := Iff.rfl
+
+@[simp] theorem opsAuxOnlyCausal_allocN (n k : Nat) (gen : H → Env F → Vector F k)
+    (ops : List (Op F H)) :
+    OpsAuxOnlyCausal n (.allocN k gen :: ops) ↔
+      GenAuxOnlyCausal n gen ∧ OpsAuxOnlyCausal (n + k) ops := Iff.rfl
+
+@[simp] theorem opsAuxOnlyCausal_enforce (n : Nat) (a b c : Lin F) (l : String)
+    (ops : List (Op F H)) :
+    OpsAuxOnlyCausal n (.enforce a b c l :: ops) ↔ OpsAuxOnlyCausal n ops := Iff.rfl
+
+@[simp] theorem opsAuxOnlyCausal_enter (n : Nat) (s : String) (ops : List (Op F H)) :
+    OpsAuxOnlyCausal n (.enter s :: ops) ↔ OpsAuxOnlyCausal n ops := Iff.rfl
+
+@[simp] theorem opsAuxOnlyCausal_exit (n : Nat) (ops : List (Op F H)) :
+    OpsAuxOnlyCausal n (.exit :: ops) ↔ OpsAuxOnlyCausal n ops := Iff.rfl
+
+@[simp] theorem opsAuxOnlyCausal_fail (n : Nat) (msg : String) (ops : List (Op F H)) :
+    OpsAuxOnlyCausal n (.fail msg :: ops) ↔ OpsAuxOnlyCausal n ops := Iff.rfl
+
+@[simp] theorem opsAuxOnlyCausal_append (n : Nat) (as bs : List (Op F H)) :
+    OpsAuxOnlyCausal n (as ++ bs) ↔
+      OpsAuxOnlyCausal n as ∧ OpsAuxOnlyCausal (n + allocCount as) bs := by
+  induction as generalizing n with
+  | nil => simp
+  | cons a as ih => cases a <;> simp [ih, and_assoc, Nat.add_assoc]
+
+@[simp] theorem opsAuxOnlyCausal_pure (n : Nat) (a : α) :
+    OpsAuxOnlyCausal n ((pure a : Circuit F H α).ops n) := by
+  simp [Circuit.ops_pure]
+
+@[simp] theorem opsAuxOnlyCausal_bind (n : Nat) (c : Circuit F H α) (f : α → Circuit F H β) :
+    OpsAuxOnlyCausal n ((c >>= f).ops n) ↔
+      OpsAuxOnlyCausal n (c.ops n) ∧
+        OpsAuxOnlyCausal (n + c.size n) ((f (c.output n)).ops (n + c.size n)) := by
+  simp [Circuit.ops_bind, Circuit.size]
+
+@[simp] theorem opsAuxOnlyCausal_scope (n : Nat) (s : String) (c : Circuit F H α) :
+    OpsAuxOnlyCausal n ((scope s c).ops n) ↔ OpsAuxOnlyCausal n (c.ops n) := by
+  simp [ops_scope]
+
+@[simp] theorem opsAuxOnlyCausal_alloc_circuit (n : Nat) (gen : H → Env F → F) :
+    OpsAuxOnlyCausal n ((alloc gen).ops n) ↔ GenAuxOnlyCausal n gen := by
+  simp [ops_alloc]
+
+@[simp] theorem opsAuxOnlyCausal_allocN_circuit (n k : Nat) (gen : H → Env F → Vector F k) :
+    OpsAuxOnlyCausal n ((allocN k gen).ops n) ↔ GenAuxOnlyCausal n gen := by
+  simp [ops_allocN]
+
+@[simp] theorem opsAuxOnlyCausal_enforce_circuit (n : Nat) (a b c : Lin F) (l : String) :
+    OpsAuxOnlyCausal n ((enforce (H := H) a b c l).ops n) := by
+  simp [ops_enforce]
+
+@[simp] theorem opsAuxOnlyCausal_fail_circuit (n : Nat) (msg : String) :
+    OpsAuxOnlyCausal n ((fail (F := F) (H := H) msg).ops n) := by
+  simp [ops_fail]
+
+end RelocPredicates
+
+end Reloc
+
+/-! ## Unified causal generator predicate (`GenWf`) -/
+
+section GenWfSection
+
+variable {F H α β γ : Type}
+
+/-- Unified witness-generator causality predicate parameterized by `noPub`:
+- `noPub = false`: `GenCausal n gen` (may read `env.pub` and `env.aux < n`);
+- `noPub = true`: `Reloc.GenAuxOnlyCausal n gen` (may read only `env.aux < n`). -/
+def GenWf (noPub : Bool) (n : Nat) (gen : H → Env F → α) : Prop :=
+  if noPub then Reloc.GenAuxOnlyCausal n gen else GenCausal n gen
+
+@[simp] theorem genWf_false (n : Nat) (gen : H → Env F → α) :
+    GenWf false n gen ↔ GenCausal n gen := Iff.rfl
+
+@[simp] theorem genWf_true (n : Nat) (gen : H → Env F → α) :
+    GenWf true n gen ↔ Reloc.GenAuxOnlyCausal n gen := Iff.rfl
+
+@[grind →] theorem GenWf.mono {noPub : Bool} {k₁ k₂ : Nat} {gen : H → Env F → α}
+    (hle : k₁ ≤ k₂) (hc : GenWf noPub k₁ gen) : GenWf noPub k₂ gen := by
+  cases noPub
+  · exact GenCausal.mono hle hc
+  · exact Reloc.GenAuxOnlyCausal.mono hle hc
+
+theorem GenWf.const (noPub : Bool) (k : Nat) (f : H → α) :
+    GenWf (F := F) noPub k (fun h _ => f h) := by
+  cases noPub
+  · exact GenCausal.const k f
+  · exact Reloc.GenAuxOnlyCausal.const k f
+
+theorem GenWf.comp {noPub : Bool} {k : Nat} {gen : H → Env F → α} (f : H → α → β)
+    (hc : GenWf noPub k gen) : GenWf noPub k (fun h env => f h (gen h env)) := by
+  cases noPub
+  · exact GenCausal.comp f hc
+  · exact Reloc.GenAuxOnlyCausal.comp f hc
+
+theorem GenWf.comp₂ {noPub : Bool} {k : Nat} {g₁ : H → Env F → α} {g₂ : H → Env F → β}
+    (f : H → α → β → γ) (h₁ : GenWf noPub k g₁) (h₂ : GenWf noPub k g₂) :
+    GenWf noPub k (fun h env => f h (g₁ h env) (g₂ h env)) := by
+  cases noPub
+  · exact GenCausal.comp₂ f h₁ h₂
+  · exact Reloc.GenAuxOnlyCausal.comp₂ f h₁ h₂
+
+theorem GenWf.of_lin [PrimeField F] {noPub : Bool} {k : Nat} {l : Lin F}
+    (hl : l.wfBelow noPub k) :
+    GenWf (H := H) noPub k (fun _ env => l.eval env) := by
+  cases noPub
+  · exact GenCausal.of_lin hl.2
+  · exact Reloc.GenAuxOnlyCausal.of_lin hl.1 hl.2
+
+theorem GenWf.of_lin_map [PrimeField F] {noPub : Bool} {k : Nat} {l : Lin F} (f : H → F → α)
+    (hl : l.wfBelow noPub k) :
+    GenWf noPub k (fun h env => f h (l.eval env)) :=
+  (GenWf.of_lin hl).comp f
+
+theorem GenWf.of_lin₂_map [PrimeField F] {noPub : Bool} {k : Nat} {l₁ l₂ : Lin F}
+    (f : H → F → F → α) (h₁ : l₁.wfBelow noPub k) (h₂ : l₂.wfBelow noPub k) :
+    GenWf noPub k (fun h env => f h (l₁.eval env) (l₂.eval env)) :=
+  GenWf.comp₂ f (GenWf.of_lin h₁) (GenWf.of_lin h₂)
+
+theorem GenWf.of_lin₃_map [PrimeField F] {noPub : Bool} {k : Nat} {l₁ l₂ l₃ : Lin F}
+    (f : H → F → F → F → α)
+    (h₁ : l₁.wfBelow noPub k) (h₂ : l₂.wfBelow noPub k) (h₃ : l₃.wfBelow noPub k) :
+    GenWf noPub k (fun h env => f h (l₁.eval env) (l₂.eval env) (l₃.eval env)) := by
+  cases noPub
+  · exact GenCausal.of_lin₃_map f h₁.2 h₂.2 h₃.2
+  · intro h e₁ e₂ hagree
+    dsimp only
+    rw [Reloc.lin_eval_eq_of_agreeAuxBelow hagree h₁.1 h₁.2,
+        Reloc.lin_eval_eq_of_agreeAuxBelow hagree h₂.1 h₂.2,
+        Reloc.lin_eval_eq_of_agreeAuxBelow hagree h₃.1 h₃.2]
+
+end GenWfSection
 
 end Lurk

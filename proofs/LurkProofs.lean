@@ -9,7 +9,10 @@ public import LurkProofs.Field.Sqrt
 public import LurkProofs.Curve.Pasta
 public import LurkProofs.Curve.MSM
 public import LurkProofs.Tactics
+public import LurkProofs.Tactics.Sym
 public import LurkProofs.Witness
+public import LurkProofs.Shape
+public import LurkProofs.CircuitWP
 public import LurkProofs.Compiler
 public import LurkProofs.PublicInput
 public import LurkProofs.Causality.Helpers
