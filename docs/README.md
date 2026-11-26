@@ -29,9 +29,14 @@ end-to-end Lurk-in-Nova `verifyClaim*` and `verifyCompressedClaim*` ↔ `BigStep
 are implemented and passing `lake build --wfail`, `lake build --wfail lurk`,
 `lake build --wfail bench`, `lake test` (**1,786/1,786** checks), `lake exe bench`, and
 `cd proofs && lake build --wfail` (**4,403** jobs, zero `sorry`, standard Lean axioms only, Lean
-`module` system enabled across both packages). Both security audits
+`module` system enabled across both packages). Earlier security audits
 ([audit-2026-11-23.md](audit-2026-11-23.md) `AUD-18`–`AUD-25` and
-[audit-2026-11-24.md](audit-2026-11-24.md) `AUD-26`–`AUD-37`) are **closed**.
+[audit-2026-11-24.md](audit-2026-11-24.md) `AUD-26`–`AUD-37`) are **closed**; the `E8`
+`CompressedSNARK` cryptographic & `microsoft/Nova` parity audit
+([audit-2026-11-26.md](audit-2026-11-26.md) `AUD-38`–`AUD-42`) is **open** (end-to-end
+`CompressedSNARK.verify` is sound; `AUD-38`–`AUD-42` track standalone sub-protocol transcript
+binding, `nifsU2.commT` ZK blinding, padded `RelaxedR1CSSNARKExtractor` refinement, unblinded-input
+`proveIO`/`compressProofIO` guards, and header integer-width bounds).
 
 - **Fast Pasta fields (`Lurk/Field/`)**: `PrimeField` (`Basic.lean`), slow `Nat` reference oracle
   `Fp p` (`Reference.lean`), and verified 4-limb `UInt64` CIOS Montgomery arithmetic (`Limbs4.lean`,
@@ -133,9 +138,9 @@ are implemented and passing `lake build --wfail`, `lake build --wfail lurk`,
   `2,653.19 ms` / `370.54 ms` at `rc = 10` via `lake exe bench lurk`, [benchmarks.md](benchmarks.md)),
   and `lean4-cli` (`v4.36.0`) `lurk` CLI (`--compress` on `eval`/`prove`/root) & interactive REPL
   (`!(prove-compressed ...)`, `D53`–`D60`, `D65`–`D69`, `D83`).
-- **Not yet built**: optional probabilistic cryptographic soundness modelling via probability monads
-  (`E9` per `D60`) and optional further VM step-count levers (`F5` AST uncurrying / continuation
-  fusion; tracked in [TODO.md](TODO.md)).
+- **Not yet built**: `E8` audit remediation (`C9`, `AUD-38`–`AUD-42`), optional probabilistic
+  cryptographic soundness modelling via probability monads (`E9` per `D60`), and optional further VM
+  step-count levers (`F5` AST uncurrying / continuation fusion; tracked in [TODO.md](TODO.md)).
 
 Code layout:
 
@@ -187,5 +192,6 @@ Code layout:
 | [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` done (`RG-112`). |
 | [audit-2026-11-23.md](audit-2026-11-23.md) | Full Nova protocol and security audit against the Nova paper and `microsoft/Nova`: **Closed** (`AUD-18`–`AUD-25` all done across `RG-106`, `RG-118`–`RG-144`). |
 | [audit-2026-11-24.md](audit-2026-11-24.md) | Security audit of all circuits, specifications and cryptographic code at `ddcebe4`: **Closed** (`AUD-26`–`AUD-37` all done across `RG-118`–`RG-145`). |
+| [audit-2026-11-26.md](audit-2026-11-26.md) | Cryptographic & `microsoft/Nova` parity audit of `E8` (`CompressedSNARK`): **Open** (`AUD-38`–`AUD-42`; `I37` verified sound). |
 | [log.md](log.md) | Chronological log of sessions that changed the design. |
 | [TODO.md](TODO.md) | Planned work and items under consideration. |

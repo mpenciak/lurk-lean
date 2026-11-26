@@ -29,6 +29,13 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-155] Record E8 CompressedSNARK cryptographic audit (AUD-38–AUD-42) (2026-11-26)
+
+- **Audit report & `microsoft/Nova` parity matrix (`docs/audit-2026-11-26.md`)**:
+  Verify findings `AUD-38` (standalone `Spartan`/`RelaxedNIFS`/`IPA` Fiat-Shamir instance binding), `AUD-39` (`nifsU2.commT` unblinded `rT = 0` in `CompressedSNARK.prove`), `AUD-40` (uninhabited unpadded `RelaxedR1CSSNARKExtractor` hypothesis in `proofs/` due to `numAux < ipaKeySize` slack generators and `∀ tr` quantification), `AUD-41` (`proveIO` / `compressProofIO` unblinded-IVC ZK footgun), and `AUD-42` (`initTranscript` `numSteps.toUInt64` and `toBytes` `arity.toUInt32` bounds), plus the verification note confirming `I37`.
+- **Design-doc index & backlog updates (`docs/README.md`, `docs/TODO.md`, `docs/open-questions.md`, `docs/log.md`)**:
+  Verify `C9` in `docs/TODO.md`, the `I37` audit note in `docs/open-questions.md`, and the open-audit status in `docs/README.md` (`Where things stand` and `Files in this directory`).
+
 ## [RG-154] Update docs to close E8 CompressedSNARK milestone (2026-11-25)
 
 - **Design-doc closure (`docs/README.md`, `docs/TODO.md`, `docs/log.md`)**:

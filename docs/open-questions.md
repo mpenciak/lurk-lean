@@ -25,6 +25,8 @@ after `rU2'` is folded by `Vesta.NIFS` and the public IVC boundary is bound into
 the transcript with an explicit `"curve_branch"` tag lets both `prove` and `verify` execute the
 two curve halves concurrently via `Task.spawn` while keeping every Primary and Secondary
 Fiat-Shamir challenge bound to the entire cycle statement and domain-separated from each other.
+*(Audit note, 2026-11-26: verified sound in [audit-2026-11-26.md](audit-2026-11-26.md) and strictly
+stronger than `microsoft/Nova`'s unlinked Primary/Secondary transcripts; ready for confirmation.)*
 
 Earlier choices I1 to I18 were confirmed as D22 to D39, I19 to I21 were confirmed as D46 to D48,
 I22 to I27 were confirmed/resolved as D61 to D66, and I28 to I36 were confirmed as D70 to D78 (see

@@ -17,8 +17,30 @@ complete; see [compressed-snark-design.md](compressed-snark-design.md),
 [audit-2026-11-23.md](audit-2026-11-23.md), [audit-2026-11-24.md](audit-2026-11-24.md),
 and [benchmarks.md](benchmarks.md).)
 
-1. Optional probabilistic cryptographic soundness modelling (`E9`), and optional further VM
+1. Remediate the open `E8` `CompressedSNARK` audit findings `AUD-38`–`AUD-42` (`C9`,
+   [audit-2026-11-26.md](audit-2026-11-26.md)).
+2. Optional probabilistic cryptographic soundness modelling (`E9`), and optional further VM
    step-count reductions (`F5` uncurrying / continuation fusion).
+
+## C. Correctness & audit remediation
+
+- **C9. `E8` `CompressedSNARK` audit remediation ([audit-2026-11-26.md](audit-2026-11-26.md),
+  `AUD-38`–`AUD-42`):**
+  - `AUD-38`: bind `U` (and shape dimensions) in `SpartanCore`, `U1` in `RelaxedNIFSCore.challenge`,
+    and `rPoint` in `IPACore` so standalone `RelaxedR1CSSNARK`, `RelaxedNIFS`, and `IPA` calls are
+    non-forgeable.
+  - `AUD-39`: add `rTnifsU2 : PallasFp` to `CompressRandomness` and pass it to
+    `Vesta.NIFS.proveChecked` in `CompressedSNARK.prove` so `nifsU2.commT` is blinded like
+    `microsoft/Nova`.
+  - `AUD-40`: refine `RelaxedR1CSSNARKExtractor` (and downstream NIFS unwinding in
+    `CompressedSNARK.verify_sound`) to padded `ipaKeySize` commitment openings
+    (`isSatRelaxedPadded` / `isSatPadded`) scoped to `PublicParams`, eliminating the uninhabited
+    zero-slack assumption on `ck.gens[numAux..ipaKeySize)`.
+  - `AUD-41`: guard `CompressedSNARK.proveIO` and `Lurk.VM.compressProofIO` against unblinded
+    `BlindingSchedule.zero` IVC inputs.
+  - `AUD-42`: eliminate `numSteps.toUInt64` truncation in `CompressedSNARK.initTranscript` (absorb
+    `VestaFp.ofNat numSteps`) and enforce `arity < UInt32.size` in
+    `PublicParams.isValidForCompression`.
 
 ## E. The rest of the proving stack
 

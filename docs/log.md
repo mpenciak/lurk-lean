@@ -221,3 +221,10 @@ Chronological log of sessions that changed the design.
   `CompressedComposition` with zero `PedersenHomomorphic` hypotheses on completeness, `bc309d6`;
   `1,786/1,786` `lake test` checks, `4,403` proof jobs, zero `sorry`, standard Lean axioms
   `[propext, Classical.choice, Quot.sound]`). Pending human review: `I37` in `docs/open-questions.md`.
+- 2026-11-26. Completed cryptographic and `microsoft/Nova` parity audit of Milestone `E8`
+  (`docs/audit-2026-11-26.md`, `AUD-38`–`AUD-42`, `RG-155`): verified end-to-end
+  `CompressedSNARK.verify` soundness, wire non-malleability, TCB cleanliness, and `I37` transcript
+  fork soundness, and recorded follow-up remediation item `C9` in `docs/TODO.md` covering standalone
+  `Spartan`/`RelaxedNIFS`/`IPA` transcript binding (`AUD-38`), `nifsU2.commT` ZK blinding
+  (`AUD-39`), padded `ipaKeySize` `RelaxedR1CSSNARKExtractor` refinement (`AUD-40`), unblinded-input
+  guards on `proveIO`/`compressProofIO` (`AUD-41`), and header integer-width bounds (`AUD-42`).
