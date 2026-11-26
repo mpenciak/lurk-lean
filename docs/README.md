@@ -136,9 +136,10 @@ are implemented and passing `lake build --wfail`, `lake build --wfail lurk`,
   `2,653.19 ms` / `370.54 ms` at `rc = 10` via `lake exe bench lurk`, [benchmarks.md](benchmarks.md)),
   and `lean4-cli` (`v4.36.0`) `lurk` CLI (`--compress` on `eval`/`prove`/root) & interactive REPL
   (`!(prove-compressed ...)`, `D53`–`D60`, `D65`–`D69`, `D83`).
-- **Not yet built**: optional probabilistic cryptographic soundness modelling via probability monads
-  (`E9` per `D60`), and optional further VM step-count levers (`F5` AST uncurrying / continuation
-  fusion; tracked in [TODO.md](TODO.md)).
+- **Not yet built**: proof-suite modernization and automation (`G1`–`G3` per `D85`–`D88`,
+  [proof-modernization-design.md](proof-modernization-design.md)), optional probabilistic
+  cryptographic soundness modelling via probability monads (`E9` per `D60`), and optional further VM
+  step-count levers (`F5` AST uncurrying / continuation fusion; tracked in [TODO.md](TODO.md)).
 
 Code layout:
 
@@ -187,6 +188,7 @@ Code layout:
 | [gadget-guide.md](gadget-guide.md) | Practical developer guide to writing and verifying gadgets. |
 | [lurk-design.md](lurk-design.md) | Complete specification and implementation blueprint for the Lurk language, VM, step circuit, and proofs (`E5`). |
 | [compressed-snark-design.md](compressed-snark-design.md) | Complete specification and implementation blueprint for Nova `CompressedSNARK` via zero-knowledge Spartan + IPA (`E8`). |
+| [proof-modernization-design.md](proof-modernization-design.md) | Authoritative specification and wave-ordered blueprint for proof-suite modernization via `Std.WP`/`vcgen`, `@[grind]`, `SymM`, and proof-side curve/protocol unification (`G`, `D85`–`D88`). |
 | [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` done (`RG-112`). |
 | [audit-2026-11-23.md](audit-2026-11-23.md) | Full Nova protocol and security audit against the Nova paper and `microsoft/Nova`: **Closed** (`AUD-18`–`AUD-25` all done across `RG-106`, `RG-118`–`RG-144`). |
 | [audit-2026-11-24.md](audit-2026-11-24.md) | Security audit of all circuits, specifications and cryptographic code at `ddcebe4`: **Closed** (`AUD-26`–`AUD-37` all done across `RG-118`–`RG-145`). |

@@ -243,3 +243,15 @@ Chronological log of sessions that changed the design.
   `docs/decisions.md` (`D84`), `docs/open-questions.md`, `docs/audit-2026-11-26.md`, `docs/TODO.md`,
   and `docs/README.md` (`RG-159`; `1,796/1,796` `lake test` checks, `4,403` `proofs/` jobs, zero
   `sorry`, standard Lean axioms `[propext, Classical.choice, Quot.sound]`).
+- 2026-11-26. Audited the 66-file, 94,372-line `proofs/` suite for proof length, elaboration speed,
+  and code-change resilience, and settled the proof-suite modernization architecture (`G1`–`G3` in
+  `docs/TODO.md`, `D85`–`D88` in `docs/decisions.md`, and standalone blueprint
+  `docs/proof-modernization-design.md`, `RG-160`): single-pass 4-mode `Std.WP.WPMonad (Circuit F H)`
+  + `SymM` `vcgen` + `register_sym_simp` + `LawfulShape` retiring `Causality/*` and `RelocMode`
+  (`D85`); project-wide `@[grind]` (`@[grind hom]`, `@[grind hom_pred]`) + kernel-only `bv_normalize`
+  (rejecting `bv_decide` to preserve `D41` standard axioms), `FieldModel.charP` instance, and
+  diamond-free `[PrimeField F]` parameter on `TranscriptField` (`D86`); proof-only `FlatCurveModel`
+  and `(wLen, eLen)`-parameterized `LawfulCommitmentCurve` keeping concrete runtime scalar/point
+  layouts untouched for zero runtime slowdown (`D87`); and `vcgen`/`mvcgen` verification of
+  `Except`/`Id` code and `PointerStep.ptrStep` (`ExactHonestStep`), `PoseidonPort` coprocessor specs
+  (`R4`), `BigStep` omni-WP (`F5`), and 32→4 `ClaimTarget` / `rc = 1` composition unification (`D88`).

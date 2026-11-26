@@ -1093,3 +1093,132 @@ Alternatives rejected:
   which leaves `zi`, `ri1`, `ri2`, and cross-curve boundary instances outside Spartan's transcript).
 - Threading one sequential transcript through Primary and then Secondary (serializes Primary and
   Secondary proving and verification, giving up 2-way `Task.spawn` concurrency).
+
+### D85. Single-pass 4-mode `Std.WP.WPMonad (Circuit F H)`, `SymM` `vcgen` / `register_sym_simp`, and `LawfulShape` for circuit verification (Decided, 2026-11-26; G1–G2, extends D11, D22, D24–D27)
+
+Circuit gadgets and VM subcircuits in `proofs/LurkProofs/` will be verified in a single offset-free
+pass by equipping `Circuit F H` with a 4-mode weakest-precondition `Std.WP.WPMonad` instance over
+`CMode F H := sound env | complete h env | causal (noPub : Bool)` paired with Lean `v4.36.0`'s
+`SymM`-backed `vcgen` (`set_option experimental.vcgen true`), a `register_sym_simp` hash-consed
+DAG simplifier (`lurk_sym_simp`) + `Sym.liftLets`, and a proof-side `LawfulShape` / `LawfulPubShape`
+class unifying `Shape` and `AllWires` laws (`all_mono`, generic `assertShapeEq`,
+`condAssertShapeEq`, `selectShape`). A single `vcgen` pass via `cwp_to_relocVerified` establishes
+`Sound`, `Complete` (feeding earlier `Sound` postconditions into downstream `Complete`
+preconditions without re-running `child.sound`), `GadgetCausal` (`noPub = false`), and
+relocation-ready `OpsNoPub ∧ OpsAuxOnlyCausal` (`noPub = true`), retiring the separate
+`proofs/LurkProofs/Causality/*` directory tree and `NovaComposition.lean`'s `RelocMode`
+([proof-modernization-design.md](proof-modernization-design.md) §3, §5.1).
+
+Reason: walking every circuit `do`-block 3 to 7 separate times across `Gadgets/*`, `Causality/*`,
+`StepSoundness`, and `NovaComposition` accounts for tens of thousands of lines of brittle manual
+wire-offset arithmetic (`n + 1 + ...`) and causes quadratic $O(N^2)$ `MetaM` continuation
+unification (`maxHeartbeats 4800000` in `StepSoundness.lean`). Running `vcgen` and `Sym.Simp` inside
+`SymM` processes 50-bind `do`-blocks and shared `let`-DAGs in $O(N)$ / $O(\text{DAG size})$ while
+making proofs resilient to inserting `materialize`, `guard`, or helper wires.
+
+Alternatives rejected:
+- Extending the existing `MetaM` `circuit_step` / `circuit_causal` tactics (`0` calls across
+  `proofs/`, fails on inline `let`s, `if`, `guard`, and tail calls, and still separates `Sound`,
+  `Complete`, `Causal`, and `RelocMode` into multiple passes).
+- Using `Std.Do.WPMonad` (`mvcgen`) without `Std.WP` (`Std.WP`'s `vcgen` executes directly in
+  `SymM`/`GrindM` with hash-consed `ExprPtr` sharing and supports deep embeddings as well as monads).
+
+### D86. Project-wide `@[grind]` (`@[grind hom]`, `@[grind hom_pred]`) and kernel-only `bv_normalize` automation, `FieldModel.charP` instance, and diamond-free `[PrimeField F]` parameter on `TranscriptField` (Decided, 2026-11-26; G1, extends D41, D81)
+
+Proof automation across `proofs/LurkProofs/` will standardize on Lean `v4.36.0`'s `grind` SMT
+framework and kernel-only `bv_normalize`:
+
+1. Change `class TranscriptField (F : Type) extends PrimeField F` (`Lurk/Nova/Transcript.lean`) to
+   `class TranscriptField (F : Type) [PrimeField F]` so `TranscriptField` and `FieldModel` share one
+   definitional `[PrimeField F]` parameter instead of forming a diamond on abstract `F`.
+2. Import `Mathlib.Algebra.CharP.Basic` in `proofs/LurkProofs/Field.lean`, register `FieldModel.charP`
+   as a `CharP F (FieldModel.modulus F)` instance (activating `Lean.Grind.IsCharP` alongside
+   `Grind.Field`), and weaken `Lin.auxBelow_compact` in `Compiler.lean` from `[FieldModel F]` to
+   `[PrimeField F]` while tagging `Lin.eval_compact` with `@[lurk_circuit, grind =]`.
+3. Provide declarative `@[grind]` APIs (`@[grind hom]`, `@[grind hom_pred]`, `@[grind =]`,
+   `@[grind →]`, `@[grind ext]`, `@[grind inj]`) for `Lin.eval` → `F`, `FieldModel.toNat` → bounded
+   `Nat` (`toNat_lt`), `toWeierstrassPoint` → Mathlib `AddCommGroup`, `QuerySub` /
+   `HasLane1Collision`, `Tag` / `mkPair` collision inversion, `IsBool` / one-hot selectors,
+   `OracleExtends`, SAFE `Transcript` `IOPattern` stepping, and `Nova/ArrayLemmas`.
+4. For 64-bit limb and bitvector goals, use `bv_normalize` and `Init.Grind.Homo.UInt64`
+   (`@[grind hom]`), strictly prohibiting `bv_decide`.
+
+Reason: `bv_decide` relies on `Lean.ofReduceBool` (trusting the compiler evaluator and violating
+`D41`'s requirement that `#print axioms` contain only `[propext, Classical.choice, Quot.sound]`),
+whereas `bv_normalize` and `grind` construct pure kernel proof terms that remain robust to local
+implementation details so long as the `@[grind]` boundary lemmas hold. Fixing the `TranscriptField`
+diamond and `CharP` instance removes pervasive `_aux` / `subst hpf` boilerplate and unlocks
+1-line Gröbner-basis + `cutsat` proofs across R1CS, curve, limb, and collision goals.
+
+Alternatives rejected:
+- Adopting `bv_decide` or `native_decide` for bit-manipulation lemmas (introduces
+  `Lean.ofReduceBool` / `Lean.trustCompiler` into `#print axioms`, violating `D41`).
+- Keeping `TranscriptField extends PrimeField` and working around non-defeq `PrimeField` instances
+  with `_aux` duplicate theorems.
+
+### D87. Proof-only `FlatCurveModel` and `(wLen, eLen)`-parameterized `LawfulCommitmentCurve` abstractions with concrete runtime layouts preserved (Decided, 2026-11-26; G2, extends D4, D40, D75, D76, D82)
+
+To eliminate ~10,000 lines of Pallas/Vesta mirror proofs and padded/unpadded (`RG-158`) protocol
+cloning **without risking any runtime slowdown**, all hot runtime structures and loops in `Lurk/`
+(`PallasFp`, `VestaFp`, `Limbs4`, 12-`UInt64` `Jacobian`, 16-`UInt64` `FlatXYZZ`, `ByteArray`
+bucket windows, and register-unboxed `evalRow{Vesta,Pallas}Loop`) remain concrete and unchanged.
+Unification typeclasses live exclusively in `proofs/LurkProofs/`:
+
+1. `FlatCurveModel` (and shared 4-limb Montgomery/`sqrt` models) in `proofs/LurkProofs/` proves
+   field, `sqrt`, Jacobian/affine, `FlatXYZZ`, Pippenger MSM (unifying `accumChunk` and
+   `accumPrepackedChunk`), and Pedersen theorems once, specializing to Pallas and Vesta as thin
+   wrappers.
+2. `LawfulCommitmentCurve` in `proofs/LurkProofs/Nova/` consolidates `IPACurveOps`,
+   `RelaxedNIFSOps`, `SpartanOps`, `IPACoreModel`, `CoreBridge`, and `PedersenHomomorphic`, and
+   parameterizes Relaxed R1CS satisfaction by commitment opening lengths `(wLen, eLen : Nat)` so
+   unpadded IVC `(numAux, numCons)` and padded `CompressedSNARK` `(ipaKeySize, paddedCons)` share
+   one proof development.
+
+Any minor outer-layer runtime helper extraction (`Lurk/Util/Parallel.lean` for `Task.spawn` chunk
+loops, and `initTranscript` helpers in `Lurk/Nova/{IPA,RelaxedNIFS,Spartan}.lean`) must be `@[inline]
+@[specialize]` and verified neutral on `lake exe bench`.
+
+Reason: introducing polymorphic field or curve typeclasses into hot runtime loops risks boxing flat
+`UInt64` structs or defeating Lean specialization, whereas placing `FlatCurveModel` and
+`LawfulCommitmentCurve` in `proofs/` guarantees zero runtime overhead by the `D4` package boundary
+and `Prop` erasure while cutting ~10,000 lines of duplicated proofs.
+
+Alternatives rejected:
+- Replacing concrete `Pallas.Jacobian` / `Vesta.Jacobian` or `PallasFp` / `VestaFp` in `Lurk/` with
+  a polymorphic runtime curve/field structure (risks heap allocation and dictionary dispatch in MSM
+  and SpMV inner loops).
+- Keeping separate Pallas/Vesta and padded/unpadded copies of `Curve/*` and `Nova/*` proofs (doubles
+  every protocol audit fix, as seen in `RG-156`–`RG-158`).
+
+### D88. `vcgen`/`mvcgen` verification of `Except`/`Id` code and `PointerStep.ptrStep`, `PoseidonPort` coprocessor specs, `BigStep` omni-WP, and `ClaimTarget` / `rc = 1` claim-matrix unification (Decided, 2026-11-26; G2–G3, extends D58, D60, D72, D73, D78, D82)
+
+Imperative prover/verifier functions, pointer-VM execution, and Lurk-in-Nova composition in
+`proofs/LurkProofs/` will be restructured around four mechanisms
+([proof-modernization-design.md](proof-modernization-design.md) §5, §7):
+
+1. Verify `Except String` provers/verifiers (`RecursiveSNARK`, `CompressedSNARK`, `IPA`, `Spartan`,
+   `RelaxedNIFS`) with `Std.WP` `vcgen` (`eposts := ⊥` for completeness, `eposts := ⊤` + named
+   `Prop` spec `structure`s instead of positional `∧`-tuples for soundness) and `Id.run do` loops
+   with `mvcgen` / range invariants + shared `Util/Parallel.lean`.
+2. Formally verify `Lurk/VM/PointerStep.lean` (`ptrStep`, `prepareTrace`, `ptrRunCheckpoints`) once
+   via `vcgen` on `Except`/`Option`, discharging `ExactHonestStep` (`D78`) directly on the
+   executable trace builder and removing duplicated CEK transition and `evalPtrOp1` case-splits.
+3. Parameterize VM subcircuit specs (`stepOp1`, `stepOp2`, `stepValCont`, `stepVarLookup`,
+   `stepCompoundExpr`) over a semantic `PoseidonPort` request/response capability (retiring
+   syntactic `Op.enforce` gate-scraping in `StepOps.lean` and isolating future `R4` global Poseidon
+   pooling to the pool multiplexer), and equip `Lang/BigStep.lean` with a bespoke `Std.WP.WP`
+   omni-semantics so each AST/continuation form has a local `@[spec]` triple (`F5` readiness).
+4. Unify the 32 Lurk IVC / `CompressedSNARK` claim theorems in
+   `VM/{NovaComposition,CompressedComposition}.lean` via `lurkStepCircuit` ↔ `lurkMultiStepCircuit 1`,
+   `ClaimTarget := Option Lang.Val`, a single `cek_steps_terminal_has_val`, and `ValidNovaGenerators pp`.
+
+Reason: closes the remaining unverified `PointerStep` trace-builder gap (`D78`), eliminates 15-deep
+`by_cases` pyramids and 32-way theorem repetition, and makes future circuit/VM optimizations (`R4`
+global Poseidon pooling, `F5` continuation fusion, or header/transcript additions) local edits
+instead of multi-thousand-line proof rewrites.
+
+Alternatives rejected:
+- Continuing to bypass `PointerStep.lean` in `proofs/` and duplicating 25-branch CEK case-splits
+  across `StepOps`, `StepRules`, `StepSoundness`, and `BigStep`.
+- Syntactically scraping compiled `Array (Op VestaFp Store)` for `.enter "poseidonPermCompact"`
+  gates (`StepOps.lean`), which couples soundness proofs directly to physical gate layout.

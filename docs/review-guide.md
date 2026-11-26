@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-160] Add proof modernization design and decisions D85–D88 (2026-11-26)
+
+Documentation only (no code or proof changes).
+
+- **Confirmed proof-modernization decisions `D85`–`D88` (`docs/decisions.md`)**:
+  Verify settled decisions `D85` (single-pass 4-mode `Std.WP.WPMonad (Circuit F H)` + `SymM` `vcgen` / `register_sym_simp` + `LawfulShape`, retiring `Causality/*` and `RelocMode`), `D86` (project-wide `@[grind hom]` / `@[grind hom_pred]` + kernel-only `bv_normalize`, explicitly rejecting `bv_decide` to preserve `D41` standard axioms, promoting `FieldModel.charP` to `instance`, and switching `TranscriptField` to a `[PrimeField F]` parameter), `D87` (proof-only `FlatCurveModel` and `(wLen, eLen)`-parameterized `LawfulCommitmentCurve` leaving concrete runtime `UInt64` layouts untouched for zero runtime overhead), and `D88` (`Except`/`Id` `vcgen`/`mvcgen`, verified `PointerStep.ptrStep`/`prepareTrace`, `PoseidonPort` coprocessor specs, `BigStep` omni-WP, and `ClaimTarget` / `rc = 1` claim-matrix unification).
+- **Authoritative implementation blueprint & wave topology (`docs/proof-modernization-design.md`)**:
+  Verify fixed invariants (§1.2: zero runtime slowdown, `[propext, Classical.choice, Quot.sound]` axioms only, Lean `module` encapsulation, top-level theorem preservation), `CMode` / `Std.WP` + `vcgen` technical rules (§3.1–§3.3), `@[grind]` & `SymM` specifications (§4–§5), proof-side curve/protocol/VM abstractions (§6–§7), and the strictly disjoint 3-wave file-ownership table (`G1` → `G2a`/`G2b`/`G2c`/`G2d` → `G3` in §8).
+- **Backlog & design-doc index sync (`docs/TODO.md`, `docs/README.md`, `docs/log.md`)**:
+  Verify Milestone `G` (`G1`, `G2a`–`G2d`, `G3`) in `docs/TODO.md`, the `proof-modernization-design.md` index entry in `docs/README.md`, and the `2026-11-26` session entry in `docs/log.md`.
+
 ## [RG-159] Close E8 CompressedSNARK audit (C9) and confirm D84 (2026-11-26)
 
 Documentation only (no code or proof changes).
