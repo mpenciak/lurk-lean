@@ -677,6 +677,12 @@ private def findNonSquareXRHS {F : Type} [PrimeField F] (b : F) (sqrtCanon : F �
   let blind1 ← BlindingSchedule.sampleIO
   let blind2 ← BlindingSchedule.sampleIO
   let snark2a ← unwrap! "IVC blind step 1" (RecursiveSNARK.init ppCubic z0 () blind1)
+  let proof1IO ← unwrap! "CompressedSNARK proveIO 1-step" (← CompressedSNARK.proveIO ppCubic snark2a)
+  let zi1IO ← unwrap! "CompressedSNARK verifyChecked 1-step IO"
+    (CompressedSNARK.verifyChecked ppCubic proof1IO 1 z0)
+  expect "CompressedSNARK 1-step proveIO (AUD-39): verifies & blinds nifsU2.commT != inf"
+    (zi1IO == #v[cubicIter 1 z0[0]] && proof1IO.nifsU2.commT != Lurk.Vesta.Affine.inf)
+
   let snark2 ← unwrap! "IVC blind step 2" (RecursiveSNARK.step ppCubic snark2a () blind2)
   let proof2A ← unwrap! "CompressedSNARK proveIO 2-step A" (← CompressedSNARK.proveIO ppCubic snark2)
   let proof2B ← unwrap! "CompressedSNARK proveIO 2-step B" (← CompressedSNARK.proveIO ppCubic snark2)
@@ -687,7 +693,7 @@ private def findNonSquareXRHS {F : Type} [PrimeField F] (b : F) (sqrtCanon : F �
   expect "CompressedSNARK 2-step proveIO: both verify and match cubicIter 2 3"
     (zi2A == #v[cubicIter 2 z0[0]] && zi2B == zi2A)
 
-  -- Witness-hiding check across two independent proveIO runs
+  -- Witness-hiding check across two independent proveIO runs (including nifsU2.commT, AUD-39)
   let rU2'A ← unwrap! "fold nifsU2 A"
     (Nova.Vesta.NIFS.verify ppCubic.digest.primary proof2A.rU2 proof2A.l_u2 proof2A.nifsU2)
   let rU2'B ← unwrap! "fold nifsU2 B"
@@ -704,12 +710,35 @@ private def findNonSquareXRHS {F : Type} [PrimeField F] (b : F) (sqrtCanon : F �
     (Nova.Vesta.RelaxedNIFS.verify (trBaseA.absorbU64 "curve_branch" 1) rU2'A proof2A.zkFoldSecondary)
   let (u2StarB, _) ← unwrap! "zkFoldSecondary B"
     (Nova.Vesta.RelaxedNIFS.verify (trBaseB.absorbU64 "curve_branch" 1) rU2'B proof2B.zkFoldSecondary)
-  expect "CompressedSNARK witness hiding: independent proveIO yields distinct zkFold* & masked U*"
-    (proof2A.zkFoldPrimary.U2 != proof2B.zkFoldPrimary.U2 &&
+  expect "CompressedSNARK witness hiding (AUD-39): independent proveIO yields distinct nifsU2.commT, zkFold*, & U*"
+    (proof2A.nifsU2.commT != proof2B.nifsU2.commT &&
+     proof2A.zkFoldPrimary.U2 != proof2B.zkFoldPrimary.U2 &&
      proof2A.zkFoldSecondary.U2 != proof2B.zkFoldSecondary.U2 &&
      proof2A.zkFoldPrimary.commT != proof2B.zkFoldPrimary.commT &&
      proof2A.zkFoldSecondary.commT != proof2B.zkFoldSecondary.commT &&
      u1StarA != u1StarB && u2StarA != u2StarB)
+
+  -- AUD-41 regression: proveIO rejects unblinded IVC inputs while pure prove accepts them
+  let unblindedRes ← CompressedSNARK.proveIO ppCubic snark1
+  let zeroRi1Res ← CompressedSNARK.proveIO ppCubic { snark2 with ri1 := 0 }
+  let zeroRi2Res ← CompressedSNARK.proveIO ppCubic { snark2 with ri2 := 0 }
+  let zeroRW1Res ← CompressedSNARK.proveIO ppCubic
+    { snark2 with rW1 := { snark2.rW1 with rW := 0 } }
+  let zeroLW2Res ← CompressedSNARK.proveIO ppCubic
+    { snark2 with l_w2 := { snark2.l_w2 with rW := 0 } }
+  expect "CompressedSNARK.proveIO (neg, AUD-41): rejects unblinded IVC inputs (zero schedule or zero ri1/ri2/rW1.rW/l_w2.rW)"
+    (isError unblindedRes && isError zeroRi1Res && isError zeroRi2Res &&
+     isError zeroRW1Res && isError zeroLW2Res)
+
+  -- AUD-42 regression: initTranscript distinguishes numSteps >= 2^64 (no UInt64 truncation) & ofBytes rejects arity >= 2^32
+  let trSteps2 := CompressedSNARK.initTranscript ppCubic.digest 2 z0 proof2A.zi
+    proof2A.rU1 proof2A.rU2 proof2A.l_u2 proof2A.nifsU2 proof2A.ri1 proof2A.ri2
+  let trStepsShift := CompressedSNARK.initTranscript ppCubic.digest (2 + UInt64.size) z0 proof2A.zi
+    proof2A.rU1 proof2A.rU2 proof2A.l_u2 proof2A.nifsU2 proof2A.ri1 proof2A.ri2
+  expect "CompressedSNARK (AUD-42): initTranscript avoids numSteps UInt64 truncation & ofBytes rejects arity >= 2^32"
+    (!transcriptEq VestaFp trSteps2 trStepsShift &&
+     ppCubic.isValidForCompression &&
+     isError (CompressedSNARK.ofBytes (UInt32.size + 1) proof2A.toBytes))
 
   -- Serialization round-trip + size check
   let bytes := proof2A.toBytes

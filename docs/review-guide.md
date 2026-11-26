@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-157] Blind nifsU2.commT, guard unblinded compress IO, and enforce header width bounds (2026-11-26)
+
+- **Blinded `nifsU2.commT` (`AUD-39`, `Lurk/Nova/CompressedSNARK.lean`)**:
+  Verify `CompressRandomness.rTnifsU2 : PallasFp := 0` (sampled via `rng.nextPallas` in `CompressRandomness.sample`, `0` in `CompressRandomness.zero`) is passed to `Vesta.NIFS.proveChecked` in `CompressedSNARK.prove`, eliminating unblinded `rT = 0` leakage and `proveIO` linkability on `numSteps ≥ 2`.
+- **Unblinded-IVC guards on IO compression (`AUD-41`, `Lurk/Nova/CompressedSNARK.lean`, `Lurk/VM/StepCircuit.lean`)**:
+  Verify `CompressedSNARK.proveIO` and `Lurk.VM.compressProofIO` reject unblinded IVC inputs (`ri1 == 0 || ri2 == 0 || rW1.rW == 0 || l_w2.rW == 0`) with an actionable `Except.error`, while pure `CompressedSNARK.prove` and `Lurk.VM.compressProof` continue to accept arbitrary schedules for deterministic tests and completeness theorems.
+- **Header integer-width bounds (`AUD-42`, `Lurk/Nova/CompressedSNARK.lean`, `Lurk/Nova/IVC.lean`, `Lurk/VM/StepCircuit.lean`)**:
+  Verify `CompressedSNARK.initTranscript` absorbs `VestaFp.ofNat numSteps` (`absorbVesta "num_steps"`) without `UInt64` truncation across `numSteps * 2^128 < min(p, q)`, `PublicParams.isValidForCompression` enforces `arity < UInt32.size` (matching `CompressedSNARK.toBytes`), and `LurkCompressedProof.verify`, `compressProof{,IO}`, and `verifyCompressed{,Error}Claim{,Checked}` enforce `numCycles < UInt64.size` (matching `LurkCompressedProof.toBytes`).
+- **Regression tests & formal proof updates (`Tests/NovaCompressed.lean`, `Tests/LurkCompressed.lean`, `proofs/LurkProofs/Nova/{IVC,CompressedSNARK}.lean`, `proofs/LurkProofs/VM/CompressedComposition.lean`)**:
+  Verify `AUD-39` (`nifsU2.commT != .inf` at 1 step and distinct across independent 2-step `proveIO` runs), `AUD-41` (rejection of zero schedule and individual zero `ri1`/`ri2`/`rW1.rW`/`l_w2.rW`), and `AUD-42` (`initTranscript` distinguishing `2` vs `2 + UInt64.size`, `arity ≥ 2^32`, `numCycles ≥ UInt64.size`), plus updated theorem statements for `PublicParams.isValidForCompression_eq_true_iff`, `PublicParams.setupWithAdvice_isValidForCompression` (`hArity : arity < UInt32.size`), `CompressedSNARK.prove_complete` (arbitrary `rand.rTnifsU2`), `CompressRandomness.ValidFor_sample`, and `lurk{MultiStep,Step}_verifyCompressed{,Error}Claim{,Checked}_complete` (`hCycles : extraSteps + 1 < UInt64.size`). Verified: `lake build --wfail` (149 jobs), `lurk` (227 jobs), `bench` (214 jobs), `lake test` (`1,796` `ok` checks), and `cd proofs && lake build --wfail` (4,403 jobs, 0 warnings, zero `sorry`/axioms).
+
 ## [RG-156] Bind public instances in standalone IPA, RelaxedNIFS, and Spartan transcripts (2026-11-26)
 
 - **Standalone Fiat-Shamir public-instance binding (`AUD-38`, `Lurk/Nova/{IPA,RelaxedNIFS,Spartan}.lean`)**:

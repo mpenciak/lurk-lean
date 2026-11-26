@@ -1010,12 +1010,16 @@ def ofBytes (bytes : ByteArray) : Except String LurkCompressedProof := do
   pure { snark, z0, zOut, numCycles }
 
 /-- Low-level transition verifier for `LurkCompressedProof` (`proof.z0 →^{proof.numCycles} proof.zOut`).
-For end-to-end Lurk evaluation claims, use `verifyCompressedClaim{,Checked}` or
+Rejects `numCycles ≥ 2^64` (matching `toBytes` `UInt64` header width, `AUD-42`). For end-to-end
+Lurk evaluation claims, use `verifyCompressedClaim{,Checked}` or
 `verifyCompressedErrorClaim{,Checked}` (`D68`, `D83`). -/
 def verify (pp : Nova.PublicParams 6 Store) (p : LurkCompressedProof) : Bool :=
-  match p.snark.verify pp p.numCycles p.z0 with
-  | .ok zi => zi == p.zOut
-  | .error _ => false
+  if p.numCycles >= UInt64.size then
+    false
+  else
+    match p.snark.verify pp p.numCycles p.z0 with
+    | .ok zi => zi == p.zOut
+    | .error _ => false
 
 end LurkCompressedProof
 
@@ -1030,7 +1034,8 @@ structure LurkCompressedProveReport where
   completed : Bool := true
 
 /-- Compress a `LurkProof` (`RecursiveSNARK`) into a witness-free `LurkCompressedProof` using
-explicit `CompressRandomness` (`rand := .zero` for deterministic unit tests). -/
+explicit `CompressRandomness` (`rand := .zero` for deterministic unit tests). Accepts arbitrary
+IVC blinding schedules (use `compressProofIO` or `proveCompressedIO` for zero-knowledge proofs). -/
 def compressProof (pp : Nova.PublicParams 6 Store) (proof : LurkProof)
     (rand : Nova.CompressRandomness := Nova.CompressRandomness.zero) :
     Except String LurkCompressedProof := do
@@ -1038,17 +1043,28 @@ def compressProof (pp : Nova.PublicParams 6 Store) (proof : LurkProof)
     throw "Lurk.VM.compressProof: LurkProof.numCycles does not match RecursiveSNARK.i"
   if proof.snark.zi != proof.zOut then
     throw "Lurk.VM.compressProof: LurkProof.zOut does not match RecursiveSNARK.zi"
+  if proof.numCycles >= UInt64.size then
+    throw s!"Lurk.VM.compressProof: numCycles ({proof.numCycles}) exceeds UInt64.size (AUD-42)"
   let snark ← Nova.CompressedSNARK.prove pp proof.snark rand
   pure { snark, z0 := proof.z0, zOut := proof.zOut, numCycles := proof.numCycles }
 
-/-- Compress a `LurkProof` into a zero-knowledge `LurkCompressedProof` using fresh OS entropy
-(`Nova.CompressedSNARK.proveIO`). -/
+/-- Compress a blinded `LurkProof` into a zero-knowledge `LurkCompressedProof` using fresh OS
+entropy (`Nova.CompressedSNARK.proveIO`). Rejects unblinded IVC proofs (`ri1 = 0`, `ri2 = 0`,
+`rW1.rW = 0`, or `l_w2.rW = 0`; `AUD-41`) and `numCycles ≥ 2^64` (`AUD-42`). Callers must build
+the IVC proof with non-zero per-cycle `BlindingSchedule`s (e.g., via `proveCompressedIO`,
+`proveTraceCompressedIO`, or `BlindingSchedule.sample`), or use pure `compressProof` for
+deterministic tests. -/
 def compressProofIO (pp : Nova.PublicParams 6 Store) (proof : LurkProof) :
     IO (Except String LurkCompressedProof) := do
   if proof.snark.i != proof.numCycles then
     return .error "Lurk.VM.compressProofIO: LurkProof.numCycles does not match RecursiveSNARK.i"
   if proof.snark.zi != proof.zOut then
     return .error "Lurk.VM.compressProofIO: LurkProof.zOut does not match RecursiveSNARK.zi"
+  if proof.numCycles >= UInt64.size then
+    return .error s!"Lurk.VM.compressProofIO: numCycles ({proof.numCycles}) exceeds UInt64.size (AUD-42)"
+  if proof.snark.ri1 == 0 || proof.snark.ri2 == 0 ||
+      proof.snark.rW1.rW == 0 || proof.snark.l_w2.rW == 0 then
+    return .error "Lurk.VM.compressProofIO: refusing to compress unblinded LurkProof (ri1, ri2, rW1.rW, and l_w2.rW must be non-zero for zero-knowledge; use Lurk.VM.proveCompressedIO / proveTraceCompressedIO or BlindingSchedule.sample)"
   let res ← Nova.CompressedSNARK.proveIO pp proof.snark
   pure (res.map fun snark =>
     { snark, z0 := proof.z0, zOut := proof.zOut, numCycles := proof.numCycles })
@@ -1128,9 +1144,12 @@ def proveCompressedIO (pp : Nova.PublicParams 6 Store) (expr : Lang.Expr) (fuel 
   proveCompressedWithRCIO 1 pp expr fuel initComms
 
 /-- Verify a compressed Lurk evaluation claim "`expr` evaluates to `v`" with full `PublicParams`
-re-validation (`pp.isValidForCompression` via `CompressedSNARK.verifyChecked`, `D68`, `D83`). -/
+re-validation (`pp.isValidForCompression` via `CompressedSNARK.verifyChecked`, `D68`, `D83`,
+`AUD-42`). -/
 def verifyCompressedClaimChecked (pp : Nova.PublicParams 6 Store) (proof : LurkCompressedProof)
     (expr : Lang.Expr) (v : Lang.Val) : Except String Unit := do
+  if proof.numCycles >= UInt64.size then
+    throw s!"Lurk.VM.verifyCompressedClaimChecked: proof.numCycles ({proof.numCycles}) exceeds UInt64.size (AUD-42)"
   if !expr.isWellFormed then
     throw "Lurk.VM.verifyCompressedClaimChecked: expression fails Expr.isWellFormed"
   if !expr.hasShortSyms then
@@ -1151,11 +1170,12 @@ def verifyCompressedClaimChecked (pp : Nova.PublicParams 6 Store) (proof : LurkC
   pure ()
 
 /-- Verify a compressed Lurk evaluation claim "`expr` evaluates to `v`" against trusted
-compression-valid `PublicParams` (`D68`, `D83`). Use `verifyCompressedClaimChecked` for untrusted
-`PublicParams`. -/
+compression-valid `PublicParams` (`D68`, `D83`, `AUD-42`). Use `verifyCompressedClaimChecked` for
+untrusted `PublicParams`. -/
 def verifyCompressedClaim (pp : Nova.PublicParams 6 Store) (proof : LurkCompressedProof)
     (expr : Lang.Expr) (v : Lang.Val) : Bool :=
-  if !expr.isWellFormed || !expr.hasShortSyms || !v.isWellFormed || !v.hasShortSyms then
+  if proof.numCycles >= UInt64.size || !expr.isWellFormed || !expr.hasShortSyms ||
+      !v.isWellFormed || !v.hasShortSyms then
     false
   else
     let expectedZ0 := Lang.encodeState (Lang.State.init expr)
@@ -1168,9 +1188,11 @@ def verifyCompressedClaim (pp : Nova.PublicParams 6 Store) (proof : LurkCompress
       | .error _ => false
 
 /-- Verify a compressed Lurk error-evaluation claim "`expr` evaluates to `Lang.State.errorState`"
-with full `PublicParams` re-validation (`pp.isValidForCompression`, `D68`, `D83`). -/
+with full `PublicParams` re-validation (`pp.isValidForCompression`, `D68`, `D83`, `AUD-42`). -/
 def verifyCompressedErrorClaimChecked (pp : Nova.PublicParams 6 Store)
     (proof : LurkCompressedProof) (expr : Lang.Expr) : Except String Unit := do
+  if proof.numCycles >= UInt64.size then
+    throw s!"Lurk.VM.verifyCompressedErrorClaimChecked: proof.numCycles ({proof.numCycles}) exceeds UInt64.size (AUD-42)"
   if !expr.isWellFormed then
     throw "Lurk.VM.verifyCompressedErrorClaimChecked: expression fails Expr.isWellFormed"
   if !expr.hasShortSyms then
@@ -1187,11 +1209,11 @@ def verifyCompressedErrorClaimChecked (pp : Nova.PublicParams 6 Store)
   pure ()
 
 /-- Verify a compressed Lurk error-evaluation claim "`expr` evaluates to `Lang.State.errorState`"
-against trusted compression-valid `PublicParams` (`D68`, `D83`). Use
+against trusted compression-valid `PublicParams` (`D68`, `D83`, `AUD-42`). Use
 `verifyCompressedErrorClaimChecked` for untrusted `PublicParams`. -/
 def verifyCompressedErrorClaim (pp : Nova.PublicParams 6 Store) (proof : LurkCompressedProof)
     (expr : Lang.Expr) : Bool :=
-  if !expr.isWellFormed || !expr.hasShortSyms then
+  if proof.numCycles >= UInt64.size || !expr.isWellFormed || !expr.hasShortSyms then
     false
   else
     let expectedZ0 := Lang.encodeState (Lang.State.init expr)

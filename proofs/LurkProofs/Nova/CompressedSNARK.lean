@@ -1033,9 +1033,9 @@ theorem CompressRandomness.ValidFor_sample (rng : SeededRNG)
     CompressRandomness.ValidFor
       (CompressRandomness.sample rng shapePrim shapeSec).1 shapePrim shapeSec := by
   unfold CompressRandomness.sample CompressRandomness.ValidFor
-  exact ⟨RandomRelaxedSeed.sampleVesta_validFor rng shapePrim,
+  exact ⟨RandomRelaxedSeed.sampleVesta_validFor rng.nextPallas.2 shapePrim,
     RandomRelaxedSeed.samplePallas_validFor
-      (RandomRelaxedSeed.sampleVesta rng shapePrim.numAux shapePrim.numPub).2 shapeSec⟩
+      (RandomRelaxedSeed.sampleVesta rng.nextPallas.2 shapePrim.numAux shapePrim.numPub).2 shapeSec⟩
 
 /-- An `IVCInvariant` guarantees that `CompressedSNARK.validateIVCHeader` succeeds with `Except.ok ()`. -/
 theorem IVCInvariant.to_validateIVCHeader_ok {arity : Nat} {UserH : Type}
@@ -1894,7 +1894,7 @@ theorem prove_complete {arity : Nat} {UserH : Type}
       CompressedSNARK.verify pp proof recSnark.i recSnark.z0 = .ok recSnark.zi ∧
       CompressedSNARK.verifyChecked pp proof recSnark.i recSnark.z0 = .ok recSnark.zi := by
   have hComp' := (PublicParams.isValidForCompression_eq_true_iff pp).mp hComp
-  rcases hComp' with ⟨hValid, hIpa1, hIpa2⟩
+  rcases hComp' with ⟨hValid, _, hIpa1, hIpa2⟩
   have hValid' := (PublicParams.isValid_eq_true_iff pp).mp hValid
   rcases hValid' with ⟨_, hWf1, hWf2, hMin1, _, hMin2, _, _, _, _⟩
   have hValOk :
@@ -1907,16 +1907,16 @@ theorem prove_complete {arity : Nat} {UserH : Type}
     (CompressedSNARK.validateIVCHeader_eq_ok_iff ..).mp hValOk
   have hNoWrap_rU2 := ivcInvariant_rU2_noWrap hinv
   let nifsRes := Vesta.NIFS.prove pp.digest.primary pp.shapeSecondary pp.ckSecondary
-    recSnark.rU2 recSnark.rW2 recSnark.l_u2 recSnark.l_w2 0
+    recSnark.rU2 recSnark.rW2 recSnark.l_u2 recSnark.l_w2 rand.rTnifsU2
   let nifsU2 := nifsRes.1
   let rU2' := nifsRes.2.1
   let rW2' := nifsRes.2.2
   have hNifs' :=
     Vesta.NIFS.prove_verify_complete hPed2 pp.digest.primary pp.shapeSecondary
-      hinv.sat_rU2 hinv.sat_l_u2 hNoWrap_rU2
+      hinv.sat_rU2 hinv.sat_l_u2 hNoWrap_rU2 rand.rTnifsU2
   have hNifsProve :
       Vesta.NIFS.proveChecked pp.digest.primary pp.shapeSecondary pp.ckSecondary
-        recSnark.rU2 recSnark.rW2 recSnark.l_u2 recSnark.l_w2 = .ok (nifsU2, rU2', rW2') :=
+        recSnark.rU2 recSnark.rW2 recSnark.l_u2 recSnark.l_w2 rand.rTnifsU2 = .ok (nifsU2, rU2', rW2') :=
     hNifs'.1
   have hNifsVerify :
       Vesta.NIFS.verify pp.digest.primary recSnark.rU2 recSnark.l_u2 nifsU2 = .ok rU2' :=

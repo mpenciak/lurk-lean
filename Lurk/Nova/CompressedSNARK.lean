@@ -51,9 +51,11 @@ def BlindingSchedule.sampleIO : IO BlindingSchedule := do
   let rng ← SeededRNG.fromOS
   pure (BlindingSchedule.sample rng).1
 
-/-- Explicit compression randomness bundle for both curves (`RelaxedNIFS` seeds and `IPA`
-round/Schnorr blindings). Default/zero gives deterministic zero-blinding for tests. -/
+/-- Explicit compression randomness bundle for both curves: final Secondary NIFS cross-term
+blinding `rTnifsU2` (`AUD-39`), `RelaxedNIFS` seeds, and `IPA` round/Schnorr blindings.
+Default/zero gives deterministic zero-blinding for tests. -/
 structure CompressRandomness where
+  rTnifsU2 : PallasFp := 0
   randPrim : RandomRelaxedSeed VestaFp := {}
   randSec : RandomRelaxedSeed PallasFp := {}
   ipaPrim : IPARandomness VestaFp := {}
@@ -65,16 +67,17 @@ namespace CompressRandomness
 /-- Deterministic all-zero compression randomness for tests. -/
 def zero : CompressRandomness := {}
 
-/-- Sample independent Primary (`VestaFp`) and Secondary (`PallasFp`) `RelaxedNIFS` + `IPA`
-compression randomness matching `(shapePrim, shapeSec)`. -/
+/-- Sample independent `rTnifsU2` (`PallasFp`) and Primary (`VestaFp`) / Secondary (`PallasFp`)
+`RelaxedNIFS` + `IPA` compression randomness matching `(shapePrim, shapeSec)`. -/
 def sample (rng : SeededRNG)
     (shapePrim : R1CSShape VestaFp) (shapeSec : R1CSShape PallasFp) :
     CompressRandomness × SeededRNG :=
-  let (randPrim, rng1) := RandomRelaxedSeed.sampleVesta rng shapePrim.numAux shapePrim.numPub
+  let (rTnifsU2, rng0) := rng.nextPallas
+  let (randPrim, rng1) := RandomRelaxedSeed.sampleVesta rng0 shapePrim.numAux shapePrim.numPub
   let (randSec, rng2) := RandomRelaxedSeed.samplePallas rng1 shapeSec.numAux shapeSec.numPub
   let (ipaPrim, rng3) := IPARandomness.sampleVesta rng2 shapePrim.numRoundsK
   let (ipaSec, rng4) := IPARandomness.samplePallas rng3 shapeSec.numRoundsK
-  ({ randPrim, randSec, ipaPrim, ipaSec }, rng4)
+  ({ rTnifsU2, randPrim, randSec, ipaPrim, ipaSec }, rng4)
 
 /-- Sample compression randomness from OS entropy (`SeededRNG.fromOS`). -/
 def sampleIO
@@ -438,7 +441,7 @@ def initTranscript {arity : Nat} (ppDigest : PPDigest) (numSteps : Nat)
   ByteTranscript.init "lurk2/nova/compressed_snark/v1"
     |>.absorbVesta "pp_primary" ppDigest.primary
     |>.absorbPallas "pp_secondary" ppDigest.secondary
-    |>.absorbU64 "num_steps" numSteps.toUInt64
+    |>.absorbVesta "num_steps" (VestaFp.ofNat numSteps)
     |>.absorbVestaArray "z0" z0.toArray
     |>.absorbVestaArray "zi" zi.toArray
     |>.absorbPallasPoint "rU1_commW" rU1.commW
@@ -493,7 +496,9 @@ def validateIVCHeader {arity : Nat}
     throw "CompressedSNARK: Secondary IVC state hash mismatch"
 
 /-- Compress a Nova `RecursiveSNARK` into a witness-free `CompressedSNARK` using explicit
-randomness `rand` (defaults to `CompressRandomness.zero` for deterministic unit tests). -/
+randomness `rand` (defaults to `CompressRandomness.zero` for deterministic unit tests). Accepts
+arbitrary IVC blinding schedules; use `proveIO` with per-step `BlindingSchedule.sampleIO` for
+zero-knowledge proofs. -/
 def prove {arity : Nat} {UserH : Type}
     (pp : PublicParams arity UserH) (recSnark : RecursiveSNARK arity)
     (rand : CompressRandomness := CompressRandomness.zero) :
@@ -504,7 +509,7 @@ def prove {arity : Nat} {UserH : Type}
     recSnark.rU1 recSnark.rU2 recSnark.l_u2 recSnark.ri1 recSnark.ri2
   let (nifsU2, rU2', rW2') ←
     Vesta.NIFS.proveChecked pp.digest.primary pp.shapeSecondary pp.ckSecondary
-      recSnark.rU2 recSnark.rW2 recSnark.l_u2 recSnark.l_w2
+      recSnark.rU2 recSnark.rW2 recSnark.l_u2 recSnark.l_w2 rand.rTnifsU2
   let trBase := initTranscript pp.digest recSnark.i recSnark.z0 recSnark.zi
     recSnark.rU1 recSnark.rU2 recSnark.l_u2 nifsU2 recSnark.ri1 recSnark.ri2
   let trPrim := trBase.absorbU64 "curve_branch" 0
@@ -551,10 +556,17 @@ def prove {arity : Nat} {UserH : Type}
     ri2 := recSnark.ri2
   }
 
-/-- Sample fresh OS compression randomness (`CompressRandomness.sampleIO`) and compress `recSnark`. -/
+/-- Sample fresh OS compression randomness (`CompressRandomness.sampleIO`) and compress a blinded
+`recSnark` into a zero-knowledge `CompressedSNARK`. Rejects unblinded IVC inputs (`ri1 = 0`,
+`ri2 = 0`, `rW1.rW = 0`, or `l_w2.rW = 0`; `AUD-41`); callers must build `recSnark` with non-zero
+per-step `BlindingSchedule`s (e.g., `BlindingSchedule.sample` / `BlindingSchedule.sampleIO` or
+`Lurk.VM.proveCompressedIO`), or use pure `CompressedSNARK.prove` for deterministic tests. -/
 def proveIO {arity : Nat} {UserH : Type}
     (pp : PublicParams arity UserH) (recSnark : RecursiveSNARK arity) :
     IO (Except String (CompressedSNARK arity)) := do
+  if recSnark.ri1 == 0 || recSnark.ri2 == 0 ||
+      recSnark.rW1.rW == 0 || recSnark.l_w2.rW == 0 then
+    return .error "CompressedSNARK.proveIO: refusing to compress unblinded RecursiveSNARK (ri1, ri2, rW1.rW, and l_w2.rW must be non-zero for zero-knowledge; sample per-step blindings via BlindingSchedule.sample / BlindingSchedule.sampleIO or use proveCompressedIO)"
   let rand ← CompressRandomness.sampleIO pp.shapePrimary pp.shapeSecondary
   pure (prove pp recSnark rand)
 

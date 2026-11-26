@@ -627,6 +627,7 @@ theorem isValidForCompression_eq_true_iff {arity : Nat} {UserH : Type}
     (pp : PublicParams arity UserH) :
     pp.isValidForCompression = true ↔
       pp.isValid = true ∧
+      arity < UInt32.size ∧
       pp.ckPrimary.gens.size ≥ pp.shapePrimary.ipaKeySize ∧
       pp.ckSecondary.gens.size ≥ pp.shapeSecondary.ipaKeySize := by
   unfold PublicParams.isValidForCompression
@@ -817,16 +818,18 @@ theorem setupWithAdvice_compiled {arity : Nat} {UserH : Type}
   (setupWithAdvice_unpack hStep hsetup).1
 
 /-- Any `PublicParams` returned by `PublicParams.setupWithAdvice step` on a `LawfulStepCircuit`
-has power-of-two commitment keys satisfying `pp.isValidForCompression = true`. -/
+with `arity < UInt32.size` has power-of-two commitment keys satisfying
+`pp.isValidForCompression = true`. -/
 theorem setupWithAdvice_isValidForCompression {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
     (hStep : LawfulStepCircuit step stepSpec)
+    (hArity : arity < UInt32.size)
     {pp : PublicParams arity UserH}
     (hsetup : setupWithAdvice step = .ok pp) :
     pp.isValidForCompression = true := by
   obtain ⟨hcomp, h1, h2⟩ := setupWithAdvice_unpack hStep hsetup
-  exact (isValidForCompression_eq_true_iff pp).mpr ⟨hcomp.valid, h1, h2⟩
+  exact (isValidForCompression_eq_true_iff pp).mpr ⟨hcomp.valid, hArity, h1, h2⟩
 
 /-- `PublicParams.evalStep` respects `stepSpec.post` for any `LawfulStepCircuit` whenever
 `stepSpec.pre z` and `stepSpec.advice adv z` hold. -/

@@ -276,6 +276,47 @@ def run : IO Nat := do
      !(verifyCompressedClaimChecked shortPP pArith arithExpr (numV 37)).isOk &&
      !(verifyCompressedErrorClaimChecked shortPP errRep.proof errExpr).isOk)
 
+  -- 8. AUD-41 regression: `compressProofIO` rejects unblinded `LurkProof` inputs (e.g. from `Lurk.VM.prove`)
+  let unblindedLurk ← unwrap! "prove unblinded arith" (Lurk.VM.prove pp1 arithExpr 200)
+  let unblindedCompRes ← compressProofIO pp1 unblindedLurk.proof
+  let rngBlind ← Nova.SeededRNG.fromOS
+  let (scheds, _) := sampleBlindingScheduleArray rngBlind traceArith.ckpts.size
+  let blindedLurk ← unwrap! "proveTraceWithBlinding arith"
+    (proveTraceWithBlinding pp1 traceArith (fun c => scheds.getD c Nova.BlindingSchedule.zero))
+  let bp := blindedLurk.proof
+  let zeroRi1Res ← compressProofIO pp1 { bp with snark := { bp.snark with ri1 := 0 } }
+  let zeroRi2Res ← compressProofIO pp1 { bp with snark := { bp.snark with ri2 := 0 } }
+  let zeroRW1Res ← compressProofIO pp1
+    { bp with snark := { bp.snark with rW1 := { bp.snark.rW1 with rW := 0 } } }
+  let zeroLW2Res ← compressProofIO pp1
+    { bp with snark := { bp.snark with l_w2 := { bp.snark.l_w2 with rW := 0 } } }
+  let goodCompIO ← unwrap! "compressProofIO blinded arith" (← compressProofIO pp1 bp)
+  expect failed "LurkCompressed/aud41-compressProofIO-rejects-unblinded-accepts-blinded"
+    (!unblindedCompRes.isOk &&
+     !zeroRi1Res.isOk && !zeroRi2Res.isOk && !zeroRW1Res.isOk && !zeroLW2Res.isOk &&
+     (verifyCompressedClaimChecked pp1 goodCompIO arithExpr (numV 37)).isOk)
+
+  -- 9. AUD-42 regression: `numCycles >= UInt64.size` rejected by compressProof/IO and all verifiers
+  let pHuge := { pArith with numCycles := UInt64.size }
+  let pHugeShift := { pArith with numCycles := UInt64.size + pArith.numCycles }
+  let errHuge := { errRep.proof with numCycles := UInt64.size }
+  let lurkHuge : LurkProof := {
+    bp with
+    numCycles := UInt64.size
+    snark := { bp.snark with i := UInt64.size }
+  }
+  let compIOHugeRes ← compressProofIO pp1 lurkHuge
+  expect failed "LurkCompressed/aud42-rejects-numCycles-ge-UInt64-size"
+    (!pHuge.verify pp1 && !pHugeShift.verify pp1 &&
+     !verifyCompressedClaim pp1 pHuge arithExpr (numV 37) &&
+     !verifyCompressedClaim pp1 pHugeShift arithExpr (numV 37) &&
+     !(verifyCompressedClaimChecked pp1 pHuge arithExpr (numV 37)).isOk &&
+     !(verifyCompressedClaimChecked pp1 pHugeShift arithExpr (numV 37)).isOk &&
+     !verifyCompressedErrorClaim pp1 errHuge errExpr &&
+     !(verifyCompressedErrorClaimChecked pp1 errHuge errExpr).isOk &&
+     !(compressProof pp1 lurkHuge).isOk &&
+     !compIOHugeRes.isOk)
+
   let numFailed ← failed.get
   IO.println s!"Tests.LurkCompressed: {if numFailed == 0 then "ALL PASSED" else s!"{numFailed} FAILED"}"
   return numFailed

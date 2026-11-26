@@ -43,7 +43,7 @@ theorem lurkStep_setup_isValidForCompression {pp : Lurk.Nova.PublicParams 6 Stor
     (h : Lurk.VM.setup = .ok pp) :
     pp.isValidForCompression = true :=
   Lurk.Nova.PublicParams.setupWithAdvice_isValidForCompression
-    (lurkStepCircuit_lawful (fun _ => none) commOracle_empty_wf) h
+    (lurkStepCircuit_lawful (fun _ => none) commOracle_empty_wf) (by decide) h
 
 /-- Successful `Lurk.VM.setupWithRC rc` produces compression-valid parameters
 (`pp.isValidForCompression = true`). -/
@@ -56,7 +56,7 @@ theorem lurkMultiStep_setupWithRC_isValidForCompression {rc : Nat}
   · simp [hrc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   · simp only [hrc, Bool.false_eq_true, ↓reduceIte] at h
     exact Lurk.Nova.PublicParams.setupWithAdvice_isValidForCompression
-      (lurkMultiStepCircuit_lawful (fun _ => none) commOracle_empty_wf rc) h
+      (lurkMultiStepCircuit_lawful (fun _ => none) commOracle_empty_wf rc) (by decide) h
 
 end CompressionSetup
 
@@ -198,22 +198,25 @@ private theorem verifyCompressedClaim_unpack {pp : Lurk.Nova.PublicParams 6 Stor
     proof.snark.verify pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) =
       .ok (encodeTerminalState v) := by
   unfold Lurk.VM.verifyCompressedClaim at h
-  cases h1 : expr.isWellFormed <;> simp [h1] at h
-  cases h2 : expr.hasShortSyms <;> simp [h2] at h
-  cases h3 : v.isWellFormed <;> simp [h3] at h
-  cases h4 : v.hasShortSyms <;> simp [h4] at h
-  rcases h with ⟨⟨hz0, hzOut⟩, hver⟩
-  cases hsn : proof.snark.verify pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) with
-  | error _ => rw [hsn] at hver; cases hver
-  | ok zi =>
-    rw [hsn] at hver
-    have hzi : zi = encodeTerminalState v := beq_iff_eq.mp hver
-    subst hzi
-    exact ⟨(expr_isWellFormed_eq_true_iff expr).mp h1,
-           (expr_hasShortSyms_eq_true_iff expr).mp h2,
-           (val_isWellFormed_eq_true_iff v).mp h3,
-           (val_hasShortSyms_eq_true_iff v).mp h4,
-           hz0, hzOut, rfl⟩
+  by_cases h0 : proof.numCycles ≥ UInt64.size
+  · simp [h0] at h
+  · simp only [h0, decide_false, Bool.false_or] at h
+    cases h1 : expr.isWellFormed <;> simp [h1] at h
+    cases h2 : expr.hasShortSyms <;> simp [h2] at h
+    cases h3 : v.isWellFormed <;> simp [h3] at h
+    cases h4 : v.hasShortSyms <;> simp [h4] at h
+    rcases h with ⟨⟨hz0, hzOut⟩, hver⟩
+    cases hsn : proof.snark.verify pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) with
+    | error _ => rw [hsn] at hver; cases hver
+    | ok zi =>
+      rw [hsn] at hver
+      have hzi : zi = encodeTerminalState v := beq_iff_eq.mp hver
+      subst hzi
+      exact ⟨(expr_isWellFormed_eq_true_iff expr).mp h1,
+             (expr_hasShortSyms_eq_true_iff expr).mp h2,
+             (val_isWellFormed_eq_true_iff v).mp h3,
+             (val_hasShortSyms_eq_true_iff v).mp h4,
+             hz0, hzOut, rfl⟩
 
 private theorem verifyCompressedClaimChecked_unpack {pp : Lurk.Nova.PublicParams 6 Store}
     {proof : LurkCompressedProof} {expr : Lang.Expr} {v : Lang.Val}
@@ -225,38 +228,41 @@ private theorem verifyCompressedClaimChecked_unpack {pp : Lurk.Nova.PublicParams
     proof.snark.verifyChecked pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) =
       .ok (encodeTerminalState v) := by
   unfold Lurk.VM.verifyCompressedClaimChecked at h
-  cases h1 : expr.isWellFormed
-  · simp [h1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-  · simp only [h1, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    cases h2 : expr.hasShortSyms
-    · simp [h2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-    · simp only [h2, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-      cases h3 : v.isWellFormed
-      · simp [h3, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-      · simp only [h3, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-        cases h4 : v.hasShortSyms
-        · simp [h4, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-        · simp only [h4, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-          cases h5 : (proof.z0 == Lang.encodeState (Lang.State.init expr))
-          · simp [h5, bne, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-          · simp only [h5, bne, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-            cases h6 : (proof.zOut == encodeTerminalState v)
-            · simp [h6, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-            · simp only [h6, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
-              cases hsn : proof.snark.verifyChecked pp proof.numCycles
-                  (Lang.encodeState (Lang.State.init expr)) with
-              | error e => rw [hsn] at h; cases h
-              | ok zi =>
-                rw [hsn] at h
-                cases h7 : (zi == encodeTerminalState v)
-                · simp [h7, throw, throwThe, MonadExceptOf.throw] at h
-                · have hzi : zi = encodeTerminalState v := beq_iff_eq.mp h7
-                  subst hzi
-                  exact ⟨(expr_isWellFormed_eq_true_iff expr).mp h1,
-                         (expr_hasShortSyms_eq_true_iff expr).mp h2,
-                         (val_isWellFormed_eq_true_iff v).mp h3,
-                         (val_hasShortSyms_eq_true_iff v).mp h4,
-                         beq_iff_eq.mp h5, beq_iff_eq.mp h6, rfl⟩
+  by_cases h0 : proof.numCycles ≥ UInt64.size
+  · simp [h0, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+  · simp only [h0, ↓reduceIte] at h
+    cases h1 : expr.isWellFormed
+    · simp [h1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    · simp only [h1, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases h2 : expr.hasShortSyms
+      · simp [h2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      · simp only [h2, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        cases h3 : v.isWellFormed
+        · simp [h3, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+        · simp only [h3, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+          cases h4 : v.hasShortSyms
+          · simp [h4, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+          · simp only [h4, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            cases h5 : (proof.z0 == Lang.encodeState (Lang.State.init expr))
+            · simp [h5, bne, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+            · simp only [h5, bne, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              cases h6 : (proof.zOut == encodeTerminalState v)
+              · simp [h6, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+              · simp only [h6, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
+                cases hsn : proof.snark.verifyChecked pp proof.numCycles
+                    (Lang.encodeState (Lang.State.init expr)) with
+                | error e => rw [hsn] at h; cases h
+                | ok zi =>
+                  rw [hsn] at h
+                  cases h7 : (zi == encodeTerminalState v)
+                  · simp [h7, throw, throwThe, MonadExceptOf.throw] at h
+                  · have hzi : zi = encodeTerminalState v := beq_iff_eq.mp h7
+                    subst hzi
+                    exact ⟨(expr_isWellFormed_eq_true_iff expr).mp h1,
+                           (expr_hasShortSyms_eq_true_iff expr).mp h2,
+                           (val_isWellFormed_eq_true_iff v).mp h3,
+                           (val_hasShortSyms_eq_true_iff v).mp h4,
+                           beq_iff_eq.mp h5, beq_iff_eq.mp h6, rfl⟩
 
 private theorem verifyCompressedErrorClaim_unpack {pp : Lurk.Nova.PublicParams 6 Store}
     {proof : LurkCompressedProof} {expr : Lang.Expr}
@@ -267,18 +273,21 @@ private theorem verifyCompressedErrorClaim_unpack {pp : Lurk.Nova.PublicParams 6
     proof.snark.verify pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) =
       .ok (Lang.encodeState Lang.State.errorState) := by
   unfold Lurk.VM.verifyCompressedErrorClaim at h
-  cases h1 : expr.isWellFormed <;> simp [h1] at h
-  cases h2 : expr.hasShortSyms <;> simp [h2] at h
-  rcases h with ⟨⟨hz0, hzOut⟩, hver⟩
-  cases hsn : proof.snark.verify pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) with
-  | error _ => rw [hsn] at hver; cases hver
-  | ok zi =>
-    rw [hsn] at hver
-    have hzi : zi = Lang.encodeState Lang.State.errorState := beq_iff_eq.mp hver
-    subst hzi
-    exact ⟨(expr_isWellFormed_eq_true_iff expr).mp h1,
-           (expr_hasShortSyms_eq_true_iff expr).mp h2,
-           hz0, hzOut, rfl⟩
+  by_cases h0 : proof.numCycles ≥ UInt64.size
+  · simp [h0] at h
+  · simp only [h0, decide_false, Bool.false_or] at h
+    cases h1 : expr.isWellFormed <;> simp [h1] at h
+    cases h2 : expr.hasShortSyms <;> simp [h2] at h
+    rcases h with ⟨⟨hz0, hzOut⟩, hver⟩
+    cases hsn : proof.snark.verify pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) with
+    | error _ => rw [hsn] at hver; cases hver
+    | ok zi =>
+      rw [hsn] at hver
+      have hzi : zi = Lang.encodeState Lang.State.errorState := beq_iff_eq.mp hver
+      subst hzi
+      exact ⟨(expr_isWellFormed_eq_true_iff expr).mp h1,
+             (expr_hasShortSyms_eq_true_iff expr).mp h2,
+             hz0, hzOut, rfl⟩
 
 private theorem verifyCompressedErrorClaimChecked_unpack {pp : Lurk.Nova.PublicParams 6 Store}
     {proof : LurkCompressedProof} {expr : Lang.Expr}
@@ -289,30 +298,33 @@ private theorem verifyCompressedErrorClaimChecked_unpack {pp : Lurk.Nova.PublicP
     proof.snark.verifyChecked pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) =
       .ok (Lang.encodeState Lang.State.errorState) := by
   unfold Lurk.VM.verifyCompressedErrorClaimChecked at h
-  cases h1 : expr.isWellFormed
-  · simp [h1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-  · simp only [h1, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    cases h2 : expr.hasShortSyms
-    · simp [h2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-    · simp only [h2, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-      cases h3 : (proof.z0 == Lang.encodeState (Lang.State.init expr))
-      · simp [h3, bne, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-      · simp only [h3, bne, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-        cases h4 : (proof.zOut == Lang.encodeState Lang.State.errorState)
-        · simp [h4, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-        · simp only [h4, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
-          cases hsn : proof.snark.verifyChecked pp proof.numCycles
-              (Lang.encodeState (Lang.State.init expr)) with
-          | error e => rw [hsn] at h; cases h
-          | ok zi =>
-            rw [hsn] at h
-            cases h5 : (zi == Lang.encodeState Lang.State.errorState)
-            · simp [h5, throw, throwThe, MonadExceptOf.throw] at h
-            · have hzi : zi = Lang.encodeState Lang.State.errorState := beq_iff_eq.mp h5
-              subst hzi
-              exact ⟨(expr_isWellFormed_eq_true_iff expr).mp h1,
-                     (expr_hasShortSyms_eq_true_iff expr).mp h2,
-                     beq_iff_eq.mp h3, beq_iff_eq.mp h4, rfl⟩
+  by_cases h0 : proof.numCycles ≥ UInt64.size
+  · simp [h0, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+  · simp only [h0, ↓reduceIte] at h
+    cases h1 : expr.isWellFormed
+    · simp [h1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    · simp only [h1, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases h2 : expr.hasShortSyms
+      · simp [h2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      · simp only [h2, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        cases h3 : (proof.z0 == Lang.encodeState (Lang.State.init expr))
+        · simp [h3, bne, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+        · simp only [h3, bne, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+          cases h4 : (proof.zOut == Lang.encodeState Lang.State.errorState)
+          · simp [h4, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+          · simp only [h4, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
+            cases hsn : proof.snark.verifyChecked pp proof.numCycles
+                (Lang.encodeState (Lang.State.init expr)) with
+            | error e => rw [hsn] at h; cases h
+            | ok zi =>
+              rw [hsn] at h
+              cases h5 : (zi == Lang.encodeState Lang.State.errorState)
+              · simp [h5, throw, throwThe, MonadExceptOf.throw] at h
+              · have hzi : zi = Lang.encodeState Lang.State.errorState := beq_iff_eq.mp h5
+                subst hzi
+                exact ⟨(expr_isWellFormed_eq_true_iff expr).mp h1,
+                       (expr_hasShortSyms_eq_true_iff expr).mp h2,
+                       beq_iff_eq.mp h3, beq_iff_eq.mp h4, rfl⟩
 
 private theorem contIsInner_ne_terminal {k : Lang.Cont} (h : LurkProofs.Lang.ContIsInner k) :
     k ≠ .terminal := by
@@ -818,6 +830,7 @@ private theorem compressProof_of_ok {pp : PublicParams 6 Store}
     {z0 zOut : Vector VestaFp 6} {numCycles : Nat} {rand : CompressRandomness}
     (hSteps : recSnark.i = numCycles)
     (hZi : recSnark.zi = zOut)
+    (hCycles : numCycles < UInt64.size)
     (hProve : CompressedSNARK.prove pp recSnark rand = .ok csSnark) :
     let recProof : LurkProof := { snark := recSnark, z0, zOut, numCycles }
     let compProof : LurkCompressedProof := { snark := csSnark, z0, zOut, numCycles }
@@ -826,12 +839,14 @@ private theorem compressProof_of_ok {pp : PublicParams 6 Store}
   unfold Lurk.VM.compressProof
   have hbeqI : (recSnark.i == numCycles) = true := beq_iff_eq.mpr hSteps
   have hbeqZi : (recSnark.zi == zOut) = true := beq_iff_eq.mpr hZi
+  have hNotGe : ¬ numCycles ≥ UInt64.size := Nat.not_le.mpr hCycles
   dsimp only [recProof, compProof]
-  simp only [bne, hbeqI, hbeqZi, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hProve]
+  simp only [bne, hbeqI, hbeqZi, hNotGe, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hProve]
   rfl
 
 private theorem verifyCompressedClaim_of_snark_ok {pp : PublicParams 6 Store}
     {snark : CompressedSNARK 6} {numCycles : Nat} {expr : Lang.Expr} {v : Lang.Val}
+    (hCycles : numCycles < UInt64.size)
     (heWF : Lang.Expr.WellFormed expr) (heSS : Expr.ShortSyms expr)
     (hvWF : Lang.Val.WellFormed v) (hvSS : Val.ShortSyms v)
     (hver : snark.verify pp numCycles (Lang.encodeState (Lang.State.init expr)) =
@@ -847,6 +862,7 @@ private theorem verifyCompressedClaim_of_snark_ok {pp : PublicParams 6 Store}
     Lurk.VM.verifyCompressedClaim pp proof expr v = true ∧
     Lurk.VM.verifyCompressedClaimChecked pp proof expr v = .ok () := by
   intro proof
+  have hNotGe : ¬ proof.numCycles ≥ UInt64.size := Nat.not_le.mpr hCycles
   have heWFB : expr.isWellFormed = true := (expr_isWellFormed_eq_true_iff expr).mpr heWF
   have heSSB : expr.hasShortSyms = true := (expr_hasShortSyms_eq_true_iff expr).mpr heSS
   have hvWFB : v.isWellFormed = true := (val_isWellFormed_eq_true_iff v).mpr hvWF
@@ -856,14 +872,14 @@ private theorem verifyCompressedClaim_of_snark_ok {pp : PublicParams 6 Store}
   have hbeqOut' : (encodeTerminalState v == encodeTerminalState v) = true := beq_self_eq_true _
   constructor
   · unfold Lurk.VM.verifyCompressedClaim
-    simp only [heWFB, heSSB, hvWFB, hvSSB, Bool.not_true, Bool.false_or, Bool.false_eq_true,
-      ↓reduceIte, bne, hbeq0, hbeqOut]
+    simp only [hNotGe, decide_false, heWFB, heSSB, hvWFB, hvSSB, Bool.not_true, Bool.false_or,
+      Bool.false_eq_true, ↓reduceIte, bne, hbeq0, hbeqOut]
     change (match snark.verify pp numCycles (Lang.encodeState (Lang.State.init expr)) with
       | .ok zi => zi == encodeTerminalState v | .error _ => false) = true
     rw [hver]
     exact hbeqOut'
   · unfold Lurk.VM.verifyCompressedClaimChecked
-    simp only [heWFB, heSSB, hvWFB, hvSSB, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+    simp only [hNotGe, heWFB, heSSB, hvWFB, hvSSB, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
       bne, hbeq0, hbeqOut, bind, Except.bind]
     have hsn : proof.snark.verifyChecked pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) =
         Except.ok (encodeTerminalState v) := hverChk
@@ -872,6 +888,7 @@ private theorem verifyCompressedClaim_of_snark_ok {pp : PublicParams 6 Store}
 
 private theorem verifyCompressedErrorClaim_of_snark_ok {pp : PublicParams 6 Store}
     {snark : CompressedSNARK 6} {numCycles : Nat} {expr : Lang.Expr}
+    (hCycles : numCycles < UInt64.size)
     (heWF : Lang.Expr.WellFormed expr) (heSS : Expr.ShortSyms expr)
     (hver : snark.verify pp numCycles (Lang.encodeState (Lang.State.init expr)) =
       .ok (Lang.encodeState Lang.State.errorState))
@@ -886,6 +903,7 @@ private theorem verifyCompressedErrorClaim_of_snark_ok {pp : PublicParams 6 Stor
     Lurk.VM.verifyCompressedErrorClaim pp proof expr = true ∧
     Lurk.VM.verifyCompressedErrorClaimChecked pp proof expr = .ok () := by
   intro proof
+  have hNotGe : ¬ proof.numCycles ≥ UInt64.size := Nat.not_le.mpr hCycles
   have heWFB : expr.isWellFormed = true := (expr_isWellFormed_eq_true_iff expr).mpr heWF
   have heSSB : expr.hasShortSyms = true := (expr_hasShortSyms_eq_true_iff expr).mpr heSS
   have hbeq0 : (proof.z0 == Lang.encodeState (Lang.State.init expr)) = true := beq_self_eq_true _
@@ -894,14 +912,14 @@ private theorem verifyCompressedErrorClaim_of_snark_ok {pp : PublicParams 6 Stor
     beq_self_eq_true _
   constructor
   · unfold Lurk.VM.verifyCompressedErrorClaim
-    simp only [heWFB, heSSB, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte,
-      bne, hbeq0, hbeqOut]
+    simp only [hNotGe, decide_false, heWFB, heSSB, Bool.not_true, Bool.false_or, Bool.false_eq_true,
+      ↓reduceIte, bne, hbeq0, hbeqOut]
     change (match snark.verify pp numCycles (Lang.encodeState (Lang.State.init expr)) with
       | .ok zi => zi == Lang.encodeState Lang.State.errorState | .error _ => false) = true
     rw [hver]
     exact hbeqOut'
   · unfold Lurk.VM.verifyCompressedErrorClaimChecked
-    simp only [heWFB, heSSB, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+    simp only [hNotGe, heWFB, heSSB, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
       bne, hbeq0, hbeqOut, bind, Except.bind]
     have hsn : proof.snark.verifyChecked pp proof.numCycles (Lang.encodeState (Lang.State.init expr)) =
         Except.ok (Lang.encodeState Lang.State.errorState) := hverChk
@@ -1052,6 +1070,7 @@ theorem lurkMultiStep_verifyCompressedClaim_complete (rc : Nat)
     (hready : ∀ j, j ≤ extraSteps → ∀ (k : Nat) (st' : Lang.State), k < rc →
       Lang.CEK.Steps co k (st j) st' → StepStoreReady (advs j) co st')
     (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (hCycles : extraSteps + 1 < UInt64.size)
     (rand : CompressRandomness)
     (hrand : CompressRandomness.ValidFor rand pp.shapePrimary pp.shapeSecondary) :
     ∃ (recProof : LurkProof) (proof : LurkCompressedProof),
@@ -1069,8 +1088,8 @@ theorem lurkMultiStep_verifyCompressedClaim_complete (rc : Nat)
       co hCoWF st advs blinds extraSteps hwf hss hsteps hNoEq hready hNoWrap rand hrand
   rw [hst0] at hRecOk hver hverChk
   rw [hstEnd] at hRecZi hver hverChk
-  have hCompress := compressProof_of_ok (z0 := Lang.encodeState (Lang.State.init expr)) hSteps hRecZi hCompOk
-  have ⟨hv1, hv2⟩ := verifyCompressedClaim_of_snark_ok heWF heSS hvWF hvSS hver hverChk
+  have hCompress := compressProof_of_ok (z0 := Lang.encodeState (Lang.State.init expr)) hSteps hRecZi hCycles hCompOk
+  have ⟨hv1, hv2⟩ := verifyCompressedClaim_of_snark_ok hCycles heWF heSS hvWF hvSS hver hverChk
   exact ⟨⟨recSnark, Lang.encodeState (Lang.State.init expr), encodeTerminalState v, extraSteps + 1⟩,
     ⟨csSnark, Lang.encodeState (Lang.State.init expr), encodeTerminalState v, extraSteps + 1⟩,
     hRecOk, hCompress, rfl, rfl, rfl, hv1, hv2⟩
@@ -1107,6 +1126,7 @@ theorem lurkMultiStep_verifyCompressedClaimChecked_complete (rc : Nat)
     (hready : ∀ j, j ≤ extraSteps → ∀ (k : Nat) (st' : Lang.State), k < rc →
       Lang.CEK.Steps co k (st j) st' → StepStoreReady (advs j) co st')
     (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (hCycles : extraSteps + 1 < UInt64.size)
     (rand : CompressRandomness)
     (hrand : CompressRandomness.ValidFor rand pp.shapePrimary pp.shapeSecondary) :
     ∃ (recProof : LurkProof) (proof : LurkCompressedProof),
@@ -1121,7 +1141,7 @@ theorem lurkMultiStep_verifyCompressedClaimChecked_complete (rc : Nat)
     lurkMultiStep_verifyCompressedClaim_complete rc hComp hCompPP
       hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2 hUPallas hUVesta
       co hCoWF heWF heSS hvWF hvSS st advs blinds extraSteps hst0 hstEnd
-      hwf hss hsteps hNoEq hready hNoWrap rand hrand
+      hwf hss hsteps hNoEq hready hNoWrap hCycles rand hrand
   exact ⟨recProof, proof, h1, h2, h3, h4, h5, h6⟩
 
 /-- **End-to-End Lurk-in-Nova `verifyCompressedErrorClaim` / `verifyCompressedErrorClaimChecked`
@@ -1156,6 +1176,7 @@ theorem lurkMultiStep_verifyCompressedErrorClaim_complete (rc : Nat)
     (hready : ∀ j, j ≤ extraSteps → ∀ (k : Nat) (st' : Lang.State), k < rc →
       Lang.CEK.Steps co k (st j) st' → StepStoreReady (advs j) co st')
     (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (hCycles : extraSteps + 1 < UInt64.size)
     (rand : CompressRandomness)
     (hrand : CompressRandomness.ValidFor rand pp.shapePrimary pp.shapeSecondary) :
     ∃ (recProof : LurkProof) (proof : LurkCompressedProof),
@@ -1173,8 +1194,8 @@ theorem lurkMultiStep_verifyCompressedErrorClaim_complete (rc : Nat)
       co hCoWF st advs blinds extraSteps hwf hss hsteps hNoEq hready hNoWrap rand hrand
   rw [hst0] at hRecOk hver hverChk
   rw [hstEnd] at hRecZi hver hverChk
-  have hCompress := compressProof_of_ok (z0 := Lang.encodeState (Lang.State.init expr)) hSteps hRecZi hCompOk
-  have ⟨hv1, hv2⟩ := verifyCompressedErrorClaim_of_snark_ok heWF heSS hver hverChk
+  have hCompress := compressProof_of_ok (z0 := Lang.encodeState (Lang.State.init expr)) hSteps hRecZi hCycles hCompOk
+  have ⟨hv1, hv2⟩ := verifyCompressedErrorClaim_of_snark_ok hCycles heWF heSS hver hverChk
   exact ⟨⟨recSnark, Lang.encodeState (Lang.State.init expr), Lang.encodeState Lang.State.errorState,
       extraSteps + 1⟩,
     ⟨csSnark, Lang.encodeState (Lang.State.init expr), Lang.encodeState Lang.State.errorState,
@@ -1212,6 +1233,7 @@ theorem lurkMultiStep_verifyCompressedErrorClaimChecked_complete (rc : Nat)
     (hready : ∀ j, j ≤ extraSteps → ∀ (k : Nat) (st' : Lang.State), k < rc →
       Lang.CEK.Steps co k (st j) st' → StepStoreReady (advs j) co st')
     (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (hCycles : extraSteps + 1 < UInt64.size)
     (rand : CompressRandomness)
     (hrand : CompressRandomness.ValidFor rand pp.shapePrimary pp.shapeSecondary) :
     ∃ (recProof : LurkProof) (proof : LurkCompressedProof),
@@ -1226,7 +1248,7 @@ theorem lurkMultiStep_verifyCompressedErrorClaimChecked_complete (rc : Nat)
     lurkMultiStep_verifyCompressedErrorClaim_complete rc hComp hCompPP
       hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2 hUPallas hUVesta
       co hCoWF heWF heSS st advs blinds extraSteps hst0 hstEnd
-      hwf hss hsteps hNoEq hready hNoWrap rand hrand
+      hwf hss hsteps hNoEq hready hNoWrap hCycles rand hrand
   exact ⟨recProof, proof, h1, h2, h3, h4, h5, h6⟩
 
 /-- **End-to-End Lurk-in-Nova `verifyCompressedClaim` / `verifyCompressedClaimChecked` Completeness
@@ -1261,6 +1283,7 @@ theorem lurkStep_verifyCompressedClaim_complete
     (hNoEq : ∀ j, j ≤ extraSteps → ¬ HasLane1Collision (eqStepQueries (st j)))
     (hready : ∀ j, j ≤ extraSteps → StepStoreReady (advs j) co (st j))
     (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (hCycles : extraSteps + 1 < UInt64.size)
     (rand : CompressRandomness)
     (hrand : CompressRandomness.ValidFor rand pp.shapePrimary pp.shapeSecondary) :
     ∃ (recProof : LurkProof) (proof : LurkCompressedProof),
@@ -1278,8 +1301,8 @@ theorem lurkStep_verifyCompressedClaim_complete
       co hCoWF st advs blinds extraSteps hwf hss hstep hNoEq hready hNoWrap rand hrand
   rw [hst0] at hRecOk hver hverChk
   rw [hstEnd] at hRecZi hver hverChk
-  have hCompress := compressProof_of_ok (z0 := Lang.encodeState (Lang.State.init expr)) hSteps hRecZi hCompOk
-  have ⟨hv1, hv2⟩ := verifyCompressedClaim_of_snark_ok heWF heSS hvWF hvSS hver hverChk
+  have hCompress := compressProof_of_ok (z0 := Lang.encodeState (Lang.State.init expr)) hSteps hRecZi hCycles hCompOk
+  have ⟨hv1, hv2⟩ := verifyCompressedClaim_of_snark_ok hCycles heWF heSS hvWF hvSS hver hverChk
   exact ⟨⟨recSnark, Lang.encodeState (Lang.State.init expr), encodeTerminalState v, extraSteps + 1⟩,
     ⟨csSnark, Lang.encodeState (Lang.State.init expr), encodeTerminalState v, extraSteps + 1⟩,
     hRecOk, hCompress, rfl, rfl, rfl, hv1, hv2⟩
@@ -1315,6 +1338,7 @@ theorem lurkStep_verifyCompressedClaimChecked_complete
     (hNoEq : ∀ j, j ≤ extraSteps → ¬ HasLane1Collision (eqStepQueries (st j)))
     (hready : ∀ j, j ≤ extraSteps → StepStoreReady (advs j) co (st j))
     (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (hCycles : extraSteps + 1 < UInt64.size)
     (rand : CompressRandomness)
     (hrand : CompressRandomness.ValidFor rand pp.shapePrimary pp.shapeSecondary) :
     ∃ (recProof : LurkProof) (proof : LurkCompressedProof),
@@ -1329,7 +1353,7 @@ theorem lurkStep_verifyCompressedClaimChecked_complete
     lurkStep_verifyCompressedClaim_complete hComp hCompPP
       hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2 hUPallas hUVesta
       co hCoWF heWF heSS hvWF hvSS st advs blinds extraSteps hst0 hstEnd
-      hwf hss hstep hNoEq hready hNoWrap rand hrand
+      hwf hss hstep hNoEq hready hNoWrap hCycles rand hrand
   exact ⟨recProof, proof, h1, h2, h3, h4, h5, h6⟩
 
 /-- **End-to-End Lurk-in-Nova `verifyCompressedErrorClaim` / `verifyCompressedErrorClaimChecked`
@@ -1363,6 +1387,7 @@ theorem lurkStep_verifyCompressedErrorClaim_complete
     (hNoEq : ∀ j, j ≤ extraSteps → ¬ HasLane1Collision (eqStepQueries (st j)))
     (hready : ∀ j, j ≤ extraSteps → StepStoreReady (advs j) co (st j))
     (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (hCycles : extraSteps + 1 < UInt64.size)
     (rand : CompressRandomness)
     (hrand : CompressRandomness.ValidFor rand pp.shapePrimary pp.shapeSecondary) :
     ∃ (recProof : LurkProof) (proof : LurkCompressedProof),
@@ -1380,8 +1405,8 @@ theorem lurkStep_verifyCompressedErrorClaim_complete
       co hCoWF st advs blinds extraSteps hwf hss hstep hNoEq hready hNoWrap rand hrand
   rw [hst0] at hRecOk hver hverChk
   rw [hstEnd] at hRecZi hver hverChk
-  have hCompress := compressProof_of_ok (z0 := Lang.encodeState (Lang.State.init expr)) hSteps hRecZi hCompOk
-  have ⟨hv1, hv2⟩ := verifyCompressedErrorClaim_of_snark_ok heWF heSS hver hverChk
+  have hCompress := compressProof_of_ok (z0 := Lang.encodeState (Lang.State.init expr)) hSteps hRecZi hCycles hCompOk
+  have ⟨hv1, hv2⟩ := verifyCompressedErrorClaim_of_snark_ok hCycles heWF heSS hver hverChk
   exact ⟨⟨recSnark, Lang.encodeState (Lang.State.init expr), Lang.encodeState Lang.State.errorState,
       extraSteps + 1⟩,
     ⟨csSnark, Lang.encodeState (Lang.State.init expr), Lang.encodeState Lang.State.errorState,
@@ -1418,6 +1443,7 @@ theorem lurkStep_verifyCompressedErrorClaimChecked_complete
     (hNoEq : ∀ j, j ≤ extraSteps → ¬ HasLane1Collision (eqStepQueries (st j)))
     (hready : ∀ j, j ≤ extraSteps → StepStoreReady (advs j) co (st j))
     (hNoWrap : (extraSteps + 1) * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (hCycles : extraSteps + 1 < UInt64.size)
     (rand : CompressRandomness)
     (hrand : CompressRandomness.ValidFor rand pp.shapePrimary pp.shapeSecondary) :
     ∃ (recProof : LurkProof) (proof : LurkCompressedProof),
@@ -1432,7 +1458,7 @@ theorem lurkStep_verifyCompressedErrorClaimChecked_complete
     lurkStep_verifyCompressedErrorClaim_complete hComp hCompPP
       hGens1 hH1 hUS1 hOrd1 hGens2 hH2 hUS2 hOrd2 hUPallas hUVesta
       co hCoWF heWF heSS st advs blinds extraSteps hst0 hstEnd
-      hwf hss hstep hNoEq hready hNoWrap rand hrand
+      hwf hss hstep hNoEq hready hNoWrap hCycles rand hrand
   exact ⟨recProof, proof, h1, h2, h3, h4, h5, h6⟩
 
 end CompressedCompleteness

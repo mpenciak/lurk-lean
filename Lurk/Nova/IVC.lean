@@ -90,10 +90,12 @@ def isValid {arity : Nat} {UserH : Type} (pp : PublicParams arity UserH) : Bool 
   pp.ckSecondary.isValidPackedBases &&
   pp.digest == computePPDigest arity pp.shapePrimary pp.shapeSecondary pp.ckPrimary pp.ckSecondary
 
-/-- Check that `pp` is valid for IVC (`pp.isValid`) AND both commitment keys have power-of-two
-size `≥ ipaKeySize` required by Spartan/IPA `CompressedSNARK` (D80). -/
+/-- Check that `pp` is valid for IVC (`pp.isValid`), `arity < 2^32` (matching
+`CompressedSNARK.toBytes`'s `UInt32` arity header, `AUD-42`), AND both commitment keys have
+power-of-two size `≥ ipaKeySize` required by Spartan/IPA `CompressedSNARK` (D80). -/
 def isValidForCompression {arity : Nat} {UserH : Type} (pp : PublicParams arity UserH) : Bool :=
   pp.isValid &&
+  arity < UInt32.size &&
   pp.ckPrimary.gens.size >= pp.shapePrimary.ipaKeySize &&
   pp.ckSecondary.gens.size >= pp.shapeSecondary.ipaKeySize
 
