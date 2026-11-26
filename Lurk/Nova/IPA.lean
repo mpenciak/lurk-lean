@@ -277,15 +277,16 @@ termination_by k - j
     throw s!"{side}.IPA.prove: ck.h is not on curve"
   let tr1 := ops.absorbPoint tr "ipa_U" U
   let tr2 := ops.absorbPoint tr1 "ipa_C" C
-  let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-  let (w, tr4) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+  let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+  let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+  let (w, tr5) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
   if w == 0 then
     throw s!"{side}.IPA.prove: squeezed zero generator scaling w"
   let uScaled := ops.jacToAffine (ops.affineScalarMul U w)
   let b := EqPoly.evals rPoint
   let g := gens.extract 0 bigK
-  let (ls, rs, aFinal, bFinal, gFinal, rAFinal, tr5) ←
-    proveRoundsLoop ops uScaled ckH rand k 0 tr4 a b g rA
+  let (ls, rs, aFinal, bFinal, gFinal, rAFinal, tr6) ←
+    proveRoundsLoop ops uScaled ckH rand k 0 tr5 a b g rA
       (Array.emptyWithCapacity k) (Array.emptyWithCapacity k)
   if ha : 0 < aFinal.size then
     if hb : 0 < bFinal.size then
@@ -296,11 +297,11 @@ termination_by k - j
         let g0PlusB0U := ops.jacToAffine (ops.jacAdd (ops.affineToJac g0) (ops.affineScalarMul uScaled b0))
         let rSchnorr := ops.jacToAffine
           (ops.jacAdd (ops.affineScalarMul g0PlusB0U rand.schnorrD) (ops.affineScalarMul ckH rand.schnorrS))
-        let tr6 := ops.absorbPoint tr5 "ipa_schnorr" rSchnorr
-        let (c, tr7) := TranscriptField.squeeze tr6 "ipa_schnorr"
+        let tr7 := ops.absorbPoint tr6 "ipa_schnorr" rSchnorr
+        let (c, tr8) := TranscriptField.squeeze tr7 "ipa_schnorr"
         let z1 := c * a0 + rand.schnorrD
         let z2 := c * rAFinal + rand.schnorrS
-        pure ({ L := ls, R := rs, rSchnorr, z1, z2 }, tr7)
+        pure ({ L := ls, R := rs, rSchnorr, z1, z2 }, tr8)
       else
         throw s!"{side}.IPA.prove: empty generator vector after folding"
     else
@@ -331,20 +332,21 @@ termination_by ls.size - j
 /-- Replay the complete IPA Fiat-Shamir transcript and return `(w, us, c, tr')`. -/
 @[specialize] def replayVerifyTranscript {Affine Scalar : Type} [TranscriptField Scalar]
     (absorbPoint : ByteTranscript → String → Affine → ByteTranscript)
-    (side : String) (tr : ByteTranscript) (U C : Affine) (vEval : Scalar)
+    (side : String) (tr : ByteTranscript) (U C : Affine) (rPoint : Array Scalar) (vEval : Scalar)
     (proof : IPAProof Affine Scalar) :
     Except String (Scalar × Array Scalar × Scalar × ByteTranscript) := do
   let tr1 := absorbPoint tr "ipa_U" U
   let tr2 := absorbPoint tr1 "ipa_C" C
-  let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-  let (w, tr4) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+  let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+  let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+  let (w, tr5) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
   if w == 0 then
     throw s!"{side}.IPA.verify: squeezed zero generator scaling w"
-  let (us, tr5) ← replayRoundsLoop absorbPoint side proof.L proof.R 0 tr4
+  let (us, tr6) ← replayRoundsLoop absorbPoint side proof.L proof.R 0 tr5
     (Array.emptyWithCapacity proof.L.size)
-  let tr6 := absorbPoint tr5 "ipa_schnorr" proof.rSchnorr
-  let (c, tr7) := TranscriptField.squeeze tr6 "ipa_schnorr"
-  pure (w, us, c, tr7)
+  let tr7 := absorbPoint tr6 "ipa_schnorr" proof.rSchnorr
+  let (c, tr8) := TranscriptField.squeeze tr7 "ipa_schnorr"
+  pure (w, us, c, tr8)
 
 /-- Accumulate `∑_{j=0}^{k-1} ([c * u_j^2] L_j + [c * uInv_j^2] R_j)` onto `acc`. -/
 @[specialize] def verifyLhsLoop {Affine Jacobian Scalar : Type} [PrimeField Scalar]
@@ -394,7 +396,7 @@ termination_by min ls.size (min rs.size (min us.size uInvs.size)) - j
     throw s!"{side}.IPA.verify: proof.L contains a point not on curve"
   if !proof.R.all ops.affineIsOnCurve then
     throw s!"{side}.IPA.verify: proof.R contains a point not on curve"
-  let (w, us, c, tr') ← replayVerifyTranscript ops.absorbPoint side tr U C vEval proof
+  let (w, us, c, tr') ← replayVerifyTranscript ops.absorbPoint side tr U C rPoint vEval proof
   let uInvs := batchInvert us
   let b0 := computeFinalB rPoint us uInvs
   let s' := foldGenScalars proof.z1 us uInvs

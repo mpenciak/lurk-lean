@@ -305,6 +305,31 @@ private def vestaBundle :
      isError (b.verify ck tr0 cNeg (rNeg.set! 0 (rNeg[0]! + 1)) vNeg proofNeg) &&
      isError (b.verify ck tr0 cNeg (rNeg.set! 3 (rNeg[3]! + 1)) vNeg proofNeg) &&
      isError (b.verify ck (ByteTranscript.init "wrong") cNeg rNeg vNeg proofNeg))
+
+  -- AUD-38 regression: hyperbola evaluation-point forgery (rPoint' ≠ rPoint with identical b_0)
+  let (_, usNeg, _, _) ← match IPACore.replayVerifyTranscript b.ops.absorbPoint b.name
+      tr0 b.deriveU cNeg rNeg vNeg proofNeg with
+    | .ok res => pure res
+    | .error e => throw (IO.userError s!"{b.name} AUD-38 replay failed: {e}")
+  let uInvsNeg := batchInvert usNeg
+  let f0 := uInvsNeg[0]! * (1 - rNeg[0]!) + usNeg[0]! * rNeg[0]!
+  let f1 := uInvsNeg[1]! * (1 - rNeg[1]!) + usNeg[1]! * rNeg[1]!
+  let r0Cand := rNeg[0]! + 1
+  let f0Cand := uInvsNeg[0]! * (1 - r0Cand) + usNeg[0]! * r0Cand
+  let (r0', f0') :=
+    if f0Cand == 0 then
+      let alt := rNeg[0]! + ((2 : Nat) : Scalar)
+      (alt, uInvsNeg[0]! * (1 - alt) + usNeg[0]! * alt)
+    else
+      (r0Cand, f0Cand)
+  let f1' := (f0 * f1) * f0'⁻¹
+  let r1' := (f1' - uInvsNeg[1]!) * (usNeg[1]! - uInvsNeg[1]!)⁻¹
+  let rForged := (rNeg.set! 0 r0').set! 1 r1'
+  expect s!"{b.name} (neg, AUD-38): hyperbola rPoint' forgery with equal b_0 rejected"
+    (rForged != rNeg &&
+     b.computeFinalB rForged usNeg uInvsNeg == b.computeFinalB rNeg usNeg uInvsNeg &&
+     MLE.eval aNeg rForged != vNeg &&
+     isError (b.verify ck tr0 cNeg rForged vNeg proofNeg))
   expect s!"{b.name} (neg): off-curve & non-canonical infinity points rejected everywhere"
     (isError (b.verify ck tr0 b.offCurve rNeg vNeg proofNeg) &&
      isError (b.verify ck tr0 b.nonCanonInf rNeg vNeg proofNeg) &&

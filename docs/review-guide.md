@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-156] Bind public instances in standalone IPA, RelaxedNIFS, and Spartan transcripts (2026-11-26)
+
+- **Standalone Fiat-Shamir public-instance binding (`AUD-38`, `Lurk/Nova/{IPA,RelaxedNIFS,Spartan}.lean`)**:
+  - `Lurk/Nova/IPA.lean`: verify `IPACore.{proveWith,replayVerifyTranscript}` absorb `rPoint` via `TranscriptField.absorbArray … "ipa_r" rPoint` between `"ipa_C"` and `"ipa_v"` before squeezing `"ipa_u_scale"` (closing the standalone hyperbola evaluation-point forgery).
+  - `Lurk/Nova/RelaxedNIFS.lean`: verify `RelaxedNIFSCore.challenge` and `{Pallas,Vesta}.RelaxedNIFS.challenge` take `U1` and absorb `"rnifs_U1_commW"`, `"rnifs_U1_commE"`, `"rnifs_U1_u"`, `"rnifs_U1_x"` before `U2` and `commT` (matching `microsoft/Nova`'s `NIFSRelaxed` and closing the standalone `U1 = -ρ · U2` forgery).
+  - `Lurk/Nova/Spartan.lean`: verify `SpartanCore.absorbStatement` absorbs `O(1)` shape dimensions (`"spartan_numCons"`, `"spartan_numAux"`, `"spartan_numPub"` as `UInt64`) and `U` (`"spartan_U_commW"`, `"spartan_U_commE"`, `"spartan_U_u"`, `"spartan_U_x"`) in `SpartanCore.{proveWith,verifyWith}` after `check*Inputs` and before squeezing `"outer_tau"` (closing the post-`α` commitment cancellation and pre-`τ` standalone forgeries).
+- **Standalone forgery regression tests (`Tests/NovaIPA.lean`, `Tests/NovaCompressed.lean`)**:
+  Verify the 6 new `AUD-38` negative regression checks covering Pallas/Vesta IPA hyperbola `rPoint' ≠ rPoint` with identical `computeFinalB`, `RelaxedNIFS` `U1 = -ρ · U2` + per-field `U1` challenge binding, and `Spartan` post-`α` `commW = α · P, commE = -P` cancellation, tampered `U`, and `shape.numCons` binding (`1,791` `ok` checks in `lake test`, `lake build --wfail` 149 jobs, 0 warnings).
+- **Formal transcript-spec & completeness updates (`proofs/LurkProofs/Nova/{IPA,RelaxedNIFS,CompressedSNARK}.lean`)**:
+  Verify updated statements for `replayVerifyTranscript_spec`, `proveWith_complete`, `verifyWith_{eq_ok_iff,toMathlib_of_ok}`, `{Pallas,Vesta}.IPA.{verify_eq_ok_iff,verify_toMathlib_of_ok,prove_complete}*`, `{Pallas,Vesta}.RelaxedNIFS.{challenge_ne_zero,verify_eq_ok_iff}`, `core_{verify_eq_ok_iff,prove_complete}`, and `spartan_stages123_complete` (`cd proofs && lake build --wfail`: 4,403 jobs, 0 warnings, zero `sorry`/axioms).
+
 ## [RG-155] Record E8 CompressedSNARK cryptographic audit (AUD-38–AUD-42) (2026-11-26)
 
 - **Audit report & `microsoft/Nova` parity matrix (`docs/audit-2026-11-26.md`)**:

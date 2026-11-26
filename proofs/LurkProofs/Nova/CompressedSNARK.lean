@@ -1401,11 +1401,13 @@ theorem spartan_stages123_complete
   have hvars := shape.paddedVarsHalf_eq_pow2
   have hWle : W.W.size ≤ shape.paddedVarsHalf := by rw [hW]; exact hvars.2.1
   have hEle : W.E.size ≤ shape.paddedCons := by rw [hE]; exact hcons.2.1
+  -- Bind O(1) shape dimensions and public instance U before squeezing tau
+  let tr0 := @SpartanCore.absorbStatement Affine Jacobian Scalar CK Inst tf ops shape tr U
   -- Stage 1: outer sumcheck
-  let pTau := ops.squeezeArray tr "outer_tau" shape.numRoundsX
+  let pTau := ops.squeezeArray tr0 "outer_tau" shape.numRoundsX
   let tau := pTau.1
   let tr1 := pTau.2
-  have htau : tau.size = shape.numRoundsX := hSqSz tr "outer_tau" shape.numRoundsX
+  have htau : tau.size = shape.numRoundsX := hSqSz tr0 "outer_tau" shape.numRoundsX
   let eqTau := EqPoly.evals tau
   let z := R1CSShape.assembleRelaxed W.W (ops.instU U) (ops.instX U)
   let abc := shape.mulVecABC z
@@ -1502,7 +1504,7 @@ theorem spartan_stages123_complete
     unfold SpartanCore.proveWith
     rw [SpartanCore.checkProveInputs_ok ops side shape ck U W hwf hX hck hW hE]
     dsimp only [bind, Except.bind, pure, Except.pure]
-    rw [show Sumcheck.proveOuterDeg3 (ops.squeezeArray tr "outer_tau" shape.numRoundsX).2 "outer"
+    rw [show Sumcheck.proveOuterDeg3 (ops.squeezeArray tr0 "outer_tau" shape.numRoundsX).2 "outer"
         shape.numRoundsX eqTau az bz cz ePadM (ops.instU U) =
       .ok (outerProof, rX, vA, vB, vC, vE, tr2) from hOutProve]
     dsimp only
@@ -1516,14 +1518,14 @@ theorem spartan_stages123_complete
     unfold SpartanCore.verifyWith
     rw [SpartanCore.checkVerifyInputs_ok ops side shape ck U hwf hX hck hcw hce]
     dsimp only [bind, Except.bind]
-    have hStage1 : SpartanCore.verifyOuterStage ops side shape tr (ops.instU U) prf = .ok (rX, tr2') := by
+    have hStage1 : SpartanCore.verifyOuterStage ops side shape tr0 (ops.instU U) prf = .ok (rX, tr2') := by
       unfold SpartanCore.verifyOuterStage
       dsimp only
       erw [hOutVer0]
       dsimp only [bind, Except.bind]
       have hcmp :
           (EqPoly.eval tau rX * (vA * vB - ops.instU U * vC - vE) !=
-            EqPoly.eval (ops.squeezeArray tr "outer_tau" shape.numRoundsX).1 rX *
+            EqPoly.eval (ops.squeezeArray tr0 "outer_tau" shape.numRoundsX).1 rX *
               (prf.vA * prf.vB - ops.instU U * prf.vC - prf.vE)) = false := by
         change (EqPoly.eval tau rX * (vA * vB - ops.instU U * vC - vE) !=
           EqPoly.eval tau rX * (vA * vB - ops.instU U * vC - vE)) = false

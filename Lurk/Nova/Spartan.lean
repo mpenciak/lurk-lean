@@ -12,7 +12,10 @@ public import Lurk.Nova.IPA
 Implements the four-stage Relaxed-R1CS Spartan SNARK with shared-point evaluation batching
 (`docs/compressed-snark-design.md` §3.1–§3.3, §6.2–§6.4, decisions `D79`, `D80`, `D81`):
 
-1. **Stage 1 (Outer, degree-3, `s_x` rounds)**: squeezes `τ ∈ F^{s_x}` (`"outer_tau"`), runs
+1. **Statement binding & Stage 1 (Outer, degree-3, `s_x` rounds)**: absorbs O(1) shape dimensions
+   (`"spartan_numCons"`, `"spartan_numAux"`, `"spartan_numPub"`) and public instance `U`
+   (`"spartan_U_commW"`, `"spartan_U_commE"`, `"spartan_U_u"`, `"spartan_U_x"`), squeezes
+   `τ ∈ F^{s_x}` (`"outer_tau"`), runs
    `Sumcheck.proveOuterDeg3` / `verifyDeg3` (`"outer"`) on `∑ eq~(τ, x) · (Az[x] · Bz[x] - u · Cz[x] - E[x]) = 0`,
    and absorbs `(v_A, v_B, v_C, v_E)` (`"outer_evals"`).
 2. **Stage 2 (Inner, degree-2, `s_y = s_w + 1` rounds)**: squeezes `r_in` (`"inner_r"`), runs
@@ -113,6 +116,19 @@ namespace SpartanCore
   if !ops.ipaOps.affineIsOnCurve (ops.instCommE U) then
     throw s!"{side}.RelaxedR1CSSNARK.verify: U.commE is not a valid curve point"
 
+/-- Absorb O(1) R1CS shape dimensions and public Relaxed R1CS instance `U` into `tr` before
+squeezing `tau`, binding standalone Spartan proofs to `(shape, U)`. -/
+@[inline] def absorbStatement {Affine Jacobian Scalar CK Inst : Type} [TranscriptField Scalar]
+    (ops : SpartanOps Affine Jacobian Scalar CK Inst)
+    (shape : R1CSShape Scalar) (tr : ByteTranscript) (U : Inst) : ByteTranscript :=
+  let tr1 := tr.absorbU64 "spartan_numCons" shape.numCons.toUInt64
+  let tr2 := tr1.absorbU64 "spartan_numAux" shape.numAux.toUInt64
+  let tr3 := tr2.absorbU64 "spartan_numPub" shape.numPub.toUInt64
+  let tr4 := ops.ipaOps.absorbPoint tr3 "spartan_U_commW" (ops.instCommW U)
+  let tr5 := ops.ipaOps.absorbPoint tr4 "spartan_U_commE" (ops.instCommE U)
+  let tr6 := TranscriptField.absorb tr5 "spartan_U_u" (ops.instU U)
+  TranscriptField.absorbArray tr6 "spartan_U_x" (ops.instX U)
+
 /-- Stage 1 verifier: replay the outer degree-3 sumcheck and check `eOuter` against `eq~(tau, r_x)`. -/
 @[specialize] def verifyOuterStage {Affine Jacobian Scalar CK Inst : Type} [TranscriptField Scalar]
     (ops : SpartanOps Affine Jacobian Scalar CK Inst) (side : String)
@@ -199,8 +215,11 @@ and check `eBatch` against `wU * eq~(rHatW, r_u) + beta * eU * eq~(rHatE, r_u)`.
   let u := ops.instU U
   let x := ops.instX U
 
+  -- Bind O(1) shape dimensions and public instance U before squeezing tau
+  let tr0 := absorbStatement ops shape tr U
+
   -- Stage 1: Outer degree-3 sumcheck (s_x rounds)
-  let (tau, tr1) := ops.squeezeArray tr "outer_tau" sX
+  let (tau, tr1) := ops.squeezeArray tr0 "outer_tau" sX
   let eqTau := EqPoly.evals tau
   let z := R1CSShape.assembleRelaxed W.W u x
   let (azRaw, bzRaw, czRaw) := shape.mulVecABC z
@@ -259,9 +278,10 @@ and check `eBatch` against `wU * eq~(rHatW, r_u) + beta * eU * eq~(rHatE, r_u)`.
     (U : Inst) (proof : RelaxedR1CSSNARK Affine Scalar) :
     Except String ByteTranscript := do
   checkVerifyInputs ops side shape ck U
+  let tr0 := absorbStatement ops shape tr U
   let u := ops.instU U
   let x := ops.instX U
-  let (rX, tr2') ← verifyOuterStage ops side shape tr u proof
+  let (rX, tr2') ← verifyOuterStage ops side shape tr0 u proof
   let (r'Y, tr4') ← verifyInnerStage side shape tr2' u x rX proof
   let (rU, tr6') ← verifyBatchStage side shape tr4' rX r'Y proof
   verifyIPAStage ops ck tr6' U rU proof

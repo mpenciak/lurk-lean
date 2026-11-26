@@ -178,17 +178,21 @@ namespace RelaxedNIFSCore
       rW := W1.rW + rho * W2.rW
       rE := W1.rE + rho * rT + rho2 * W2.rE }
 
-/-- Derive the non-zero general RelaxedNIFS folding challenge `rho` by absorbing `U2` and `commT`
-into `tr` (`docs/compressed-snark-design.md` §5.2). -/
+/-- Derive the non-zero general RelaxedNIFS folding challenge `rho` by absorbing `U1`, `U2`, and
+`commT` into `tr` (`docs/compressed-snark-design.md` §5.2). -/
 @[inline] def challenge {Scalar Affine Jacobian GeneratorParams Inst : Type}
     (ops : RelaxedNIFSOps Scalar Affine Jacobian GeneratorParams Inst)
-    (tr : ByteTranscript) (U2 : Inst) (commT : Affine) : Scalar × ByteTranscript :=
-  let tr1 := ops.absorbPoint tr "rnifs_U2_commW" (ops.instCommW U2)
-  let tr2 := ops.absorbPoint tr1 "rnifs_U2_commE" (ops.instCommE U2)
-  let tr3 := ops.absorbScalar tr2 "rnifs_U2_u" (ops.instU U2)
-  let tr4 := ops.absorbScalarArray tr3 "rnifs_U2_x" (ops.instX U2)
-  let tr5 := ops.absorbPoint tr4 "rnifs_commT" commT
-  ops.squeezeNonZero tr5 "rnifs_rho"
+    (tr : ByteTranscript) (U1 U2 : Inst) (commT : Affine) : Scalar × ByteTranscript :=
+  let tr1 := ops.absorbPoint tr "rnifs_U1_commW" (ops.instCommW U1)
+  let tr2 := ops.absorbPoint tr1 "rnifs_U1_commE" (ops.instCommE U1)
+  let tr3 := ops.absorbScalar tr2 "rnifs_U1_u" (ops.instU U1)
+  let tr4 := ops.absorbScalarArray tr3 "rnifs_U1_x" (ops.instX U1)
+  let tr5 := ops.absorbPoint tr4 "rnifs_U2_commW" (ops.instCommW U2)
+  let tr6 := ops.absorbPoint tr5 "rnifs_U2_commE" (ops.instCommE U2)
+  let tr7 := ops.absorbScalar tr6 "rnifs_U2_u" (ops.instU U2)
+  let tr8 := ops.absorbScalarArray tr7 "rnifs_U2_x" (ops.instX U2)
+  let tr9 := ops.absorbPoint tr8 "rnifs_commT" commT
+  ops.squeezeNonZero tr9 "rnifs_rho"
 
 /-- Sample a satisfying `(U_rand, W_rand)` pair from `rnd` (`docs/compressed-snark-design.md` §5.1).
 Fast-paths `RandomRelaxedSeed.zero` (`W = #[], x = #[], u = rW = rE = rT = 0`) and explicitly sized
@@ -262,7 +266,7 @@ all-zero seeds to `(default, default)`. -/
       let T := ops.computeCrossTermFast shape (ops.instU U1) (ops.instU U2) z1 z2
       let commT ← ops.commitBlindedAffineChecked ck T rT
       pure (T, commT)
-  let (rho, tr') := challenge ops tr U2 commT
+  let (rho, tr') := challenge ops tr U1 U2 commT
   let uTask : Task Inst := Task.spawn fun _ => foldInstance ops U1 U2 commT rho
   let wStar := foldWitness W1 W2 T rT rho
   pure ({ U2, commT }, uTask.get, wStar, tr')
@@ -285,7 +289,7 @@ commitments, public-input arity match, and `rho ≠ 0`. -/
     throw s!"{prefix_}.RelaxedNIFS.verify: proof.commT is not a valid curve point"
   if (ops.instX U1).size != (ops.instX proof.U2).size then
     throw s!"{prefix_}.RelaxedNIFS.verify: public input arity mismatch ({(ops.instX U1).size} vs {(ops.instX proof.U2).size})"
-  let (rho, tr') := challenge ops tr proof.U2 proof.commT
+  let (rho, tr') := challenge ops tr U1 proof.U2 proof.commT
   if rho == 0 then
     throw s!"{prefix_}.RelaxedNIFS.verify: derived zero challenge"
   pure (foldInstance ops U1 proof.U2 proof.commT rho, tr')
@@ -382,10 +386,10 @@ def foldWitness (W1 W2 : RelaxedR1CSWitness VestaFp) (T : Array VestaFp)
     (rT rho : VestaFp) : RelaxedR1CSWitness VestaFp :=
   RelaxedNIFSCore.foldWitness W1 W2 T rT rho
 
-/-- Derive the non-zero Pallas RelaxedNIFS challenge `rho : VestaFp` from `tr`, `U2`, and `commT`. -/
-def challenge (tr : ByteTranscript) (U2 : RelaxedR1CSInstance)
+/-- Derive the non-zero Pallas RelaxedNIFS challenge `rho : VestaFp` from `tr`, `U1`, `U2`, and `commT`. -/
+def challenge (tr : ByteTranscript) (U1 U2 : RelaxedR1CSInstance)
     (commT : Lurk.Pallas.Affine) : VestaFp × ByteTranscript :=
-  RelaxedNIFSCore.challenge relaxedNIFSOps tr U2 commT
+  RelaxedNIFSCore.challenge relaxedNIFSOps tr U1 U2 commT
 
 /-- Prove a general Relaxed+Relaxed NIFS fold on Pallas (`VestaFp` witnesses). -/
 def prove (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams) (tr : ByteTranscript)
@@ -496,10 +500,10 @@ def foldWitness (W1 W2 : RelaxedR1CSWitness PallasFp) (T : Array PallasFp)
     (rT rho : PallasFp) : RelaxedR1CSWitness PallasFp :=
   RelaxedNIFSCore.foldWitness W1 W2 T rT rho
 
-/-- Derive the non-zero Vesta RelaxedNIFS challenge `rho : PallasFp` from `tr`, `U2`, and `commT`. -/
-def challenge (tr : ByteTranscript) (U2 : RelaxedR1CSInstance)
+/-- Derive the non-zero Vesta RelaxedNIFS challenge `rho : PallasFp` from `tr`, `U1`, `U2`, and `commT`. -/
+def challenge (tr : ByteTranscript) (U1 U2 : RelaxedR1CSInstance)
     (commT : Lurk.Vesta.Affine) : PallasFp × ByteTranscript :=
-  RelaxedNIFSCore.challenge relaxedNIFSOps tr U2 commT
+  RelaxedNIFSCore.challenge relaxedNIFSOps tr U1 U2 commT
 
 /-- Prove a general Relaxed+Relaxed NIFS fold on Vesta (`PallasFp` witnesses). -/
 def prove (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams) (tr : ByteTranscript)

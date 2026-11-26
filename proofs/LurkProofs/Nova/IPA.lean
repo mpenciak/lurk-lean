@@ -1765,17 +1765,18 @@ theorem replayRoundsLoop_spec {Affine Jacobian Scalar G : Type} [FieldModel Scal
 
 theorem replayVerifyTranscript_spec {Affine Jacobian Scalar G : Type} [FieldModel Scalar] [AddCommGroup G]
     (M : IPACoreModel Affine Jacobian Scalar G) (side : String)
-    (tr : ByteTranscript) (U C : Affine) (vEval : Scalar) (proof : IPAProof Affine Scalar)
-    (hls : proof.L.size = proof.R.size) :
+    (tr : ByteTranscript) (U C : Affine) (rPoint : Array Scalar) (vEval : Scalar)
+    (proof : IPAProof Affine Scalar) (hls : proof.L.size = proof.R.size) :
     ∃ (w : Scalar) (us : Array Scalar) (c : Scalar) (trOut : ByteTranscript),
-      @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C vEval proof =
+      @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       w ≠ 0 ∧ us.size = proof.L.size ∧ (∀ j (hj : j < us.size), us[j] ≠ 0) := by
   let tr1 := M.ops.absorbPoint tr "ipa_U" U
   let tr2 := M.ops.absorbPoint tr1 "ipa_C" C
-  let tr3 := M.tf.absorb tr2 "ipa_v" vEval
-  let sqW := M.tf.squeezeNonZero tr3 "ipa_u_scale"
-  have hw_nz : sqW.1 ≠ 0 := M.squeezeNonZero_ne_zero tr3 "ipa_u_scale"
+  let tr3 := M.tf.absorbArray tr2 "ipa_r" rPoint
+  let tr4 := M.tf.absorb tr3 "ipa_v" vEval
+  let sqW := M.tf.squeezeNonZero tr4 "ipa_u_scale"
+  have hw_nz : sqW.1 ≠ 0 := M.squeezeNonZero_ne_zero tr4 "ipa_u_scale"
   have hw_beq := tf_beq_zero_eq_false M.tf M.primeField_eq hw_nz
   obtain ⟨us, tr5, hrep, hsz, hnz⟩ :=
     replayRoundsLoop_spec M side proof.L proof.R hls 0 (Nat.zero_le _) sqW.2 #[]
@@ -2744,14 +2745,15 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
         inv2 := i2, inv6 := i6 }
     let tr1 := M.ops.absorbPoint tr "ipa_U" U
     let tr2 := M.ops.absorbPoint tr1 "ipa_C" C
-    let tr3 := abs tr2 "ipa_v" vEval
-    let (w, _) := sqNZ tr3 "ipa_u_scale"
+    let tr3 := absArr tr2 "ipa_r" rPoint
+    let tr4 := abs tr3 "ipa_v" vEval
+    let (w, _) := sqNZ tr4 "ipa_u_scale"
     let uScaled := M.ops.jacToAffine (M.ops.affineScalarMul U w)
     ∃ (proof : IPAProof Affine Scalar) (trOut : ByteTranscript) (us : Array Scalar)
       (c a0 b0 rAFinal : Scalar) (g0 : Affine),
       @IPACore.proveWith Affine Jacobian Scalar tf0 M.ops side deriveU? gens ckH tr C rPoint vEval a rA rand =
         Except.ok (proof, trOut) ∧
-      @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint side tr U C vEval proof =
+      @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint side tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -2799,11 +2801,12 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
   let k := rPoint.size
   let tr1 := M.ops.absorbPoint tr "ipa_U" U
   let tr2 := M.ops.absorbPoint tr1 "ipa_C" C
-  let tr3 := abs tr2 "ipa_v" vEval
-  let sqW := sqNZ tr3 "ipa_u_scale"
+  let tr3 := absArr tr2 "ipa_r" rPoint
+  let tr4 := abs tr3 "ipa_v" vEval
+  let sqW := sqNZ tr4 "ipa_u_scale"
   let w := sqW.1
-  let tr4 := sqW.2
-  have hw_nz : w ≠ 0 := hsqNZ tr3 "ipa_u_scale"
+  let tr5 := sqW.2
+  have hw_nz : w ≠ 0 := hsqNZ tr4 "ipa_u_scale"
   let uScaled := M.ops.jacToAffine (M.ops.affineScalarMul U w)
   have huScaled_on : M.ops.affineIsOnCurve uScaled = true :=
     M.jacToAffine_onCurve _ (M.affineScalarMul_onCurve U w hU_on)
@@ -2825,11 +2828,11 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
     exact hgens_on i (by omega)
   have hcap : Array.emptyWithCapacity k = (#[] : Array Affine) := Array.toList_inj.mp rfl
   have hcapS : Array.emptyWithCapacity k = (#[] : Array Scalar) := Array.toList_inj.mp rfl
-  obtain ⟨ls, rs, us, aFinal, bFinal, gFinal, rAFinal, tr5,
+  obtain ⟨ls, rs, us, aFinal, bFinal, gFinal, rAFinal, tr6,
     hprove_loop, hrep_loop, hls_sz, hrs_sz, hus_sz, haF_sz, hbF_sz, hgF_sz,
     htail_props, hgF_on, halg_loop, hgen_loop, hb_loop⟩ :=
     proveRoundsLoop_spec_aux M abs absArr sq sqNZ i2 i6 hsqNZ side uScaled ckH rand k
-      huScaled_on hckH k 0 (Nat.sub_zero k).symm (Nat.zero_le k) hmax tr4 a b g rA
+      huScaled_on hckH k 0 (Nat.sub_zero k).symm (Nat.zero_le k) hmax tr5 a b g rA
       #[] #[] #[] ha_sz hb_sz hg_sz rfl rfl rfl hg_on
   simp only [Array.empty_append] at hprove_loop hrep_loop
   let a0 := aFinal[0]'(by omega)
@@ -2865,10 +2868,10 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
       M.affineScalarMul_toG g0PlusB0U rand.schnorrD hg0PlusB0U_on,
       M.affineScalarMul_toG ckH rand.schnorrS hckH,
       hg0PlusB0U_G, smul_add, toNat_mul_smul_ipa M.order_dvd]
-  let tr6 := M.ops.absorbPoint tr5 "ipa_schnorr" rSchnorr
-  let sqC := sq tr6 "ipa_schnorr"
+  let tr7 := M.ops.absorbPoint tr6 "ipa_schnorr" rSchnorr
+  let sqC := sq tr7 "ipa_schnorr"
   let c := sqC.1
-  let tr7 := sqC.2
+  let tr8 := sqC.2
   let z1 := c * a0 + rand.schnorrD
   let z2 := c * rAFinal + rand.schnorrS
   let proof : IPAProof Affine Scalar :=
@@ -2879,7 +2882,7 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
     rw [hb_loop (by omega), huInvs_eq]
     exact computeFinalB_eq_innerProd_evals hus_sz (by rw [Array.size_map, hus_sz])
   have hprove_ok : @IPACore.proveWith Affine Jacobian Scalar tf0 M.ops side deriveU? gens ckH tr C rPoint vEval a rA rand =
-      Except.ok (proof, tr7) := by
+      Except.ok (proof, tr8) := by
     unfold IPACore.proveWith
     have hk0 : (rPoint.size == 0) = false := beq_false_of_ne (by omega)
     have hk62 : ¬ rPoint.size > 62 := by omega
@@ -2888,19 +2891,19 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
     have hckH_chk : (!M.ops.affineIsOnCurve ckH) = false := by simp [hckH]
     have hw_beq := tf_beq_zero_eq_false_mk abs absArr sq sqNZ i2 i6 hw_nz
     simp only [hk0, Bool.false_eq_true, ↓reduceIte, hk62, ha_chk, hgens_chk, hU, hckH_chk]
-    have hpairW : sqNZ tr3 "ipa_u_scale" = (w, tr4) := Prod.mk.eta.symm
-    change (match sqNZ tr3 "ipa_u_scale" with
-      | (w', tr4') =>
+    have hpairW : sqNZ tr4 "ipa_u_scale" = (w, tr5) := Prod.mk.eta.symm
+    change (match sqNZ tr4 "ipa_u_scale" with
+      | (w', tr5') =>
         if (w' == 0) = true then _ else _) = _
     rw [hpairW]
     dsimp only
     rw [hw_beq]
     simp only [Bool.false_eq_true, ↓reduceIte]
     change (do
-      let __x ← @IPACore.proveRoundsLoop Affine Jacobian Scalar tf0 M.ops uScaled ckH rand k 0 tr4 a b g rA
+      let __x ← @IPACore.proveRoundsLoop Affine Jacobian Scalar tf0 M.ops uScaled ckH rand k 0 tr5 a b g rA
         (Array.emptyWithCapacity k) (Array.emptyWithCapacity k)
       match __x with
-      | (ls, rs, aFinal, bFinal, gFinal, rAFinal, tr5) =>
+      | (ls, rs, aFinal, bFinal, gFinal, rAFinal, tr6) =>
         if ha : 0 < aFinal.size then
           if hb : 0 < bFinal.size then
             if hg : 0 < gFinal.size then
@@ -2910,48 +2913,48 @@ private theorem proveWith_complete_aux {Affine Jacobian Scalar G : Type}
               have g0PlusB0U := M.ops.jacToAffine (M.ops.jacAdd (M.ops.affineToJac g0) (M.ops.affineScalarMul uScaled b0))
               have rSchnorr := M.ops.jacToAffine
                 (M.ops.jacAdd (M.ops.affineScalarMul g0PlusB0U rand.schnorrD) (M.ops.affineScalarMul ckH rand.schnorrS))
-              have tr6 := M.ops.absorbPoint tr5 "ipa_schnorr" rSchnorr
-              match sq tr6 "ipa_schnorr" with
-              | (c, tr7) =>
+              have tr7 := M.ops.absorbPoint tr6 "ipa_schnorr" rSchnorr
+              match sq tr7 "ipa_schnorr" with
+              | (c, tr8) =>
                 have z1 := c * a0 + rand.schnorrD
                 have z2 := c * rAFinal + rand.schnorrS
-                pure ({ L := ls, R := rs, rSchnorr := rSchnorr, z1 := z1, z2 := z2 }, tr7)
+                pure ({ L := ls, R := rs, rSchnorr := rSchnorr, z1 := z1, z2 := z2 }, tr8)
             else throw (toString side ++ toString ".IPA.prove: empty generator vector after folding")
           else throw (toString side ++ toString ".IPA.prove: empty b vector after folding")
         else throw (toString side ++ toString ".IPA.prove: empty witness vector after folding")) =
-      Except.ok (proof, tr7)
+      Except.ok (proof, tr8)
     rw [hcap, hprove_loop]
     simp only [Bind.bind, Except.bind, haF_sz, hbF_sz, hgF_sz, Nat.zero_lt_one, ↓reduceDIte]
-    have hpairC : sq tr6 "ipa_schnorr" = (c, tr7) := Prod.mk.eta.symm
+    have hpairC : sq tr7 "ipa_schnorr" = (c, tr8) := Prod.mk.eta.symm
     rw [hpairC]
     rfl
-  have hrep_ok : @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint side tr U C vEval proof =
-      Except.ok (w, us, c, tr7) := by
+  have hrep_ok : @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint side tr U C rPoint vEval proof =
+      Except.ok (w, us, c, tr8) := by
     unfold IPACore.replayVerifyTranscript
     have hw_beq := tf_beq_zero_eq_false_mk abs absArr sq sqNZ i2 i6 hw_nz
-    have hpairW : sqNZ tr3 "ipa_u_scale" = (w, tr4) := Prod.mk.eta.symm
-    change (match sqNZ tr3 "ipa_u_scale" with
-      | (w', tr4') =>
+    have hpairW : sqNZ tr4 "ipa_u_scale" = (w, tr5) := Prod.mk.eta.symm
+    change (match sqNZ tr4 "ipa_u_scale" with
+      | (w', tr5') =>
         if (w' == 0) = true then _ else _) = _
     rw [hpairW]
     dsimp only
     rw [hw_beq]
     simp only [Bool.false_eq_true, ↓reduceIte]
     change (do
-      let __x ← @IPACore.replayRoundsLoop Affine Scalar tf0 M.ops.absorbPoint side ls rs 0 tr4
+      let __x ← @IPACore.replayRoundsLoop Affine Scalar tf0 M.ops.absorbPoint side ls rs 0 tr5
         (Array.emptyWithCapacity ls.size)
       match __x with
-      | (us, tr5) =>
-        let tr6 := M.ops.absorbPoint tr5 "ipa_schnorr" rSchnorr
-        match sq tr6 "ipa_schnorr" with
-        | (c, tr') => pure (w, us, c, tr')) = Except.ok (w, us, c, tr7)
+      | (us, tr6) =>
+        let tr7 := M.ops.absorbPoint tr6 "ipa_schnorr" rSchnorr
+        match sq tr7 "ipa_schnorr" with
+        | (c, tr') => pure (w, us, c, tr')) = Except.ok (w, us, c, tr8)
     have hcapL : Array.emptyWithCapacity ls.size = (#[] : Array Scalar) := Array.toList_inj.mp rfl
     rw [hcapL, hrep_loop]
     simp only [Bind.bind, Except.bind]
-    have hpairC : sq tr6 "ipa_schnorr" = (c, tr7) := Prod.mk.eta.symm
+    have hpairC : sq tr7 "ipa_schnorr" = (c, tr8) := Prod.mk.eta.symm
     rw [hpairC]
     rfl
-  refine ⟨proof, tr7, us, c, a0, b0, rAFinal, g0, hprove_ok, hrep_ok,
+  refine ⟨proof, tr8, us, c, a0, b0, rAFinal, g0, hprove_ok, hrep_ok,
     hls_sz, hrs_sz, hus_sz, ?_, hrSchnorr_on, hg0_on, hb0_final, rfl, rfl, huScaled_G, ?_, ?_⟩
   · intro i hi hL hR hu
     exact htail_props i hi hL hR hu
@@ -3084,14 +3087,15 @@ theorem proveWith_complete {Affine Jacobian Scalar G : Type}
       (FieldModel.toNat rA) • M.toG ckH) :
     let tr1 := M.ops.absorbPoint tr "ipa_U" U
     let tr2 := M.ops.absorbPoint tr1 "ipa_C" C
-    let tr3 := M.tf.absorb tr2 "ipa_v" vEval
-    let (w, _) := M.tf.squeezeNonZero tr3 "ipa_u_scale"
+    let tr3 := M.tf.absorbArray tr2 "ipa_r" rPoint
+    let tr4 := M.tf.absorb tr3 "ipa_v" vEval
+    let (w, _) := M.tf.squeezeNonZero tr4 "ipa_u_scale"
     let uScaled := M.ops.jacToAffine (M.ops.affineScalarMul U w)
     ∃ (proof : IPAProof Affine Scalar) (trOut : ByteTranscript) (us : Array Scalar)
       (c a0 b0 rAFinal : Scalar) (g0 : Affine),
       @IPACore.proveWith Affine Jacobian Scalar M.tf M.ops side deriveU? gens ckH tr C rPoint vEval a rA rand =
         Except.ok (proof, trOut) ∧
-      @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C vEval proof =
+      @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -3297,7 +3301,7 @@ private theorem verifyWith_eq_ok_iff_aux {Affine Jacobian Scalar G : Type}
         (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), M.ops.affineIsOnCurve proof.L[i] = true) ∧
         (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), M.ops.affineIsOnCurve proof.R[i] = true) ∧
         ∃ (w : Scalar) (us : Array Scalar) (c : Scalar) (gAcc : Jacobian),
-          @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint side tr U C vEval proof =
+          @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint side tr U C rPoint vEval proof =
             Except.ok (w, us, c, trOut) ∧
           us.size = rPoint.size ∧
           commitChecked (foldGenScalars proof.z1 us (batchInvert us)) = Except.ok gAcc ∧
@@ -3361,10 +3365,10 @@ private theorem verifyWith_eq_ok_iff_aux {Affine Jacobian Scalar G : Type}
             M.ops.affineIsOnCurve proof.R[i] = true := fun i _ hRi =>
           (Array.all_eq_true.mp hR_all) i hRi
         obtain ⟨w, us, c, tr', hrep, _hw_nz, hus_szL, _hus_nz⟩ :=
-          replayVerifyTranscript_spec M' side tr U C vEval proof (hL.trans hR.symm)
+          replayVerifyTranscript_spec M' side tr U C rPoint vEval proof (hL.trans hR.symm)
         have hus_sz : us.size = rPoint.size := hus_szL.trans hL
         have hrep0 : @IPACore.replayVerifyTranscript Affine Scalar tf0 M.ops.absorbPoint
-            side tr U C vEval proof = Except.ok (w, us, c, tr') := hrep
+            side tr U C rPoint vEval proof = Except.ok (w, us, c, tr') := hrep
         rw [hrep0] at hv
         dsimp only [Bind.bind, Except.bind] at hv
         let uInvs := batchInvert us
@@ -3463,7 +3467,7 @@ theorem verifyWith_eq_ok_iff {Affine Jacobian Scalar G : Type}
         (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), M.ops.affineIsOnCurve proof.L[i] = true) ∧
         (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), M.ops.affineIsOnCurve proof.R[i] = true) ∧
         ∃ (w : Scalar) (us : Array Scalar) (c : Scalar) (gAcc : Jacobian),
-          @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C vEval proof =
+          @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
             Except.ok (w, us, c, trOut) ∧
           us.size = rPoint.size ∧
           commitChecked (foldGenScalars proof.z1 us (batchInvert us)) = Except.ok gAcc ∧
@@ -3513,7 +3517,7 @@ theorem verifyWith_toMathlib_of_ok {Affine Jacobian Scalar G : Type}
       (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), M.ops.affineIsOnCurve proof.L[i] = true) ∧
       (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), M.ops.affineIsOnCurve proof.R[i] = true) ∧
       ∃ (w : Scalar) (us : Array Scalar) (c : Scalar) (gAcc : Jacobian),
-        @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C vEval proof =
+        @IPACore.replayVerifyTranscript Affine Scalar M.tf M.ops.absorbPoint side tr U C rPoint vEval proof =
           Except.ok (w, us, c, trOut) ∧
         us.size = rPoint.size ∧
         commitChecked (foldGenScalars proof.z1 us (batchInvert us)) = Except.ok gAcc ∧
@@ -3828,7 +3832,7 @@ theorem Pallas.IPA.verify_eq_ok_iff {ck : Lurk.Pallas.GeneratorParams}
         (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), proof.L[i].isOnCurve = true) ∧
         (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), proof.R[i].isOnCurve = true) ∧
         ∃ (w : VestaFp) (us : Array VestaFp) (c : VestaFp),
-          IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C vEval proof =
+          IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C rPoint vEval proof =
             Except.ok (w, us, c, trOut) ∧
           us.size = rPoint.size ∧
           ∀ (hL : proof.L.size = rPoint.size) (hR : proof.R.size = rPoint.size) (hus : us.size = rPoint.size),
@@ -3909,7 +3913,7 @@ theorem Pallas.IPA.verify_toMathlib_of_ok {ck : Lurk.Pallas.GeneratorParams}
       (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), proof.L[i].isOnCurve = true) ∧
       (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), proof.R[i].isOnCurve = true) ∧
       ∃ (w : VestaFp) (us : Array VestaFp) (c : VestaFp),
-        IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C vEval proof =
+        IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C rPoint vEval proof =
           Except.ok (w, us, c, trOut) ∧
         us.size = rPoint.size ∧
         ∀ (hgens : 2 ^ rPoint.size ≤ ck.gens.size)
@@ -3969,7 +3973,7 @@ theorem Pallas.IPA.verify_eq_ok_iff_of_valid {ck : Lurk.Pallas.GeneratorParams}
         (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), proof.L[i].isOnCurve = true) ∧
         (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), proof.R[i].isOnCurve = true) ∧
         ∃ (w : VestaFp) (us : Array VestaFp) (c : VestaFp),
-          IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C vEval proof =
+          IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C rPoint vEval proof =
             Except.ok (w, us, c, trOut) ∧
           us.size = rPoint.size ∧
           ∀ (hL : proof.L.size = rPoint.size) (hR : proof.R.size = rPoint.size) (hus : us.size = rPoint.size),
@@ -4005,7 +4009,7 @@ theorem Pallas.IPA.verify_toMathlib_of_valid {ck : Lurk.Pallas.GeneratorParams}
       (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), proof.L[i].isOnCurve = true) ∧
       (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), proof.R[i].isOnCurve = true) ∧
       ∃ (w : VestaFp) (us : Array VestaFp) (c : VestaFp),
-        IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C vEval proof =
+        IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C rPoint vEval proof =
           Except.ok (w, us, c, trOut) ∧
         us.size = rPoint.size ∧
         ∀ (hgens : 2 ^ rPoint.size ≤ ck.gens.size)
@@ -4050,14 +4054,15 @@ theorem Pallas.IPA.prove_complete_toMathlib {ck : Lurk.Pallas.GeneratorParams}
     let U := Pallas.IPA.deriveU
     let tr1 := ByteTranscript.absorbPallasPoint tr "ipa_U" U
     let tr2 := ByteTranscript.absorbPallasPoint tr1 "ipa_C" C
-    let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-    let (w, _) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+    let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+    let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+    let (w, _) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
     let uScaled := (U.scalarMul w).toAffine
     ∃ (proof : IPAProof Lurk.Pallas.Affine VestaFp) (trOut : ByteTranscript)
       (us : Array VestaFp) (c a0 b0 rAFinal : VestaFp) (g0 : Lurk.Pallas.Affine),
       Pallas.IPA.prove ck tr C rPoint vEval a rA rand = Except.ok (proof, trOut) ∧
       Pallas.IPA.verify ck tr C rPoint vEval proof = Except.ok trOut ∧
-      IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C vEval proof =
+      IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -4124,14 +4129,15 @@ theorem Pallas.IPA.prove_complete {ck : Lurk.Pallas.GeneratorParams}
     let U := Pallas.IPA.deriveU
     let tr1 := ByteTranscript.absorbPallasPoint tr "ipa_U" U
     let tr2 := ByteTranscript.absorbPallasPoint tr1 "ipa_C" C
-    let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-    let (w, _) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+    let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+    let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+    let (w, _) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
     let uScaled := (U.scalarMul w).toAffine
     ∃ (proof : IPAProof Lurk.Pallas.Affine VestaFp) (trOut : ByteTranscript)
       (us : Array VestaFp) (c a0 b0 rAFinal : VestaFp) (g0 : Lurk.Pallas.Affine),
       Pallas.IPA.prove ck tr C rPoint vEval a rA rand = Except.ok (proof, trOut) ∧
       Pallas.IPA.verify ck tr C rPoint vEval proof = Except.ok trOut ∧
-      IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C vEval proof =
+      IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -4172,14 +4178,15 @@ theorem Pallas.IPA.prove_complete_of_valid {ck : Lurk.Pallas.GeneratorParams}
     let U := Pallas.IPA.deriveU
     let tr1 := ByteTranscript.absorbPallasPoint tr "ipa_U" U
     let tr2 := ByteTranscript.absorbPallasPoint tr1 "ipa_C" C
-    let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-    let (w, _) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+    let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+    let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+    let (w, _) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
     let uScaled := (U.scalarMul w).toAffine
     ∃ (proof : IPAProof Lurk.Pallas.Affine VestaFp) (trOut : ByteTranscript)
       (us : Array VestaFp) (c a0 b0 rAFinal : VestaFp) (g0 : Lurk.Pallas.Affine),
       Pallas.IPA.prove ck tr C rPoint vEval a rA rand = Except.ok (proof, trOut) ∧
       Pallas.IPA.verify ck tr C rPoint vEval proof = Except.ok trOut ∧
-      IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C vEval proof =
+      IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -4217,14 +4224,15 @@ theorem Pallas.IPA.prove_complete_of_generators {ck : Lurk.Pallas.GeneratorParam
     let U := Pallas.IPA.deriveU
     let tr1 := ByteTranscript.absorbPallasPoint tr "ipa_U" U
     let tr2 := ByteTranscript.absorbPallasPoint tr1 "ipa_C" C
-    let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-    let (w, _) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+    let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+    let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+    let (w, _) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
     let uScaled := (U.scalarMul w).toAffine
     ∃ (proof : IPAProof Lurk.Pallas.Affine VestaFp) (trOut : ByteTranscript)
       (us : Array VestaFp) (c a0 b0 rAFinal : VestaFp) (g0 : Lurk.Pallas.Affine),
       Pallas.IPA.prove ck tr C rPoint vEval a rA rand = Except.ok (proof, trOut) ∧
       Pallas.IPA.verify ck tr C rPoint vEval proof = Except.ok trOut ∧
-      IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C vEval proof =
+      IPACore.replayVerifyTranscript ByteTranscript.absorbPallasPoint "Pallas" tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -4534,7 +4542,7 @@ theorem Vesta.IPA.verify_eq_ok_iff {ck : Lurk.Vesta.GeneratorParams}
         (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), proof.L[i].isOnCurve = true) ∧
         (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), proof.R[i].isOnCurve = true) ∧
         ∃ (w : PallasFp) (us : Array PallasFp) (c : PallasFp),
-          IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C vEval proof =
+          IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C rPoint vEval proof =
             Except.ok (w, us, c, trOut) ∧
           us.size = rPoint.size ∧
           ∀ (hL : proof.L.size = rPoint.size) (hR : proof.R.size = rPoint.size) (hus : us.size = rPoint.size),
@@ -4618,7 +4626,7 @@ theorem Vesta.IPA.verify_eq_ok_iff_of_valid {ck : Lurk.Vesta.GeneratorParams}
         (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), proof.L[i].isOnCurve = true) ∧
         (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), proof.R[i].isOnCurve = true) ∧
         ∃ (w : PallasFp) (us : Array PallasFp) (c : PallasFp),
-          IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C vEval proof =
+          IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C rPoint vEval proof =
             Except.ok (w, us, c, trOut) ∧
           us.size = rPoint.size ∧
           ∀ (hL : proof.L.size = rPoint.size) (hR : proof.R.size = rPoint.size) (hus : us.size = rPoint.size),
@@ -4655,7 +4663,7 @@ theorem Vesta.IPA.verify_toMathlib_of_ok {ck : Lurk.Vesta.GeneratorParams}
       (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), proof.L[i].isOnCurve = true) ∧
       (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), proof.R[i].isOnCurve = true) ∧
       ∃ (w : PallasFp) (us : Array PallasFp) (c : PallasFp),
-        IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C vEval proof =
+        IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C rPoint vEval proof =
           Except.ok (w, us, c, trOut) ∧
         us.size = rPoint.size ∧
         ∀ (hgens : 2 ^ rPoint.size ≤ ck.gens.size)
@@ -4712,7 +4720,7 @@ theorem Vesta.IPA.verify_toMathlib_of_valid {ck : Lurk.Vesta.GeneratorParams}
       (∀ i (_hi : i < rPoint.size) (hL : i < proof.L.size), proof.L[i].isOnCurve = true) ∧
       (∀ i (_hi : i < rPoint.size) (hR : i < proof.R.size), proof.R[i].isOnCurve = true) ∧
       ∃ (w : PallasFp) (us : Array PallasFp) (c : PallasFp),
-        IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C vEval proof =
+        IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C rPoint vEval proof =
           Except.ok (w, us, c, trOut) ∧
         us.size = rPoint.size ∧
         ∀ (hgens : 2 ^ rPoint.size ≤ ck.gens.size)
@@ -4757,14 +4765,15 @@ theorem Vesta.IPA.prove_complete_toMathlib {ck : Lurk.Vesta.GeneratorParams}
     let U := Vesta.IPA.deriveU
     let tr1 := ByteTranscript.absorbVestaPoint tr "ipa_U" U
     let tr2 := ByteTranscript.absorbVestaPoint tr1 "ipa_C" C
-    let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-    let (w, _) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+    let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+    let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+    let (w, _) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
     let uScaled := (U.scalarMul w).toAffine
     ∃ (proof : IPAProof Lurk.Vesta.Affine PallasFp) (trOut : ByteTranscript)
       (us : Array PallasFp) (c a0 b0 rAFinal : PallasFp) (g0 : Lurk.Vesta.Affine),
       Vesta.IPA.prove ck tr C rPoint vEval a rA rand = Except.ok (proof, trOut) ∧
       Vesta.IPA.verify ck tr C rPoint vEval proof = Except.ok trOut ∧
-      IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C vEval proof =
+      IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -4831,14 +4840,15 @@ theorem Vesta.IPA.prove_complete {ck : Lurk.Vesta.GeneratorParams}
     let U := Vesta.IPA.deriveU
     let tr1 := ByteTranscript.absorbVestaPoint tr "ipa_U" U
     let tr2 := ByteTranscript.absorbVestaPoint tr1 "ipa_C" C
-    let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-    let (w, _) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+    let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+    let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+    let (w, _) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
     let uScaled := (U.scalarMul w).toAffine
     ∃ (proof : IPAProof Lurk.Vesta.Affine PallasFp) (trOut : ByteTranscript)
       (us : Array PallasFp) (c a0 b0 rAFinal : PallasFp) (g0 : Lurk.Vesta.Affine),
       Vesta.IPA.prove ck tr C rPoint vEval a rA rand = Except.ok (proof, trOut) ∧
       Vesta.IPA.verify ck tr C rPoint vEval proof = Except.ok trOut ∧
-      IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C vEval proof =
+      IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -4879,14 +4889,15 @@ theorem Vesta.IPA.prove_complete_of_valid {ck : Lurk.Vesta.GeneratorParams}
     let U := Vesta.IPA.deriveU
     let tr1 := ByteTranscript.absorbVestaPoint tr "ipa_U" U
     let tr2 := ByteTranscript.absorbVestaPoint tr1 "ipa_C" C
-    let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-    let (w, _) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+    let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+    let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+    let (w, _) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
     let uScaled := (U.scalarMul w).toAffine
     ∃ (proof : IPAProof Lurk.Vesta.Affine PallasFp) (trOut : ByteTranscript)
       (us : Array PallasFp) (c a0 b0 rAFinal : PallasFp) (g0 : Lurk.Vesta.Affine),
       Vesta.IPA.prove ck tr C rPoint vEval a rA rand = Except.ok (proof, trOut) ∧
       Vesta.IPA.verify ck tr C rPoint vEval proof = Except.ok trOut ∧
-      IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C vEval proof =
+      IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧
@@ -4924,14 +4935,15 @@ theorem Vesta.IPA.prove_complete_of_generators {ck : Lurk.Vesta.GeneratorParams}
     let U := Vesta.IPA.deriveU
     let tr1 := ByteTranscript.absorbVestaPoint tr "ipa_U" U
     let tr2 := ByteTranscript.absorbVestaPoint tr1 "ipa_C" C
-    let tr3 := TranscriptField.absorb tr2 "ipa_v" vEval
-    let (w, _) := TranscriptField.squeezeNonZero tr3 "ipa_u_scale"
+    let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+    let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+    let (w, _) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
     let uScaled := (U.scalarMul w).toAffine
     ∃ (proof : IPAProof Lurk.Vesta.Affine PallasFp) (trOut : ByteTranscript)
       (us : Array PallasFp) (c a0 b0 rAFinal : PallasFp) (g0 : Lurk.Vesta.Affine),
       Vesta.IPA.prove ck tr C rPoint vEval a rA rand = Except.ok (proof, trOut) ∧
       Vesta.IPA.verify ck tr C rPoint vEval proof = Except.ok trOut ∧
-      IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C vEval proof =
+      IPACore.replayVerifyTranscript ByteTranscript.absorbVestaPoint "Vesta" tr U C rPoint vEval proof =
         Except.ok (w, us, c, trOut) ∧
       proof.L.size = rPoint.size ∧
       proof.R.size = rPoint.size ∧

@@ -205,6 +205,38 @@ private def findNonSquareXRHS {F : Type} [PrimeField F] (b : F) (sqrtCanon : F �
      uBadU2 != uStarR && !Nova.Pallas.isSatRelaxed shape ck uBadU2 wStarR &&
      uBadTr != uStarR && !transcriptEq VestaFp trBad trProveR)
 
+  -- AUD-38 regression: standalone U1 = -ρ·U2 cancellation forgery fails because U1 is bound in challenge
+  let uDef := Nova.Pallas.RelaxedR1CSInstance.default shape.numPub
+  let wDef := RelaxedR1CSWitness.default shape (F := VestaFp)
+  let (rhoGuess, _) := Nova.Pallas.RelaxedNIFS.challenge tr0 uDef uR Lurk.Pallas.Affine.inf
+  let negRho := -rhoGuess
+  let negRho2 := -(rhoGuess * rhoGuess)
+  let u1Forged : Nova.Pallas.RelaxedR1CSInstance := {
+    commW := (uR.commW.scalarMul negRho).toAffine
+    commE := (uR.commE.scalarMul negRho2).toAffine
+    u := negRho * uR.u
+    x := uR.x.map (negRho * ·)
+  }
+  let uCancelCheck := Nova.Pallas.RelaxedNIFS.foldInstance u1Forged uR Lurk.Pallas.Affine.inf rhoGuess
+  let (uStarForged, _) ← unwrap! "Pallas RelaxedNIFS AUD-38 verify forged U1"
+    (Nova.Pallas.RelaxedNIFS.verify tr0 u1Forged { U2 := uR, commT := Lurk.Pallas.Affine.inf })
+  let (rhoOrig, _) := Nova.Pallas.RelaxedNIFS.challenge tr0 u1Fold pfR.U2 pfR.commT
+  let (rhoDiffW, _) := Nova.Pallas.RelaxedNIFS.challenge tr0
+    { u1Fold with commW := shiftPallas u1Fold.commW } pfR.U2 pfR.commT
+  let (rhoDiffE, _) := Nova.Pallas.RelaxedNIFS.challenge tr0
+    { u1Fold with commE := shiftPallas u1Fold.commE } pfR.U2 pfR.commT
+  let (rhoDiffU, _) := Nova.Pallas.RelaxedNIFS.challenge tr0
+    { u1Fold with u := u1Fold.u + 1 } pfR.U2 pfR.commT
+  let (rhoDiffX, _) := Nova.Pallas.RelaxedNIFS.challenge tr0
+    { u1Fold with x := u1Fold.x.set! 0 (u1Fold.x[0]! + 1) } pfR.U2 pfR.commT
+  expect "Pallas RelaxedNIFS (neg, AUD-38): U1 = -ρ·U2 forgery fails & U1 fields bind challenge"
+    (uCancelCheck == uDef &&
+     uStarForged != uDef && uStarForged.u != 0 &&
+     uStarForged.commW != Lurk.Pallas.Affine.inf &&
+     !Nova.Pallas.isSatRelaxed shape ck uStarForged wDef &&
+     rhoDiffW != rhoOrig && rhoDiffE != rhoOrig &&
+     rhoDiffU != rhoOrig && rhoDiffX != rhoOrig)
+
 @[noinline] private def runRelaxedNIFSVestaTests (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
   let c ← unwrap! "compile Vesta synthTest"
@@ -244,6 +276,27 @@ private def findNonSquareXRHS {F : Type} [PrimeField F] (b : F) (sqrtCanon : F �
     (Nova.Vesta.RelaxedNIFS.verify tr0 u1Fold { pfR with commT := shiftVesta pfR.commT })
   expect "Vesta RelaxedNIFS (neg): tampered commT falsifies isSatRelaxed"
     (uBadT != uStarR && !Nova.Vesta.isSatRelaxed shape ck uBadT wStarR)
+
+  -- AUD-38 regression: standalone U1 = -ρ·U2 cancellation forgery fails on Vesta
+  let uDef := Nova.Vesta.RelaxedR1CSInstance.default shape.numPub
+  let wDef := RelaxedR1CSWitness.default shape (F := PallasFp)
+  let (rhoGuess, _) := Nova.Vesta.RelaxedNIFS.challenge tr0 uDef uR Lurk.Vesta.Affine.inf
+  let negRho := -rhoGuess
+  let negRho2 := -(rhoGuess * rhoGuess)
+  let u1Forged : Nova.Vesta.RelaxedR1CSInstance := {
+    commW := (uR.commW.scalarMul negRho).toAffine
+    commE := (uR.commE.scalarMul negRho2).toAffine
+    u := negRho * uR.u
+    x := uR.x.map (negRho * ·)
+  }
+  let uCancelCheck := Nova.Vesta.RelaxedNIFS.foldInstance u1Forged uR Lurk.Vesta.Affine.inf rhoGuess
+  let (uStarForged, _) ← unwrap! "Vesta RelaxedNIFS AUD-38 verify forged U1"
+    (Nova.Vesta.RelaxedNIFS.verify tr0 u1Forged { U2 := uR, commT := Lurk.Vesta.Affine.inf })
+  expect "Vesta RelaxedNIFS (neg, AUD-38): U1 = -ρ·U2 forgery fails because U1 binds challenge"
+    (uCancelCheck == uDef &&
+     uStarForged != uDef && uStarForged.u != 0 &&
+     uStarForged.commW != Lurk.Vesta.Affine.inf &&
+     !Nova.Vesta.isSatRelaxed shape ck uStarForged wDef)
 
 /-! ## 2. Relaxed-R1CS Spartan Tests (Pallas & Vesta) -/
 
@@ -323,6 +376,46 @@ private def findNonSquareXRHS {F : Type} [PrimeField F] (b : F) (sqrtCanon : F �
       { uStar with x := uStar.x.push 0 } snark) &&
      isError (Nova.Pallas.RelaxedR1CSSNARK.verify shape tinyCk trProve uStar snark))
 
+  -- AUD-38 regression: post-α commitment cancellation (commW = α·P, commE = -P) & tampered U / shape
+  let trDef0 := SpartanCore.absorbStatement Nova.Pallas.RelaxedR1CSSNARK.ops shape tr0 uDef
+  let (rXDef, trDef2) ← unwrap! "Pallas Spartan AUD-38 outer replay"
+    (SpartanCore.verifyOuterStage Nova.Pallas.RelaxedR1CSSNARK.ops "Pallas" shape trDef0 uDef.u snarkDef)
+  let (r'YDef, trDef4) ← unwrap! "Pallas Spartan AUD-38 inner replay"
+    (SpartanCore.verifyInnerStage "Pallas" shape trDef2 uDef.u uDef.x rXDef snarkDef)
+  let (_, trDef6) ← unwrap! "Pallas Spartan AUD-38 batch replay"
+    (SpartanCore.verifyBatchStage "Pallas" shape trDef4 rXDef r'YDef snarkDef)
+  let (alphaDef, _) := TranscriptField.squeeze (F := VestaFp) trDef6 "ipa_alpha"
+  let pGen := Lurk.Pallas.Affine.generator
+  let uCancel : Nova.Pallas.RelaxedR1CSInstance := {
+    uDef with
+    commW := (pGen.scalarMul alphaDef).toAffine
+    commE := pGen.neg
+  }
+  let combinedCancel :=
+    SpartanCore.combineCommitments Pallas.IPA.ops uCancel.commW uCancel.commE alphaDef
+  let shapeExtraCons : R1CSShape VestaFp := ⟨{
+    shape.r1cs with
+    a := shape.r1cs.a.push #[]
+    b := shape.r1cs.b.push #[]
+    c := shape.r1cs.c.push #[]
+  }⟩
+  expect "Pallas Spartan (neg, AUD-38): rejects post-α cancellation (commW=α·P, commE=-P), tampered U, & shape"
+    (uCancel.commW.isOnCurve && uCancel.commE.isOnCurve &&
+     uCancel.commW != Lurk.Pallas.Affine.inf && uCancel.commE != Lurk.Pallas.Affine.inf &&
+     combinedCancel == Lurk.Pallas.Affine.inf &&
+     isError (Nova.Pallas.RelaxedR1CSSNARK.verify shape ck tr0 uCancel snarkDef) &&
+     isError (Nova.Pallas.RelaxedR1CSSNARK.verify shape ck trProve
+      { uStar with commW := shiftPallas uStar.commW } snark) &&
+     isError (Nova.Pallas.RelaxedR1CSSNARK.verify shape ck trProve
+      { uStar with commE := shiftPallas uStar.commE } snark) &&
+     isError (Nova.Pallas.RelaxedR1CSSNARK.verify shape ck trProve
+      { uStar with u := uStar.u + 1 } snark) &&
+     isError (Nova.Pallas.RelaxedR1CSSNARK.verify shape ck trProve
+      { uStar with x := uStar.x.set! 0 (uStar.x[0]! + 1) } snark) &&
+     shapeExtraCons.isWellFormed &&
+     shapeExtraCons.paddedCons == shape.paddedCons &&
+     isError (Nova.Pallas.RelaxedR1CSSNARK.verify shapeExtraCons ck trProve uStar snark))
+
 @[noinline] private def runSpartanVestaTests (failed : IO.Ref Nat) : IO Unit := do
   let expect := expect failed
   let c ← unwrap! "compile Vesta Spartan"
@@ -361,6 +454,41 @@ private def findNonSquareXRHS {F : Type} [PrimeField F] (b : F) (sqrtCanon : F �
      isError (Nova.Vesta.RelaxedR1CSSNARK.verify shape ck (trProve.absorbU64 "bad" 1) uStar snark) &&
      isError (Nova.Vesta.RelaxedR1CSSNARK.verify shape ck trProve
       { uStar with commW := offCurveVesta } snark))
+
+  -- AUD-38 regression: post-α commitment cancellation (commW = α·P, commE = -P) & tampered U on Vesta
+  let uDef := Nova.Vesta.RelaxedR1CSInstance.default shape.numPub
+  let wDef := RelaxedR1CSWitness.default shape (F := PallasFp)
+  let (snarkDef, _) ← unwrap! "Vesta Spartan AUD-38 default prove"
+    (Nova.Vesta.RelaxedR1CSSNARK.prove shape ck tr0 uDef wDef IPARandomness.zero)
+  let trDef0 := SpartanCore.absorbStatement Nova.Vesta.RelaxedR1CSSNARK.ops shape tr0 uDef
+  let (rXDef, trDef2) ← unwrap! "Vesta Spartan AUD-38 outer replay"
+    (SpartanCore.verifyOuterStage Nova.Vesta.RelaxedR1CSSNARK.ops "Vesta" shape trDef0 uDef.u snarkDef)
+  let (r'YDef, trDef4) ← unwrap! "Vesta Spartan AUD-38 inner replay"
+    (SpartanCore.verifyInnerStage "Vesta" shape trDef2 uDef.u uDef.x rXDef snarkDef)
+  let (_, trDef6) ← unwrap! "Vesta Spartan AUD-38 batch replay"
+    (SpartanCore.verifyBatchStage "Vesta" shape trDef4 rXDef r'YDef snarkDef)
+  let (alphaDef, _) := TranscriptField.squeeze (F := PallasFp) trDef6 "ipa_alpha"
+  let pGen := Lurk.Vesta.Affine.generator
+  let uCancel : Nova.Vesta.RelaxedR1CSInstance := {
+    uDef with
+    commW := (pGen.scalarMul alphaDef).toAffine
+    commE := pGen.neg
+  }
+  let combinedCancel :=
+    SpartanCore.combineCommitments Vesta.IPA.ops uCancel.commW uCancel.commE alphaDef
+  expect "Vesta Spartan (neg, AUD-38): rejects post-α cancellation (commW=α·P, commE=-P) & tampered U"
+    (uCancel.commW.isOnCurve && uCancel.commE.isOnCurve &&
+     uCancel.commW != Lurk.Vesta.Affine.inf && uCancel.commE != Lurk.Vesta.Affine.inf &&
+     combinedCancel == Lurk.Vesta.Affine.inf &&
+     isError (Nova.Vesta.RelaxedR1CSSNARK.verify shape ck tr0 uCancel snarkDef) &&
+     isError (Nova.Vesta.RelaxedR1CSSNARK.verify shape ck trProve
+      { uStar with commW := shiftVesta uStar.commW } snark) &&
+     isError (Nova.Vesta.RelaxedR1CSSNARK.verify shape ck trProve
+      { uStar with commE := shiftVesta uStar.commE } snark) &&
+     isError (Nova.Vesta.RelaxedR1CSSNARK.verify shape ck trProve
+      { uStar with u := uStar.u + 1 } snark) &&
+     isError (Nova.Vesta.RelaxedR1CSSNARK.verify shape ck trProve
+      { uStar with x := uStar.x.set! 0 (uStar.x[0]! + 1) } snark))
 
 /-! ## 3. Canonical Binary Primitive Codec Tests (§8) -/
 

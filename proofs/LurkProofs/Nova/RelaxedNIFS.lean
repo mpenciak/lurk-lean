@@ -1630,8 +1630,8 @@ private theorem core_verify_eq_ok_iff
       (b.ops.instX U1).size = (b.ops.instX proof.U2).size ∧
       res =
         (RelaxedNIFSCore.foldInstance b.ops U1 proof.U2 proof.commT
-            (RelaxedNIFSCore.challenge b.ops tr proof.U2 proof.commT).1,
-         (RelaxedNIFSCore.challenge b.ops tr proof.U2 proof.commT).2) := by
+            (RelaxedNIFSCore.challenge b.ops tr U1 proof.U2 proof.commT).1,
+         (RelaxedNIFSCore.challenge b.ops tr U1 proof.U2 proof.commT).2) := by
   unfold RelaxedNIFSCore.verify
   by_cases hW1 : b.ops.affineIsOnCurve (b.ops.instCommW U1) = true
   · simp only [hW1, Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
@@ -1645,9 +1645,9 @@ private theorem core_verify_eq_ok_iff
           · simp only [hT, Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
             by_cases hX : (b.ops.instX U1).size = (b.ops.instX proof.U2).size
             · simp only [hX, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
-              have hne : (RelaxedNIFSCore.challenge b.ops tr proof.U2 proof.commT).1 ≠ 0 :=
+              have hne : (RelaxedNIFSCore.challenge b.ops tr U1 proof.U2 proof.commT).1 ≠ 0 :=
                 b.squeezeNonZero_ne_zero _ "rnifs_rho"
-              have hbeq : ((RelaxedNIFSCore.challenge b.ops tr proof.U2 proof.commT).1 == 0) =
+              have hbeq : ((RelaxedNIFSCore.challenge b.ops tr U1 proof.U2 proof.commT).1 == 0) =
                   false := beq_false_of_ne hne
               simp only [hbeq, Bool.false_eq_true, ↓reduceIte]
               change Except.ok _ = Except.ok res ↔ _
@@ -1757,8 +1757,8 @@ private theorem core_prove_complete
     computeCrossTermGeneral_size shape (b.ops.instU U1) (b.ops.instU U2) z1 z2
   have hcommT_on : b.ops.affineIsOnCurve commT = true :=
     b.commit_isOnCurve hPed T rT (hT_sz ▸ hCons)
-  set rho := (RelaxedNIFSCore.challenge b.ops tr U2 commT).1
-  set tr' := (RelaxedNIFSCore.challenge b.ops tr U2 commT).2
+  set rho := (RelaxedNIFSCore.challenge b.ops tr U1 U2 commT).1
+  set tr' := (RelaxedNIFSCore.challenge b.ops tr U1 U2 commT).2
   set uStar := RelaxedNIFSCore.foldInstance b.ops U1 U2 commT rho
   set wStar := RelaxedNIFSCore.foldWitness W1 W2 T rT rho
   have hprove : RelaxedNIFSCore.prove b.prefix_ b.ops shape ck tr U1 W1 U2 W2 rT =
@@ -1818,10 +1818,10 @@ private theorem core_prove_complete
         let commT1 ← b.ops.commitBlindedAffineChecked ck T1 rT
         pure (RelaxedNIFSProof.mk U2 commT1,
           (Task.spawn fun _ => RelaxedNIFSCore.foldInstance b.ops U1 U2 commT1
-            (RelaxedNIFSCore.challenge b.ops tr U2 commT1).1).get,
+            (RelaxedNIFSCore.challenge b.ops tr U1 U2 commT1).1).get,
           RelaxedNIFSCore.foldWitness W1 W2 T1 rT
-            (RelaxedNIFSCore.challenge b.ops tr U2 commT1).1,
-          (RelaxedNIFSCore.challenge b.ops tr U2 commT1).2)) = _
+            (RelaxedNIFSCore.challenge b.ops tr U1 U2 commT1).1,
+          (RelaxedNIFSCore.challenge b.ops tr U1 U2 commT1).2)) = _
       rw [b.computeCrossTermFast_eq]
       dsimp only
       have hchk : b.ops.commitBlindedAffineChecked ck T rT = .ok commT :=
@@ -2362,9 +2362,9 @@ namespace RelaxedNIFS
 /-! ### Item 3: `Pallas.RelaxedNIFS` Folding, Challenge, Completeness, & Verifier Iff -/
 
 /-- `Pallas.RelaxedNIFS.challenge` always returns a non-zero `VestaFp` scalar. -/
-theorem challenge_ne_zero (tr : ByteTranscript) (U2 : RelaxedR1CSInstance)
+theorem challenge_ne_zero (tr : ByteTranscript) (U1 U2 : RelaxedR1CSInstance)
     (commT : Lurk.Pallas.Affine) :
-    (challenge tr U2 commT).1 ≠ 0 := by
+    (challenge tr U1 U2 commT).1 ≠ 0 := by
   unfold challenge RelaxedNIFSCore.challenge
   dsimp only [relaxedNIFSOps]
   exact squeezeNonZeroVesta_ne_zero_rnifs _ "rnifs_rho"
@@ -2407,8 +2407,8 @@ theorem verify_eq_ok_iff (tr : ByteTranscript) (U1 : RelaxedR1CSInstance)
       proof.commT.isOnCurve = true ∧
       U1.x.size = proof.U2.x.size ∧
       res =
-        (foldInstance U1 proof.U2 proof.commT (challenge tr proof.U2 proof.commT).1,
-         (challenge tr proof.U2 proof.commT).2) :=
+        (foldInstance U1 proof.U2 proof.commT (challenge tr U1 proof.U2 proof.commT).1,
+         (challenge tr U1 proof.U2 proof.commT).2) :=
   core_verify_eq_ok_iff pallasBridge tr U1 proof res
 
 /-- Commitment-homomorphism preservation under `Pallas.RelaxedNIFS.foldInstance` and
@@ -2809,9 +2809,9 @@ namespace RelaxedNIFS
 /-! ### Item 3: `Vesta.RelaxedNIFS` Folding, Challenge, Completeness, & Verifier Iff -/
 
 /-- `Vesta.RelaxedNIFS.challenge` always returns a non-zero `PallasFp` scalar. -/
-theorem challenge_ne_zero (tr : ByteTranscript) (U2 : RelaxedR1CSInstance)
+theorem challenge_ne_zero (tr : ByteTranscript) (U1 U2 : RelaxedR1CSInstance)
     (commT : Lurk.Vesta.Affine) :
-    (challenge tr U2 commT).1 ≠ 0 := by
+    (challenge tr U1 U2 commT).1 ≠ 0 := by
   unfold challenge RelaxedNIFSCore.challenge
   dsimp only [relaxedNIFSOps]
   exact squeezeNonZeroPallas_ne_zero_rnifs _ "rnifs_rho"
@@ -2854,8 +2854,8 @@ theorem verify_eq_ok_iff (tr : ByteTranscript) (U1 : RelaxedR1CSInstance)
       proof.commT.isOnCurve = true ∧
       U1.x.size = proof.U2.x.size ∧
       res =
-        (foldInstance U1 proof.U2 proof.commT (challenge tr proof.U2 proof.commT).1,
-         (challenge tr proof.U2 proof.commT).2) :=
+        (foldInstance U1 proof.U2 proof.commT (challenge tr U1 proof.U2 proof.commT).1,
+         (challenge tr U1 proof.U2 proof.commT).2) :=
   core_verify_eq_ok_iff vestaBridge tr U1 proof res
 
 /-- Commitment-homomorphism preservation under `Vesta.RelaxedNIFS.foldInstance` and
