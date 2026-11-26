@@ -18,7 +18,8 @@ Connects the verified Lurk CEK step circuits (`lurkStepCircuit` for `rc = 1` and
      `Lurk.VM.verifyCompressedErrorClaim`, and `Lurk.VM.verifyCompressedErrorClaimChecked`
      directly to `LurkProofs.Lang.BigStep` (and `CEK.Steps`) for both `lurkMultiStepCircuit rc`
      and `lurkStepCircuit`, parameterized by `RelaxedR1CSSNARKExtractor pp` and
-     `NIFSExtractor pp`, matching `NovaComposition.lean`'s exact collision disjunctions.
+     `CompressedNIFSExtractor pp` (`AUD-40` padded witnesses), matching `NovaComposition.lean`'s
+     exact collision disjunctions.
 3. **Section 3 — End-to-End Lurk `CompressedSNARK` Completeness**:
    - Connects `RecursiveSNARK.proveSteps_complete_exact_of_generators` +
      `CompressedSNARK.prove_complete_of_generators` to `Lurk.VM.compressProof`,
@@ -69,7 +70,7 @@ theorem lurkMultiStep_compressed_verify_sound_cek (rc : Nat)
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams (lurkMultiStepCircuit rc) pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {snark : Lurk.Nova.CompressedSNARK 6} {numCycles : Nat}
     {st0 : Lang.State} {zi : Vector VestaFp 6}
@@ -103,7 +104,7 @@ theorem lurkMultiStep_compressed_verifyChecked_sound_cek (rc : Nat)
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams (lurkMultiStepCircuit rc) pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {snark : Lurk.Nova.CompressedSNARK 6} {numCycles : Nat}
     {st0 : Lang.State} {zi : Vector VestaFp 6}
@@ -131,7 +132,7 @@ theorem lurkStep_compressed_verify_sound_cek
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams lurkStepCircuit pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {snark : Lurk.Nova.CompressedSNARK 6} {numCycles : Nat}
     {st0 : Lang.State} {zi : Vector VestaFp 6}
@@ -165,7 +166,7 @@ theorem lurkStep_compressed_verifyChecked_sound_cek
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams lurkStepCircuit pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {snark : Lurk.Nova.CompressedSNARK 6} {numCycles : Nat}
     {st0 : Lang.State} {zi : Vector VestaFp 6}
@@ -537,7 +538,7 @@ theorem lurkMultiStep_verifyCompressedClaim_sound (rc : Nat)
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams (lurkMultiStepCircuit rc) pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {proof : LurkCompressedProof} {expr : Lang.Expr} {v : Lang.Val}
     (hclaim : Lurk.VM.verifyCompressedClaim pp proof expr v = true) :
@@ -576,7 +577,7 @@ theorem lurkMultiStep_verifyCompressedClaimChecked_sound (rc : Nat)
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams (lurkMultiStepCircuit rc) pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {proof : LurkCompressedProof} {expr : Lang.Expr} {v : Lang.Val}
     (hclaim : Lurk.VM.verifyCompressedClaimChecked pp proof expr v = .ok ()) :
@@ -615,7 +616,7 @@ theorem lurkMultiStep_verifyCompressedErrorClaim_sound (rc : Nat)
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams (lurkMultiStepCircuit rc) pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {proof : LurkCompressedProof} {expr : Lang.Expr}
     (hclaim : Lurk.VM.verifyCompressedErrorClaim pp proof expr = true) :
@@ -649,7 +650,7 @@ theorem lurkMultiStep_verifyCompressedErrorClaimChecked_sound (rc : Nat)
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams (lurkMultiStepCircuit rc) pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {proof : LurkCompressedProof} {expr : Lang.Expr}
     (hclaim : Lurk.VM.verifyCompressedErrorClaimChecked pp proof expr = .ok ()) :
@@ -683,7 +684,7 @@ theorem lurkStep_verifyCompressedClaim_sound
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams lurkStepCircuit pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {proof : LurkCompressedProof} {expr : Lang.Expr} {v : Lang.Val}
     (hclaim : Lurk.VM.verifyCompressedClaim pp proof expr v = true) :
@@ -721,7 +722,7 @@ theorem lurkStep_verifyCompressedClaimChecked_sound
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams lurkStepCircuit pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {proof : LurkCompressedProof} {expr : Lang.Expr} {v : Lang.Val}
     (hclaim : Lurk.VM.verifyCompressedClaimChecked pp proof expr v = .ok ()) :
@@ -759,7 +760,7 @@ theorem lurkStep_verifyCompressedErrorClaim_sound
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams lurkStepCircuit pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {proof : LurkCompressedProof} {expr : Lang.Expr}
     (hclaim : Lurk.VM.verifyCompressedErrorClaim pp proof expr = true) :
@@ -792,7 +793,7 @@ theorem lurkStep_verifyCompressedErrorClaimChecked_sound
     {pp : Lurk.Nova.PublicParams 6 Store}
     (hComp : Lurk.Nova.CompiledPublicParams lurkStepCircuit pp)
     (extSNARK : Lurk.Nova.RelaxedR1CSSNARKExtractor pp)
-    (extNIFS : Lurk.Nova.NIFSExtractor pp)
+    (extNIFS : Lurk.Nova.CompressedNIFSExtractor pp)
     (co : Lang.CommOracle) (hCoWF : CommOracle.WellFormed co)
     {proof : LurkCompressedProof} {expr : Lang.Expr}
     (hclaim : Lurk.VM.verifyCompressedErrorClaimChecked pp proof expr = .ok ()) :

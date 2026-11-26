@@ -29,6 +29,15 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-158] Refine CompressedSNARK extractors to padded ipaKeySize witness satisfaction (2026-11-26)
+
+- **Padded satisfaction predicates & `U_slack` non-vacuity (`AUD-40`, `proofs/LurkProofs/Nova/RelaxedR1CS.lean`, `proofs/LurkProofs/Nova/CompressedSNARK.lean`)**:
+  Verify `{Pallas,Vesta}.{isSatPadded,isSatRelaxedPadded}` (requiring length-`shape.ipaKeySize` Pedersen openings paired with `SatConstraints`/`SatRelaxedConstraints` on `extract 0 shape.numAux` and `extract 0 shape.numCons`), upward lifts `{Pallas,Vesta}.{isSat_to_isSatPadded,isSatRelaxed_to_isSatRelaxedPadded}`, and machine-checked non-vacuity lemmas `{Pallas,Vesta}.isSatRelaxedPadded_slack_nonvacuous{,_of_generators}` confirming `U_slack = { commW := ck.gens[shape.numAux], commE := .inf, u := 0, x := #[0, 0] }` admits a valid padded witness whenever `shape.numAux < shape.ipaKeySize ≤ ck.gens.size`.
+- **Padded 3-challenge `RelaxedNIFS` Vandermonde extraction (`proofs/LurkProofs/Nova/RelaxedNIFS.lean`)**:
+  Verify `{Pallas,Vesta}.RelaxedNIFS.{ExtractOutcomePadded,extract_of_three_challenges_padded{,_of_binding,_prop,_folded,_of_generators,_of_valid}}` extract `isSatRelaxedPadded` witnesses or a concrete `PedersenCollision ck`.
+- **Scoped padded extractors & end-to-end unwinding (`proofs/LurkProofs/Nova/{IVC,CompressedSNARK}.lean`, `proofs/LurkProofs/VM/CompressedComposition.lean`)**:
+  Verify `CompressedNIFSExtractor pp`, `unwindIVCPadded`, and `Lurk.Nova.unwindIVCPadded_sound` (preserving existing `NIFSExtractor`/`unwindIVC`/`RecursiveSNARK.{verify,verifyChecked}_sound` unchanged), updated `{Pallas,Vesta}.{RelaxedR1CSSNARK,RelaxedNIFS}.Extractor` bundled in `RelaxedR1CSSNARKExtractor pp`, and all 12 updated compressed soundness theorems (`CompressedSNARK.{verify_sound,verify_sound_of_extractors,verifyChecked_sound}`, 4 `*_compressed_verify*_sound_cek`, and 8 `lurk*_verifyCompressed*Claim*_sound`). Verified: `lake build --wfail` (149 jobs), `lake test` (`1,796` `ok` checks), and `cd proofs && lake build --wfail` (4,403 jobs, 0 warnings, zero `sorry`/axioms, `[propext, Classical.choice, Quot.sound]` only).
+
 ## [RG-157] Blind nifsU2.commT, guard unblinded compress IO, and enforce header width bounds (2026-11-26)
 
 - **Blinded `nifsU2.commT` (`AUD-39`, `Lurk/Nova/CompressedSNARK.lean`)**:

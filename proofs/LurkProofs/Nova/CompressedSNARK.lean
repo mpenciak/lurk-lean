@@ -304,34 +304,40 @@ end CompressedSNARK
 
 end VerifySpec
 
-/-! ## Section 2: Constructive Algebraic Soundness (`RelaxedR1CSSNARKExtractor` + `unwindIVC`) -/
+/-! ## Section 2: Constructive Algebraic Soundness (`RelaxedR1CSSNARKExtractor` + `unwindIVCPadded`) -/
 
 section Soundness
 
-/-- Witness extractor for `Pallas.RelaxedR1CSSNARK`: given an accepting Spartan + ZK-IPA proof
-against `(shape, ck, tr, U)`, extracts a satisfying witness `W` for `(shape, ck, U)`. -/
+/-- Witness extractor for `Pallas.RelaxedR1CSSNARK` (`AUD-40`): given an accepting Spartan + ZK-IPA
+proof against `(shape, ck, tr, U)`, extracts a padded satisfying witness `W` of length
+`shape.ipaKeySize` (`Pallas.isSatRelaxedPadded shape ck U W`), matching the actual ZK-IPA polynomial
+commitment opening length and avoiding vacuity on non-trivial slack coordinates (see
+`Pallas.isSatRelaxedPadded_slack_nonvacuous`). -/
 structure Pallas.RelaxedR1CSSNARK.Extractor
     (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams) : Type where
   extract :
     ∀ (tr tr' : ByteTranscript) (U : Pallas.RelaxedR1CSInstance)
       (proof : RelaxedR1CSSNARK Lurk.Pallas.Affine VestaFp),
       Pallas.RelaxedR1CSSNARK.verify shape ck tr U proof = .ok tr' →
-      { W : RelaxedR1CSWitness VestaFp // Pallas.isSatRelaxed shape ck U W = true }
+      { W : RelaxedR1CSWitness VestaFp // Pallas.isSatRelaxedPadded shape ck U W }
 
-/-- Witness extractor for `Vesta.RelaxedR1CSSNARK`: given an accepting Spartan + ZK-IPA proof
-against `(shape, ck, tr, U)`, extracts a satisfying witness `W` for `(shape, ck, U)`. -/
+/-- Witness extractor for `Vesta.RelaxedR1CSSNARK` (`AUD-40`): given an accepting Spartan + ZK-IPA
+proof against `(shape, ck, tr, U)`, extracts a padded satisfying witness `W` of length
+`shape.ipaKeySize` (`Vesta.isSatRelaxedPadded shape ck U W`), matching the actual ZK-IPA polynomial
+commitment opening length and avoiding vacuity on non-trivial slack coordinates (see
+`Vesta.isSatRelaxedPadded_slack_nonvacuous`). -/
 structure Vesta.RelaxedR1CSSNARK.Extractor
     (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams) : Type where
   extract :
     ∀ (tr tr' : ByteTranscript) (U : Vesta.RelaxedR1CSInstance)
       (proof : RelaxedR1CSSNARK Lurk.Vesta.Affine PallasFp),
       Vesta.RelaxedR1CSSNARK.verify shape ck tr U proof = .ok tr' →
-      { W : RelaxedR1CSWitness PallasFp // Vesta.isSatRelaxed shape ck U W = true }
+      { W : RelaxedR1CSWitness PallasFp // Vesta.isSatRelaxedPadded shape ck U W }
 
-/-- Witness extractor for `Pallas.RelaxedNIFS` (modeling 3-challenge Fiat-Shamir rewinding
-over `Pallas.RelaxedNIFS.extract_of_three_challenges`): given an accepting `RelaxedNIFS.verify`
-producing `UStar` and a satisfying folded witness `WStar`, extracts pre-fold witnesses `(W1, W2)`
-satisfying `U1` and `proof.U2`. -/
+/-- Witness extractor for `Pallas.RelaxedNIFS` (`AUD-40`, modeling 3-challenge Fiat-Shamir rewinding
+over `Pallas.RelaxedNIFS.extract_of_three_challenges_padded`): given an accepting
+`RelaxedNIFS.verify` producing `UStar` and a padded satisfying folded witness `WStar`, extracts
+padded pre-fold witnesses `(W1, W2)` satisfying `U1` and `proof.U2`. -/
 structure Pallas.RelaxedNIFS.Extractor
     (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams) : Type where
   extract :
@@ -339,13 +345,13 @@ structure Pallas.RelaxedNIFS.Extractor
       (proof : RelaxedNIFSProof Pallas.RelaxedR1CSInstance Lurk.Pallas.Affine)
       (WStar : RelaxedR1CSWitness VestaFp),
       Pallas.RelaxedNIFS.verify tr U1 proof = .ok (UStar, tr') →
-      Pallas.isSatRelaxed shape ck UStar WStar = true →
+      Pallas.isSatRelaxedPadded shape ck UStar WStar →
       { res : RelaxedR1CSWitness VestaFp × RelaxedR1CSWitness VestaFp //
-        Pallas.isSatRelaxed shape ck U1 res.1 = true ∧
-        Pallas.isSatRelaxed shape ck proof.U2 res.2 = true }
+        Pallas.isSatRelaxedPadded shape ck U1 res.1 ∧
+        Pallas.isSatRelaxedPadded shape ck proof.U2 res.2 }
 
-/-- Witness extractor for `Vesta.RelaxedNIFS` (modeling 3-challenge Fiat-Shamir rewinding
-over `Vesta.RelaxedNIFS.extract_of_three_challenges`). -/
+/-- Witness extractor for `Vesta.RelaxedNIFS` (`AUD-40`, modeling 3-challenge Fiat-Shamir rewinding
+over `Vesta.RelaxedNIFS.extract_of_three_challenges_padded`). -/
 structure Vesta.RelaxedNIFS.Extractor
     (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams) : Type where
   extract :
@@ -353,12 +359,12 @@ structure Vesta.RelaxedNIFS.Extractor
       (proof : RelaxedNIFSProof Vesta.RelaxedR1CSInstance Lurk.Vesta.Affine)
       (WStar : RelaxedR1CSWitness PallasFp),
       Vesta.RelaxedNIFS.verify tr U1 proof = .ok (UStar, tr') →
-      Vesta.isSatRelaxed shape ck UStar WStar = true →
+      Vesta.isSatRelaxedPadded shape ck UStar WStar →
       { res : RelaxedR1CSWitness PallasFp × RelaxedR1CSWitness PallasFp //
-        Vesta.isSatRelaxed shape ck U1 res.1 = true ∧
-        Vesta.isSatRelaxed shape ck proof.U2 res.2 = true }
+        Vesta.isSatRelaxedPadded shape ck U1 res.1 ∧
+        Vesta.isSatRelaxedPadded shape ck proof.U2 res.2 }
 
-/-- Combined Spartan + ZK-IPA + `RelaxedNIFS` extractor bundle for `PublicParams`. -/
+/-- Combined Spartan + ZK-IPA + `RelaxedNIFS` padded extractor bundle scoped to `pp` (`AUD-40`). -/
 structure RelaxedR1CSSNARKExtractor {arity : Nat} {UserH : Type}
     (pp : PublicParams arity UserH) : Type where
   primarySNARK : Pallas.RelaxedR1CSSNARK.Extractor pp.shapePrimary pp.ckPrimary
@@ -366,14 +372,61 @@ structure RelaxedR1CSSNARKExtractor {arity : Nat} {UserH : Type}
   primaryRelaxedNIFS : Pallas.RelaxedNIFS.Extractor pp.shapePrimary pp.ckPrimary
   secondaryRelaxedNIFS : Vesta.RelaxedNIFS.Extractor pp.shapeSecondary pp.ckSecondary
 
+/-- Concrete generator-level non-vacuity corollary (`AUD-40`, Pallas): without abstract
+`PedersenHomomorphic`, a slack instance with `commW = ck.gens[shape.numAux]`, `commE = .inf`,
+`u = 0`, `x = #[0, 0]` admits a valid `Pallas.isSatRelaxedPadded` witness of length
+`shape.ipaKeySize`. -/
+theorem Pallas.isSatRelaxedPadded_slack_nonvacuous_of_generators
+    (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
+    (hPacked : ck.isValidPackedBases = true)
+    (hGens : ∀ (i : Nat) (hi : i < ck.gens.size), ck.gens[i].isOnCurve = true)
+    (hH : ck.h.isOnCurve = true)
+    (hUS : ck.gens.size * 64 < USize.size)
+    (hOrd : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
+      Pasta.q • P.toWeierstrass hP = 0)
+    (hwf : shape.isWellFormed = true)
+    (hPub : shape.numPub = 2)
+    (hSlack : shape.numAux < shape.ipaKeySize)
+    (hck : shape.ipaKeySize ≤ ck.gens.size) :
+    ∃ W : RelaxedR1CSWitness VestaFp,
+      Pallas.isSatRelaxedPadded shape ck
+        { commW := ck.gens[shape.numAux]'(Nat.lt_of_lt_of_le hSlack hck),
+          commE := .inf, u := 0, x := #[0, 0] } W :=
+  Pallas.isSatRelaxedPadded_slack_nonvacuous
+    (Pallas.mkPedersenHomomorphic ck hPacked hGens hH hUS hOrd) shape hwf hPub hSlack hck
+
+/-- Concrete generator-level non-vacuity corollary (`AUD-40`, Vesta): without abstract
+`PedersenHomomorphic`, a slack instance with `commW = ck.gens[shape.numAux]`, `commE = .inf`,
+`u = 0`, `x = #[0, 0]` admits a valid `Vesta.isSatRelaxedPadded` witness of length
+`shape.ipaKeySize`. -/
+theorem Vesta.isSatRelaxedPadded_slack_nonvacuous_of_generators
+    (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
+    (hPacked : ck.isValidPackedBases = true)
+    (hGens : ∀ (i : Nat) (hi : i < ck.gens.size), ck.gens[i].isOnCurve = true)
+    (hH : ck.h.isOnCurve = true)
+    (hUS : ck.gens.size * 64 < USize.size)
+    (hOrd : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
+      Pasta.p • P.toWeierstrass hP = 0)
+    (hwf : shape.isWellFormed = true)
+    (hPub : shape.numPub = 2)
+    (hSlack : shape.numAux < shape.ipaKeySize)
+    (hck : shape.ipaKeySize ≤ ck.gens.size) :
+    ∃ W : RelaxedR1CSWitness PallasFp,
+      Vesta.isSatRelaxedPadded shape ck
+        { commW := ck.gens[shape.numAux]'(Nat.lt_of_lt_of_le hSlack hck),
+          commE := .inf, u := 0, x := #[0, 0] } W :=
+  Vesta.isSatRelaxedPadded_slack_nonvacuous
+    (Vesta.mkPedersenHomomorphic ck hPacked hGens hH hUS hOrd) shape hwf hPub hSlack hck
+
 namespace CompressedSNARK
 
-/-- **Constructive inductive algebraic soundness of `CompressedSNARK.verify`**:
+/-- **Constructive inductive algebraic soundness of `CompressedSNARK.verify` (`AUD-40`)**:
 given `CompiledPublicParams step pp`, `LawfulStepCircuit step stepSpec` (with initial precondition
-`stepSpec.pre z0` preserved by `stepSpec.post`), a Spartan/`RelaxedNIFS` extractor
-`extSNARK : RelaxedR1CSSNARKExtractor pp`, a NIFS extractor `extNIFS : NIFSExtractor pp`, and an
-accepting verification `CompressedSNARK.verify pp proof numSteps z0 = .ok zi`, unwinds
-`u1Star → rU1` and `u2Star → rU2' → (rU2, l_u2)` into `RecursiveSNARK.verify_sound` (`unwindIVC`),
+`stepSpec.pre z0` preserved by `stepSpec.post`), a padded Spartan/`RelaxedNIFS` extractor
+`extSNARK : RelaxedR1CSSNARKExtractor pp`, a padded NIFS extractor
+`extNIFS : CompressedNIFSExtractor pp`, and an accepting verification
+`CompressedSNARK.verify pp proof numSteps z0 = .ok zi`, unwinds
+`u1Star → rU1` and `u2Star → rU2' → (rU2, l_u2)` into `unwindIVCPadded_sound`,
 constructively producing EITHER:
 - a full `numSteps`-step trace `StepChain stepSpec.post numSteps z0 zi`, OR
 - a concrete colliding `(expected, extracted)` hash preimage pair (`PrimaryHashCollision` or
@@ -383,7 +436,7 @@ noncomputable def verify_sound {arity : Nat} {UserH : Type}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
     {pp : PublicParams arity UserH}
     (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
-    (extSNARK : RelaxedR1CSSNARKExtractor pp) (extNIFS : NIFSExtractor pp)
+    (extSNARK : RelaxedR1CSSNARKExtractor pp) (extNIFS : CompressedNIFSExtractor pp)
     {proof : CompressedSNARK arity} {numSteps : Nat} {z0 zi : Vector VestaFp arity}
     (hver : verify pp proof numSteps z0 = .ok zi)
     (hPre0 : stepSpec.pre z0)
@@ -446,26 +499,23 @@ noncomputable def verify_sound {arity : Nat} {UserH : Type}
                       rw [hSp2] at hS
                       cases hS
                   | ok trS2 =>
-                      -- 1. Extract Primary witness rW1 via u1Star → rU1
+                      -- 1. Extract padded Primary witness rW1 via u1Star → rU1
                       let w1StarExt := extSNARK.primarySNARK.extract trP1 trP2 u1Star proof.snarkPrimary hSp1
                       let primExt := extSNARK.primaryRelaxedNIFS.extract trPrim trP1 proof.rU1 u1Star
                         proof.zkFoldPrimary w1StarExt.1 hRN1 w1StarExt.2
                       let rW1 := primExt.1.1
-                      have hrW1 : Pallas.isSatRelaxed pp.shapePrimary pp.ckPrimary proof.rU1 rW1 = true :=
+                      have hrW1 : Pallas.isSatRelaxedPadded pp.shapePrimary pp.ckPrimary proof.rU1 rW1 :=
                         primExt.2.1
-                      -- 2. Extract Secondary folded witness rW2' via u2Star → rU2'
+                      -- 2. Extract padded Secondary folded witness rW2' via u2Star → rU2'
                       let w2StarExt := extSNARK.secondarySNARK.extract trS1 trS2 u2Star proof.snarkSecondary hSp2
                       let secExt := extSNARK.secondaryRelaxedNIFS.extract trSec trS1 rU2' u2Star
                         proof.zkFoldSecondary w2StarExt.1 hRN2 w2StarExt.2
                       let rW2' := secExt.1.1
-                      have hrW2' : Vesta.isSatRelaxed pp.shapeSecondary pp.ckSecondary rU2' rW2' = true :=
+                      have hrW2' : Vesta.isSatRelaxedPadded pp.shapeSecondary pp.ckSecondary rU2' rW2' :=
                         secExt.2.1
                       -- 3. Unwind rU2' → (proof.rU2, proof.l_u2) via extNIFS.extractSecondary
-                      have hR2X : proof.rU2.x.size = 2 := hHdr.2.2.2.2.1
-                      have hL2On : proof.l_u2.commW.isOnCurve = true := hHdr.2.2.2.2.2.2.2.2.2.2.2.1
-                      have hL2X : proof.l_u2.x.size = 2 := hHdr.2.2.1
-                      have hR2OnW : proof.rU2.commW.isOnCurve = true := hHdr.2.2.2.2.2.2.2.2.2.1
-                      have hR2OnE : proof.rU2.commE.isOnCurve = true := hHdr.2.2.2.2.2.2.2.2.2.2.1
+                      obtain ⟨hpos, hnw, hL2X, hR1X, hR2X, hR1U, _,
+                        hR1OnW, hR1OnE, hR2OnW, hR2OnE, hL2On, hHash1, hHash2⟩ := hHdr
                       have hCycFold : CycleRunningValid Lurk.Vesta.b 64 proof.rU2.toCycleInstance →
                           rU2'.toCycleInstance =
                             primaryNIFSFold pp.digest.primary proof.rU2.toCycleInstance
@@ -489,31 +539,18 @@ noncomputable def verify_sound {arity : Nat} {UserH : Type}
                         rw [← h1, hcyc, h2]
                       have hL2Eq : Vesta.R1CSInstance.ofCycleInstance proof.l_u2.toCycleInstance = proof.l_u2 :=
                         Vesta.ofCycleInstance_toCycleInstanceWith_r1cs hL2On hL2X
-                      have hrW2 : Vesta.isSatRelaxed pp.shapeSecondary pp.ckSecondary proof.rU2 rW2 = true :=
+                      have hrW2 : Vesta.isSatRelaxedPadded pp.shapeSecondary pp.ckSecondary proof.rU2 rW2 :=
                         hR2Eq ▸ hExtS.2.2.2.2.1
-                      have hl_w2 : Vesta.isSat pp.shapeSecondary pp.ckSecondary proof.l_u2 l_w2 = true :=
+                      have hl_w2 : Vesta.isSatPadded pp.shapeSecondary pp.ckSecondary proof.l_u2 l_w2 :=
                         hL2Eq ▸ hExtS.2.2.2.2.2
-                      -- 4. Reconstruct the RecursiveSNARK witness and unwind through RecursiveSNARK.verify_sound
-                      let recSnark : RecursiveSNARK arity := {
-                        rU1 := proof.rU1
-                        rW1 := rW1
-                        rU2 := proof.rU2
-                        rW2 := rW2
-                        l_u2 := proof.l_u2
-                        l_w2 := l_w2
-                        z0 := z0
-                        zi := proof.zi
-                        i := numSteps
-                        ri1 := proof.ri1
-                        ri2 := proof.ri2
-                      }
-                      have hIVCVer : RecursiveSNARK.verify pp recSnark numSteps z0 = .ok proof.zi :=
-                        (RecursiveSNARK.verify_eq_ok_iff pp recSnark numSteps z0 proof.zi).mpr
-                          ⟨hHdr.to_IVCVerifyProp rW1 rW2 l_w2 hrW1 hrW2 hl_w2, rfl⟩
-                      exact RecursiveSNARK.verify_sound hComp hStep extNIFS hIVCVer hPre0 hPrePres
+                      -- 4. Unwind directly through padded IVC soundness (`unwindIVCPadded_sound`)
+                      exact unwindIVCPadded_sound hComp hStep extNIFS
+                        hpos hnw hL2X hR1X hR2X hR1U
+                        hR1OnW hR1OnE hR2OnW hR2OnE hL2On hHash1 hHash2
+                        hrW1 hrW2 hl_w2 hPre0 hPrePres
 
 /-- **Constructive inductive algebraic soundness of `CompressedSNARK.verify` parameterized by
-individual extractors**. -/
+individual padded extractors (`AUD-40`)**. -/
 noncomputable def verify_sound_of_extractors {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
@@ -523,7 +560,7 @@ noncomputable def verify_sound_of_extractors {arity : Nat} {UserH : Type}
     (extSecSNARK : Vesta.RelaxedR1CSSNARK.Extractor pp.shapeSecondary pp.ckSecondary)
     (extPrimRNIFS : Pallas.RelaxedNIFS.Extractor pp.shapePrimary pp.ckPrimary)
     (extSecRNIFS : Vesta.RelaxedNIFS.Extractor pp.shapeSecondary pp.ckSecondary)
-    (extNIFS : NIFSExtractor pp)
+    (extNIFS : CompressedNIFSExtractor pp)
     {proof : CompressedSNARK arity} {numSteps : Nat} {z0 zi : Vector VestaFp arity}
     (hver : verify pp proof numSteps z0 = .ok zi)
     (hPre0 : stepSpec.pre z0)
@@ -532,13 +569,13 @@ noncomputable def verify_sound_of_extractors {arity : Nat} {UserH : Type}
   verify_sound hComp hStep ⟨extPrimSNARK, extSecSNARK, extPrimRNIFS, extSecRNIFS⟩ extNIFS
     hver hPre0 hPrePres
 
-/-- **Constructive inductive algebraic soundness of `CompressedSNARK.verifyChecked`**. -/
+/-- **Constructive inductive algebraic soundness of `CompressedSNARK.verifyChecked` (`AUD-40`)**. -/
 noncomputable def verifyChecked_sound {arity : Nat} {UserH : Type}
     {step : StepCircuitWithAdvice arity UserH}
     {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
     {pp : PublicParams arity UserH}
     (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
-    (extSNARK : RelaxedR1CSSNARKExtractor pp) (extNIFS : NIFSExtractor pp)
+    (extSNARK : RelaxedR1CSSNARKExtractor pp) (extNIFS : CompressedNIFSExtractor pp)
     {proof : CompressedSNARK arity} {numSteps : Nat} {z0 zi : Vector VestaFp arity}
     (hver : verifyChecked pp proof numSteps z0 = .ok zi)
     (hPre0 : stepSpec.pre z0)

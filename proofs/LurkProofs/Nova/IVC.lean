@@ -547,14 +547,6 @@ private theorem vesta_generateChecked_gens_size {n : Nat} {ck : Lurk.Vesta.Gener
 
 end Helpers
 
-/-- Any `R1CSShape` requires at least `minGenerators ≤ ipaKeySize` Pedersen generators. -/
-theorem R1CSShape.minGenerators_le_ipaKeySize {F : Type} (s : R1CSShape F) :
-    s.minGenerators ≤ s.ipaKeySize := by
-  unfold R1CSShape.minGenerators R1CSShape.ipaKeySize R1CSShape.paddedCons R1CSShape.paddedVarsHalf
-  have hc := le_nextPow2 (max s.numCons 2)
-  have hv := le_nextPow2 (max s.numAux (max (1 + s.numPub) 2))
-  omega
-
 /-! ### Multi-Step Execution Chain Predicates -/
 
 /-- Inductive `n`-step execution trace of a binary state transition relation `R` from `z0` to `zi`. -/
@@ -2158,6 +2150,52 @@ structure NIFSExtractor {arity : Nat} {UserH : Type} (pp : PublicParams arity Us
         Vesta.isSat pp.shapeSecondary pp.ckSecondary
           (Vesta.R1CSInstance.ofCycleInstance u2) res.2.2 = true }
 
+/-- Scoped single-step padded NIFS witness extractor for `PublicParams` (`AUD-40`):
+exact padded analogue of `NIFSExtractor pp` using length-`shape.ipaKeySize` commitment openings
+(`Pallas/Vesta.isSatRelaxedPadded` and `Pallas/Vesta.isSatPadded`, matching `microsoft/Nova`'s
+`S.pad()`). Used by `CompressedSNARK.verify_sound` where Spartan + ZK-IPA opens length-`ipaKeySize`
+vectors and leaves slack generators `[numAux..ipaKeySize)` unconstrained by R1CS constraints. -/
+structure CompressedNIFSExtractor {arity : Nat} {UserH : Type} (pp : PublicParams arity UserH) where
+  extractPrimary :
+    ∀ (rU1 : Pallas.RelaxedR1CSInstance) (rW1 : RelaxedR1CSWitness VestaFp)
+      (U1 : CycleRelaxedR1CSInstance 2 4 PallasFp)
+      (u1 : CycleR1CSInstance 2 4 PallasFp)
+      (commT1 : CurvePoint PallasFp),
+      Pallas.isSatRelaxedPadded pp.shapePrimary pp.ckPrimary rU1 rW1 →
+      onCurve Lurk.Pallas.b u1.commW →
+      onCurve Lurk.Pallas.b commT1 →
+      (∀ j (hj : j < 2), limbsBounded 64 u1.x[j] ∧ limbsToNat 64 u1.x[j] < Pasta.q) →
+      (CycleRunningValid Lurk.Pallas.b 64 U1 →
+        rU1.toCycleInstance = secondaryNIFSFold pp.digest.secondary U1 u1 commT1) →
+      { res : Pallas.RelaxedR1CSInstance × RelaxedR1CSWitness VestaFp × R1CSWitness VestaFp //
+        res.1.toCycleInstance = U1 ∧
+        res.1.commW.isOnCurve = true ∧
+        res.1.commE.isOnCurve = true ∧
+        res.1.x.size = 2 ∧
+        res.1.u.toNat < Pasta.p ∧
+        Pallas.isSatRelaxedPadded pp.shapePrimary pp.ckPrimary res.1 res.2.1 ∧
+        Pallas.isSatPadded pp.shapePrimary pp.ckPrimary
+          (Pallas.R1CSInstance.ofCycleInstance u1) res.2.2 }
+  extractSecondary :
+    ∀ (rU2 : Vesta.RelaxedR1CSInstance) (rW2 : RelaxedR1CSWitness PallasFp)
+      (U2 : CycleRelaxedR1CSInstance 2 4 VestaFp)
+      (u2 : CycleR1CSInstance 2 4 VestaFp)
+      (commT2 : CurvePoint VestaFp),
+      Vesta.isSatRelaxedPadded pp.shapeSecondary pp.ckSecondary rU2 rW2 →
+      onCurve Lurk.Vesta.b u2.commW →
+      onCurve Lurk.Vesta.b commT2 →
+      (∀ j (hj : j < 2), limbsBounded 64 u2.x[j] ∧ limbsToNat 64 u2.x[j] < Pasta.p) →
+      (CycleRunningValid Lurk.Vesta.b 64 U2 →
+        rU2.toCycleInstance = primaryNIFSFold pp.digest.primary U2 u2 commT2) →
+      { res : Vesta.RelaxedR1CSInstance × RelaxedR1CSWitness PallasFp × R1CSWitness PallasFp //
+        res.1.toCycleInstance = U2 ∧
+        res.1.commW.isOnCurve = true ∧
+        res.1.commE.isOnCurve = true ∧
+        res.1.x.size = 2 ∧
+        Vesta.isSatRelaxedPadded pp.shapeSecondary pp.ckSecondary res.1 res.2.1 ∧
+        Vesta.isSatPadded pp.shapeSecondary pp.ckSecondary
+          (Vesta.R1CSInstance.ofCycleInstance u2) res.2.2 }
+
 /-- Constructive outcome of unwinding an accepting `numSteps`-step `RecursiveSNARK`:
 either a full `numSteps`-step execution trace `StepChain post numSteps z0 zi`, or a concrete
 colliding `(expected, extracted)` hash preimage pair witnessed at a specific step
@@ -2494,6 +2532,230 @@ private noncomputable def unwindIVC {arity : Nat} {UserH : Type}
       · exact .primaryCollision (m + 1) ⟨by omega, le_refl _⟩ primExp primExt ⟨hprimEq, hprimHashEq⟩
     · exact .secondaryCollision (m + 1) ⟨by omega, le_refl _⟩ secExp secExt ⟨hsecEq, hsecHashEq⟩
 
+/-- Padded backward unwinding state at step `k` (`AUD-40`): identical to `UnwindState`, except
+witness satisfaction uses length-`shape.ipaKeySize` padded openings (`isSatRelaxedPadded` /
+`isSatPadded`). Only `SatConstraints` on the `extract 0 shape.numAux` prefix is ever needed for
+circuit soundness extraction. -/
+private structure UnwindStatePadded {arity : Nat} {UserH : Type}
+    (pp : PublicParams arity UserH) (k : Nat) (z0 zi : Vector VestaFp arity) : Type where
+  rU1 : Pallas.RelaxedR1CSInstance
+  rW1 : RelaxedR1CSWitness VestaFp
+  rU2 : Vesta.RelaxedR1CSInstance
+  rW2 : RelaxedR1CSWitness PallasFp
+  l_u2 : Vesta.R1CSInstance
+  l_w2 : R1CSWitness PallasFp
+  ri1 : VestaFp
+  ri2 : PallasFp
+  rU1_x_size : rU1.x.size = 2
+  rU2_x_size : rU2.x.size = 2
+  l_u2_x_size : l_u2.x.size = 2
+  rU1_u_lt : rU1.u.toNat < Pasta.p
+  rU1_onW : rU1.commW.isOnCurve = true
+  rU1_onE : rU1.commE.isOnCurve = true
+  rU2_onW : rU2.commW.isOnCurve = true
+  rU2_onE : rU2.commE.isOnCurve = true
+  l_u2_onW : l_u2.commW.isOnCurve = true
+  hash_primary : (l_u2.x.getD 0 0).toNat =
+    (ivcHashPrimary pp.digest.primary k z0 zi rU2.toCycleInstance ri1).toNat
+  hash_secondary : l_u2.x.getD 1 0 =
+    ivcHashSecondary pp.digest.secondary k rU1.toCycleInstance ri2
+  sat_rU1 : Pallas.isSatRelaxedPadded pp.shapePrimary pp.ckPrimary rU1 rW1
+  sat_rU2 : Vesta.isSatRelaxedPadded pp.shapeSecondary pp.ckSecondary rU2 rW2
+  sat_l_u2 : Vesta.isSatPadded pp.shapeSecondary pp.ckSecondary l_u2 l_w2
+
+/-- Concrete backward unwinding of a padded `UnwindStatePadded` at step `m + 1`
+(`1 ≤ m + 1 < Pasta.p`) down to step `0` (`AUD-40`). -/
+private noncomputable def unwindIVCPadded {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    {pp : PublicParams arity UserH}
+    (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
+    (ext : CompressedNIFSExtractor pp) :
+    ∀ (m : Nat) (_hltP : m + 1 < Pasta.p) {z0 zi : Vector VestaFp arity},
+      UnwindStatePadded pp (m + 1) z0 zi →
+      UnwindOutcome stepSpec.pre stepSpec.post (m + 1) z0 zi
+  | m, _hltP, z0, zi, st => by
+    -- Step 1: Extract Secondary circuit witness from prefix of (st.l_u2, st.l_w2)
+    let wSec := st.l_w2.W.extract 0 pp.shapeSecondary.numAux
+    have hsecSatC : pp.shapeSecondary.SatConstraints wSec st.l_u2.x := st.sat_l_u2.2.2.1
+    have hwfS := hsecSatC.1
+    have hWS := hsecSatC.2.1
+    have hXS := hsecSatC.2.2.1
+    have hsecR1CS' := (isSatConstraints_iff_r1cs_isSat _ _ _ hwfS hWS hXS).mp
+      ((isSatConstraints_eq_true_iff ..).mpr hsecSatC)
+    have hsecAux : wSec.size = pp.compiledSecondary.shape.numAux := by
+      have h := hWS
+      rw [hComp.shapeSec] at h
+      exact h
+    have hsecR1CS : pp.compiledSecondary.shape.isSat (R1CS.assemble wSec st.l_u2.x) = true := by
+      have h := hsecR1CS'
+      rw [hComp.shapeSec] at h
+      exact h
+    have hsecProp : secondaryAugmentedProp (PubShape.decodePub (T := Vec 2) st.l_u2.x 0) :=
+      compileSecondaryAugmented_sound_raw hComp.secComp hsecAux st.l_u2_x_size hsecR1CS
+    rcases chooseSecWit hsecProp with ⟨⟨ppDigS, iS, U1_cyc, u1_cyc, commT1_cyc, riS, rNextS, U1Next_cyc⟩, hS⟩
+    -- Compare the concrete Secondary IVC hash preimages
+    let secExp : IVCStateHashInput 0 2 4 PallasFp :=
+      ⟨pp.digest.secondary, PallasFp.ofNat (m + 1), #v[], #v[], st.rU1.toCycleInstance, st.ri2⟩
+    let secExt : IVCStateHashInput 0 2 4 PallasFp :=
+      ⟨ppDigS, iS + 1, #v[], #v[], U1Next_cyc, rNextS⟩
+    have hsecHashEq : secondaryIVCHashVal secExp = secondaryIVCHashVal secExt := by
+      have hdec := decodePub_vec2_eq st.l_u2.x
+      have h1 : (PubShape.decodePub (T := Vec 2) st.l_u2.x 0)[1] = st.l_u2.x.getD 1 0 := by
+        rw [hdec]; rfl
+      have h1' : st.l_u2.x.getD 1 0 = secondaryIVCHashVal secExt := by
+        rw [← h1, secondaryIVCHashVal_mk]; exact hS.2.2.2.2.2.2
+      exact st.hash_secondary.symm.trans h1'
+    by_cases hsecEq : secExp = secExt
+    · -- No Secondary collision at step m + 1
+      have hppS : ppDigS = pp.digest.secondary := (congrArg IVCStateHashInput.ppDigest hsecEq).symm
+      have hiS_succ : iS + 1 = PallasFp.ofNat (m + 1) := (congrArg IVCStateHashInput.i hsecEq).symm
+      have hiS_eq : iS = PallasFp.ofNat m := by
+        have hadd : PallasFp.ofNat m + 1 = PallasFp.ofNat (m + 1) := pallasFp_ofNat_add_one m
+        exact add_right_cancel (hiS_succ.trans hadd.symm)
+      have hU1Next : U1Next_cyc = st.rU1.toCycleInstance := (congrArg IVCStateHashInput.U hsecEq).symm
+      -- Step 2: Extract Primary padded witnesses (U1_prev, W1_prev, w1_fresh) via CompressedNIFSExtractor
+      have hfoldS : CycleRunningValid Lurk.Pallas.b 64 U1_cyc →
+          st.rU1.toCycleInstance = secondaryNIFSFold pp.digest.secondary U1_cyc u1_cyc commT1_cyc := by
+        intro hv
+        rw [← hU1Next, ← hppS]
+        exact (hS.2.2.2.2.1 hv).1
+      rcases ext.extractPrimary st.rU1 st.rW1 U1_cyc u1_cyc commT1_cyc
+        st.sat_rU1 hS.2.2.1.1 hS.2.2.1.2 hS.2.2.2.1 hfoldS with ⟨⟨U1_prev, W1_prev, w1_fresh⟩, hExtP⟩
+      let u1_nat := Pallas.R1CSInstance.ofCycleInstance u1_cyc
+      -- Step 3: Extract Primary circuit witness from prefix of (u1_nat, w1_fresh)
+      let wPrim := w1_fresh.W.extract 0 pp.shapePrimary.numAux
+      have hprimSatC : pp.shapePrimary.SatConstraints wPrim u1_nat.x := hExtP.2.2.2.2.2.2.2.2.1
+      have hwfP := hprimSatC.1
+      have hWP := hprimSatC.2.1
+      have hXP := hprimSatC.2.2.1
+      have hprimR1CS' := (isSatConstraints_iff_r1cs_isSat _ _ _ hwfP hWP hXP).mp
+        ((isSatConstraints_eq_true_iff ..).mpr hprimSatC)
+      have hprimAux : wPrim.size = pp.compiledPrimary.shape.numAux := by
+        have h := hWP
+        rw [hComp.shapePrim] at h
+        exact h
+      have hprimR1CS : pp.compiledPrimary.shape.isSat (R1CS.assemble wPrim u1_nat.x) = true := by
+        have h := hprimR1CS'
+        rw [hComp.shapePrim] at h
+        exact h
+      have hprimProp : primaryAugmentedProp stepSpec (PubShape.decodePub (T := Vec 2) u1_nat.x 0) :=
+        compilePrimaryAugmented_sound_raw hStep hComp.primComp hprimAux
+          (pallas_ofCycleInstance_r1cs_x_size u1_cyc) hprimR1CS
+      rcases choosePrimWit hprimProp with
+        ⟨⟨ppDigP, iP, z0P, ziP, U2_cyc, u2_cyc, commT2_cyc, riP, rNextP, U2Next_cyc, zNextP⟩, hP⟩
+      -- Compare the concrete Primary IVC hash preimages
+      let primExp : IVCStateHashInput arity 2 4 VestaFp :=
+        ⟨pp.digest.primary, VestaFp.ofNat (m + 1), z0, zi, st.rU2.toCycleInstance, st.ri1⟩
+      let primExt : IVCStateHashInput arity 2 4 VestaFp :=
+        ⟨ppDigP, iP + 1, z0P, zNextP, U2Next_cyc, rNextP⟩
+      have hprimHashEq : primaryIVCHashVal primExp = primaryIVCHashVal primExt := by
+        have hdecS := decodePub_vec2_eq st.l_u2.x
+        have hdecP := decodePub_vec2_eq u1_nat.x
+        have hS0 : (PubShape.decodePub (T := Vec 2) st.l_u2.x 0)[0] = st.l_u2.x.getD 0 0 := by
+          rw [hdecS]; rfl
+        have hP0 : (PubShape.decodePub (T := Vec 2) u1_nat.x 0)[0] = u1_nat.x.getD 0 0 := by
+          rw [hdecP]; rfl
+        have hu1x0_nat : (u1_nat.x.getD 0 0).toNat = (st.l_u2.x.getD 0 0).toNat := by
+          rw [pallas_ofCycleInstance_r1cs_x_getD (j := 0) (by omega), VestaFp.toNat_natCast]
+          have hltQ : limbsToNat 64 u1_cyc.x[0] < Pasta.q := (hS.2.2.2.1 0 (by omega)).2
+          rw [Nat.mod_eq_of_lt hltQ, hS.2.2.2.2.2.1.2.2, hS0]
+        have hu1x0_eq : u1_nat.x.getD 0 0 = primaryIVCHashVal primExp := by
+          apply FieldModel.toNat_injective (F := VestaFp)
+          exact hu1x0_nat.trans st.hash_primary
+        have hP0_eq : u1_nat.x.getD 0 0 = primaryIVCHashVal primExt := by
+          rw [← hP0, primaryIVCHashVal_mk]; exact hP.2.2.2.2.2.2
+        exact hu1x0_eq.symm.trans hP0_eq
+      by_cases hprimEq : primExp = primExt
+      · -- No Primary collision at step m + 1
+        have hppP : ppDigP = pp.digest.primary := (congrArg IVCStateHashInput.ppDigest hprimEq).symm
+        have hiP_succ : iP + 1 = VestaFp.ofNat (m + 1) := (congrArg IVCStateHashInput.i hprimEq).symm
+        have hiP_eq : iP = VestaFp.ofNat m := by
+          have hadd : VestaFp.ofNat m + 1 = VestaFp.ofNat (m + 1) := vestaFp_ofNat_add_one m
+          exact add_right_cancel (hiP_succ.trans hadd.symm)
+        have hz0P : z0P = z0 := (congrArg IVCStateHashInput.z0 hprimEq).symm
+        have hzNextP : zNextP = zi := (congrArg IVCStateHashInput.zi hprimEq).symm
+        have hU2Next : U2Next_cyc = st.rU2.toCycleInstance :=
+          (congrArg IVCStateHashInput.U hprimEq).symm
+        have hstepPost : stepSpec.pre ziP → stepSpec.post ziP zi := hzNextP ▸ hP.2.2.2.2.2.1
+        -- Step 4: Base case m = 0 vs Recursive case m = m' + 1
+        match m with
+        | 0 =>
+          have hiP0 : iP = 0 := by rw [hiP_eq]; exact Nat.cast_zero
+          have hzi_eq_z0 : ziP = z0 := (hP.1 hiP0).1.trans hz0P
+          exact .valid (ImpliesStepChain.succ (ImpliesStepChain.zero z0) (hzi_eq_z0 ▸ hstepPost))
+        | m' + 1 =>
+          have hltP' : m' + 1 < Pasta.p := by omega
+          have hltQ' : m' + 1 < Pasta.q := lt_trans hltP' pasta_p_lt_vesta_modulus
+          have hiP_ne : iP ≠ 0 := by
+            rw [hiP_eq]; exact vestaFp_ofNat_ne_zero (by omega) hltQ'
+          have hiS_ne : iS ≠ 0 := by
+            rw [hiS_eq]; exact pallasFp_ofNat_ne_zero (by omega) hltP'
+          have hfoldP : CycleRunningValid Lurk.Vesta.b 64 U2_cyc →
+              st.rU2.toCycleInstance = primaryNIFSFold pp.digest.primary U2_cyc u2_cyc commT2_cyc := by
+            intro hv
+            rw [← hU2Next, ← hppP]
+            exact (hP.2.2.2.2.1 hiP_ne hv).1
+          rcases ext.extractSecondary st.rU2 st.rW2 U2_cyc u2_cyc commT2_cyc
+            st.sat_rU2 hP.2.2.1.1 hP.2.2.1.2 hP.2.2.2.1 hfoldP with ⟨⟨U2_prev, W2_prev, w2_prev⟩, hExtS⟩
+          let u2_nat := Vesta.R1CSInstance.ofCycleInstance u2_cyc
+          have hu2_onW : u2_nat.commW.isOnCurve = true :=
+            Lurk.Vesta.Affine.isOnCurve_ofCurvePoint hP.2.2.1.1
+          -- Primary hash binding for step m' + 1
+          have hhash1_prev : (u2_nat.x.getD 0 0).toNat =
+              (ivcHashPrimary pp.digest.primary (m' + 1) z0 ziP
+                U2_prev.toCycleInstance riP).toNat := by
+            rw [vesta_ofCycleInstance_r1cs_x_getD (j := 0) (by omega), PallasFp.toNat_natCast]
+            have hltP0 : limbsToNat 64 u2_cyc.x[0] < Pasta.p := (hP.2.2.2.1 0 (by omega)).2
+            rw [Nat.mod_eq_of_lt hltP0, (hP.2.1 hiP_ne).1, hppP, hiP_eq, hz0P, hExtS.1,
+              ivcHashPrimary_eq_hNative]
+            exact (primaryIVCHashOut_props pp.digest.primary (VestaFp.ofNat (m' + 1)) z0 ziP
+              U2_cyc riP).2.1
+          -- Secondary hash binding for step m' + 1 (cross-field forwarding via u1_cyc.x[1])
+          have hhash2_prev : u2_nat.x.getD 1 0 =
+              ivcHashSecondary pp.digest.secondary (m' + 1) U1_prev.toCycleInstance riS := by
+            apply FieldModel.toNat_injective (F := PallasFp)
+            change (u2_nat.x.getD 1 0).toNat = _
+            rw [vesta_ofCycleInstance_r1cs_x_getD (j := 1) (by omega), PallasFp.toNat_natCast]
+            have hltP1 : limbsToNat 64 u2_cyc.x[1] < Pasta.p := (hP.2.2.2.1 1 (by omega)).2
+            rw [Nat.mod_eq_of_lt hltP1, ← (hP.2.1 hiP_ne).2.2]
+            have hdecP := decodePub_vec2_eq u1_nat.x
+            have hP1 : (PubShape.decodePub (T := Vec 2) u1_nat.x 0)[1] = u1_nat.x.getD 1 0 := by
+              rw [hdecP]; rfl
+            rw [hP1, pallas_ofCycleInstance_r1cs_x_getD (j := 1) (by omega), VestaFp.toNat_natCast]
+            have hltQ1 : limbsToNat 64 u1_cyc.x[1] < Pasta.q := (hS.2.2.2.1 1 (by omega)).2
+            rw [Nat.mod_eq_of_lt hltQ1, hS.2.1 hiS_ne, hppS, hiS_eq, hExtP.1,
+              ivcHashSecondary_eq_hNative]
+            exact (secondaryIVCHashOut_props pp.digest.secondary (PallasFp.ofNat (m' + 1))
+              U1_cyc riS).2.1
+          let prevSt : UnwindStatePadded pp (m' + 1) z0 ziP := {
+            rU1 := U1_prev, rW1 := W1_prev, rU2 := U2_prev, rW2 := W2_prev,
+            l_u2 := u2_nat, l_w2 := w2_prev, ri1 := riP, ri2 := riS,
+            rU1_x_size := hExtP.2.2.2.1,
+            rU2_x_size := hExtS.2.2.2.1,
+            l_u2_x_size := vesta_ofCycleInstance_r1cs_x_size u2_cyc,
+            rU1_u_lt := hExtP.2.2.2.2.1,
+            rU1_onW := hExtP.2.1,
+            rU1_onE := hExtP.2.2.1,
+            rU2_onW := hExtS.2.1,
+            rU2_onE := hExtS.2.2.1,
+            l_u2_onW := hu2_onW,
+            hash_primary := hhash1_prev,
+            hash_secondary := hhash2_prev,
+            sat_rU1 := hExtP.2.2.2.2.2.1,
+            sat_rU2 := hExtS.2.2.2.2.1,
+            sat_l_u2 := hExtS.2.2.2.2.2
+          }
+          match unwindIVCPadded hComp hStep ext m' hltP' prevSt with
+          | .valid hPrevChain =>
+            exact .valid (ImpliesStepChain.succ hPrevChain hstepPost)
+          | .primaryCollision idx hidx a b hcoll =>
+            exact .primaryCollision idx ⟨hidx.1, Nat.le_succ_of_le hidx.2⟩ a b hcoll
+          | .secondaryCollision idx hidx a b hcoll =>
+            exact .secondaryCollision idx ⟨hidx.1, Nat.le_succ_of_le hidx.2⟩ a b hcoll
+      · exact .primaryCollision (m + 1) ⟨by omega, le_refl _⟩ primExp primExt ⟨hprimEq, hprimHashEq⟩
+    · exact .secondaryCollision (m + 1) ⟨by omega, le_refl _⟩ secExp secExt ⟨hsecEq, hsecHashEq⟩
+
 end Lurk.Nova
 
 end
@@ -2569,5 +2831,69 @@ noncomputable def verifyChecked_sound {arity : Nat} {UserH : Type}
   exact verify_sound hComp hStep ext ((verify_eq_ok_iff ..).mpr ⟨hvp, hzi⟩) hPre0 hPrePres
 
 end Lurk.Nova.RecursiveSNARK
+
+namespace Lurk.Nova
+
+/-- **Constructive padded IVC soundness unwinding (`AUD-40`)**:
+given `CompiledPublicParams step pp`, `LawfulStepCircuit step stepSpec`, a padded NIFS extractor
+`ext : CompressedNIFSExtractor pp`, a verified IVC boundary `(rU1, rU2, l_u2, ri1, ri2)` at
+`numSteps > 0` (`numSteps * 2 ^ nifsChallBits < min Pasta.p Pasta.q`), and padded witnesses
+`(rW1, rW2, l_w2)` satisfying `isSatRelaxedPadded` / `isSatPadded`, constructively produces EITHER
+a full `numSteps`-step `StepChain stepSpec.post numSteps z0 zi` OR a concrete colliding hash
+preimage pair witnessed at a specific step `1 ≤ stepIdx ≤ numSteps`. -/
+noncomputable def unwindIVCPadded_sound {arity : Nat} {UserH : Type}
+    {step : StepCircuitWithAdvice arity UserH}
+    {stepSpec : Spec VestaFp UserH (Vec arity) (Vec arity)}
+    {pp : PublicParams arity UserH}
+    (hComp : CompiledPublicParams step pp) (hStep : LawfulStepCircuit step stepSpec)
+    (ext : CompressedNIFSExtractor pp)
+    {numSteps : Nat} {z0 zi : Vector VestaFp arity}
+    {rU1 : Pallas.RelaxedR1CSInstance} {rW1 : RelaxedR1CSWitness VestaFp}
+    {rU2 : Vesta.RelaxedR1CSInstance} {rW2 : RelaxedR1CSWitness PallasFp}
+    {l_u2 : Vesta.R1CSInstance} {l_w2 : R1CSWitness PallasFp}
+    {ri1 : VestaFp} {ri2 : PallasFp}
+    (hpos : 0 < numSteps)
+    (hnw : numSteps * 2 ^ nifsChallBits < min Pasta.p Pasta.q)
+    (hlx : l_u2.x.size = 2) (hr1x : rU1.x.size = 2) (hr2x : rU2.x.size = 2)
+    (hr1u : rU1.u.toNat < Pasta.p)
+    (hcW1 : rU1.commW.isOnCurve = true) (hcE1 : rU1.commE.isOnCurve = true)
+    (hcW2 : rU2.commW.isOnCurve = true) (hcE2 : rU2.commE.isOnCurve = true)
+    (hcL2 : l_u2.commW.isOnCurve = true)
+    (hh1 : (l_u2.x.getD 0 0).toNat =
+      (ivcHashPrimary pp.digest.primary numSteps z0 zi rU2.toCycleInstance ri1).toNat)
+    (hh2 : l_u2.x.getD 1 0 =
+      ivcHashSecondary pp.digest.secondary numSteps rU1.toCycleInstance ri2)
+    (hs1 : Pallas.isSatRelaxedPadded pp.shapePrimary pp.ckPrimary rU1 rW1)
+    (hs2 : Vesta.isSatRelaxedPadded pp.shapeSecondary pp.ckSecondary rU2 rW2)
+    (hs3 : Vesta.isSatPadded pp.shapeSecondary pp.ckSecondary l_u2 l_w2)
+    (hPre0 : stepSpec.pre z0)
+    (hPrePres : ∀ z z', stepSpec.pre z → stepSpec.post z z' → stepSpec.pre z') :
+    SoundnessOutcome stepSpec.post numSteps z0 zi := by
+  cases hnum : numSteps with
+  | zero => exact absurd hnum (Nat.ne_of_gt hpos)
+  | succ m =>
+    subst hnum
+    have hltP : m + 1 < Pasta.p := by
+      calc m + 1 = (m + 1) * 1 := (Nat.mul_one _).symm
+        _ ≤ (m + 1) * 2 ^ nifsChallBits := Nat.mul_le_mul_left _ Nat.one_le_two_pow
+        _ < min Pasta.p Pasta.q := hnw
+        _ ≤ Pasta.p := Nat.min_le_left _ _
+    let initSt : UnwindStatePadded pp (m + 1) z0 zi := {
+      rU1, rW1, rU2, rW2, l_u2, l_w2, ri1, ri2,
+      rU1_x_size := hr1x, rU2_x_size := hr2x, l_u2_x_size := hlx,
+      rU1_u_lt := hr1u, rU1_onW := hcW1, rU1_onE := hcE1,
+      rU2_onW := hcW2, rU2_onE := hcE2, l_u2_onW := hcL2,
+      hash_primary := hh1, hash_secondary := hh2,
+      sat_rU1 := hs1, sat_rU2 := hs2, sat_l_u2 := hs3
+    }
+    match unwindIVCPadded hComp hStep ext m hltP initSt with
+    | .valid hChain =>
+      exact .valid (hChain.toStepChain hPre0 hPrePres).1
+    | .primaryCollision idx hidx a b hcoll =>
+      exact .primaryCollision idx hidx a b hcoll
+    | .secondaryCollision idx hidx a b hcoll =>
+      exact .secondaryCollision idx hidx a b hcoll
+
+end Lurk.Nova
 
 end

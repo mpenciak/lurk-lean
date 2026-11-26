@@ -4675,4 +4675,424 @@ theorem extract_of_three_challenges {ck : Lurk.Vesta.GeneratorParams}
 
 end Vesta
 
+/-! ## Section 5: Padded Satisfaction Predicates (`AUD-40`) & `U_slack` Non-Vacuity
+
+Spartan + ZK-IPA opens length-`shape.ipaKeySize` Pedersen commitments (`K = 2^k ≥ max numAux numCons`),
+leaving slack generators `ck.gens[numAux..K)` unconstrained by the R1CS matrices (mirroring
+`microsoft/Nova`'s `S.pad()`). The predicates `Pallas/Vesta.isSatPadded` and
+`Pallas/Vesta.isSatRelaxedPadded` formalize length-`ipaKeySize` commitment openings paired with
+`SatConstraints` / `SatRelaxedConstraints` on the `extract 0 shape.numAux` and
+`extract 0 shape.numCons` prefixes. -/
+
+section PaddedSatisfaction
+
+private theorem nextPow2_ge_r1cs (n : Nat) : n ≤ nextPow2 n := by
+  unfold nextPow2
+  split_ifs with h
+  · exact h
+  · have hlt : n - 1 < 2 ^ (Nat.log2 (n - 1) + 1) := by
+      rw [Nat.log2_eq_log_two]
+      exact Nat.lt_pow_succ_log_self (by decide) (n - 1)
+    omega
+
+/-- `shape.numAux ≤ shape.ipaKeySize` unconditionally. -/
+theorem R1CSShape.numAux_le_ipaKeySize {F : Type} (shape : R1CSShape F) :
+    shape.numAux ≤ shape.ipaKeySize := by
+  unfold R1CSShape.ipaKeySize R1CSShape.paddedVarsHalf
+  exact le_trans (le_trans (le_max_left _ _) (nextPow2_ge_r1cs _)) (le_max_right _ _)
+
+/-- `shape.numCons ≤ shape.ipaKeySize` unconditionally. -/
+theorem R1CSShape.numCons_le_ipaKeySize {F : Type} (shape : R1CSShape F) :
+    shape.numCons ≤ shape.ipaKeySize := by
+  unfold R1CSShape.ipaKeySize R1CSShape.paddedCons
+  exact le_trans (le_trans (le_max_left _ _) (nextPow2_ge_r1cs _)) (le_max_left _ _)
+
+/-- `shape.minGenerators ≤ shape.ipaKeySize` unconditionally. -/
+theorem R1CSShape.minGenerators_le_ipaKeySize {F : Type} (shape : R1CSShape F) :
+    shape.minGenerators ≤ shape.ipaKeySize :=
+  max_le shape.numAux_le_ipaKeySize shape.numCons_le_ipaKeySize
+
+/-- `vecAddScaled` commutes with taking a prefix `extract 0 n` when both inputs have size `≥ n`. -/
+theorem vecAddScaled_extract_zero {F : Type} [FieldModel F] (a b : Array F) (r : F) {n : Nat}
+    (ha : n ≤ a.size) (hb : n ≤ b.size) :
+    (vecAddScaled a b r).extract 0 n = vecAddScaled (a.extract 0 n) (b.extract 0 n) r := by
+  have hszL : ((vecAddScaled a b r).extract 0 n).size = n := by
+    simp only [Array.size_extract, vecAddScaled_size]; omega
+  have hszR : (vecAddScaled (a.extract 0 n) (b.extract 0 n) r).size = n := by
+    simp only [vecAddScaled_size, Array.size_extract]; omega
+  apply Array.ext
+  · rw [hszL, hszR]
+  · intro i hi1 hi2
+    have hi : i < n := hszL ▸ hi1
+    rw [Array.getElem_extract, vecAddScaled_getElem, vecAddScaled_getElem]
+    simp only [Nat.zero_add]
+    rw [getD_of_lt a 0 (by omega), getD_of_lt b 0 (by omega),
+      getD_of_lt (a.extract 0 n) 0 (by simp only [Array.size_extract]; omega),
+      getD_of_lt (b.extract 0 n) 0 (by simp only [Array.size_extract]; omega),
+      Array.getElem_extract, Array.getElem_extract]
+    simp only [Nat.zero_add]
+
+private theorem extract_append_replicate_zero {F : Type} [Zero F] (v : Array F) (pad : Nat) :
+    (v ++ Array.replicate pad (0 : F)).extract 0 v.size = v := by
+  apply Array.ext
+  · simp only [Array.size_extract, Array.size_append, Array.size_replicate]; omega
+  · intro i hi1 hi2
+    rw [Array.getElem_extract]
+    simp only [Nat.zero_add]
+    rw [Array.getElem_append_left hi2]
+
+private theorem sum_range_append_replicate_zero {F G : Type} [FieldModel F] [AddCommMonoid G]
+    (gen : Nat → G) (v : Array F) (pad : Nat) :
+    ∑ i ∈ Finset.range (v ++ Array.replicate pad (0 : F)).size,
+      (FieldModel.toNat ((v ++ Array.replicate pad (0 : F)).getD i 0)) • gen i =
+    ∑ i ∈ Finset.range v.size, (FieldModel.toNat (v.getD i 0)) • gen i := by
+  rw [Array.size_append, Array.size_replicate, Finset.sum_range_add]
+  have hhead :
+      ∑ i ∈ Finset.range v.size,
+        (FieldModel.toNat ((v ++ Array.replicate pad (0 : F)).getD i 0)) • gen i =
+      ∑ i ∈ Finset.range v.size, (FieldModel.toNat (v.getD i 0)) • gen i := by
+    refine Finset.sum_congr rfl fun i hi => ?_
+    have hiv : i < v.size := Finset.mem_range.mp hi
+    rw [getD_of_lt _ 0 (by simp only [Array.size_append, Array.size_replicate]; omega),
+      getD_of_lt v 0 hiv, Array.getElem_append_left hiv]
+  have htail :
+      ∑ i ∈ Finset.range pad,
+        (FieldModel.toNat ((v ++ Array.replicate pad (0 : F)).getD (v.size + i) 0)) •
+          gen (v.size + i) = 0 := by
+    refine Finset.sum_eq_zero fun i hi => ?_
+    have hip : i < pad := Finset.mem_range.mp hi
+    rw [getD_of_lt _ 0 (by simp only [Array.size_append, Array.size_replicate]; omega),
+      Array.getElem_append_right (Nat.le_add_right _ _)]
+    have hsub : v.size + i - v.size = i := by omega
+    simp only [hsub, Array.getElem_replicate, FieldModel.toNat_zero, zero_smul]
+  rw [hhead, htail, add_zero]
+
+private theorem sum_range_single_one {F G : Type} [FieldModel F] [AddCommMonoid G]
+    (gen : Nat → G) (n k : Nat) (hk : k < n) :
+    let w : Array F := (Array.replicate n (0 : F)).set k 1 (by simp [hk])
+    ∑ i ∈ Finset.range w.size, (FieldModel.toNat (w.getD i 0)) • gen i = gen k := by
+  intro w
+  have hwsz : w.size = n := by simp [w]
+  rw [hwsz, Finset.sum_eq_single k]
+  · rw [getD_of_lt w 0 (hwsz.symm ▸ hk)]
+    simp only [w, Array.getElem_set_self, FieldModel.toNat_one, one_smul]
+  · intro i hi hne
+    have hin : i < n := Finset.mem_range.mp hi
+    rw [getD_of_lt w 0 (hwsz.symm ▸ hin)]
+    dsimp only [w]
+    rw [Array.getElem_set_ne (by simp; omega) (by simp; omega) (Ne.symm hne),
+      Array.getElem_replicate, FieldModel.toNat_zero, zero_smul]
+  · intro hnot
+    exact absurd (Finset.mem_range.mpr hk) hnot
+
+namespace Pallas
+
+/-- Padded standard R1CS satisfaction on Pallas (`AUD-40`): length-`shape.ipaKeySize` Pedersen
+opening `wit.W` whose `extract 0 shape.numAux` prefix satisfies `shape.SatConstraints`. -/
+def isSatPadded (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
+    (inst : R1CSInstance) (wit : R1CSWitness VestaFp) : Prop :=
+  shape.ipaKeySize ≤ ck.gens.size ∧
+  wit.W.size = shape.ipaKeySize ∧
+  shape.SatConstraints (wit.W.extract 0 shape.numAux) inst.x ∧
+  inst.commW = Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW
+
+/-- Padded relaxed R1CS satisfaction on Pallas (`AUD-40`): length-`shape.ipaKeySize` Pedersen
+openings `(wit.W, wit.E)` whose `extract 0 shape.numAux` and `extract 0 shape.numCons` prefixes
+satisfy `shape.SatRelaxedConstraints`. -/
+def isSatRelaxedPadded (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
+    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness VestaFp) : Prop :=
+  shape.ipaKeySize ≤ ck.gens.size ∧
+  wit.W.size = shape.ipaKeySize ∧
+  wit.E.size = shape.ipaKeySize ∧
+  shape.SatRelaxedConstraints (wit.W.extract 0 shape.numAux) (wit.E.extract 0 shape.numCons)
+    inst.u inst.x ∧
+  inst.commW = Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW ∧
+  inst.commE = Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE
+
+/-- Appending trailing zeros preserves `Lurk.Pallas.commitBlindedAffine`. -/
+theorem commitBlindedAffine_append_replicate_zero {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (v : Array VestaFp) (pad : Nat) (r : VestaFp)
+    (hle : v.size + pad ≤ ck.gens.size) :
+    Lurk.Pallas.commitBlindedAffine ck (v ++ Array.replicate pad 0) r =
+      Lurk.Pallas.commitBlindedAffine ck v r := by
+  have hsz : (v ++ Array.replicate pad 0).size ≤ ck.gens.size := by
+    simp only [Array.size_append, Array.size_replicate]; exact hle
+  have hvck : v.size ≤ ck.gens.size := le_trans (Nat.le_add_right _ _) hle
+  apply toMathlib_injective (hPed.commitBlindedAffine_isOnCurve _ r hsz)
+    (hPed.commitBlindedAffine_isOnCurve v r hvck)
+  rw [hPed.commitBlindedAffine_toMathlib _ r hsz, hPed.commitBlindedAffine_toMathlib v r hvck]
+  have hsum := sum_range_append_replicate_zero (F := VestaFp)
+    (fun i => toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf)) v pad
+  exact congrArg (· + r.toNat • toMathlib ck.h) hsum
+
+/-- Any unpadded satisfying Pallas R1CS witness lifts to a padded witness of length
+`shape.ipaKeySize` by appending trailing zeros. -/
+theorem isSat_to_isSatPadded {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
+    (hck : shape.ipaKeySize ≤ ck.gens.size)
+    {inst : R1CSInstance} {wit : R1CSWitness VestaFp}
+    (hsat : isSat shape ck inst wit = true) :
+    isSatPadded shape ck inst
+      { W := wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0, rW := wit.rW } := by
+  obtain ⟨_, hsatC, hcw⟩ := (isSat_eq_true_iff shape ck inst wit).mp hsat
+  have hW : wit.W.size = shape.numAux := hsatC.2.1
+  have hWle : wit.W.size ≤ shape.ipaKeySize := hW ▸ shape.numAux_le_ipaKeySize
+  have hsz : (wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0).size = shape.ipaKeySize := by
+    simp only [Array.size_append, Array.size_replicate]; omega
+  refine ⟨hck, hsz, ?_, ?_⟩
+  · rw [← hW, extract_append_replicate_zero]
+    exact hsatC
+  · rw [commitBlindedAffine_append_replicate_zero hPed wit.W (shape.ipaKeySize - wit.W.size) wit.rW
+      (by omega)]
+    exact hcw
+
+/-- Any unpadded satisfying Pallas Relaxed R1CS witness lifts to a padded witness of length
+`shape.ipaKeySize` by appending trailing zeros to `W` and `E`. -/
+theorem isSatRelaxed_to_isSatRelaxedPadded {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
+    (hck : shape.ipaKeySize ≤ ck.gens.size)
+    {inst : RelaxedR1CSInstance} {wit : RelaxedR1CSWitness VestaFp}
+    (hsat : isSatRelaxed shape ck inst wit = true) :
+    isSatRelaxedPadded shape ck inst
+      { W := wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0
+        E := wit.E ++ Array.replicate (shape.ipaKeySize - wit.E.size) 0
+        rW := wit.rW
+        rE := wit.rE } := by
+  obtain ⟨_, hsatC, hcw, hce⟩ := (isSatRelaxed_eq_true_iff hPed shape inst wit).mp hsat
+  have hW : wit.W.size = shape.numAux := hsatC.2.1
+  have hE : wit.E.size = shape.numCons := hsatC.2.2.1
+  have hWle : wit.W.size ≤ shape.ipaKeySize := hW ▸ shape.numAux_le_ipaKeySize
+  have hEle : wit.E.size ≤ shape.ipaKeySize := hE ▸ shape.numCons_le_ipaKeySize
+  have hWsz : (wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0).size = shape.ipaKeySize := by
+    simp only [Array.size_append, Array.size_replicate]; omega
+  have hEsz : (wit.E ++ Array.replicate (shape.ipaKeySize - wit.E.size) 0).size = shape.ipaKeySize := by
+    simp only [Array.size_append, Array.size_replicate]; omega
+  refine ⟨hck, hWsz, hEsz, ?_, ?_, ?_⟩
+  · rw [← hW, ← hE, extract_append_replicate_zero, extract_append_replicate_zero]
+    exact hsatC
+  · rw [commitBlindedAffine_append_replicate_zero hPed wit.W (shape.ipaKeySize - wit.W.size) wit.rW
+      (by omega)]
+    exact hcw
+  · rw [commitBlindedAffine_append_replicate_zero hPed wit.E (shape.ipaKeySize - wit.E.size) wit.rE
+      (by omega)]
+    exact hce
+
+/-- **Machine-checked non-vacuity lemma for `U_slack` on Pallas (`AUD-40`)**:
+whenever `shape.numAux < shape.ipaKeySize ≤ ck.gens.size`, `shape.isWellFormed = true`, and
+`shape.numPub = 2`, the slack instance `U_slack = { commW := ck.gens[shape.numAux], commE := .inf,
+u := 0, x := #[0, 0] }` admits a concrete `Pallas.isSatRelaxedPadded` witness (opening `commW` on
+slack generator `shape.numAux` with all-zero `numAux` prefix), whereas unpadded `Pallas.isSatRelaxed`
+cannot open `ck.gens[shape.numAux]` over `ck.gens[0..numAux)` without breaking discrete log. -/
+theorem isSatRelaxedPadded_slack_nonvacuous {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
+    (hwf : shape.isWellFormed = true) (hPub : shape.numPub = 2)
+    (hSlack : shape.numAux < shape.ipaKeySize)
+    (hck : shape.ipaKeySize ≤ ck.gens.size) :
+    let U_slack : RelaxedR1CSInstance :=
+      { commW := ck.gens[shape.numAux]'(lt_of_lt_of_le hSlack hck)
+        commE := Lurk.Pallas.Affine.inf
+        u := 0
+        x := #[0, 0] }
+    ∃ W_slack : RelaxedR1CSWitness VestaFp,
+      isSatRelaxedPadded shape ck U_slack W_slack := by
+  intro U_slack
+  let wPad : Array VestaFp :=
+    (Array.replicate shape.ipaKeySize (0 : VestaFp)).set shape.numAux 1 (by simp [hSlack])
+  let ePad : Array VestaFp := Array.replicate shape.ipaKeySize (0 : VestaFp)
+  refine ⟨{ W := wPad, E := ePad, rW := 0, rE := 0 }, hck, ?_, ?_, ?_, ?_, ?_⟩
+  · simp [wPad]
+  · simp [ePad]
+  · have hWext : wPad.extract 0 shape.numAux = Array.replicate shape.numAux (0 : VestaFp) := by
+      apply Array.ext
+      · simp [wPad, Nat.le_of_lt hSlack]
+      · intro i hi1 hi2
+        have hin : i < shape.numAux := by simpa using hi2
+        rw [Array.getElem_extract, Array.getElem_replicate]
+        simp only [Nat.zero_add, wPad]
+        rw [Array.getElem_set_ne (by simp [hSlack]) (by simp; omega) (by omega),
+          Array.getElem_replicate]
+    have hEext : ePad.extract 0 shape.numCons = Array.replicate shape.numCons (0 : VestaFp) := by
+      have hCle : shape.numCons ≤ shape.ipaKeySize := shape.numCons_le_ipaKeySize
+      apply Array.ext
+      · simp [ePad, hCle]
+      · intro i hi1 hi2
+        rw [Array.getElem_extract, Array.getElem_replicate]
+        simp
+    have hXrep : (#[(0 : VestaFp), 0]) = Array.replicate shape.numPub (0 : VestaFp) := by
+      rw [hPub]; rfl
+    dsimp only [U_slack]
+    rw [hWext, hEext, hXrep]
+    exact satRelaxedConstraints_default shape hwf
+  · have hwsz : wPad.size ≤ ck.gens.size := by simp [wPad, hck]
+    apply toMathlib_injective (hPed.gens_onCurve shape.numAux (lt_of_lt_of_le hSlack hck))
+      (hPed.commitBlindedAffine_isOnCurve wPad 0 hwsz)
+    rw [hPed.commitBlindedAffine_toMathlib wPad 0 hwsz]
+    have hsum := sum_range_single_one (F := VestaFp)
+      (fun i => toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf))
+      shape.ipaKeySize shape.numAux hSlack
+    have hz0 : (0 : VestaFp).toNat = 0 := FieldModel.toNat_zero (F := VestaFp)
+    change toMathlib (ck.gens[shape.numAux]'(lt_of_lt_of_le hSlack hck)) =
+      (∑ i ∈ Finset.range wPad.size,
+        (FieldModel.toNat (wPad.getD i 0)) • toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf)) +
+      (0 : VestaFp).toNat • toMathlib ck.h
+    rw [hsum, hz0, zero_nsmul, add_zero, getD_of_lt ck.gens _ (lt_of_lt_of_le hSlack hck)]
+  · exact (commitBlindedAffine_replicate_zero_zero hPed hck).symm
+
+end Pallas
+
+namespace Vesta
+
+/-- Padded standard R1CS satisfaction on Vesta (`AUD-40`): length-`shape.ipaKeySize` Pedersen
+opening `wit.W` whose `extract 0 shape.numAux` prefix satisfies `shape.SatConstraints`. -/
+def isSatPadded (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
+    (inst : R1CSInstance) (wit : R1CSWitness PallasFp) : Prop :=
+  shape.ipaKeySize ≤ ck.gens.size ∧
+  wit.W.size = shape.ipaKeySize ∧
+  shape.SatConstraints (wit.W.extract 0 shape.numAux) inst.x ∧
+  inst.commW = Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW
+
+/-- Padded relaxed R1CS satisfaction on Vesta (`AUD-40`): length-`shape.ipaKeySize` Pedersen
+openings `(wit.W, wit.E)` whose `extract 0 shape.numAux` and `extract 0 shape.numCons` prefixes
+satisfy `shape.SatRelaxedConstraints`. -/
+def isSatRelaxedPadded (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
+    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness PallasFp) : Prop :=
+  shape.ipaKeySize ≤ ck.gens.size ∧
+  wit.W.size = shape.ipaKeySize ∧
+  wit.E.size = shape.ipaKeySize ∧
+  shape.SatRelaxedConstraints (wit.W.extract 0 shape.numAux) (wit.E.extract 0 shape.numCons)
+    inst.u inst.x ∧
+  inst.commW = Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW ∧
+  inst.commE = Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE
+
+/-- Appending trailing zeros preserves `Lurk.Vesta.commitBlindedAffine`. -/
+theorem commitBlindedAffine_append_replicate_zero {ck : Lurk.Vesta.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (v : Array PallasFp) (pad : Nat) (r : PallasFp)
+    (hle : v.size + pad ≤ ck.gens.size) :
+    Lurk.Vesta.commitBlindedAffine ck (v ++ Array.replicate pad 0) r =
+      Lurk.Vesta.commitBlindedAffine ck v r := by
+  have hsz : (v ++ Array.replicate pad 0).size ≤ ck.gens.size := by
+    simp only [Array.size_append, Array.size_replicate]; exact hle
+  have hvck : v.size ≤ ck.gens.size := le_trans (Nat.le_add_right _ _) hle
+  apply toMathlib_injective (hPed.commitBlindedAffine_isOnCurve _ r hsz)
+    (hPed.commitBlindedAffine_isOnCurve v r hvck)
+  rw [hPed.commitBlindedAffine_toMathlib _ r hsz, hPed.commitBlindedAffine_toMathlib v r hvck]
+  have hsum := sum_range_append_replicate_zero (F := PallasFp)
+    (fun i => toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf)) v pad
+  exact congrArg (· + r.toNat • toMathlib ck.h) hsum
+
+/-- Any unpadded satisfying Vesta R1CS witness lifts to a padded witness of length
+`shape.ipaKeySize` by appending trailing zeros. -/
+theorem isSat_to_isSatPadded {ck : Lurk.Vesta.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
+    (hck : shape.ipaKeySize ≤ ck.gens.size)
+    {inst : R1CSInstance} {wit : R1CSWitness PallasFp}
+    (hsat : isSat shape ck inst wit = true) :
+    isSatPadded shape ck inst
+      { W := wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0, rW := wit.rW } := by
+  obtain ⟨_, hsatC, hcw⟩ := (isSat_eq_true_iff shape ck inst wit).mp hsat
+  have hW : wit.W.size = shape.numAux := hsatC.2.1
+  have hWle : wit.W.size ≤ shape.ipaKeySize := hW ▸ shape.numAux_le_ipaKeySize
+  have hsz : (wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0).size = shape.ipaKeySize := by
+    simp only [Array.size_append, Array.size_replicate]; omega
+  refine ⟨hck, hsz, ?_, ?_⟩
+  · rw [← hW, extract_append_replicate_zero]
+    exact hsatC
+  · rw [commitBlindedAffine_append_replicate_zero hPed wit.W (shape.ipaKeySize - wit.W.size) wit.rW
+      (by omega)]
+    exact hcw
+
+/-- Any unpadded satisfying Vesta Relaxed R1CS witness lifts to a padded witness of length
+`shape.ipaKeySize` by appending trailing zeros to `W` and `E`. -/
+theorem isSatRelaxed_to_isSatRelaxedPadded {ck : Lurk.Vesta.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
+    (hck : shape.ipaKeySize ≤ ck.gens.size)
+    {inst : RelaxedR1CSInstance} {wit : RelaxedR1CSWitness PallasFp}
+    (hsat : isSatRelaxed shape ck inst wit = true) :
+    isSatRelaxedPadded shape ck inst
+      { W := wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0
+        E := wit.E ++ Array.replicate (shape.ipaKeySize - wit.E.size) 0
+        rW := wit.rW
+        rE := wit.rE } := by
+  obtain ⟨_, hsatC, hcw, hce⟩ := (isSatRelaxed_eq_true_iff hPed shape inst wit).mp hsat
+  have hW : wit.W.size = shape.numAux := hsatC.2.1
+  have hE : wit.E.size = shape.numCons := hsatC.2.2.1
+  have hWle : wit.W.size ≤ shape.ipaKeySize := hW ▸ shape.numAux_le_ipaKeySize
+  have hEle : wit.E.size ≤ shape.ipaKeySize := hE ▸ shape.numCons_le_ipaKeySize
+  have hWsz : (wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0).size = shape.ipaKeySize := by
+    simp only [Array.size_append, Array.size_replicate]; omega
+  have hEsz : (wit.E ++ Array.replicate (shape.ipaKeySize - wit.E.size) 0).size = shape.ipaKeySize := by
+    simp only [Array.size_append, Array.size_replicate]; omega
+  refine ⟨hck, hWsz, hEsz, ?_, ?_, ?_⟩
+  · rw [← hW, ← hE, extract_append_replicate_zero, extract_append_replicate_zero]
+    exact hsatC
+  · rw [commitBlindedAffine_append_replicate_zero hPed wit.W (shape.ipaKeySize - wit.W.size) wit.rW
+      (by omega)]
+    exact hcw
+  · rw [commitBlindedAffine_append_replicate_zero hPed wit.E (shape.ipaKeySize - wit.E.size) wit.rE
+      (by omega)]
+    exact hce
+
+/-- **Machine-checked non-vacuity lemma for `U_slack` on Vesta (`AUD-40`)**:
+whenever `shape.numAux < shape.ipaKeySize ≤ ck.gens.size`, `shape.isWellFormed = true`, and
+`shape.numPub = 2`, the slack instance `U_slack = { commW := ck.gens[shape.numAux], commE := .inf,
+u := 0, x := #[0, 0] }` admits a concrete `Vesta.isSatRelaxedPadded` witness. -/
+theorem isSatRelaxedPadded_slack_nonvacuous {ck : Lurk.Vesta.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
+    (hwf : shape.isWellFormed = true) (hPub : shape.numPub = 2)
+    (hSlack : shape.numAux < shape.ipaKeySize)
+    (hck : shape.ipaKeySize ≤ ck.gens.size) :
+    let U_slack : RelaxedR1CSInstance :=
+      { commW := ck.gens[shape.numAux]'(lt_of_lt_of_le hSlack hck)
+        commE := Lurk.Vesta.Affine.inf
+        u := 0
+        x := #[0, 0] }
+    ∃ W_slack : RelaxedR1CSWitness PallasFp,
+      isSatRelaxedPadded shape ck U_slack W_slack := by
+  intro U_slack
+  let wPad : Array PallasFp :=
+    (Array.replicate shape.ipaKeySize (0 : PallasFp)).set shape.numAux 1 (by simp [hSlack])
+  let ePad : Array PallasFp := Array.replicate shape.ipaKeySize (0 : PallasFp)
+  refine ⟨{ W := wPad, E := ePad, rW := 0, rE := 0 }, hck, ?_, ?_, ?_, ?_, ?_⟩
+  · simp [wPad]
+  · simp [ePad]
+  · have hWext : wPad.extract 0 shape.numAux = Array.replicate shape.numAux (0 : PallasFp) := by
+      apply Array.ext
+      · simp [wPad, Nat.le_of_lt hSlack]
+      · intro i hi1 hi2
+        have hin : i < shape.numAux := by simpa using hi2
+        rw [Array.getElem_extract, Array.getElem_replicate]
+        simp only [Nat.zero_add, wPad]
+        rw [Array.getElem_set_ne (by simp [hSlack]) (by simp; omega) (by omega),
+          Array.getElem_replicate]
+    have hEext : ePad.extract 0 shape.numCons = Array.replicate shape.numCons (0 : PallasFp) := by
+      have hCle : shape.numCons ≤ shape.ipaKeySize := shape.numCons_le_ipaKeySize
+      apply Array.ext
+      · simp [ePad, hCle]
+      · intro i hi1 hi2
+        rw [Array.getElem_extract, Array.getElem_replicate]
+        simp
+    have hXrep : (#[(0 : PallasFp), 0]) = Array.replicate shape.numPub (0 : PallasFp) := by
+      rw [hPub]; rfl
+    dsimp only [U_slack]
+    rw [hWext, hEext, hXrep]
+    exact satRelaxedConstraints_default shape hwf
+  · have hwsz : wPad.size ≤ ck.gens.size := by simp [wPad, hck]
+    apply toMathlib_injective (hPed.gens_onCurve shape.numAux (lt_of_lt_of_le hSlack hck))
+      (hPed.commitBlindedAffine_isOnCurve wPad 0 hwsz)
+    rw [hPed.commitBlindedAffine_toMathlib wPad 0 hwsz]
+    have hsum := sum_range_single_one (F := PallasFp)
+      (fun i => toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf))
+      shape.ipaKeySize shape.numAux hSlack
+    have hz0 : (0 : PallasFp).toNat = 0 := FieldModel.toNat_zero (F := PallasFp)
+    change toMathlib (ck.gens[shape.numAux]'(lt_of_lt_of_le hSlack hck)) =
+      (∑ i ∈ Finset.range wPad.size,
+        (FieldModel.toNat (wPad.getD i 0)) • toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf)) +
+      (0 : PallasFp).toNat • toMathlib ck.h
+    rw [hsum, hz0, zero_nsmul, add_zero, getD_of_lt ck.gens _ (lt_of_lt_of_le hSlack hck)]
+  · exact (commitBlindedAffine_replicate_zero_zero hPed hck).symm
+
+end Vesta
+
+end PaddedSatisfaction
+
 end Lurk.Nova
