@@ -228,3 +228,18 @@ Chronological log of sessions that changed the design.
   `Spartan`/`RelaxedNIFS`/`IPA` transcript binding (`AUD-38`), `nifsU2.commT` ZK blinding
   (`AUD-39`), padded `ipaKeySize` `RelaxedR1CSSNARKExtractor` refinement (`AUD-40`), unblinded-input
   guards on `proveIO`/`compressProofIO` (`AUD-41`), and header integer-width bounds (`AUD-42`).
+- 2026-11-26. Completed `C9` (`AUD-38`–`AUD-42`) and confirmed `I37` as settled decision `D84`,
+  closing [audit-2026-11-26.md](audit-2026-11-26.md) across `RG-156`–`RG-159`: bound public instances
+  in standalone `IPA` (`"ipa_r"`), `RelaxedNIFS` (`"rnifs_U1_*"`), and `Spartan`
+  (`SpartanCore.absorbStatement` shape dims + `"spartan_U_*"`) with 6 forgery regression tests
+  (`fcd050e`, `RG-156`); blinded `nifsU2.commT` via `CompressRandomness.rTnifsU2` (`AUD-39`),
+  guarded `CompressedSNARK.proveIO` and `Lurk.VM.compressProofIO` against unblinded IVC inputs
+  (`AUD-41`), and enforced `VestaFp.ofNat numSteps` absorption plus `arity < UInt32.size` and
+  `numCycles < UInt64.size` header bounds (`AUD-42`, `ca8b6c4`, `RG-157`); refined
+  `RelaxedR1CSSNARKExtractor pp` and compressed IVC unwinding (`CompressedNIFSExtractor pp`,
+  `unwindIVCPadded_sound`) to padded `ipaKeySize` satisfaction (`isSatRelaxedPadded` /
+  `isSatPadded`) with padded 3-challenge `RelaxedNIFS` Vandermonde extraction and machine-checked
+  `U_slack` non-vacuity (`6ee1b1b`, `RG-158`); and synced `docs/compressed-snark-design.md`,
+  `docs/decisions.md` (`D84`), `docs/open-questions.md`, `docs/audit-2026-11-26.md`, `docs/TODO.md`,
+  and `docs/README.md` (`RG-159`; `1,796/1,796` `lake test` checks, `4,403` `proofs/` jobs, zero
+  `sorry`, standard Lean axioms `[propext, Classical.choice, Quot.sound]`).

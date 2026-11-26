@@ -1070,3 +1070,26 @@ exposes witness-free `LurkCompressedProof`, `proveCompressed*`, and claim-bound
 Reason: 33-byte point compression halves curve-point wire size at ~0.5 ms total decompression cost
 using `sqrtCanonical`, strict canonical flag/range checks prevent proof malleability, and parallel
 CLI/benchmark integration directly measures end-to-end compression parity with `lurk-beta`.
+
+### D84. Domain-separated `curve_branch` transcript fork for concurrent Primary/Secondary `CompressedSNARK` (Decided, 2026-11-26; was I37, implements E8c)
+
+`CompressedSNARK` (`Lurk/Nova/CompressedSNARK.lean`) initializes a single shared SHA-256
+`ByteTranscript` (`"lurk2/nova/compressed_snark/v1"`, `D81`) binding the full cross-curve IVC
+boundary (`pp.digest`, `VestaFp.ofNat numSteps`, `z0`, `zi`, `rU1`, `rU2`, `l_u2`, `nifsU2.commT`,
+`ri1`, and `ri2`), and then forks two domain-separated sub-transcripts via
+`trBase.absorbU64 "curve_branch" 0` (Primary, `Pallas`) and `trBase.absorbU64 "curve_branch" 1`
+(Secondary, `Vesta`) before running `RelaxedNIFS` + `RelaxedR1CSSNARK` (`Spartan` + `IPA`).
+
+Reason: Primary (`Pallas`) and Secondary (`Vesta`) proving and verification have no data dependency
+once `rU2'` is folded by `Vesta.NIFS` and the full IVC boundary is bound into `trBase`. Forking
+`trBase` with an explicit `"curve_branch"` tag lets both `prove` and `verify` execute the two curve
+halves concurrently via `Task.spawn` while binding every Primary and Secondary Fiat-Shamir challenge
+to the complete cycle statement and preventing cross-proof splicing — verified sound in
+[audit-2026-11-26.md](audit-2026-11-26.md) and strictly stronger than `microsoft/Nova`'s unlinked
+Primary/Secondary transcripts.
+
+Alternatives rejected:
+- Running two independent per-curve transcripts seeded only with `pp.digest` (as in `microsoft/Nova`,
+  which leaves `zi`, `ri1`, `ri2`, and cross-curve boundary instances outside Spartan's transcript).
+- Threading one sequential transcript through Primary and then Secondary (serializes Primary and
+  Secondary proving and verification, giving up 2-way `Task.spawn` concurrency).

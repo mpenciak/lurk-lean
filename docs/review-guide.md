@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-159] Close E8 CompressedSNARK audit (C9) and confirm D84 (2026-11-26)
+
+Documentation only (no code or proof changes).
+
+- **Confirmed design decision `D84` (`docs/decisions.md`, `docs/open-questions.md`)**:
+  Verify promotion of `I37` (`"curve_branch"` `0`/`1` shared-transcript fork in `CompressedSNARK`) to settled decision `D84` (Decided, 2026-11-26), clearing all pending `I` entries in `docs/open-questions.md`.
+- **Audit closure & spec alignment (`docs/audit-2026-11-26.md`, `docs/compressed-snark-design.md`)**:
+  Verify `docs/audit-2026-11-26.md` is marked **Closed** with resolution tags (`AUD-38`: `RG-156` `fcd050e`; `AUD-39`/`AUD-41`/`AUD-42`: `RG-157` `ca8b6c4`; `AUD-40`: `RG-158` `6ee1b1b`; `I37` → `D84`: `RG-159`), and verify `docs/compressed-snark-design.md` (§1, §3.1, §4, §5.2, §6.2, §7, §9.1–§9.2, §10.1) accurately reflects standalone transcript binding, `rTnifsU2` blinding, `proveIO`/`compressProofIO` unblinded-IVC guards, `VestaFp.ofNat numSteps` / `arity < UInt32.size` / `numCycles < UInt64.size` header bounds, `D84`, and padded `isSatRelaxedPadded` / `CompressedNIFSExtractor pp` / `U_slack` non-vacuity proofs.
+- **Design-doc index & backlog sync (`docs/TODO.md`, `docs/README.md`, `docs/log.md`)**:
+  Verify deletion of finished `C9` in `docs/TODO.md`, updated status/counts in `docs/README.md` (`1,796/1,796` `lake test` checks, `4,403` `proofs/` jobs, all audits closed), and the `C9` + `D84` closure entry in `docs/log.md`.
+
 ## [RG-158] Refine CompressedSNARK extractors to padded ipaKeySize witness satisfaction (2026-11-26)
 
 - **Padded satisfaction predicates & `U_slack` non-vacuity (`AUD-40`, `proofs/LurkProofs/Nova/RelaxedR1CS.lean`, `proofs/LurkProofs/Nova/CompressedSNARK.lean`)**:

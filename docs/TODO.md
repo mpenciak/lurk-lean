@@ -12,35 +12,13 @@ When an item is finished, delete it here and record any decision it produced in 
 
 ## Suggested order
 
-This is a proposal, not an agreement. (Items B1–B8, C1–C8, D1–D4, E1–E8, F1–F4, F5a, and F6 are
+This is a proposal, not an agreement. (Items B1–B8, C1–C9, D1–D4, E1–E8, F1–F4, F5a, and F6 are
 complete; see [compressed-snark-design.md](compressed-snark-design.md),
 [audit-2026-11-23.md](audit-2026-11-23.md), [audit-2026-11-24.md](audit-2026-11-24.md),
-and [benchmarks.md](benchmarks.md).)
+[audit-2026-11-26.md](audit-2026-11-26.md), and [benchmarks.md](benchmarks.md).)
 
-1. Remediate the open `E8` `CompressedSNARK` audit findings `AUD-38`–`AUD-42` (`C9`,
-   [audit-2026-11-26.md](audit-2026-11-26.md)).
-2. Optional probabilistic cryptographic soundness modelling (`E9`), and optional further VM
+1. Optional probabilistic cryptographic soundness modelling (`E9`), and optional further VM
    step-count reductions (`F5` uncurrying / continuation fusion).
-
-## C. Correctness & audit remediation
-
-- **C9. `E8` `CompressedSNARK` audit remediation ([audit-2026-11-26.md](audit-2026-11-26.md),
-  `AUD-38`–`AUD-42`):**
-  - `AUD-38`: bind `U` (and shape dimensions) in `SpartanCore`, `U1` in `RelaxedNIFSCore.challenge`,
-    and `rPoint` in `IPACore` so standalone `RelaxedR1CSSNARK`, `RelaxedNIFS`, and `IPA` calls are
-    non-forgeable.
-  - `AUD-39`: add `rTnifsU2 : PallasFp` to `CompressRandomness` and pass it to
-    `Vesta.NIFS.proveChecked` in `CompressedSNARK.prove` so `nifsU2.commT` is blinded like
-    `microsoft/Nova`.
-  - `AUD-40`: refine `RelaxedR1CSSNARKExtractor` (and downstream NIFS unwinding in
-    `CompressedSNARK.verify_sound`) to padded `ipaKeySize` commitment openings
-    (`isSatRelaxedPadded` / `isSatPadded`) scoped to `PublicParams`, eliminating the uninhabited
-    zero-slack assumption on `ck.gens[numAux..ipaKeySize)`.
-  - `AUD-41`: guard `CompressedSNARK.proveIO` and `Lurk.VM.compressProofIO` against unblinded
-    `BlindingSchedule.zero` IVC inputs.
-  - `AUD-42`: eliminate `numSteps.toUInt64` truncation in `CompressedSNARK.initTranscript` (absorb
-    `VestaFp.ofNat numSteps`) and enforce `arity < UInt32.size` in
-    `PublicParams.isValidForCompression`.
 
 ## E. The rest of the proving stack
 

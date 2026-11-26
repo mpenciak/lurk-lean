@@ -3,10 +3,10 @@
 This document is the authoritative specification and implementation blueprint for Nova's transparent,
 zero-knowledge `CompressedSNARK` over the Pallas/Vesta curve cycle, together with its Lurk VM
 claim-bound wrappers, CLI integration, binary serialization, benchmark suite, and formal
-verification layer (`TODO.md` item `E8`; decisions `D79`–`D83` in [decisions.md](decisions.md),
+verification layer (`TODO.md` item `E8`; decisions `D79`–`D84` in [decisions.md](decisions.md),
 extending `D49`, `D50`, `D60`, `D62`–`D64`, `D68`, `D70`–`D71`).
 
-Every architectural choice in this document is **Decided** (`D79`–`D83`). Agents implementing any
+Every architectural choice in this document is **Decided** (`D79`–`D84`). Agents implementing any
 slice of `E8` must follow the exact bit-ordering conventions, transcript framing, protocol
 equations, type signatures, and theorem shapes specified here; if an unforeseen implementation
 choice arises, record it as an `I` entry in [open-questions.md](open-questions.md) per
@@ -54,13 +54,17 @@ flowchart TD
    - During IVC proving for compressed proofs, every cycle $c \in [0, \text{numCycles})$ MUST receive
      an **independent random `BlindingSchedule`** (`rW1, rT1, rW2, rT2, rNext1, rNext2` sampled via
      `IO.getRandomBytes`), preventing intermediate state leakage through `rU2.x[0]` (`AUD-18`).
-   - During `CompressedSNARK.prove`, both `(rU1, rW1)` and `(rU2', rW2')` are folded via
-     `RelaxedNIFS` with fresh random satisfying Relaxed R1CS pairs `(U_rand, W_rand)` before running
-     Spartan, one-time-padding $(W^*, u^*, X^*, r_W^*, r_E^*)$, and IPA closes with blinded round
-     commitments plus a 2-scalar Schnorr base proof (defense-in-depth HVZK).
+   - During `CompressedSNARK.prove`, the final Secondary NIFS fold (`nifsU2`) blinds `commT` with
+     fresh `rTnifsU2 : PallasFp` (`CompressRandomness.rTnifsU2`), both `(rU1, rW1)` and
+     `(rU2', rW2')` are folded via `RelaxedNIFS` with fresh random satisfying Relaxed R1CS pairs
+     `(U_rand, W_rand)` before running Spartan, one-time-padding $(W^*, u^*, X^*, r_W^*, r_E^*)$,
+     and IPA closes with blinded round commitments plus a 2-scalar Schnorr base proof
+     (defense-in-depth HVZK).
    - Pure entrypoints take explicit randomness structures (`BlindingSchedule`, `CompressRandomness`)
-     with `.zero` constructors for deterministic unit tests and `.sampleIO` constructors for
-     cryptographic zero-knowledge in `IO` and the `lurk` CLI.
+     with `.zero` constructors for deterministic unit tests and `.sample` / `.sampleIO` constructors
+     for cryptographic zero-knowledge in `IO` and the `lurk` CLI. `CompressedSNARK.proveIO` and
+     `Lurk.VM.compressProofIO` reject unblinded IVC inputs (`ri1 == 0 || ri2 == 0 || rW1.rW == 0 ||
+     l_w2.rW == 0`).
 
 ---
 
@@ -118,7 +122,7 @@ For any `s : R1CSShape F`:
 In `PublicParams`:
 - `PublicParams.setupWithAdvice` calls `GeneratorParams.generateChecked shapePrimary.ipaKeySize` and `GeneratorParams.generateChecked shapeSecondary.ipaKeySize`.
 - `PublicParams.isValid` remains unchanged (`ck.gens.size ≥ shape.minGenerators`), preserving 100% compatibility with existing IVC tests and proofs.
-- `PublicParams.isValidForCompression (pp)` checks `pp.isValid && pp.ckPrimary.gens.size ≥ pp.shapePrimary.ipaKeySize && pp.ckSecondary.gens.size ≥ pp.shapeSecondary.ipaKeySize`. If `ck.gens.size > ipaKeySize`, IPA slices the exact prefix `ck.take ipaKeySize` (which agrees with `commitBlinded` on vectors of length $\le \text{ipaKeySize}$ since trailing entries are zero).
+- `PublicParams.isValidForCompression (pp)` checks `pp.isValid && pp.arity < UInt32.size && pp.ckPrimary.gens.size ≥ pp.shapePrimary.ipaKeySize && pp.ckSecondary.gens.size ≥ pp.shapeSecondary.ipaKeySize` (`arity < UInt32.size` matches `CompressedSNARK.toBytes`'s 4-byte LE header). If `ck.gens.size > ipaKeySize`, IPA slices the exact prefix `ck.take ipaKeySize` (which agrees with `commitBlinded` on vectors of length $\le \text{ipaKeySize}$ since trailing entries are zero).
 
 ### 3.2 MSB-First Multilinear Convention
 
@@ -159,7 +163,7 @@ Because $UX_{\text{pad}}$ has at most $1 + n_{\text{pub}}$ non-zero entries at i
 
 - **Initialization (`ByteTranscript.init (domainSep : String)`)**:
   Starts `Sha256.init`, writes `0x00 : UInt8`, `domainSep.utf8ByteSize : UInt64 LE`, and `domainSep.toUTF8`.
-  Top-level `CompressedSNARK` initializes with `"lurk2/nova/compressed_snark/v1"`, immediately absorbing `pp.digest.primary`, `pp.digest.secondary`, `numSteps`, `z0`, `zi`, `rU1`, `rU2`, `l_u2`, `nifsU2.commT`, `ri1`, and `ri2`.
+  Top-level `CompressedSNARK` initializes with `"lurk2/nova/compressed_snark/v1"`, immediately absorbing `pp.digest.primary`, `pp.digest.secondary`, `VestaFp.ofNat numSteps` (`"num_steps"`, lossless across `numSteps * 2^128 < min(p, q)`), `z0`, `zi`, `rU1`, `rU2`, `l_u2`, `nifsU2.commT`, `ri1`, and `ri2`, and then forks two domain-separated curve branches via `absorbU64 "curve_branch" 0` (Primary, `Pallas`) and `absorbU64 "curve_branch" 1` (Secondary, `Vesta`) (`D84`) for concurrent `Task.spawn` proving and verification.
 - **Typed, length-framed absorbs** (each writes `typeTag : UInt8`, `label.utf8ByteSize : UInt64 LE`, `label.toUTF8`, then canonical payload bytes):
   - `0x01` (`absorbU64`): `x : UInt64` (8B LE).
   - `0x02` (`absorbVesta`): `x : VestaFp` (`x.toLimbs4`, 32B LE).
@@ -193,7 +197,7 @@ Given `shape : R1CSShape F`, commitment key `ck` (of size $\ge \text{shape.minGe
 Given running relaxed pair `(U1, W1)`, second relaxed pair `(U2, W2)` (`U_rand, W_rand`), cross-term blinding `rT`, and `ByteTranscript`:
 
 1. Compute general cross-term `T := computeCrossTermGeneral shape U1.u U2.u z1 z2` ([RelaxedR1CS.lean](../Lurk/Nova/RelaxedR1CS.lean#L250)) and `commT := commitBlindedAffine ck T rT`.
-2. Absorb `U2` (`commW`, `commE`, `u`, `x`) and `commT` into `tr`, then squeeze non-zero $\rho \in F^\times$ via `squeezeNonZero*`.
+2. Absorb `U1` (`"rnifs_U1_commW"`, `"rnifs_U1_commE"`, `"rnifs_U1_u"`, `"rnifs_U1_x"`), `U2` (`"rnifs_U2_commW"`, `"rnifs_U2_commE"`, `"rnifs_U2_u"`, `"rnifs_U2_x"`), and `commT` (`"rnifs_commT"`) into `tr`, then squeeze non-zero $\rho \in F^\times$ via `squeezeNonZero*` (`"rnifs_rho"`, matching `microsoft/Nova`'s `NIFSRelaxed`).
 3. Fold with $\rho$ and $\rho^2$:
    - `W* := W1.W + ρ · W2.W`, `rW* := W1.rW + ρ · W2.rW`
    - `E* := W1.E + ρ · T + ρ² · W2.E`, `rE* := W1.rE + ρ · rT + ρ² · W2.rE`
@@ -227,7 +231,7 @@ Each round absorbs `(c0, c2[, c3])` into `ByteTranscript` and squeezes $r_j \in 
 
 Given `(shape, U*, W*)` with $M = 2^{s_x}$:
 
-1. Squeeze $\tau \in F^{s_x}$ (`"outer_tau"`).
+1. **Public statement binding (`SpartanCore.absorbStatement`)**: after checking `shape.isWellFormed`, key length, and `isOnCurve` on `U*.commW` / `U*.commE`, absorb shape dimensions (`"spartan_numCons"`, `"spartan_numAux"`, `"spartan_numPub"` as `UInt64`) and `U*` (`"spartan_U_commW"`, `"spartan_U_commE"`, `"spartan_U_u"`, `"spartan_U_x"`) in $O(1)$ time before squeezing $\tau \in F^{s_x}$ (`"outer_tau"`).
 2. Prover builds length-$M$ arrays `eqTau := EqPoly.evals τ`, zero-padded `Az, Bz, Cz` (from `mulVecABC`), and zero-padded `E := padPow2Zero W*.E M`.
 3. Run $s_x$-round degree-3 sumcheck on initial claim $S_0 = 0$ for the point-wise cubic comb:
    $$F_{\text{outer}}(q, a, b, c, e) := q \cdot (a \cdot b - u^* \cdot c - e),$$
@@ -271,8 +275,8 @@ To open both `U*.commW` (at $r'_y \in F^{s_w} \mapsto v_W$) and `U*.commE` (at $
 
 Given commitment key `ck` (`gens` $\mathbf{G}$ of length $K = 2^k$, blinding generator $H$), inner-product generator $U_{\text{ipa}}$ (`hashToCurveWithParams` at `ipaInnerProd{Pallas,Vesta}Tag`, `idx = 0`), public `(C, r_u, v_u)`, and prover secret `(a, r_a)` with `C = ⟨a, G⟩ + r_a H` and `⟨a, eq(r_u)⟩ = v_u`:
 
-1. **Generator binding & scaling**:
-   Absorb `U_ipa`, `C`, and `v_u` into `tr` (`r_u` is already in `tr` from Stage 3), squeeze non-zero $w \in F^\times$ (`"ipa_u_scale"`), and set $U' := [w] \cdot U_{\text{ipa}}$.
+1. **Generator & statement binding & scaling**:
+   Absorb `U_ipa` (`"ipa_U"`), `C` (`"ipa_C"`), `r_u` (`"ipa_r"`, `TranscriptField.absorbArray`), and `v_u` (`"ipa_v"`) into `tr`, squeeze non-zero $w \in F^\times$ (`"ipa_u_scale"`), and set $U' := [w] \cdot U_{\text{ipa}}$.
    Initialize $\mathbf{b} := \text{EqPoly.evals } r_u$ (length $K$).
 2. **$k$ Halving Rounds ($j = 0 \dots k - 1$, current length $2 m = 2^{k - j}$)**:
    - Split $\mathbf{a} = (\mathbf{a}_L, \mathbf{a}_R)$, $\mathbf{b} = (\mathbf{b}_L, \mathbf{b}_R)$, $\mathbf{G} = (\mathbf{G}_L, \mathbf{G}_R)$ at midpoint $m$.
@@ -354,12 +358,14 @@ def ofBytes (arity : Nat) (bytes : ByteArray) : Except String (CompressedSNARK a
 end CompressedSNARK
 ```
 
-`CompressedSNARK.verify` performs the exact same IVC structural, `D39` no-wrap, curve-membership, and `ivcHashPrimary` / `ivcHashSecondary` checks as `RecursiveSNARK.verify` ([IVC.lean](../Lurk/Nova/IVC.lean#L477-L513)), folds `rU2' ← Vesta.NIFS.verify pp.digest.primary proof.rU2 proof.l_u2 proof.nifsU2`, initializes the shared `ByteTranscript`, verifies `zkFoldPrimary` (`rU1 → U1*`) and `zkFoldSecondary` (`rU2' → U2*`), verifies `snarkPrimary` and `snarkSecondary` (parallelizing Primary and Secondary sparse matrix evaluations + IPA MSMs via `Task.spawn`), and returns `.ok proof.zi`. `verifyChecked` additionally validates `pp.isValidForCompression`.
+`CompressedSNARK.prove` takes `rand : CompressRandomness` (carrying `rTnifsU2 : PallasFp` for blinding `nifsU2.commT`, plus per-curve `RandomRelaxedSeed` and `IPARandomness`), folds `(rU2, rW2)` with `(l_u2, l_w2)` via `Vesta.NIFS.proveChecked … rand.rTnifsU2`, initializes `trBase` (`CompressedSNARK.initTranscript`, absorbing `VestaFp.ofNat numSteps` without `UInt64` truncation), and forks `"curve_branch"` `0` (Primary) and `1` (Secondary) (`D84`) for concurrent `Task.spawn` proving. `CompressedSNARK.proveIO` additionally rejects unblinded IVC inputs (`ri1 == 0 || ri2 == 0 || rW1.rW == 0 || l_w2.rW == 0`) before sampling fresh OS randomness.
+
+`CompressedSNARK.verify` performs the exact same IVC structural, `D39` no-wrap, curve-membership, and `ivcHashPrimary` / `ivcHashSecondary` checks as `RecursiveSNARK.verify` ([IVC.lean](../Lurk/Nova/IVC.lean#L477-L513)), folds `rU2' ← Vesta.NIFS.verify pp.digest.primary proof.rU2 proof.l_u2 proof.nifsU2`, initializes the shared `ByteTranscript` and forks `"curve_branch"` `0`/`1` (`D84`), verifies `zkFoldPrimary` (`rU1 → U1*`) and `zkFoldSecondary` (`rU2' → U2*`), verifies `snarkPrimary` and `snarkSecondary` (parallelizing Primary and Secondary sparse matrix evaluations + IPA MSMs via `Task.spawn`), and returns `.ok proof.zi`. `verifyChecked` additionally validates `pp.isValidForCompression` (including `pp.arity < UInt32.size`).
 
 ### 9.2 `Lurk/VM/StepCircuit.lean` & `Lurk/CLI.lean`
 
-- `LurkCompressedProof`: public witness-free bundle `{ snark : Nova.CompressedSNARK 6, z0 : Vector VestaFp 6, zOut : Vector VestaFp 6, numCycles : Nat }` with `toBytes` / `ofBytes`.
-- `proveTraceWithBlinding (pp) (trace) (schedule : Nat → Nova.BlindingSchedule)` + `proveCompressedIO` / `proveCompressedWithRCIO` (sampling fresh `BlindingSchedule.sampleIO` per cycle and `CompressedSNARK.proveIO`).
+- `LurkCompressedProof`: public witness-free bundle `{ snark : Nova.CompressedSNARK 6, z0 : Vector VestaFp 6, zOut : Vector VestaFp 6, numCycles : Nat }` with `toBytes` / `ofBytes` (`numCycles < UInt64.size` enforced in `verify`, `compressProof{,IO}`, and `verifyCompressed{,Error}Claim{,Checked}` to match `toBytes`'s 8-byte LE `numCycles`).
+- `proveTraceWithBlinding (pp) (trace) (schedule : Nat → Nova.BlindingSchedule)` + `proveCompressedIO` / `proveCompressedWithRCIO` (sampling fresh `BlindingSchedule.sampleIO` per cycle and `CompressedSNARK.proveIO`; `compressProofIO` rejects unblinded `LurkProof` inputs with `ri1 == 0 || ri2 == 0 || rW1.rW == 0 || l_w2.rW == 0`).
 - Claim-bound verifiers (`D68`):
   - `verifyCompressedClaim (pp) (proof : LurkCompressedProof) (expr : Lang.Expr) (v : Lang.Val) : Bool`
   - `verifyCompressedClaimChecked (pp) (proof : LurkCompressedProof) (expr : Lang.Expr) (v : Lang.Val) : Except String Unit`
@@ -386,15 +392,16 @@ end CompressedSNARK
 2. **`Nova/Sumcheck.lean`**:
    - `Sumcheck.proveDeg2_complete` & `Sumcheck.proveDeg3_complete`: honest provers pass `Sumcheck.verify` and yield true multilinear evaluations at `r`.
    - `Sumcheck.soundness_step_disjunct`: if claimed initial sum $\ne$ true hypercube sum and final oracle check holds, $\exists j < s$, the prover's degree-$d$ round polynomial $g_j \ne s_j$ agrees with the true partial-sum polynomial $s_j$ at challenge $r_j$.
-3. **`Nova/RelaxedNIFS.lean`**:
+3. **`Nova/RelaxedR1CS.lean` & `Nova/RelaxedNIFS.lean`**:
+   - `{Pallas,Vesta}.{isSatPadded,isSatRelaxedPadded}`: length-`shape.ipaKeySize` Pedersen openings paired with `SatConstraints`/`SatRelaxedConstraints` on the `extract 0 shape.numAux` / `extract 0 shape.numCons` prefixes (matching `microsoft/Nova`'s `S.pad()`), with upward lifts `{isSat_to_isSatPadded,isSatRelaxed_to_isSatRelaxedPadded}` and machine-checked `U_slack` non-vacuity (`isSatRelaxedPadded_slack_nonvacuous{,_of_generators}`).
    - `RelaxedNIFS.prove_complete`: under `PedersenHomomorphic ck`, folding any satisfying `(U1, W1)` with `sampleRandomSatisfyingRelaxed` yields a satisfying `(U*, W*)` accepted by `RelaxedNIFS.verify`.
-   - `RelaxedNIFS.extract_of_three_challenges`: 3 distinct non-zero challenges $(\rho_0, \rho_1, \rho_2)$ with satisfying folded witnesses extract valid witnesses for both `U1` and `U2` via $3 \times 3$ Vandermonde inversion.
+   - `RelaxedNIFS.extract_of_three_challenges` & `extract_of_three_challenges_padded`: 3 distinct non-zero challenges $(\rho_0, \rho_1, \rho_2)$ with satisfying (or padded-satisfying) folded witnesses extract valid witnesses for both `U1` and `U2` (or a concrete `PedersenCollision ck`) via $3 \times 3$ Vandermonde inversion.
    - `RelaxedNIFS.otp_bijection`: for every secret `(W1, U1)` and $\rho \neq 0$, `(W_rand, u_rand, x_rand, rW_rand, rT_rand) ↦ (W*, u*, x*, rW*, rE*)` (at any fixed `rE_rand`) is a bijection on $F^{n_{\text{aux}} + 1 + n_{\text{pub}} + 2}$.
-4. **`Nova/IPA.lean`, `Nova/CompressedSNARK.lean`, & `VM/CompressedComposition.lean`**:
+4. **`Nova/IPA.lean`, `Nova/IVC.lean`, `Nova/CompressedSNARK.lean`, & `VM/CompressedComposition.lean`**:
    - `IPA.prove_complete` & `Spartan.prove_complete`: algebraic completeness over `Pallas` and `Vesta` via `PedersenBridge`.
-   - `CompressedSNARK.verify_eq_ok_iff` & `CompressedSNARK.prove_complete_of_generators`.
-   - `CompressedSNARK.verify_sound`: parameterized by `RelaxedR1CSSNARKExtractor pp` and `NIFSExtractor pp`, unwinding `U1* → rU1` and `U2* → rU2' → (rU2, l_u2)` into the existing `unwindIVC` chain (`StepChain` $\lor$ concrete `PrimaryHashCollision` / `SecondaryHashCollision`).
-   - `lurk{MultiStep,Step}_verifyCompressed{,Error}Claim{,Checked}_{sound,complete}`: end-to-end `BigStep` soundness (up to finite-query `HasLane1Collision` / `StepOpensOpaqueCompound`) and completeness with zero `PedersenHomomorphic` hypotheses.
+   - `CompressedSNARK.verify_eq_ok_iff` & `CompressedSNARK.prove_complete_of_generators` (generalized to arbitrary `rand.rTnifsU2`).
+   - `CompressedSNARK.verify_sound`: parameterized by scoped padded `RelaxedR1CSSNARKExtractor pp` and `CompressedNIFSExtractor pp`, unwinding `U1* → rU1` and `U2* → rU2' → (rU2, l_u2)` through `unwindIVCPadded_sound` (`StepChain` $\lor$ concrete `PrimaryHashCollision` / `SecondaryHashCollision`).
+   - `lurk{MultiStep,Step}_verifyCompressed{,Error}Claim{,Checked}_{sound,complete}`: end-to-end `BigStep` soundness (via `CompressedNIFSExtractor pp`, up to finite-query `HasLane1Collision` / `StepOpensOpaqueCompound`) and completeness (with zero `PedersenHomomorphic` hypotheses).
 
 *(Probabilistic Schwartz-Zippel bounds and $2^{\log N}$-transcript IPA rewinding trees are deferred to `E9` per `D60`/`D82`.)*
 

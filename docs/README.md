@@ -27,16 +27,12 @@ NIFS / `RecursiveSNARK` IVC / `MLE` / `Sumcheck` / `RelaxedNIFS` / `IPA` / `Comp
 `lurkMultiStepCircuit` `R1CS.isSat` soundness & completeness, `reifyVal` soundness, and
 end-to-end Lurk-in-Nova `verifyClaim*` and `verifyCompressedClaim*` ↔ `BigStep` composition)
 are implemented and passing `lake build --wfail`, `lake build --wfail lurk`,
-`lake build --wfail bench`, `lake test` (**1,786/1,786** checks), `lake exe bench`, and
+`lake build --wfail bench`, `lake test` (**1,796/1,796** checks), `lake exe bench`, and
 `cd proofs && lake build --wfail` (**4,403** jobs, zero `sorry`, standard Lean axioms only, Lean
-`module` system enabled across both packages). Earlier security audits
-([audit-2026-11-23.md](audit-2026-11-23.md) `AUD-18`–`AUD-25` and
-[audit-2026-11-24.md](audit-2026-11-24.md) `AUD-26`–`AUD-37`) are **closed**; the `E8`
-`CompressedSNARK` cryptographic & `microsoft/Nova` parity audit
-([audit-2026-11-26.md](audit-2026-11-26.md) `AUD-38`–`AUD-42`) is **open** (end-to-end
-`CompressedSNARK.verify` is sound; `AUD-38`–`AUD-42` track standalone sub-protocol transcript
-binding, `nifsU2.commT` ZK blinding, padded `RelaxedR1CSSNARKExtractor` refinement, unblinded-input
-`proveIO`/`compressProofIO` guards, and header integer-width bounds).
+`module` system enabled across both packages). All security audits
+([audit-2026-11-23.md](audit-2026-11-23.md) `AUD-18`–`AUD-25`,
+[audit-2026-11-24.md](audit-2026-11-24.md) `AUD-26`–`AUD-37`, and
+[audit-2026-11-26.md](audit-2026-11-26.md) `AUD-38`–`AUD-42`) are **closed**.
 
 - **Fast Pasta fields (`Lurk/Field/`)**: `PrimeField` (`Basic.lean`), slow `Nat` reference oracle
   `Fp p` (`Reference.lean`), and verified 4-limb `UInt64` CIOS Montgomery arithmetic (`Limbs4.lean`,
@@ -67,7 +63,7 @@ binding, `nifsU2.commT` ZK blinding, padded `RelaxedR1CSSNARKExtractor` refineme
   [gadget-guide.md](gadget-guide.md)).
 - **Nova `RecursiveSNARK` IVC & `CompressedSNARK` (`Lurk/Nova/`)**: complete cycle-of-curves Nova
   prover, verifier, and zero-knowledge SNARK compressor over Pallas/Vesta (`D49`–`D52`,
-  `D79`–`D83`, `I37`): native Relaxed R1CS (`RelaxedR1CS.lean`, blinded Pedersen witnesses,
+  `D79`–`D84`): native Relaxed R1CS (`RelaxedR1CS.lean`, blinded Pedersen witnesses,
   unboxed 4-limb/parallel SpMV + cross-term computation, `< 2^64` + column-bounds `isWellFormed`,
   power-of-two `ipaKeySize` sizing, and `*Checked` folding/commit APIs; `D50`, `RG-119`–`RG-120`,
   `RG-128`, `RG-149`), cycle-aware native NIFS (`NIFS.lean`, bit-for-bit aligned with
@@ -80,17 +76,19 @@ binding, `nifsU2.commT` ZK blinding, padded `RelaxedR1CSSNARKExtractor` refineme
   and Secondary (`PallasFp`/Vesta, 16,312c) augmented step circuits (`Augmented.lean`, enforcing
   `validateNoPub` per `AUD-22` / `RG-124`), encapsulated `PublicParams` (`ipaKeySize` keygen) /
   `RecursiveSNARK.{proveStep,verify,verifyChecked}` (`IVC.lean`, enforcing `D39` `numSteps * 2^128 <
-  min(p, q)`, `isValidPackedBases`, `arity < 2^64`, `isValidForCompression`, and checked
-  keygen/commit/fold wiring; `D64`, `D71`, `D80`, `RG-123`, `RG-125`, `RG-131`, `RG-150`), plus the
-  `E8` compression stack ([compressed-snark-design.md](compressed-snark-design.md)): domain-separated
+  min(p, q)`, `isValidPackedBases`, `arity < 2^64`, `isValidForCompression` with `arity < 2^32`,
+  and checked keygen/commit/fold wiring; `D64`, `D71`, `D80`, `RG-123`, `RG-125`, `RG-131`,
+  `RG-150`, `RG-157`), plus the `E8` compression stack
+  ([compressed-snark-design.md](compressed-snark-design.md)): domain-separated
   SHA-256 `ByteTranscript` & `SeededRNG.fromOS` (`Transcript.lean`, `D81`, `RG-149`), MSB-first
   `EqPoly`/`MLE` (`MLE.lean`, `RG-149`), compressed degree-2/3 `Sumcheck` (`Sumcheck.lean`,
   `RG-149`), `DomainTag` `U_ipa` derivation + blinded Schnorr ZK-IPA with single-MSM verification
-  (`IPA.lean`, `D80`, `RG-150`), random-instance ZK `RelaxedNIFS` (`RelaxedNIFS.lean`, `RG-151`),
-  split-`Z` Relaxed-R1CS `Spartan` SNARK (`Spartan.lean`, `D79`, `RG-151`), and cycle-of-curves
-  `CompressedSNARK` with `"LRK2CS01"` 33-byte point-compressed serialization (`CompressedSNARK.lean`,
-  `I37`, `D83`, `RG-151`; `10,192 B` `cubicStep` proof), tested across `Tests/Nova*.lean` and
-  benchmarked in `Tests/NovaBench.lean` ([benchmarks.md](benchmarks.md), [poc-results.md](poc-results.md)).
+  (`IPA.lean`, `D80`, `RG-150`, `RG-156`), random-instance ZK `RelaxedNIFS` (`RelaxedNIFS.lean`,
+  `RG-151`, `RG-156`), split-`Z` Relaxed-R1CS `Spartan` SNARK (`Spartan.lean`, `D79`, `RG-151`,
+  `RG-156`), and cycle-of-curves `CompressedSNARK` with `"LRK2CS01"` 33-byte point-compressed
+  serialization (`CompressedSNARK.lean`, `D83`, `D84`, `RG-151`, `RG-157`; `10,192 B` `cubicStep`
+  proof), tested across `Tests/Nova*.lean` and benchmarked in `Tests/NovaBench.lean`
+  ([benchmarks.md](benchmarks.md), [poc-results.md](poc-results.md)).
 - **Gadget library (`Lurk/Gadgets/`)**: `Basic`, `Bool` (boolean ops, `assertNotZero`, `condSwap`,
   `divUnchecked`, `divChecked`), `Bits` (`fromBits`, `toBits`, `lessThanConst{,Fast}`,
   `toBitsStrict{,Fast}`, `toBitsCanonical{,Fast}`, `lessThanUnchecked`, `lessThanChecked`), `Mux`
@@ -138,9 +136,9 @@ binding, `nifsU2.commT` ZK blinding, padded `RelaxedR1CSSNARKExtractor` refineme
   `2,653.19 ms` / `370.54 ms` at `rc = 10` via `lake exe bench lurk`, [benchmarks.md](benchmarks.md)),
   and `lean4-cli` (`v4.36.0`) `lurk` CLI (`--compress` on `eval`/`prove`/root) & interactive REPL
   (`!(prove-compressed ...)`, `D53`–`D60`, `D65`–`D69`, `D83`).
-- **Not yet built**: `E8` audit remediation (`C9`, `AUD-38`–`AUD-42`), optional probabilistic
-  cryptographic soundness modelling via probability monads (`E9` per `D60`), and optional further VM
-  step-count levers (`F5` AST uncurrying / continuation fusion; tracked in [TODO.md](TODO.md)).
+- **Not yet built**: optional probabilistic cryptographic soundness modelling via probability monads
+  (`E9` per `D60`), and optional further VM step-count levers (`F5` AST uncurrying / continuation
+  fusion; tracked in [TODO.md](TODO.md)).
 
 Code layout:
 
@@ -192,6 +190,6 @@ Code layout:
 | [audit-2026-11-22.md](audit-2026-11-22.md) | Audit of the circuit definitions and specifications: `D16`–`D21` confirmed; `AUD-1`–`AUD-16` done (`RG-38`–`RG-63`), `AUD-17` done (`RG-112`). |
 | [audit-2026-11-23.md](audit-2026-11-23.md) | Full Nova protocol and security audit against the Nova paper and `microsoft/Nova`: **Closed** (`AUD-18`–`AUD-25` all done across `RG-106`, `RG-118`–`RG-144`). |
 | [audit-2026-11-24.md](audit-2026-11-24.md) | Security audit of all circuits, specifications and cryptographic code at `ddcebe4`: **Closed** (`AUD-26`–`AUD-37` all done across `RG-118`–`RG-145`). |
-| [audit-2026-11-26.md](audit-2026-11-26.md) | Cryptographic & `microsoft/Nova` parity audit of `E8` (`CompressedSNARK`): **Open** (`AUD-38`–`AUD-42`; `I37` verified sound). |
+| [audit-2026-11-26.md](audit-2026-11-26.md) | Cryptographic & `microsoft/Nova` parity audit of `E8` (`CompressedSNARK`): **Closed** (`AUD-38`–`AUD-42` all done across `RG-156`–`RG-158`; `I37` confirmed as `D84` in `RG-159`). |
 | [log.md](log.md) | Chronological log of sessions that changed the design. |
 | [TODO.md](TODO.md) | Planned work and items under consideration. |
