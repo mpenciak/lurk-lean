@@ -265,3 +265,10 @@ Chronological log of sessions that changed the design.
   `ValidNovaGenerators`), eliminated every `maxHeartbeats`/`maxRecDepth` override repo-wide, and
   closed `G` in `docs/TODO.md` & `docs/README.md` (`4,391` `proofs/` jobs under `--wfail`, zero
   `sorry`, standard Lean axioms `[propext, Classical.choice, Quot.sound]` only).
+- 2026-11-27. Codified modern Lean `v4.36.0` proof-authoring guidelines (`D41`, `D85`–`D88`) in
+  `AGENTS.md` (`RG-168`) and completed the post-`G` proof compression wave across `Gadgets/*`
+  (`RG-169`, `17,812 → 8,920L`), `Curve/*` + `Nova/*` (`RG-170`, `30,307 → 18,483L`), and
+  `Lang/BigStep` + `VM/*` (`RG-171`, `26,924 → 14,676L`), cutting `proofs/` from `94,541` lines
+  (`94,372` pre-`G`) down to `61,577` lines (`-32,964L` / `-34.9%` vs. post-`G3`, `-32,795L` /
+  `-34.8%` vs. pre-`G`) with `4,391` `--wfail` jobs, zero `sorry`/`maxHeartbeats`/`maxRecDepth`/
+  `bv_decide`, and standard axioms `[propext, Classical.choice, Quot.sound]` only (`RG-172`).

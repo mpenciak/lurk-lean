@@ -29,6 +29,13 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-172] Sync docs/README.md and docs/log.md for proof compression wave and AGENTS.md guidelines (2026-11-27)
+
+Documentation only (`docs/{README,log,review-guide}.md`; zero changes to `Lurk/`, `Tests/`, or `proofs/`).
+
+- **Updated proof-suite metrics & log (`docs/README.md`, `docs/log.md`)**:
+  Verify the recorded post-compression `proofs/` totals (`59` files, `61,577` lines, `4,391` `--wfail` jobs; `-32,964L` / `-34.9%` vs. post-G3 `94,541L` and `-32,795L` / `-34.8%` vs. pre-G `94,372L`) and cross-references to `AGENTS.md` (`RG-168`) and `RG-169`–`RG-171` match `HEAD`.
+
 ## [RG-171] Compress Lang and VM proofs (-12,248 LOC) (2026-11-27)
 
 Proofs only (`proofs/LurkProofs/Lang/BigStep.lean` and `proofs/LurkProofs/VM/{Collision,PointerStep,CircuitGadgets,StepOps,StepRules,StepSoundness}.lean`; zero changes to `Lurk/` or `Tests/`).

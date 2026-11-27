@@ -29,13 +29,15 @@ NIFS / `RecursiveSNARK` IVC / `MLE` / `Sumcheck` / `RelaxedNIFS` / `IPA` / `Comp
 and `verifyCompressedClaim*` ↔ `BigStep` composition) are implemented and passing
 `lake build --wfail`, `lake build --wfail lurk`, `lake build --wfail bench`, `lake test`
 (**1,796/1,796** checks), `lake exe bench`, and `cd proofs && lake build --wfail` (**4,391** jobs,
-zero `sorry`, zero `maxHeartbeats`/`maxRecDepth` overrides, standard Lean axioms
+**59** files / **61,577** lines after Milestone `G` and the follow-up proof compression wave, zero
+`sorry`, zero `maxHeartbeats`/`maxRecDepth` overrides, standard Lean axioms
 `[propext, Classical.choice, Quot.sound]` only, Lean `module` system enabled across both packages).
 All security audits ([audit-2026-11-23.md](audit-2026-11-23.md) `AUD-18`–`AUD-25`,
 [audit-2026-11-24.md](audit-2026-11-24.md) `AUD-26`–`AUD-37`, and
 [audit-2026-11-26.md](audit-2026-11-26.md) `AUD-38`–`AUD-42`) and the proof-suite modernization
 milestone (`G1`–`G3`, `D85`–`D88`, [proof-modernization-design.md](proof-modernization-design.md))
-are **closed**.
+plus the post-`G` proof compression wave (`94,541 → 61,577` LOC, `-34.9%`; modern proof-authoring
+guidelines codified in [`AGENTS.md`](../AGENTS.md)) are **closed**.
 
 - **Fast Pasta fields (`Lurk/Field/`)**: `PrimeField` (`Basic.lean`), slow `Nat` reference oracle
   `Fp p` (`Reference.lean`), and verified 4-limb `UInt64` CIOS Montgomery arithmetic (`Limbs4.lean`,
