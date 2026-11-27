@@ -91,16 +91,11 @@ theorem isEqual_relocVerified :
             | .causal noPub => out.wfBelow noPub m) →
           post out mode m)
       post eposts := by
-  have ht := (isEqual_relocVerified (F := F) (H := H)).spec (a, b) post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
-  intro mode n ⟨hpre, hcont⟩
-  cases mode with
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    ((isEqual_relocVerified (F := F) (H := H)).spec (a, b) post eposts) ?_)
+  intro mode n ⟨hpre, hcont⟩; cases mode with
   | sound _ => exact ⟨trivial, hcont⟩
   | complete _ _ => exact ⟨⟨trivial, trivial⟩, hcont⟩
   | causal _ => exact ⟨hpre, hcont⟩
-
-theorem isEqual_verified :
-    (isEqualSpec (F := F) (H := H)).Verified (fun xy => isEqual (H := H) xy.1 xy.2) :=
-  isEqual_relocVerified.verified
 
 end Lurk

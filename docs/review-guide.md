@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-169] Compress gadget verification proofs by 50% (17,812 → 8,920 LOC) (2026-11-27)
+
+Proofs only (`proofs/LurkProofs/Gadgets/*.lean`; zero changes to `Lurk/`, `Tests/`, or public specs).
+
+- **Preserved specifications & public API (`proofs/LurkProofs/Gadgets/*.lean`)**:
+  Verify no `Spec` / `AssertSpec` definitions, `*_relocVerified` / `*_fp_endToEnd_*` theorem statements, or native algebraic/bijectivity/`IOPattern` laws were weakened or altered across the 14 modified gadget proof files (`17,812 → 8,920` LOC, `-8,892L` / `-49.9%`).
+- **Pruned unused legacy projections**:
+  Verify only externally unreferenced legacy `*_causal` / `*_sound` / `*_complete` / `*_implements` / `*_verified` wrappers were removed while all downstream-referenced projections and `@[spec]` triples remain intact (all downstream `Nova/*`, `VM/*`, `Curve/*`, and `Examples/*` modules build unchanged under `lake build --wfail`).
+- **Proof-compression helpers & hygiene**:
+  Spot-check private helpers (`forVec_assert_all`, `euclid_honest_check`, `wSum` linearity & `superCol_*` in `NonNative.lean`; unified `vcgen` + `grind` patterns in `NovaFold.lean`, `NovaAugmented.lean`, `Bits.lean`, `Poseidon.lean`, `Transcript.lean`, `Curve.lean`, `CurveGroup.lean`); zero `sorry`/`admit`/`native_decide`/`bv_decide`/`maxHeartbeats`/`maxRecDepth`, and `#print axioms` strictly `[propext, Classical.choice, Quot.sound]`.
+
 ## [RG-168] Document modernized Lean v4.36.0 proof authoring guidelines in AGENTS.md (2026-11-27)
 
 Documentation only (zero changes to `Lurk/`, `Tests/`, or `proofs/`).

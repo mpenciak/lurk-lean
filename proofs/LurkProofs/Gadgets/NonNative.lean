@@ -44,82 +44,47 @@ section NonNativeWfHelpers
 
 variable {F H : Type} [PrimeField F]
 
-private theorem genWf_of_limbs {k n : Nat} {noPub : Bool} {x : Limbs k (Lin F)}
-    (hx : AllWires.all (Lin.wfBelow noPub n) x) :
-    GenWf (H := H) noPub n (fun _ env => evalShape (In := Limbs k) env x) := by
-  cases noPub
-  · intro _ e₁ e₂ hagree
-    simp only [evalShape_limbs]; congr 1; ext i hi
-    simp only [Vector.getElem_map]
-    exact Lin.eval_eq_of_agreeBelow hagree (hx i hi).2
-  · intro _ e₁ e₂ hagree
-    simp only [evalShape_limbs]; congr 1; ext i hi
-    simp only [Vector.getElem_map]
-    exact Reloc.lin_eval_eq_of_agreeAuxBelow hagree (hx i hi).1 (hx i hi).2
-
 private theorem genWf_of_limbs_map {k n : Nat} {noPub : Bool} {α : Type} {x : Limbs k (Lin F)}
     (f : H → Limbs k F → α) (hx : AllWires.all (Lin.wfBelow noPub n) x) :
     GenWf noPub n (fun h env => f h (evalShape (In := Limbs k) env x)) :=
-  (genWf_of_limbs hx).comp f
+  LawfulShape.genWf_of_shape f hx
 
 private theorem genWf_of_limbs₂_map {k n : Nat} {noPub : Bool} {α : Type} {a b : Limbs k (Lin F)}
     (f : H → Limbs k F → Limbs k F → α)
     (ha : AllWires.all (Lin.wfBelow noPub n) a) (hb : AllWires.all (Lin.wfBelow noPub n) b) :
     GenWf noPub n (fun h env => f h (evalShape (In := Limbs k) env a) (evalShape (In := Limbs k) env b)) :=
-  GenWf.comp₂ f (genWf_of_limbs ha) (genWf_of_limbs hb)
+  LawfulShape.genWf_of_shape (S := Both (Limbs k) (Limbs k)) (s := (a, b)) (fun h p => f h p.1 p.2) ⟨ha, hb⟩
 
 private theorem genWf_of_limbs₃_map {k n : Nat} {noPub : Bool} {α : Type} {a b c : Limbs k (Lin F)}
     (f : H → Limbs k F → Limbs k F → Limbs k F → α)
-    (ha : AllWires.all (Lin.wfBelow noPub n) a)
-    (hb : AllWires.all (Lin.wfBelow noPub n) b)
+    (ha : AllWires.all (Lin.wfBelow noPub n) a) (hb : AllWires.all (Lin.wfBelow noPub n) b)
     (hc : AllWires.all (Lin.wfBelow noPub n) c) :
     GenWf noPub n (fun h env =>
       f h (evalShape (In := Limbs k) env a) (evalShape (In := Limbs k) env b)
-        (evalShape (In := Limbs k) env c)) := by
-  cases noPub
-  · intro h e₁ e₂ hagree
-    dsimp only
-    have h1 := genWf_of_limbs (H := H) (noPub := false) ha h e₁ e₂ hagree
-    have h2 := genWf_of_limbs (H := H) (noPub := false) hb h e₁ e₂ hagree
-    have h3 := genWf_of_limbs (H := H) (noPub := false) hc h e₁ e₂ hagree
-    dsimp only at h1 h2 h3
-    rw [h1, h2, h3]
-  · intro h e₁ e₂ hagree
-    dsimp only
-    have h1 := genWf_of_limbs (H := H) (noPub := true) ha h e₁ e₂ hagree
-    have h2 := genWf_of_limbs (H := H) (noPub := true) hb h e₁ e₂ hagree
-    have h3 := genWf_of_limbs (H := H) (noPub := true) hc h e₁ e₂ hagree
-    dsimp only at h1 h2 h3
-    rw [h1, h2, h3]
+        (evalShape (In := Limbs k) env c)) :=
+  LawfulShape.genWf_of_shape (S := Triple (Limbs k) (Limbs k) (Limbs k)) (s := (a, b, c))
+    (fun h t => f h t.1 t.2.1 t.2.2) ⟨ha, hb, hc⟩
 
 omit [PrimeField F] in
-private theorem limbsConst_wfBelow {k m : Nat} {noPub : Bool} (c : Limbs k F) :
-    AllWires.all (Lin.wfBelow noPub m) (limbsConst c) := by
-  intro i hi; simp [limbsConst]
+@[grind .] private theorem limbsConst_wfBelow {k m : Nat} {noPub : Bool} (c : Limbs k F) :
+    AllWires.all (Lin.wfBelow noPub m) (limbsConst c) := fun _ _ => by simp [limbsConst]
 
-private theorem limbsZeroExtend_wfBelow {k m : Nat} {noPub : Bool} {x : Limbs k (Lin F)}
+@[grind ←] private theorem limbsZeroExtend_wfBelow {k m : Nat} {noPub : Bool} {x : Limbs k (Lin F)}
     (hx : AllWires.all (Lin.wfBelow noPub m) x) :
-    AllWires.all (Lin.wfBelow noPub m) (limbsZeroExtend x) := by
-  intro i hi
-  simp only [limbsZeroExtend, Vector.getElem_ofFn]
-  split_ifs with h
-  · exact hx i h
-  · simp
+    AllWires.all (Lin.wfBelow noPub m) (limbsZeroExtend x) := fun i hi => by
+  simp only [limbsZeroExtend, Vector.getElem_ofFn]; split_ifs with h; exact hx i h; simp
 
 omit [PrimeField F] in
 private theorem limbs_wfBelow_mono {k m₁ m₂ : Nat} {noPub : Bool} {x : Limbs k (Lin F)}
     (hx : AllWires.all (Lin.wfBelow noPub m₁) x) (hle : m₁ ≤ m₂) :
     AllWires.all (Lin.wfBelow noPub m₂) x :=
-  fun i hi => (hx i hi).mono hle
+  LawfulShape.all_wfBelow_mono hle hx
 
 omit [PrimeField F] in
 private theorem limbBitsSlice_wfBelow {k w n : Nat} {noPub : Bool} {bits : Vector (Lin F) (k * w)}
-    (hbits : ∀ (j : Nat) (hj : j < k * w), bits[j].wfBelow noPub n)
-    (i : Fin k) :
-    ∀ (j : Nat) (hj : j < w), (limbBitsSlice k w bits i)[j].wfBelow noPub n := by
-  intro j hj
-  simp only [limbBitsSlice, Vector.getElem_ofFn]
-  exact hbits (i.val * w + j) (by nlinarith [i.isLt])
+    (hbits : ∀ (j : Nat) (hj : j < k * w), bits[j].wfBelow noPub n) (i : Fin k) :
+    ∀ (j : Nat) (hj : j < w), (limbBitsSlice k w bits i)[j].wfBelow noPub n := fun j hj => by
+  simp only [limbBitsSlice, Vector.getElem_ofFn]; exact hbits (i.val * w + j) (by nlinarith [i.isLt])
 
 private theorem fromBitsPrefix_wfBelow {k n : Nat} {noPub : Bool} {bits : Vector (Lin F) k}
     (hb : ∀ (i : Nat) (hi : i < k), bits[i].wfBelow noPub n) :
@@ -127,15 +92,7 @@ private theorem fromBitsPrefix_wfBelow {k n : Nat} {noPub : Bool} {bits : Vector
   | 0 => by simp [fromBitsPrefix]
   | m + 1 => by
       simp only [fromBitsPrefix, Lin.wfBelow_add, Lin.wfBelow_scale]
-      refine ⟨fromBitsPrefix_wfBelow hb m, ?_⟩
-      by_cases hm : m < k
-      · simpa [Vector.getD, hm] using hb m hm
-      · simp [Vector.getD, hm]
-
-private theorem fromBitsLin_wfBelow {k n : Nat} {noPub : Bool} {bits : Vector (Lin F) k}
-    (hb : ∀ (i : Nat) (hi : i < k), bits[i].wfBelow noPub n) :
-    (fromBitsLin bits).wfBelow noPub n :=
-  fromBitsPrefix_wfBelow hb k
+      exact ⟨fromBitsPrefix_wfBelow hb m, by by_cases hm : m < k <;> simp [Vector.getD, hm, hb]⟩
 
 private theorem limbsToFieldAux_wfBelow (w : Nat) {k n : Nat} {noPub : Bool} (xs : Vector (Lin F) k)
     (hxs : ∀ (i : Nat) (hi : i < k), xs[i].wfBelow noPub n) :
@@ -146,17 +103,8 @@ private theorem limbsToFieldAux_wfBelow (w : Nat) {k n : Nat} {noPub : Bool} (xs
       exact ⟨limbsToFieldAux_wfBelow w xs hxs m (Nat.le_of_succ_le hm), hxs m hm⟩
 
 private theorem limbsToField_wfBelow (w : Nat) {k n : Nat} {noPub : Bool} {x : Limbs k (Lin F)}
-    (hx : AllWires.all (Lin.wfBelow noPub n) x) :
-    (limbsToField w x).wfBelow noPub n :=
+    (hx : AllWires.all (Lin.wfBelow noPub n) x) : (limbsToField w x).wfBelow noPub n :=
   limbsToFieldAux_wfBelow w x.limbs hx k (Nat.le_refl k)
-
-/-- `[PrimeField F]` causality projection for `limbsToFieldGadget` (used by `Nova/Augmented.lean`). -/
-theorem limbsToFieldGadget_causal (w : Nat) {k : Nat} :
-    GadgetCausal (F := F) (H := H) (In := Limbs k) (Out := Single) (limbsToFieldGadget w) := by
-  intro n x hx
-  simp only [limbsToFieldGadget, opsCausal_pure, Circuit.output_pure, Circuit.size_pure,
-    Nat.add_zero, true_and, allWires_single]
-  exact (limbsToField_wfBelow (noPub := false) w (fun i hi => ⟨trivial, hx i hi⟩)).2
 
 private theorem schoolbookColConstLinAux_wfBelow {k n : Nat} {noPub : Bool}
     (q : Limbs k (Lin F)) (mLimbs : Limbs k F) (t : Nat)
@@ -165,27 +113,19 @@ private theorem schoolbookColConstLinAux_wfBelow {k n : Nat} {noPub : Bool}
   | 0, _ => by simp [schoolbookColConstLinAux]
   | m + 1, hm => by
       simp only [schoolbookColConstLinAux]
-      split_ifs with h
-      · simp only [Lin.wfBelow_add, Lin.wfBelow_scale]
-        exact ⟨schoolbookColConstLinAux_wfBelow q mLimbs t hq m (Nat.le_of_succ_le hm), hq m hm⟩
-      · exact schoolbookColConstLinAux_wfBelow q mLimbs t hq m (Nat.le_of_succ_le hm)
+      have ih := schoolbookColConstLinAux_wfBelow q mLimbs t hq m (Nat.le_of_succ_le hm)
+      split_ifs; · exact (Lin.wfBelow_add ..).mpr ⟨ih, (Lin.wfBelow_scale ..).mpr (hq m hm)⟩
+      · exact ih
 
 private theorem mulAddNegColLin_wfBelow {k n : Nat} {noPub : Bool} (mLimbs : Limbs k F)
     (qLo : Limbs k (Lin F)) (qHi : Lin F) (rem : Limbs k (Lin F)) (t : Nat)
-    (hqLo : AllWires.all (Lin.wfBelow noPub n) qLo)
-    (hqHi : qHi.wfBelow noPub n)
+    (hqLo : AllWires.all (Lin.wfBelow noPub n) qLo) (hqHi : qHi.wfBelow noPub n)
     (hrem : AllWires.all (Lin.wfBelow noPub n) rem) :
     (mulAddNegColLin mLimbs qLo qHi rem t).wfBelow noPub n := by
   simp only [mulAddNegColLin]
-  have h1 : (schoolbookColConstLinAux qLo mLimbs t k (Nat.le_refl k)).wfBelow noPub n :=
-    schoolbookColConstLinAux_wfBelow qLo mLimbs t hqLo k (Nat.le_refl k)
-  have h2 : (if h : k ≤ t ∧ t - k < k then Lin.scale mLimbs.limbs[t - k] qHi else 0).wfBelow noPub n := by
-    split_ifs <;> simp [hqHi]
-  have h3 : (if h : t < k then rem.limbs[t] else 0).wfBelow noPub n := by
-    split_ifs with h
-    · exact hrem t h
-    · simp
-  exact Lin.wfBelow_compact (by rw [Lin.wfBelow_add, Lin.wfBelow_add]; exact ⟨⟨h1, h2⟩, h3⟩)
+  refine Lin.wfBelow_compact ((Lin.wfBelow_add ..).mpr ⟨(Lin.wfBelow_add ..).mpr ⟨
+    schoolbookColConstLinAux_wfBelow qLo mLimbs t hqLo k (Nat.le_refl k),
+    by split_ifs <;> simp [hqHi]⟩, by split_ifs with h; exact hrem t h; simp⟩)
 
 end NonNativeWfHelpers
 
@@ -502,6 +442,57 @@ section RangeAndEqProofs
 
 variable {F H : Type} [FieldModel F]
 
+/-- Generic `forVec` assertion lifter: turns a pointwise 4-mode `Std.WP.Triple` into a vector-wide
+4-mode assertion triple without repeating `Inv`/`hstep`/`hfor` boilerplate. -/
+private theorem forVec_assert_all {α : Type} {k : Nat} (xs : Vector α k)
+    (f : α → Circuit F H Unit) (P : Env F → α → Prop) (W : Bool → Nat → α → Prop)
+    (hWmono : ∀ b n m a, n ≤ m → W b n a → W b m a)
+    (hf : ∀ (i : Nat) (hi : i < k) post eposts,
+      Std.WP.Triple (f xs[i])
+        (fun mode n =>
+          (match mode with | .sound _ => True | .complete _ env => P env xs[i] | .causal b => W b n xs[i]) ∧
+          ∀ m, n ≤ m → (match mode with | .sound env | .complete _ env => P env xs[i] | .causal _ => True) →
+            post () mode m)
+        post eposts)
+    (post : Unit → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (Circuit.forVec xs f)
+      (fun mode n =>
+        (match mode with
+          | .sound _ => True
+          | .complete _ env => ∀ i (hi : i < k), P env xs[i]
+          | .causal b => ∀ i (hi : i < k), W b n xs[i]) ∧
+        ∀ m, n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env => ∀ i (hi : i < k), P env xs[i]
+            | .causal _ => True) → post () mode m)
+      post eposts := by
+  constructor
+  intro mode n ⟨hpre, hcont⟩
+  let Inv : Nat → CMode F H → Nat → Prop := fun i mode' s =>
+    mode' = mode ∧ n ≤ s ∧
+    match mode with
+    | .sound env | .complete _ env => ∀ j (hj : j < i) (hjk : j < k), P env xs[j]
+    | .causal _ => True
+  refine (forVec_spec xs f Inv post eposts (fun i hi => by
+    refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre (hf i hi _ eposts) ?_)
+    intro mode' s hInv
+    rcases hInv with ⟨rfl, hns, hdone⟩
+    refine ⟨by cases mode' with
+      | sound _ => trivial
+      | complete _ _ => exact hpre i hi
+      | causal b => exact hWmono b n s xs[i] hns (hpre i hi),
+      fun s' hss' hpi => ⟨rfl, Nat.le_trans hns hss', by
+        cases mode' with
+        | sound _ | complete _ _ =>
+            intro j hj hjk; by_cases hji : j < i; exact hdone j hji hjk; exact (by omega : j = i) ▸ hpi
+        | causal _ => trivial⟩⟩)
+    (fun mode' s hInv => by
+      rcases hInv with ⟨rfl, hns, hdone⟩
+      exact hcont s hns (by
+        cases mode' with
+        | sound _ | complete _ _ => exact fun j hj => hdone j hj hj
+        | causal _ => trivial))).le_wp mode n ⟨rfl, Nat.le_refl n, by cases mode <;> simp⟩
+
 /-! ## `assertRangeBits` -/
 
 /-- `AssertSpec` for `assertRangeBits w`: enforces `toNat x < 2 ^ w`. -/
@@ -510,47 +501,24 @@ def assertRangeBitsSpec (w : Nat) : AssertSpec F H Single where
 
 theorem assertRangeBits_relocVerified {w : Nat} (hw : 2 ^ w ≤ FieldModel.modulus F) :
     (assertRangeBitsSpec (F := F) (H := H) w).RelocVerified (assertRangeBits w) := by
-  apply cwp_to_assert_relocVerified
-  intro x
+  apply cwp_to_assert_relocVerified; intro x
   unfold assertRangeBits assertRangeBitsSpec
   have htb := (toBits_relocVerified_canonical (F := F) (H := H) w hw).spec x
-  sym =>
-    vcgen [htb]
-    · tactic => clear htb; split_cmode; all_goals grind [toBitsCanonicalSpec]
-    · tactic => clear htb; split_cmode; all_goals grind [toBitsCanonicalSpec]
+  sym => vcgen [htb]; all_goals tactic => clear htb; split_cmode; all_goals grind [toBitsCanonicalSpec]
 
 @[spec] theorem assertRangeBits_spec {w : Nat} (hw : 2 ^ w ≤ FieldModel.modulus F) (x : Lin F)
     (post : Unit → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
     Std.WP.Triple (assertRangeBits (H := H) w x)
       (fun mode n =>
         (match mode with
-          | .sound _ => True
-          | .complete _ env => FieldModel.toNat (x.eval env) < 2 ^ w
+          | .sound _ => True | .complete _ env => FieldModel.toNat (x.eval env) < 2 ^ w
           | .causal noPub => x.wfBelow noPub n) ∧
-        ∀ m, n ≤ m →
-          (match mode with
-            | .sound env | .complete _ env => FieldModel.toNat (x.eval env) < 2 ^ w
-            | .causal _ => True) →
-          post () mode m)
-      post eposts := by
-  have ht := (assertRangeBits_relocVerified (F := F) (H := H) hw).spec x post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
-  intro mode n ⟨hpre, hcont⟩
-  cases mode with
-  | sound _ => exact ⟨trivial, fun m hnm hp => hcont m hnm (by simpa [assertRangeBitsSpec] using hp)⟩
-  | complete _ _ =>
-      exact ⟨⟨trivial, by simpa [assertRangeBitsSpec] using hpre, trivial⟩,
-        fun m hnm hp => hcont m hnm (by simpa [assertRangeBitsSpec] using hp)⟩
-  | causal _ => exact ⟨hpre, hcont⟩
-
-theorem assertRangeBits_causal (w : Nat) :
-    GadgetCausal (F := F) (H := H) (In := Single) (Out := UnitShape) (assertRangeBits w) := by
-  intro n x hx
-  simp only [assertRangeBits, allWires_single, allWires_const, opsCausal_scope,
-    output_scope, size_scope] at hx ⊢
-  refine ⟨?_, trivial⟩
-  refine (causal_bind_vec (Q := fun _ (_ : Unit) => True)
-    (toBits_causal (F := F) (H := H) w n x hx) fun _ _ _ _ => ⟨by simp, trivial⟩).1
+        ∀ m, n ≤ m → (match mode with
+          | .sound env | .complete _ env => FieldModel.toNat (x.eval env) < 2 ^ w
+          | .causal _ => True) → post () mode m) post eposts := by
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    ((assertRangeBits_relocVerified (F := F) (H := H) hw).spec x post eposts) ?_)
+  intro mode n ⟨hpre, hcont⟩; cases mode <;> simp only [assertRangeBitsSpec] at * <;> grind
 
 /-! ## `assertLimbsRange` -/
 
@@ -560,71 +528,16 @@ def assertLimbsRangeSpec (w : Nat) {k : Nat} : AssertSpec F H (Limbs k) where
 
 theorem assertLimbsRange_relocVerified {w k : Nat} (hw : 2 ^ w ≤ FieldModel.modulus F) :
     (assertLimbsRangeSpec (F := F) (H := H) (k := k) w).RelocVerified (assertLimbsRange w) := by
-  apply cwp_to_assert_relocVerified
-  intro x
+  apply cwp_to_assert_relocVerified; intro x
   unfold assertLimbsRange assertLimbsRangeSpec
-  let Inv : Nat → CMode F H → Nat → Prop := fun i mode cur =>
-    match mode with
-    | .sound env => ∀ (j : Nat) (_ : j < i) (hjk : j < k), FieldModel.toNat (x.limbs[j].eval env) < 2 ^ w
-    | .complete _ env =>
-        limbsBounded w (evalShape (In := Limbs k) env x) ∧
-        ∀ (j : Nat) (_ : j < i) (hjk : j < k), FieldModel.toNat (x.limbs[j].eval env) < 2 ^ w
-    | .causal noPub => AllWires.all (Lin.wfBelow noPub cur) x
-  have hstep : ∀ (i : Nat) (hi : i < k),
-      Std.WP.Triple (assertRangeBits (H := H) w x.limbs[i]) (Inv i) (fun _ => Inv (i + 1))
-        Std.WP.EStackEnd.mk := by
-    intro i hi
-    have hrb := assertRangeBits_spec (F := F) (H := H) hw x.limbs[i]
-    sym =>
-      vcgen [hrb]
-      · tactic =>
-          clear hrb
-          split_cmode
-          case complete =>
-            rename_i hinv
-            simpa [limbsBounded, evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using
-              hinv.1 i hi
-          case causal.false | causal.true => rename_i hinv; exact hinv i hi
-      · tactic =>
-          clear hrb
-          split_cmode
-          case sound =>
-            rename_i hinv hi_lt
-            intro j hj _
-            by_cases hji : j < i
-            · exact hinv j hji (by omega)
-            · have hjeq : j = i := by omega
-              subst hjeq; exact hi_lt
-          case complete =>
-            rename_i hinv hi_lt
-            refine ⟨hinv.1, fun j hj _ => ?_⟩
-            by_cases hji : j < i
-            · exact hinv.2 j hji (by omega)
-            · have hjeq : j = i := by omega
-              subst hjeq; exact hi_lt
-          case causal.false | causal.true =>
-            rename_i hinv _
-            exact limbs_wfBelow_mono hinv (by omega)
-  have hfor := forVec_spec x.limbs (assertRangeBits (H := H) w) Inv
-    (fun _ mode _ =>
-      match mode with
-      | .sound env | .complete _ env => limbsBounded w (evalShape (In := Limbs k) env x)
-      | .causal _ => True)
-    Std.WP.EStackEnd.mk hstep
-    (fun mode _ hinv => by
-      cases mode with
-      | sound env =>
-          intro j hj
-          simpa [evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using hinv j hj hj
-      | complete _ env => exact hinv.1
-      | causal _ => trivial)
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
-    (scope_spec "assertLimbsRange" (Circuit.forVec x.limbs (assertRangeBits (H := H) w)) _ Std.WP.EStackEnd.mk)
-    fun mode n hpre => hfor.le_wp mode n ?_)
-  cases mode with
-  | sound _ => intro j hj; omega
-  | complete _ _ => exact ⟨hpre.2.1, fun j hj => by omega⟩
-  | causal _ => exact hpre
+  have hfor := forVec_assert_all x.limbs (assertRangeBits (H := H) w)
+    (fun env l => FieldModel.toNat (l.eval env) < 2 ^ w) (fun b n l => l.wfBelow b n)
+    (fun _ _ _ _ hle h => h.mono hle) (fun i _ => assertRangeBits_spec hw x.limbs[i])
+  sym =>
+    vcgen [hfor]
+    all_goals tactic =>
+      clear hfor; split_cmode
+      all_goals grind [limbsBounded, evalShape_limbs, FieldModel.primeField_toNat]
 
 @[spec] theorem assertLimbsRange_spec {w k : Nat} (hw : 2 ^ w ≤ FieldModel.modulus F)
     (x : Limbs k (Lin F))
@@ -635,30 +548,12 @@ theorem assertLimbsRange_relocVerified {w k : Nat} (hw : 2 ^ w ≤ FieldModel.mo
           | .sound _ => True
           | .complete _ env => limbsBounded w (evalShape (In := Limbs k) env x)
           | .causal noPub => AllWires.all (Lin.wfBelow noPub n) x) ∧
-        ∀ m, n ≤ m →
-          (match mode with
-            | .sound env | .complete _ env => limbsBounded w (evalShape (In := Limbs k) env x)
-            | .causal _ => True) →
-          post () mode m)
-      post eposts := by
-  have ht := (assertLimbsRange_relocVerified (F := F) (H := H) (k := k) hw).spec x post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
-  intro mode n ⟨hpre, hcont⟩
-  cases mode with
-  | sound _ => exact ⟨trivial, fun m hnm hp => hcont m hnm (by simpa [assertLimbsRangeSpec] using hp)⟩
-  | complete _ _ =>
-      exact ⟨⟨trivial, by simpa [assertLimbsRangeSpec] using hpre, trivial⟩,
-        fun m hnm hp => hcont m hnm (by simpa [assertLimbsRangeSpec] using hp)⟩
-  | causal _ => exact ⟨hpre, hcont⟩
-
-theorem assertLimbsRange_causal (w : Nat) {k : Nat} :
-    GadgetCausal (F := F) (H := H) (In := Limbs k) (Out := UnitShape) (assertLimbsRange w) := by
-  intro n x hx
-  simp only [assertLimbsRange, allWires_limbs, allWires_const, opsCausal_scope,
-    output_scope, size_scope] at hx ⊢
-  refine ⟨?_, trivial⟩
-  exact opsCausal_forVec n x.limbs (assertRangeBits w) fun i hi m hnm =>
-    (assertRangeBits_causal (F := F) (H := H) w m x.limbs[i] ((hx i hi).mono hnm)).1
+        ∀ m, n ≤ m → (match mode with
+          | .sound env | .complete _ env => limbsBounded w (evalShape (In := Limbs k) env x)
+          | .causal _ => True) → post () mode m) post eposts := by
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    ((assertLimbsRange_relocVerified (F := F) (H := H) (k := k) hw).spec x post eposts) ?_)
+  intro mode n ⟨hpre, hcont⟩; cases mode <;> simp only [assertLimbsRangeSpec] at * <;> grind
 
 /-! ## `assertLimbsEq` -/
 
@@ -668,78 +563,30 @@ def assertLimbsEqSpec {k : Nat} : AssertSpec F H (Both (Limbs k) (Limbs k)) wher
 
 theorem assertLimbsEq_relocVerified {k : Nat} :
     (assertLimbsEqSpec (F := F) (H := H) (k := k)).RelocVerified (fun ab => assertLimbsEq ab.1 ab.2) := by
-  apply cwp_to_assert_relocVerified
-  intro ⟨a, b⟩
-  unfold assertLimbsEq assertLimbsEqSpec
-  dsimp only
+  apply cwp_to_assert_relocVerified; intro ⟨a, b⟩
+  unfold assertLimbsEq assertLimbsEqSpec; dsimp only
   let pairs : Vector (Lin F × Lin F) k := Vector.ofFn fun i : Fin k => (a.limbs[i], b.limbs[i])
-  let Inv : Nat → CMode F H → Nat → Prop := fun i mode cur =>
-    match mode with
-    | .sound env => ∀ (j : Nat) (_ : j < i) (hjk : j < k), a.limbs[j].eval env = b.limbs[j].eval env
-    | .complete _ env =>
-        evalShape (In := Limbs k) env a = evalShape (In := Limbs k) env b ∧
-        ∀ (j : Nat) (_ : j < i) (hjk : j < k), a.limbs[j].eval env = b.limbs[j].eval env
-    | .causal noPub =>
-        AllWires.all (Lin.wfBelow noPub cur) a ∧ AllWires.all (Lin.wfBelow noPub cur) b
-  have hstep : ∀ (i : Nat) (hi : i < k),
-      Std.WP.Triple (assertEq (H := H) pairs[i].1 pairs[i].2 "limb equality")
-        (Inv i) (fun _ => Inv (i + 1)) Std.WP.EStackEnd.mk := by
-    intro i hi
-    sym =>
-      vcgen
-      · tactic =>
-          split_cmode
-          case complete =>
-            rename_i hinv
-            have hv := congrArg (fun x : Limbs k F => x.limbs[i]) hinv.1
-            simpa [pairs, evalShape_limbs, Vector.getElem_map] using hv
-          case causal.true =>
-            rename_i hinv
-            exact ⟨by simpa [pairs] using (hinv.1 i hi).1, by simpa [pairs] using (hinv.2 i hi).1⟩
-      · tactic =>
-          split_cmode
-          case sound =>
-            rename_i hinv heq
-            intro j hj _
-            by_cases hji : j < i
-            · exact hinv j hji (by omega)
-            · have hjeq : j = i := by omega
-              subst hjeq; simpa [pairs] using heq
-          case complete =>
-            rename_i hinv heq
-            refine ⟨hinv.1, fun j hj _ => ?_⟩
-            by_cases hji : j < i
-            · exact hinv.2 j hji (by omega)
-            · have hjeq : j = i := by omega
-              subst hjeq; simpa [pairs] using heq
-          case causal.false | causal.true =>
-            rename_i hinv _
-            exact ⟨limbs_wfBelow_mono hinv.1 (by omega), limbs_wfBelow_mono hinv.2 (by omega)⟩
-  have hfor := forVec_spec pairs (fun p => assertEq (H := H) p.1 p.2 "limb equality") Inv
-    (fun _ mode _ =>
-      match mode with
-      | .sound env | .complete _ env =>
-          evalShape (In := Limbs k) env a = evalShape (In := Limbs k) env b
-      | .causal _ => True)
-    Std.WP.EStackEnd.mk hstep
-    (fun mode _ hinv => by
-      cases mode with
-      | sound env =>
-          simp only [evalShape_limbs]; congr 1; ext j hj
-          simpa [Vector.getElem_map] using hinv j hj hj
-      | complete _ _ => exact hinv.1
-      | causal _ => trivial)
-  dsimp only [pairs] at hfor
+  have hfor := forVec_assert_all pairs (fun p => assertEq (H := H) p.1 p.2 "limb equality")
+    (fun env p => p.1.eval env = p.2.eval env) (fun b n p => p.1.wfBelow b n ∧ p.2.wfBelow b n)
+    (fun _ _ _ _ hle h => ⟨h.1.mono hle, h.2.mono hle⟩)
+    (fun i _ post eposts => Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+      (assertEq_spec pairs[i].1 pairs[i].2 "limb equality" post eposts) fun mode n ⟨hp, hc⟩ => by
+        cases mode with
+        | sound _ | complete _ _ => exact ⟨hp, hc⟩
+        | causal b => cases b; exact ⟨trivial, hc⟩; exact ⟨⟨hp.1.1, hp.2.1⟩, hc⟩))
   refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
-    (scope_spec "assertLimbsEq"
-      (Circuit.forVec (Vector.ofFn fun i : Fin k => (a.limbs[i], b.limbs[i]))
-        (fun p => assertEq (H := H) p.1 p.2 "limb equality"))
-      _ Std.WP.EStackEnd.mk)
-    fun mode n hpre => hfor.le_wp mode n ?_)
+    (scope_spec "assertLimbsEq" _ _ _) fun mode n hpre => (hfor _ _).le_wp mode n ?_)
   cases mode with
-  | sound _ => intro j hj; omega
-  | complete _ _ => exact ⟨hpre.2.1, fun j hj => by omega⟩
-  | causal _ => exact hpre
+  | sound env =>
+      refine ⟨trivial, fun _ _ heq => ?_⟩
+      exact congrArg Limbs.mk (Vector.ext fun i hi => by simpa [pairs, Vector.getElem_map] using heq i hi)
+  | complete _ env =>
+      refine ⟨fun i hi => by
+        simpa [pairs, evalShape_limbs, Vector.getElem_map] using congrArg (fun x : Limbs k F => x.limbs[i]) hpre.2.1,
+        fun _ _ heq => ?_⟩
+      exact congrArg Limbs.mk (Vector.ext fun i hi => by simpa [pairs, Vector.getElem_map] using heq i hi)
+  | causal _ =>
+      exact ⟨fun i hi => by simpa [pairs] using ⟨hpre.1 i hi, hpre.2 i hi⟩, fun _ _ _ => trivial⟩
 
 @[spec] theorem assertLimbsEq_spec {k : Nat} (a b : Limbs k (Lin F))
     (post : Unit → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
@@ -749,17 +596,12 @@ theorem assertLimbsEq_relocVerified {k : Nat} :
           | .sound _ => True
           | .complete _ env => evalShape (In := Limbs k) env a = evalShape (In := Limbs k) env b
           | .causal noPub => AllWires.all (Lin.wfBelow noPub n) a ∧ AllWires.all (Lin.wfBelow noPub n) b) ∧
-        ∀ m, n ≤ m →
-          (match mode with
-            | .sound env | .complete _ env => evalShape (In := Limbs k) env a = evalShape (In := Limbs k) env b
-            | .causal _ => True) → post () mode m)
-      post eposts := by
-  have ht := (assertLimbsEq_relocVerified (F := F) (H := H) (k := k)).spec (a, b) post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht fun mode n ⟨hpre, hcont⟩ => ?_)
-  cases mode with
-  | sound _ => exact ⟨trivial, hcont⟩
-  | complete _ _ => exact ⟨⟨trivial, hpre, trivial⟩, hcont⟩
-  | causal _ => exact ⟨hpre, hcont⟩
+        ∀ m, n ≤ m → (match mode with
+          | .sound env | .complete _ env => evalShape (In := Limbs k) env a = evalShape (In := Limbs k) env b
+          | .causal _ => True) → post () mode m) post eposts := by
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    ((assertLimbsEq_relocVerified (F := F) (H := H) (k := k)).spec (a, b) post eposts) ?_)
+  intro mode n ⟨hpre, hcont⟩; cases mode <;> simp only [assertLimbsEqSpec] at * <;> grind
 
 /-! ## `assertLimbsLessThanConst` -/
 
@@ -773,24 +615,12 @@ private theorem limbsToNatAux_step_lt_iff {B xLow mLow xm mm : Nat}
     xLow + xm * B < mLow + mm * B ↔ xm < mm ∨ (xm = mm ∧ xLow < mLow) := by
   constructor
   · intro hlt
-    by_cases hlt_m : xm < mm
-    · exact Or.inl hlt_m
-    · have hge : mm ≤ xm := Nat.le_of_not_lt hlt_m
-      by_cases heq_m : xm = mm
-      · subst heq_m
-        exact Or.inr ⟨rfl, by omega⟩
-      · exfalso
-        have hgt : mm + 1 ≤ xm := by omega
-        have h1 : mLow + mm * B < B + mm * B := by omega
-        have h2 : B + mm * B = (mm + 1) * B := by ring
-        have h3 : (mm + 1) * B ≤ xm * B := Nat.mul_le_mul_right B hgt
-        omega
+    by_cases hlt_m : xm < mm; · exact Or.inl hlt_m
+    by_cases heq_m : xm = mm; · exact Or.inr ⟨heq_m, by subst heq_m; omega⟩
+    have : (mm + 1) * B ≤ xm * B := Nat.mul_le_mul_right B (by omega)
+    nlinarith
   · rintro (hlt_m | ⟨rfl, hlt_low⟩)
-    · have hle : xm + 1 ≤ mm := hlt_m
-      have h1 : xLow + xm * B < B + xm * B := by omega
-      have h2 : B + xm * B = (xm + 1) * B := by ring
-      have h3 : (xm + 1) * B ≤ mm * B := Nat.mul_le_mul_right B hle
-      omega
+    · have : (xm + 1) * B ≤ mm * B := Nat.mul_le_mul_right B hlt_m; nlinarith
     · omega
 
 /-- `AssertSpec` for `assertLimbsLessThanConst w mLimbs`: assuming `limbsBounded w x`, enforces
@@ -819,26 +649,13 @@ private theorem assertLimbsLessThanConstAux_triple {w k : Nat} {mLimbs : Limbs k
                   | some lt =>
                       lt.eval env =
                         if limbsToNatAux w (x.limbs.map (Lin.eval env)) m hm <
-                            limbsToNatAux w mLimbs.limbs m hm
-                        then 1 else 0
-              | .causal noPub =>
-                  match out with
-                  | none => True
-                  | some lt => lt.wfBelow noPub m') →
+                            limbsToNatAux w mLimbs.limbs m hm then 1 else 0
+              | .causal noPub => match out with | none => True | some lt => lt.wfBelow noPub m') →
             post out mode m')
         post eposts
   | 0, _, post, eposts => by
       unfold assertLimbsLessThanConstAux
-      sym =>
-        vcgen
-        · tactic =>
-            split_cmode
-            case sound | complete =>
-              rename_i hpre
-              exact hpre.2 none _ (Nat.le_refl _) (by simp [limbsToNatAux])
-            case causal.false | causal.true =>
-              rename_i hpre
-              exact hpre.2 none _ (Nat.le_refl _) trivial
+      sym => vcgen; · tactic => split_cmode; all_goals (rename_i hpre; exact hpre.2 none _ (Nat.le_refl _) (by simp [limbsToNatAux]))
   | m + 1, hm, post, eposts => by
       have hm_le : m ≤ k := Nat.le_of_succ_le hm
       have hih := assertLimbsLessThanConstAux_triple hw hmBd x m hm_le
@@ -847,254 +664,46 @@ private theorem assertLimbsLessThanConstAux_triple {w k : Nat} {mLimbs : Limbs k
         (FieldModel.toNat mLimbs.limbs[m])).spec
       have heq := (isEqual_relocVerified (F := F) (H := H)).spec
       unfold assertLimbsLessThanConstAux
-      have hstep_iff : ∀ (env : Env F),
-          limbsBounded w (evalShape (In := Limbs k) env x) →
+      have hstep_iff : ∀ (env : Env F), limbsBounded w (evalShape (In := Limbs k) env x) →
           (limbsToNatAux w (x.limbs.map (Lin.eval env)) (m + 1) hm <
             limbsToNatAux w mLimbs.limbs (m + 1) hm ↔
           FieldModel.toNat (x.limbs[m].eval env) < FieldModel.toNat mLimbs.limbs[m] ∨
             (FieldModel.toNat (x.limbs[m].eval env) = FieldModel.toNat mLimbs.limbs[m] ∧
               limbsToNatAux w (x.limbs.map (Lin.eval env)) m hm_le <
-                limbsToNatAux w mLimbs.limbs m hm_le)) := by
-        intro env hx
-        have hxLow : limbsToNatAux w (x.limbs.map (Lin.eval env)) m hm_le < (2 ^ w) ^ m :=
-          limbsToNatAux_lt w _ m hm_le fun i hi => by
-            simpa [evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using
-              hx i (Nat.lt_of_lt_of_le hi hm_le)
-        have hmLow : limbsToNatAux w mLimbs.limbs m hm_le < (2 ^ w) ^ m :=
-          limbsToNatAux_lt w mLimbs.limbs m hm_le fun i hi => by
-            simpa [limbsBounded, FieldModel.primeField_toNat] using
-              hmBd i (Nat.lt_of_lt_of_le hi hm_le)
+                limbsToNatAux w mLimbs.limbs m hm_le)) := fun env hx => by
         simpa [limbsToNatAux, FieldModel.primeField_toNat, Vector.getElem_map] using
-          limbsToNatAux_step_lt_iff (xm := FieldModel.toNat (x.limbs[m].eval env))
-            (mm := FieldModel.toNat mLimbs.limbs[m]) hxLow hmLow
+          limbsToNatAux_step_lt_iff
+            (xm := FieldModel.toNat (x.limbs[m].eval env)) (mm := FieldModel.toNat mLimbs.limbs[m])
+            (limbsToNatAux_lt w (x.limbs.map (Lin.eval env)) m hm_le fun i hi => by
+              simpa [limbsBounded, evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using hx i (by omega))
+            (limbsToNatAux_lt w mLimbs.limbs m hm_le fun i hi => by
+              simpa [limbsBounded, FieldModel.primeField_toNat] using hmBd i (by omega))
+      have htoEq : ∀ (env : Env F),
+          FieldModel.toNat (x.limbs[m].eval env) = FieldModel.toNat mLimbs.limbs[m] ↔
+            x.limbs[m].eval env = mLimbs.limbs[m] :=
+        fun _ => ⟨fun h => FieldModel.toNat_injective h, congrArg _⟩
       sym =>
         vcgen [hih, htb, hltc, heq]
-        · tactic => clear hih htb hltc heq; split_cmode; all_goals (rename_i hpre; exact hpre.1)
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound | complete =>
-              rename_i hpre hprev
-              subst prev
-              refine hpre.2 none _ (by omega) ?_
-              dsimp only at hprev ⊢
-              rw [hstep_iff _ hpre.1]
-              rintro (hlt0 | ⟨_, hlow⟩)
-              · have hm0 : FieldModel.toNat mLimbs.limbs[m] = 0 := by
-                  simpa [mVal, FieldModel.primeField_toNat] using ‹mVal = 0›
-                omega
-              · exact hprev hlow
-            case causal.false | causal.true =>
-              rename_i hpre _
-              exact hpre.2 none _ (by omega) trivial
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound => simp [toBitsCanonicalSpec]
-            case complete =>
-              rename_i hpre _
-              have hx_m := hpre.1 m hm
-              exact ⟨by simp [toBitsCanonicalSpec],
-                by simpa [toBitsCanonicalSpec, limbsBounded, evalShape_limbs, Vector.getElem_map,
-                  FieldModel.primeField_toNat] using hx_m⟩
-            case causal.false | causal.true =>
-              rename_i hpre _
-              exact (hpre.1 m hm).mono (by omega)
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound | complete =>
-              rename_i hbits
-              simpa [toBitsCanonicalSpec, evalShape_vec] using hbits.1
-            case causal.false | causal.true =>
-              rename_i hbits
-              exact hbits
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound | complete =>
-              rename_i hpre hprev hbits hlt
-              subst prev
-              refine hpre.2 (some _) _ (by omega) ?_
-              dsimp only at hprev ⊢
-              simp only [toBitsCanonicalSpec] at hbits
-              rw [hlt, hbits.2.2.1]
-              dsimp only [mVal]
-              simp only [FieldModel.primeField_toNat, hstep_iff _ hpre.1, hprev, or_false, and_false]
-            case causal.false | causal.true =>
-              rename_i hpre _ _ hlt
-              exact hpre.2 (some _) _ (by omega) hlt
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case causal.false | causal.true =>
-              rename_i hpre _
-              exact ⟨(hpre.1 m hm).mono (by omega), by simp⟩
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound | complete =>
-              rename_i hprev heq_r
-              subst prev
-              dsimp only at hprev
-              simp only [Lin.eval_const] at heq_r
-              exact ⟨by rw [heq_r]; exact IsBool.ite _, by rw [hprev]; exact IsBool.ite _⟩
-            case causal.false | causal.true =>
-              rename_i hprev heq_r
-              subst prev
-              dsimp only at hprev
-              exact ⟨heq_r, hprev.mono (by omega)⟩
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound | complete =>
-              rename_i hpre hprev heq_r hand
-              subst prev
-              refine hpre.2 (some _) _ (by omega) ?_
-              dsimp only at hprev ⊢
-              simp only [Lin.eval_const] at heq_r
-              let env : Env F := ‹Env F›
-              have hm0 : FieldModel.toNat mLimbs.limbs[m] = 0 := by
-                simpa [mVal, FieldModel.primeField_toNat] using ‹mVal = 0›
-              have heq_iff : x.limbs[m].eval env = mLimbs.limbs[m] ↔
-                  FieldModel.toNat (x.limbs[m].eval env) = FieldModel.toNat mLimbs.limbs[m] :=
-                FieldModel.toNat_eq_iff.symm
-              rw [hand, heq_r, hprev]
-              have hs := hstep_iff env hpre.1
-              dsimp only [env] at heq_iff hs
-              simp only [heq_iff, hs, hm0, Nat.not_lt_zero, false_or]
-              grind
-            case causal.false | causal.true =>
-              rename_i hpre _ _ hand
-              exact hpre.2 (some _) _ (by omega) hand
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound => simp [toBitsCanonicalSpec]
-            case complete =>
-              rename_i hpre _ _ _
-              have hx_m := hpre.1 m hm
-              exact ⟨by simp [toBitsCanonicalSpec],
-                by simpa [toBitsCanonicalSpec, limbsBounded, evalShape_limbs, Vector.getElem_map,
-                  FieldModel.primeField_toNat] using hx_m⟩
-            case causal.false | causal.true =>
-              rename_i hpre _ _ _
-              exact (hpre.1 m hm).mono (by omega)
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound | complete =>
-              rename_i hbits
-              simpa [toBitsCanonicalSpec, evalShape_vec] using hbits.1
-            case causal.false | causal.true =>
-              rename_i hbits
-              exact hbits
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound | complete =>
-              rename_i hand _ hlt
-              exact ⟨by rw [hlt]; exact IsBool.ite _, by rw [hand]; exact IsBool.ite _⟩
-            case causal.false | causal.true =>
-              rename_i hand _ hlt
-              exact ⟨hlt, hand.mono (by omega)⟩
-        · tactic =>
-            clear hih htb hltc heq
-            split_cmode
-            case sound | complete =>
-              rename_i hpre hprev heq_r hand hbits hlt hor
-              subst prev
-              refine hpre.2 (some _) _ (by omega) ?_
-              dsimp only at hprev ⊢
-              simp only [Lin.eval_const] at heq_r
-              simp only [toBitsCanonicalSpec] at hbits
-              let env : Env F := ‹Env F›
-              have heq_iff : x.limbs[m].eval env = mLimbs.limbs[m] ↔
-                  FieldModel.toNat (x.limbs[m].eval env) = FieldModel.toNat mLimbs.limbs[m] :=
-                FieldModel.toNat_eq_iff.symm
-              rw [hor, hlt, hand, heq_r, hprev, hbits.2.2.1]
-              dsimp only [mVal]
-              have hs := hstep_iff env hpre.1
-              dsimp only [env] at heq_iff hs
-              simp only [heq_iff, FieldModel.primeField_toNat, hs]
-              grind
-            case causal.false | causal.true =>
-              rename_i hpre _ _ _ _ _ hor
-              exact hpre.2 (some _) _ (by omega) hor
+        all_goals tactic =>
+          clear hih htb hltc heq; split_cmode
+          all_goals grind [toBitsCanonicalSpec, limbsBounded, evalShape_limbs,
+            FieldModel.primeField_toNat, IsBool]
 
 theorem assertLimbsLessThanConst_relocVerified {w k : Nat} {mLimbs : Limbs k F}
     (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
     (assertLimbsLessThanConstSpec (F := F) (H := H) w mLimbs).RelocVerified
       (assertLimbsLessThanConst w mLimbs) := by
-  apply cwp_to_assert_relocVerified
-  intro x
+  apply cwp_to_assert_relocVerified; intro x
   unfold assertLimbsLessThanConst assertLimbsLessThanConstSpec
-  have hmAll : limbsBoundedBool w mLimbs = true := limbsBoundedBool_eq_true.mpr hmBd
   have hguard : (limbsBoundedBool w mLimbs && decide (2 ^ w ≤ FieldModel.modulus F)) = true := by
-    simp [hmAll, hw]
+    simp [limbsBoundedBool_eq_true.mpr hmBd, hw]
   have haux := assertLimbsLessThanConstAux_triple (F := F) (H := H) hw hmBd x k (Nat.le_refl k)
   sym =>
     vcgen [haux]
     · tactic => clear haux; split_cmode; exact hguard
-    · tactic =>
-        clear haux
-        split_cmode
-        case sound => rename_i hpre _; exact hpre
-        case complete => rename_i hpre _; exact hpre.1
-        case causal.false | causal.true => rename_i hpre _; exact limbs_wfBelow_mono hpre (by omega)
-    · tactic =>
-        clear haux
-        split_cmode
-        case complete =>
-          rename_i hpre _ hnone
-          subst_vars
-          dsimp only at hnone
-          exact absurd (by simpa [limbsToNat] using hpre.2.1) hnone
-        case causal.true => simp
-    · tactic =>
-        clear haux
-        split_cmode
-        case sound | complete =>
-          rename_i h01
-          exact absurd h01 zero_ne_one
-    · tactic =>
-        clear haux
-        split_cmode
-        case complete =>
-          rename_i hpre _ hlt
-          subst_vars
-          dsimp only at hlt
-          rw [hlt]
-          let env : Env F := ‹Env F›
-          have hlt' : limbsToNatAux w (x.limbs.map (Lin.eval env)) k (Nat.le_refl k) <
-              limbsToNatAux w mLimbs.limbs k (Nat.le_refl k) := by
-            simpa [limbsToNat, evalShape_limbs] using hpre.2.1
-          dsimp only [env] at hlt'
-          simp [hlt']
-        case causal.true =>
-          rename_i hlt
-          subst_vars
-          dsimp only at hlt
-          exact ⟨hlt.1, by simp⟩
-    · tactic =>
-        clear haux
-        split_cmode
-        case sound =>
-          rename_i hlt h1
-          subst_vars
-          dsimp only at hlt
-          rw [hlt] at h1
-          by_contra hnot
-          let env : Env F := ‹Env F›
-          have hnot' : ¬ (limbsToNatAux w (x.limbs.map (Lin.eval env)) k (Nat.le_refl k) <
-              limbsToNatAux w mLimbs.limbs k (Nat.le_refl k)) := by
-            simpa [limbsToNat, evalShape_limbs] using hnot
-          dsimp only [env] at hnot'
-          simp only [hnot', ↓reduceIte] at h1
-          exact zero_ne_one h1
-        case complete =>
-          rename_i hpre _ _ _
-          exact hpre.2.1
+    all_goals tactic =>
+      clear haux; split_cmode
+      all_goals grind [limbsToNat, evalShape_limbs]
 
 @[spec] theorem assertLimbsLessThanConst_spec {w k : Nat} {mLimbs : Limbs k F}
     (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs)
@@ -1108,84 +717,12 @@ theorem assertLimbsLessThanConst_relocVerified {w k : Nat} {mLimbs : Limbs k F}
               limbsBounded w (evalShape (In := Limbs k) env x) ∧
               limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
           | .causal noPub => AllWires.all (Lin.wfBelow noPub n) x) ∧
-        ∀ m, n ≤ m →
-          (match mode with
-            | .sound env | .complete _ env =>
-                limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
-            | .causal _ => True) →
-          post () mode m)
-      post eposts := by
-  have ht := (assertLimbsLessThanConst_relocVerified (F := F) (H := H) hw hmBd).spec x post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
-  intro mode n ⟨hpre, hcont⟩
-  cases mode with
-  | sound _ => exact ⟨by simpa [assertLimbsLessThanConstSpec] using hpre,
-      fun m hnm hp => hcont m hnm (by simpa [assertLimbsLessThanConstSpec] using hp)⟩
-  | complete _ _ =>
-      exact ⟨⟨by simpa [assertLimbsLessThanConstSpec] using hpre.1,
-        by simpa [assertLimbsLessThanConstSpec] using hpre.2, trivial⟩,
-        fun m hnm hp => hcont m hnm (by simpa [assertLimbsLessThanConstSpec] using hp)⟩
-  | causal _ => exact ⟨hpre, hcont⟩
-
-theorem assertLimbsLessThanConst_causal (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
-    GadgetCausal (F := F) (H := H) (In := Limbs k) (Out := UnitShape)
-      (assertLimbsLessThanConst w mLimbs) := by
-  intro n x hx
-  have haux : ∀ (m : Nat) (hm : m ≤ k),
-      OpsCausal n ((assertLimbsLessThanConstAux (H := H) w mLimbs x m hm).ops n) ∧
-        match (assertLimbsLessThanConstAux (H := H) w mLimbs x m hm).output n with
-        | none => True
-        | some lt => lt.auxBelow (n + (assertLimbsLessThanConstAux (H := H) w mLimbs x m hm).size n) := by
-    intro m hm
-    induction m with
-    | zero => simp [assertLimbsLessThanConstAux]
-    | succ m ih =>
-        have hm_le : m ≤ k := Nat.le_of_succ_le hm
-        simp only [assertLimbsLessThanConstAux]
-        refine causal_bind
-          (P := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-          (Q := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-          (ih hm_le) fun m1 prev hm01 hprev => ?_
-        cases prev with
-        | none =>
-            by_cases hm0 : PrimeField.toNat mLimbs.limbs[m] = 0
-            · simp only [hm0, ↓reduceIte, opsCausal_pure, Circuit.output_pure, true_and]
-            · simp only [hm0, ↓reduceIte]
-              refine causal_bind_vec (Q := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-                (toBits_causal (F := F) (H := H) w m1 x.limbs[m] ((hx m hm).mono hm01))
-                fun m2 bits _ hbits => ?_
-              refine causal_bind_lin (Q := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-                (lessThanConst_causal (F := F) (H := H) w (PrimeField.toNat mLimbs.limbs[m]) m2 bits hbits)
-                fun _ lt _ hlt => ⟨by simp, by simpa using hlt⟩
-        | some prevLt =>
-            refine causal_bind_lin (Q := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-              (isEqual_causal (F := F) (H := H) m1 (x.limbs[m], .const mLimbs.limbs[m])
-                ⟨(hx m hm).mono hm01, trivial⟩) fun m2 eqHere hm12 heq => ?_
-            refine causal_bind_lin (Q := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-              (boolAnd_causal (F := F) (H := H) m2 (eqHere, prevLt) ⟨heq, hprev.mono hm12⟩)
-              fun m3 tieLt hm23 htie => ?_
-            by_cases hm0 : PrimeField.toNat mLimbs.limbs[m] = 0
-            · simp only [hm0, ↓reduceIte, opsCausal_pure, Circuit.output_pure, Circuit.size_pure, Nat.add_zero, true_and]
-              exact htie
-            · simp only [hm0, ↓reduceIte]
-              refine causal_bind_vec (Q := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-                (toBits_causal (F := F) (H := H) w m3 x.limbs[m]
-                  ((hx m hm).mono (Nat.le_trans hm01 (Nat.le_trans hm12 hm23))))
-                fun m4 bits hm34 hbits => ?_
-              refine causal_bind_lin (Q := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-                (lessThanConst_causal (F := F) (H := H) w (PrimeField.toNat mLimbs.limbs[m]) m4 bits hbits)
-                fun m5 ltHere hm45 hlt => ?_
-              refine causal_bind_lin (Q := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-                (boolOr_causal (F := F) (H := H) m5 (ltHere, tieLt)
-                  ⟨hlt, htie.mono (Nat.le_trans hm34 hm45)⟩)
-                fun _ r _ hr => ⟨by simp, by simpa using hr⟩
-  simp only [assertLimbsLessThanConst, opsCausal_scope, output_scope, size_scope,
-    opsCausal_bind_guard, output_bind_guard, size_bind_guard, allWires_const]
-  refine ⟨?_, trivial⟩
-  refine (causal_bind
-    (P := fun cur (o : Option (Lin F)) => match o with | none => True | some lt => lt.auxBelow cur)
-    (Q := fun _ (_ : Unit) => True) (haux k (Nat.le_refl k)) fun _ o _ _ => ?_).1
-  cases o <;> simp [assertEq]
+        ∀ m, n ≤ m → (match mode with
+          | .sound env | .complete _ env => limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
+          | .causal _ => True) → post () mode m) post eposts := by
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    ((assertLimbsLessThanConst_relocVerified (F := F) (H := H) hw hmBd).spec x post eposts) ?_)
+  intro mode n ⟨hpre, hcont⟩; cases mode <;> simp only [assertLimbsLessThanConstSpec] at * <;> grind
 
 /-! ## `assertLimbsCanonical` -/
 
@@ -1199,23 +736,81 @@ theorem assertLimbsCanonical_relocVerified {w k : Nat} {mLimbs : Limbs k F}
     (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
     (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).RelocVerified
       (assertLimbsCanonical w mLimbs) := by
-  apply cwp_to_assert_relocVerified
-  intro x
+  apply cwp_to_assert_relocVerified; intro x
   unfold assertLimbsCanonical assertLimbsCanonicalSpec
   have h1 := assertLimbsRange_spec (F := F) (H := H) (k := k) hw x
   have h2 := assertLimbsLessThanConst_spec (F := F) (H := H) hw hmBd x
-  sym =>
-    vcgen [h1, h2]
-    all_goals tactic =>
-      clear h1 h2
-      split_cmode
-      all_goals grind
+  sym => vcgen [h1, h2]; all_goals tactic => clear h1 h2; split_cmode; all_goals grind
 
 end RangeAndEqProofs
 
 section AddAndMulProofs
 
 variable {F H : Type} [FieldModel F]
+
+private theorem div_mod_cast_eq (n base : Nat) :
+    ((n % base : Nat) : F) + ((base : Nat) : F) * ((n / base : Nat) : F) = (n : F) := by
+  have h := congrArg (Nat.cast (R := F)) (Nat.div_add_mod n base)
+  simp only [Nat.cast_add, Nat.cast_mul] at h; linear_combination h
+
+private theorem vector_map_push {α β : Type} {m : Nat} (f : α → β) (v : Vector α m) (x : α) :
+    (v.push x).map f = (v.map f).push (f x) := by
+  ext i hi; by_cases h : i < m
+  · simp [Vector.getElem_push_lt h]
+  · have : i = m := by omega
+    subst this; simp [Vector.getElem_push_eq]
+
+private theorem carry_zero_of_sum_lt {w n : Nat} {sum : Limbs n F} {carry : F} {rhs : Nat}
+    (h : limbsToNat w sum + FieldModel.toNat carry * (2 ^ w) ^ n = rhs)
+    (hlt : rhs < (2 ^ w) ^ n) : carry = 0 := by
+  apply FieldModel.toNat_eq_zero.mp; by_contra hne
+  have : 1 * (2 ^ w) ^ n ≤ FieldModel.toNat carry * (2 ^ w) ^ n :=
+    Nat.mul_le_mul_right _ (Nat.pos_of_ne_zero hne)
+  omega
+
+/-- Base-`2^w` limb representation uniqueness: any `w`-bit bounded `Limbs n F` is recovered by
+`natToLimbs n w (limbsToNat w x)`. -/
+theorem limbs_eq_natToLimbs {w n : Nat} {x : Limbs n F} (hx : limbsBounded w x) :
+    x = natToLimbs n w (limbsToNat w x) := by
+  cases x with
+  | mk v =>
+    simp only [natToLimbs]; congr 1; ext i hi; simp only [Vector.getElem_ofFn]
+    have hsplit : ∀ (m : Nat) (hm : m ≤ n), i < m →
+        (limbsToNatAux w v m hm / (2 ^ w) ^ i) % 2 ^ w = FieldModel.toNat v[i] := by
+      intro m; induction m with
+      | zero => intro _ h; omega
+      | succ m ih =>
+        intro hm hlt; simp only [limbsToNatAux, FieldModel.primeField_toNat]
+        by_cases him : i < m
+        · obtain ⟨q', hq'⟩ := Nat.pow_dvd_pow (2 ^ w) him
+          have hmul : FieldModel.toNat v[m] * (2 ^ w) ^ m = (FieldModel.toNat v[m] * q' * 2 ^ w) * (2 ^ w) ^ i := by
+            rw [hq', Nat.pow_succ]; ring
+          rw [hmul, Nat.add_mul_div_right _ _ (Nat.pow_pos (Nat.two_pow_pos w)), Nat.add_mul_mod_self_right]
+          exact ih (Nat.le_of_succ_le hm) him
+        · have hieq : i = m := by omega
+          subst i
+          have hlow := limbsToNatAux_lt w v m (Nat.le_of_succ_le hm) fun j hj => by simpa [limbsBounded, FieldModel.primeField_toNat] using hx j (by omega)
+          rw [Nat.add_mul_div_right _ _ (Nat.pow_pos (Nat.two_pow_pos w)), Nat.div_eq_of_lt hlow, Nat.zero_add]
+          exact Nat.mod_eq_of_lt (by simpa [limbsBounded, FieldModel.primeField_toNat] using hx m hi)
+    unfold limbsToNat; rw [hsplit n (Nat.le_refl n) hi, FieldModel.cast_toNat]
+
+private theorem euclid_honest_check {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    {val : Nat} (hval : val < (2 ^ w) ^ (2 * k)) (hqLt : val / limbsToNat w mLimbs < (2 ^ w) ^ k)
+    {qmProd rhsSum : Limbs (2 * k) F} {rhsCarry : F}
+    (hqm : limbsToNat w qmProd = limbsToNat w (natToLimbs (F := F) k w (val / limbsToNat w mLimbs)) * limbsToNat w mLimbs)
+    (hsum : limbsToNat w rhsSum + FieldModel.toNat rhsCarry * (2 ^ w) ^ (2 * k) =
+      limbsToNat w qmProd + limbsToNat w (limbsZeroExtend (natToLimbs (F := F) k w (val % limbsToNat w mLimbs)))) :
+    rhsCarry = 0 ∧ limbsToNat w rhsSum = val := by
+  rw [limbsToNat_zeroExtend, hqm, limbsToNat_natToLimbs hw hqLt,
+    limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd)),
+    Nat.mul_comm _ (limbsToNat w mLimbs), Nat.div_add_mod] at hsum
+  have hc0 : rhsCarry = 0 := carry_zero_of_sum_lt hsum hval
+  exact ⟨hc0, by simpa [hc0] using hsum⟩
+
+private theorem limbs_eq_of_toNat_eq {w n : Nat} {a b : Limbs n F}
+    (ha : limbsBounded w a) (hb : limbsBounded w b) (heq : limbsToNat w a = limbsToNat w b) : a = b :=
+  (limbs_eq_natToLimbs ha).trans ((congrArg (natToLimbs n w) heq).trans (limbs_eq_natToLimbs hb).symm)
 
 /-! ## `limbsAdd` -/
 
@@ -1258,20 +853,9 @@ private theorem limbsAddAux_triple {w k : Nat} (hw : 2 ^ (w + 1) ≤ FieldModel.
         post eposts
   | 0, _, post, eposts => by
       unfold limbsAddAux
-      sym =>
-        vcgen
-        · tactic =>
-            split_cmode
-            case sound | complete =>
-              rename_i hpre
-              exact hpre.2 (#v[], 0) _ (Nat.le_refl _) (by simp [limbsToNatAux, IsBool])
-            case causal.false | causal.true =>
-              rename_i hpre
-              exact hpre.2 (#v[], 0) _ (Nat.le_refl _) ⟨fun i hi => by omega, by simp⟩
+      sym => vcgen; · tactic => split_cmode; all_goals (rename_i hpre; exact hpre.2 (#v[], 0) _ (Nat.le_refl _) (by simp [limbsToNatAux, IsBool]))
   | m + 1, hm, post, eposts => by
-      have hw_le : 2 ^ w ≤ FieldModel.modulus F := by
-        have : 2 ^ w ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (Nat.le_succ w)
-        omega
+      have hw_le : 2 ^ w ≤ FieldModel.modulus F := Nat.le_trans (Nat.pow_le_pow_right (by omega) (Nat.le_succ w)) hw
       have hih := limbsAddAux_triple hw a b m (Nat.le_of_succ_le hm)
       have hrb := assertRangeBits_spec (F := F) (H := H) hw_le
       unfold limbsAddAux
@@ -1279,268 +863,102 @@ private theorem limbsAddAux_triple {w k : Nat} (hw : 2 ^ (w + 1) ≤ FieldModel.
         vcgen [hih, hrb]
         · tactic => clear hih hrb; split_cmode; all_goals (rename_i hpre; exact hpre.1)
         · tactic =>
-            clear hih hrb
-            split_cmode
+            clear hih hrb; split_cmode
             case causal.false | causal.true =>
               rename_i hpre hprev
-              exact GenWf.of_lin₃_map
-                (fun _ x y z =>
-                  (((PrimeField.toNat x + PrimeField.toNat y + PrimeField.toNat z) % 2 ^ w : Nat) : F))
-                ((hpre.1.1 m hm).mono (by omega))
-                ((hpre.1.2 m hm).mono (by omega))
-                hprev.2
+              exact GenWf.of_lin₃_map (fun _ x y z => (((PrimeField.toNat x + PrimeField.toNat y + PrimeField.toNat z) % 2 ^ w : Nat) : F))
+                ((hpre.1.1 m hm).mono (by omega)) ((hpre.1.2 m hm).mono (by omega)) hprev.2
         · tactic =>
-            clear hih hrb
-            split_cmode
+            clear hih hrb; split_cmode
             case causal.false | causal.true =>
               rename_i hpre hprev _
-              exact GenWf.of_lin₃_map
-                (fun _ x y z =>
-                  (((PrimeField.toNat x + PrimeField.toNat y + PrimeField.toNat z) / 2 ^ w : Nat) : F))
-                ((hpre.1.1 m hm).mono (by omega))
-                ((hpre.1.2 m hm).mono (by omega))
-                (hprev.2.mono (by omega))
+              exact GenWf.of_lin₃_map (fun _ x y z => (((PrimeField.toNat x + PrimeField.toNat y + PrimeField.toNat z) / 2 ^ w : Nat) : F))
+                ((hpre.1.1 m hm).mono (by omega)) ((hpre.1.2 m hm).mono (by omega)) (hprev.2.mono (by omega))
         · tactic =>
-            clear hih hrb
-            split_cmode
+            clear hih hrb; split_cmode
             case complete =>
-              rename_i _ _ hs hcOut
-              simp only [Lin.eval_add, Lin.eval_scale, hs, hcOut]
-              have hdivmod : ∀ (u v c : F),
-                  (((PrimeField.toNat u + PrimeField.toNat v + PrimeField.toNat c) % 2 ^ w : Nat) : F) +
-                  ((2 ^ w : Nat) : F) *
-                  (((PrimeField.toNat u + PrimeField.toNat v + PrimeField.toNat c) / 2 ^ w : Nat) : F) =
-                  u + v + c := by
-                intro u v c
-                have h := Nat.div_add_mod (PrimeField.toNat u + PrimeField.toNat v + PrimeField.toNat c) (2 ^ w)
-                rw [Nat.add_comm] at h
-                have hc := congrArg (Nat.cast (R := F)) h
-                simpa only [Nat.cast_add, Nat.cast_mul, FieldModel.primeField_toNat, FieldModel.cast_toNat] using hc
-              exact (hdivmod _ _ _).symm
-            case causal.true =>
-              rename_i hpre hprev hs hcOut
-              exact ⟨⟨⟨(hpre.1.1 m hm).1, (hpre.1.2 m hm).1⟩, hprev.2.1⟩, hs.1, hcOut.1⟩
+              let prev := ‹Vector (Lin F) m × Lin F›; let env := ‹Env F›
+              rename_i _ _ hs hcOut; simp only [Lin.eval_add, Lin.eval_scale, hs, hcOut]
+              have h := div_mod_cast_eq (F := F) (PrimeField.toNat (a.limbs[m].eval env) +
+                PrimeField.toNat (b.limbs[m].eval env) + PrimeField.toNat (prev.2.eval env)) (2 ^ w)
+              simp only [Nat.cast_add, FieldModel.primeField_toNat, FieldModel.cast_toNat] at h; exact h.symm
+            case causal.true => rename_i hpre hprev hs hcOut; exact ⟨⟨⟨(hpre.1.1 m hm).1, (hpre.1.2 m hm).1⟩, hprev.2.1⟩, hs.1, hcOut.1⟩
         · tactic =>
-            clear hih hrb
-            split_cmode
+            clear hih hrb; split_cmode
             case complete =>
-              rename_i _ _ hs _ _
-              rw [hs]
-              exact (FieldModel.toNat_natCast_of_lt
-                (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos w)) hw_le)).trans_lt
-                (Nat.mod_lt _ (Nat.two_pow_pos w))
+              let prev := ‹Vector (Lin F) m × Lin F›; let env := ‹Env F›
+              rename_i _ _ hs _ _; rw [hs]
+              have hlt := Nat.mod_lt (PrimeField.toNat (a.limbs[m].eval env) + PrimeField.toNat (b.limbs[m].eval env) + PrimeField.toNat (prev.2.eval env)) (Nat.two_pow_pos w)
+              rwa [FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hlt hw_le)]
             case causal.false | causal.true => solve_wfBelow
         · tactic =>
-            clear hih hrb
-            split_cmode
+            clear hih hrb; split_cmode
             case complete =>
-              rename_i hpre hprev _ hcOut _ _
-              let env : Env F := ‹Env F›
-              let prev : Vector (Lin F) m × Lin F := ‹Vector (Lin F) m × Lin F›
-              rw [hcOut]
-              dsimp only [ai, bi, baseNat]
-              have haLt : FieldModel.toNat (a.limbs[m].eval env) < 2 ^ w := by
-                simpa [limbsBounded, evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using
-                  hpre.1.1 m hm
-              have hbLt : FieldModel.toNat (b.limbs[m].eval env) < 2 ^ w := by
-                simpa [limbsBounded, evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using
-                  hpre.1.2 m hm
-              have hcInLe : FieldModel.toNat (prev.2.eval env) ≤ 1 := by
-                dsimp only [env, prev]
-                rcases hprev.2.1 with h0 | h0 <;> simp [h0]
-              have htotLt : PrimeField.toNat (a.limbs[m].eval env) +
-                  PrimeField.toNat (b.limbs[m].eval env) + PrimeField.toNat (prev.2.eval env) < 2 ^ (w + 1) := by
-                simp only [FieldModel.primeField_toNat]; rw [Nat.pow_succ]; omega
-              have hdivLt : (PrimeField.toNat (a.limbs[m].eval env) +
-                  PrimeField.toNat (b.limbs[m].eval env) + PrimeField.toNat (prev.2.eval env)) / 2 ^ w < 2 := by
-                rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos w)]
-                rw [Nat.pow_succ] at htotLt; omega
-              dsimp only [env, prev] at hdivLt
-              cases h0 : (PrimeField.toNat (a.limbs[m].eval ‹Env F›) +
-                  PrimeField.toNat (b.limbs[m].eval ‹Env F›) +
-                  PrimeField.toNat (‹Vector (Lin F) m × Lin F›.2.eval ‹Env F›)) / 2 ^ w with
-              | zero => left; exact Nat.cast_zero
-              | succ d =>
-                  have hd0 : d = 0 := by rw [h0] at hdivLt; omega
-                  subst hd0; right; exact Nat.cast_one
-            case causal.true =>
-              rename_i hcOut _ _
-              exact hcOut.1
+              let prev := ‹Vector (Lin F) m × Lin F›
+              rename_i env hpre hprev _ hcOut _ _
+              have haLt : FieldModel.toNat (a.limbs[m].eval env) < 2 ^ w := by simpa [limbsBounded, evalShape_limbs, FieldModel.primeField_toNat] using hpre.1.1 m hm
+              have hbLt : FieldModel.toNat (b.limbs[m].eval env) < 2 ^ w := by simpa [limbsBounded, evalShape_limbs, FieldModel.primeField_toNat] using hpre.1.2 m hm
+              have hcLe : FieldModel.toNat (prev.2.eval env) ≤ 1 := by rcases hprev.2.1 with h | h <;> rw [show prev.2.eval env = _ from h] <;> simp
+              have hdivLt : (FieldModel.toNat (a.limbs[m].eval env) + FieldModel.toNat (b.limbs[m].eval env) + FieldModel.toNat (prev.2.eval env)) / 2 ^ w < 2 := by
+                rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos w)]; omega
+              rw [hcOut]; simp only [FieldModel.primeField_toNat]
+              generalize (FieldModel.toNat (a.limbs[m].eval env) + FieldModel.toNat (b.limbs[m].eval env) + FieldModel.toNat (prev.2.eval env)) / 2 ^ w = d at hdivLt ⊢
+              rcases (by omega : d = 0 ∨ d = 1) with rfl | rfl <;> simp
+            case causal.true => rename_i hcOut _ _; exact hcOut.1
         · tactic =>
-            clear hih hrb
-            split_cmode
+            clear hih hrb; split_cmode
             case sound | complete =>
-              rename_i hpre hprev _ _ hEq hsLt hcBool
-              let env : Env F := ‹Env F›
-              let prev : Vector (Lin F) m × Lin F := ‹Vector (Lin F) m × Lin F›
+              let prev := ‹Vector (Lin F) m × Lin F›
+              rename_i env hpre hprev _ _ hEq hsLt hcBool
               refine hpre.2 _ _ (by omega) ?_
-              have haLt : FieldModel.toNat (a.limbs[m].eval env) < 2 ^ w := by
-                simpa [limbsBounded, evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using
-                  hpre.1.1 m hm
-              have hbLt : FieldModel.toNat (b.limbs[m].eval env) < 2 ^ w := by
-                simpa [limbsBounded, evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using
-                  hpre.1.2 m hm
-              have hcInLe : FieldModel.toNat (prev.2.eval env) ≤ 1 := by
-                rcases hprev.2.1 with h0 | h0 <;> simp [env, prev, h0]
-              have hLhsLt : FieldModel.toNat (a.limbs[m].eval env) +
-                  FieldModel.toNat (b.limbs[m].eval env) + FieldModel.toNat (prev.2.eval env) <
-                  FieldModel.modulus F := by
-                rw [Nat.pow_succ] at hw; omega
-              have hRhsLt : FieldModel.toNat (s.eval env) + 2 ^ w * FieldModel.toNat (cOut.eval env) <
-                  FieldModel.modulus F := by
-                rw [Nat.pow_succ] at hw
-                have : 2 ^ w * FieldModel.toNat (cOut.eval env) ≤ 2 ^ w := by
-                  rcases hcBool with h0 | h0 <;> simp [env, h0]
-                dsimp only [env] at this ⊢
-                omega
-              have hNatEq : FieldModel.toNat (a.limbs[m].eval env) +
-                  FieldModel.toNat (b.limbs[m].eval env) + FieldModel.toNat (prev.2.eval env) =
+              have haLt : FieldModel.toNat (a.limbs[m].eval env) < 2 ^ w := by simpa [limbsBounded, evalShape_limbs, FieldModel.primeField_toNat] using hpre.1.1 m hm
+              have hbLt : FieldModel.toNat (b.limbs[m].eval env) < 2 ^ w := by simpa [limbsBounded, evalShape_limbs, FieldModel.primeField_toNat] using hpre.1.2 m hm
+              have hcInLe : FieldModel.toNat (prev.2.eval env) ≤ 1 := by rcases hprev.2.1 with h | h <;> rw [show prev.2.eval env = _ from h] <;> simp
+              have hcOutLe : FieldModel.toNat (cOut.eval env) ≤ 1 := by rcases hcBool with h | h <;> rw [h] <;> simp
+              have hNatEq : FieldModel.toNat (a.limbs[m].eval env) + FieldModel.toNat (b.limbs[m].eval env) +
+                  FieldModel.toNat (prev.2.eval env) =
                   FieldModel.toNat (s.eval env) + 2 ^ w * FieldModel.toNat (cOut.eval env) := by
-                apply FieldModel.natCast_injective_of_lt (F := F) hLhsLt hRhsLt
-                simp only [Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat, env, prev]
-                simpa only [Lin.eval_add, Lin.eval_scale] using hEq
-              refine ⟨fun i hi => ?_, hcBool, ?_⟩
-              · by_cases him : i < m
+                have hcMul : 2 ^ w * FieldModel.toNat (cOut.eval env) ≤ 2 ^ w := by simpa using Nat.mul_le_mul_left (2 ^ w) hcOutLe
+                apply FieldModel.natCast_injective_of_lt (F := F) (by rw [Nat.pow_succ] at hw; omega) (by rw [Nat.pow_succ] at hw; omega)
+                simp only [Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat]
+                simpa only [Lin.eval_add, Lin.eval_scale, ai, bi, baseF, baseNat] using hEq
+              refine ⟨fun i hi => by
+                dsimp only; by_cases him : i < m
                 · rw [Vector.getElem_push_lt him]; exact hprev.1 i him
-                · have hieq : i = m := by omega
-                  subst hieq; rw [Vector.getElem_push_eq]; exact hsLt
-              · have hmapPush : (prev.1.push s).map (Lin.eval env) =
-                    (prev.1.map (Lin.eval env)).push (s.eval env) := by
-                  apply Vector.ext; intro i hi
-                  by_cases him : i < m
-                  · simp [Vector.getElem_map, Vector.getElem_push_lt him]
-                  · have hieq : i = m := by omega
-                    subst hieq; simp [Vector.getElem_push_eq]
-                dsimp only [env, prev] at hmapPush hNatEq ⊢
-                rw [hmapPush, limbsToNat_push]
-                simp only [limbsToNatAux, Vector.getElem_map, FieldModel.primeField_toNat, Nat.pow_succ]
-                have ihSum := hprev.2.2
-                have hpow_m : (FieldModel.toNat (Lin.eval ‹Env F› a.limbs[m]) +
-                    FieldModel.toNat (Lin.eval ‹Env F› b.limbs[m]) +
-                    FieldModel.toNat (Lin.eval ‹Env F› ‹Vector (Lin F) m × Lin F›.2)) * (2 ^ w) ^ m =
-                    (FieldModel.toNat (Lin.eval ‹Env F› s) +
-                    2 ^ w * FieldModel.toNat (Lin.eval ‹Env F› cOut)) * (2 ^ w) ^ m :=
-                  congrArg (· * (2 ^ w) ^ m) hNatEq
-                have hE1 : (FieldModel.toNat (Lin.eval ‹Env F› a.limbs[m]) +
-                    FieldModel.toNat (Lin.eval ‹Env F› b.limbs[m]) +
-                    FieldModel.toNat (Lin.eval ‹Env F› ‹Vector (Lin F) m × Lin F›.2)) * (2 ^ w) ^ m =
-                    FieldModel.toNat (Lin.eval ‹Env F› a.limbs[m]) * (2 ^ w) ^ m +
-                    FieldModel.toNat (Lin.eval ‹Env F› b.limbs[m]) * (2 ^ w) ^ m +
-                    FieldModel.toNat (Lin.eval ‹Env F› ‹Vector (Lin F) m × Lin F›.2) * (2 ^ w) ^ m := by ring
-                have hE2 : (FieldModel.toNat (Lin.eval ‹Env F› s) +
-                    2 ^ w * FieldModel.toNat (Lin.eval ‹Env F› cOut)) * (2 ^ w) ^ m =
-                    FieldModel.toNat (Lin.eval ‹Env F› s) * (2 ^ w) ^ m +
-                    FieldModel.toNat (Lin.eval ‹Env F› cOut) * ((2 ^ w) ^ m * 2 ^ w) := by ring
-                dsimp only [env, prev] at hE1 hE2 hpow_m
-                omega
+                · have hEqI : i = m := by omega
+                  subst hEqI; rw [Vector.getElem_push_eq]; exact hsLt,
+                hcBool, ?_⟩
+              rw [vector_map_push, limbsToNat_push]
+              simp only [limbsToNatAux, Vector.getElem_map, FieldModel.primeField_toNat, Nat.pow_succ]
+              have hmul := congrArg (· * (2 ^ w) ^ m) hNatEq
+              have ihSum := hprev.2.2
+              have hassoc : 2 ^ w * FieldModel.toNat (cOut.eval env) * (2 ^ w) ^ m = FieldModel.toNat (cOut.eval env) * ((2 ^ w) ^ m * 2 ^ w) := by ring
+              simp only [Nat.add_mul, hassoc, prev] at hmul
+              omega
             case causal.false | causal.true =>
               rename_i hpre hprev hs hcOut _ _ _
-              refine hpre.2 _ _ (by omega) ⟨fun i hi => ?_, hcOut.mono (by omega)⟩
-              by_cases him : i < m
-              · rw [Vector.getElem_push_lt him]; exact (hprev.1 i him).mono (by omega)
-              · have hieq : i = m := by omega
-                subst hieq; rw [Vector.getElem_push_eq]; exact hs.mono (by omega)
+              refine hpre.2 _ _ (by omega) ⟨fun i hi => by
+                dsimp only; by_cases him : i < m
+                · rw [Vector.getElem_push_lt him]; exact (hprev.1 i him).mono (by omega)
+                · have hEqI : i = m := by omega
+                  subst hEqI; rw [Vector.getElem_push_eq]; exact hs.mono (by omega),
+                hcOut.mono (by omega)⟩
 
 theorem limbsAdd_relocVerified {w k : Nat} (hw : 2 ^ (w + 1) ≤ FieldModel.modulus F) :
     (limbsAddSpec (F := F) (H := H) (k := k) w).RelocVerified (limbsAdd w) := by
-  apply cwp_to_relocVerified
-  intro ⟨a, b⟩
-  unfold limbsAdd limbsAddSpec
-  dsimp only
+  apply cwp_to_relocVerified; intro ⟨a, b⟩
+  unfold limbsAdd limbsAddSpec; dsimp only
   have haux := limbsAddAux_triple (F := F) (H := H) hw a b k (Nat.le_refl k)
   sym =>
     vcgen [haux]
-    · tactic => clear haux; split_cmode; exact decide_eq_true hw
+    · tactic => clear haux; split_cmode; simp [hw]
+    · tactic => clear haux; split_cmode; all_goals grind
     · tactic =>
-        clear haux
-        split_cmode
-        case sound => rename_i hpre _; exact hpre
-        case complete => rename_i hpre _; exact hpre.1
-        case causal.false | causal.true =>
-          rename_i hpre _
-          exact ⟨limbs_wfBelow_mono hpre.1 (by omega), limbs_wfBelow_mono hpre.2 (by omega)⟩
-    · tactic =>
-        clear haux
-        split_cmode
+        clear haux; split_cmode
         case sound | complete =>
-          rename_i _ hres
-          refine ⟨fun i hi => by simpa [Vector.getElem_map, FieldModel.primeField_toNat] using hres.1 i hi,
-            hres.2.1, hres.2.2⟩
-        case causal.false | causal.true =>
-          rename_i _ _ hres
-          exact hres
-
-theorem limbsAdd_causal (w : Nat) {k : Nat} :
-    GadgetCausal (F := F) (H := H) (In := Both (Limbs k) (Limbs k)) (Out := LimbsAddOut k)
-      (limbsAdd w) := by
-  intro n ⟨a, b⟩ ⟨ha, hb⟩
-  have haux : ∀ (m : Nat) (hm : m ≤ k),
-      OpsCausal n ((limbsAddAux (H := H) w a b m hm).ops n) ∧
-        (∀ i (hi : i < m), ((limbsAddAux (H := H) w a b m hm).output n).1[i].auxBelow
-          (n + (limbsAddAux (H := H) w a b m hm).size n)) ∧
-        ((limbsAddAux (H := H) w a b m hm).output n).2.auxBelow
-          (n + (limbsAddAux (H := H) w a b m hm).size n) := by
-    intro m hm
-    induction m with
-    | zero => simp [limbsAddAux]
-    | succ m ih =>
-        simp only [limbsAddAux]
-        refine causal_bind
-          (P := fun cur (o : Vector (Lin F) m × Lin F) =>
-            (∀ i (hi : i < m), o.1[i].auxBelow cur) ∧ o.2.auxBelow cur)
-          (Q := fun cur (o : Vector (Lin F) (m + 1) × Lin F) =>
-            (∀ i (hi : i < m + 1), o.1[i].auxBelow cur) ∧ o.2.auxBelow cur)
-          (ih (Nat.le_of_succ_le hm)) fun m1 prev hm01 hprev => ?_
-        have hgs : GenCausal m1 (fun (_ : H) env =>
-            let tot := PrimeField.toNat (a.limbs[m].eval env) +
-              PrimeField.toNat (b.limbs[m].eval env) + PrimeField.toNat (prev.2.eval env)
-            ((tot % 2 ^ w : Nat) : F)) :=
-          GenCausal.of_lin₃_map
-            (fun _ x y z => (((PrimeField.toNat x + PrimeField.toNat y + PrimeField.toNat z) % 2 ^ w : Nat) : F))
-            ((ha m hm).mono hm01) ((hb m hm).mono hm01) hprev.2
-        refine causal_bind_lin (Q := fun cur (o : Vector (Lin F) (m + 1) × Lin F) =>
-            (∀ i (hi : i < m + 1), o.1[i].auxBelow cur) ∧ o.2.auxBelow cur)
-          ⟨by simpa [FieldModel.primeField_toNat] using hgs, by simp⟩ fun m2 s hm12 hs => ?_
-        have hgc : GenCausal m2 (fun (_ : H) env =>
-            let tot := PrimeField.toNat (a.limbs[m].eval env) +
-              PrimeField.toNat (b.limbs[m].eval env) + PrimeField.toNat (prev.2.eval env)
-            ((tot / 2 ^ w : Nat) : F)) :=
-          GenCausal.of_lin₃_map
-            (fun _ x y z => (((PrimeField.toNat x + PrimeField.toNat y + PrimeField.toNat z) / 2 ^ w : Nat) : F))
-            ((ha m hm).mono (Nat.le_trans hm01 hm12))
-            ((hb m hm).mono (Nat.le_trans hm01 hm12))
-            (hprev.2.mono hm12)
-        refine causal_bind_lin (Q := fun cur (o : Vector (Lin F) (m + 1) × Lin F) =>
-            (∀ i (hi : i < m + 1), o.1[i].auxBelow cur) ∧ o.2.auxBelow cur)
-          ⟨by simpa [FieldModel.primeField_toNat] using hgc, by simp⟩ fun m3 cOut hm23 hcOut => ?_
-        refine causal_seq (Q := fun cur (o : Vector (Lin F) (m + 1) × Lin F) =>
-            (∀ i (hi : i < m + 1), o.1[i].auxBelow cur) ∧ o.2.auxBelow cur)
-          (by simp [assertEq]) fun m4 hm34 => ?_
-        refine causal_seq (Q := fun cur (o : Vector (Lin F) (m + 1) × Lin F) =>
-            (∀ i (hi : i < m + 1), o.1[i].auxBelow cur) ∧ o.2.auxBelow cur)
-          (assertRangeBits_causal (F := F) (H := H) w m4 s (hs.mono (Nat.le_trans hm23 hm34))).1
-          fun m5 hm45 => ?_
-        refine causal_seq (Q := fun cur (o : Vector (Lin F) (m + 1) × Lin F) =>
-            (∀ i (hi : i < m + 1), o.1[i].auxBelow cur) ∧ o.2.auxBelow cur)
-          (by simp [assertBool]) fun m6 hm56 => ?_
-        refine ⟨by simp, ?_⟩
-        simp only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero]
-        refine ⟨fun i hi => ?_, hcOut.mono (Nat.le_trans hm34 (Nat.le_trans hm45 hm56))⟩
-        by_cases him : i < m
-        · rw [Vector.getElem_push_lt him]
-          exact (hprev.1 i him).mono (by omega)
-        · have hieq : i = m := by omega
-          subst hieq; rw [Vector.getElem_push_eq]; exact hs.mono (by omega)
-  simp only [limbsAdd, opsCausal_scope, output_scope, size_scope,
-    opsCausal_bind_guard, output_bind_guard, size_bind_guard]
-  refine causal_bind
-    (P := fun cur (o : Vector (Lin F) k × Lin F) =>
-      (∀ i (hi : i < k), o.1[i].auxBelow cur) ∧ o.2.auxBelow cur)
-    (Q := fun cur (o : LimbsAddOut k (Lin F)) => AllWires.all (Lin.auxBelow cur) o)
-    (haux k (Nat.le_refl k)) fun m1 o _ ho => ?_
-  refine ⟨by simp, ?_⟩
-  simp only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero]
-  exact ho
+          rename_i hres
+          exact ⟨fun i hi => by simpa [Vector.getElem_map, FieldModel.primeField_toNat] using hres.1 i hi, hres.2.1, hres.2.2⟩
+        case causal.false | causal.true => rename_i hres; exact ⟨hres.1, hres.2⟩
 
 /-! ## `limbsMul` -/
 
@@ -1551,29 +969,15 @@ private theorem schoolbookColGadgetAux_triple {k : Nat} (a b : Limbs k (Lin F)) 
         (fun mode n =>
           (match mode with
             | .sound _ | .complete _ _ => True
-            | .causal noPub =>
-                AllWires.all (Lin.wfBelow noPub n) a ∧ AllWires.all (Lin.wfBelow noPub n) b) ∧
+            | .causal noPub => AllWires.all (Lin.wfBelow noPub n) a ∧ AllWires.all (Lin.wfBelow noPub n) b) ∧
           ∀ (r : Lin F) (m' : Nat), n ≤ m' →
             (match mode with
               | .sound env | .complete _ env =>
-                  r.eval env =
-                    ((schoolbookColNatAux (a.limbs.map (Lin.eval env)) (b.limbs.map (Lin.eval env))
-                        t m hm : Nat) : F)
-              | .causal noPub => r.wfBelow noPub m') →
-            post r mode m')
-        post eposts
+                  r.eval env = ((schoolbookColNatAux (a.limbs.map (Lin.eval env)) (b.limbs.map (Lin.eval env)) t m hm : Nat) : F)
+              | .causal noPub => r.wfBelow noPub m') → post r mode m') post eposts
   | 0, _, post, eposts => by
       unfold schoolbookColGadgetAux
-      sym =>
-        vcgen
-        · tactic =>
-            split_cmode
-            case sound | complete =>
-              rename_i hpre
-              exact hpre.2 0 _ (Nat.le_refl _) (by simp [schoolbookColNatAux])
-            case causal.false | causal.true =>
-              rename_i hpre
-              exact hpre.2 0 _ (Nat.le_refl _) (by simp)
+      sym => vcgen; · tactic => split_cmode; all_goals (rename_i hpre; exact hpre.2 0 _ (Nat.le_refl _) (by simp [schoolbookColNatAux]))
   | m + 1, hm, post, eposts => by
       have hih := schoolbookColGadgetAux_triple a b t m (Nat.le_of_succ_le hm)
       unfold schoolbookColGadgetAux
@@ -1581,39 +985,19 @@ private theorem schoolbookColGadgetAux_triple {k : Nat} (a b : Limbs k (Lin F)) 
       · simp only [dite_eq_left hcond]
         sym =>
           vcgen [hih]
-          · tactic => clear hih; split_cmode; all_goals grind
-          · tactic =>
-              clear hih
-              split_cmode
-              case causal.false | causal.true =>
-                rename_i hpre _
-                exact ⟨(hpre.1.1 m hm).mono (by omega), (hpre.1.2 (t - m) hcond.2).mono (by omega)⟩
-          · tactic =>
-              clear hih
-              split_cmode
-              case sound | complete =>
-                rename_i hpre hprev hmul
-                refine hpre.2 _ _ (by omega) ?_
-                simp only [schoolbookColNatAux, dite_eq_left hcond, Lin.eval_add, hprev, hmul,
-                  Nat.cast_add, Nat.cast_mul, Vector.getElem_map, FieldModel.primeField_toNat,
-                  FieldModel.cast_toNat]
-              case causal.false | causal.true =>
-                rename_i hpre hprev hmul
-                exact hpre.2 _ _ (by omega)
-                  (by rw [Lin.wfBelow_add]; exact ⟨hprev.mono (by omega), hmul⟩)
+          all_goals tactic =>
+            clear hih; split_cmode
+            all_goals first
+              | grind
+              | (rename_i hpre hprev hprod; refine hpre.2 _ _ (by omega) ?_;
+                 simp_all [schoolbookColNatAux, Lin.eval_add, Nat.cast_add, Nat.cast_mul,
+                   Vector.getElem_map, FieldModel.primeField_toNat, FieldModel.cast_toNat])
       · simp only [dite_eq_right hcond]
         sym =>
           vcgen [hih]
-          · tactic => clear hih; split_cmode; all_goals grind
-          · tactic =>
-              clear hih
-              split_cmode
-              case sound | complete =>
-                rename_i _ hpre hprev
-                exact hpre.2 _ _ (by omega) (by simpa [schoolbookColNatAux, dite_eq_right hcond] using hprev)
-              case causal.false | causal.true =>
-                rename_i hpre hprev
-                exact hpre.2 _ _ (by omega) hprev
+          all_goals tactic =>
+            clear hih; split_cmode
+            all_goals first | grind | (rename_i hpre hprev; exact hpre.2 _ _ (by omega) (by simpa [schoolbookColNatAux, dite_eq_right hcond] using hprev))
 
 /-- Specification of `limbsMul w cw`: under `limbsBounded w` inputs, outputs a `2k`-limb bounded
 integer whose `Nat` value equals `limbsToNat w a * limbsToNat w b`. -/
@@ -1651,24 +1035,10 @@ private theorem limbsMulCarryAux_triple {w cw k : Nat}
         post eposts
   | 0, _, post, eposts => by
       unfold limbsMulCarryAux
-      sym =>
-        vcgen
-        · tactic =>
-            split_cmode
-            case sound | complete =>
-              rename_i hpre
-              exact hpre.2 (#v[], 0) _ (Nat.le_refl _)
-                (by simp [limbsToNatAux, schoolbookWeightedSum])
-            case causal.false | causal.true =>
-              rename_i hpre
-              exact hpre.2 (#v[], 0) _ (Nat.le_refl _) ⟨fun i hi => by omega, by simp⟩
+      sym => vcgen; · tactic => split_cmode; all_goals (rename_i hpre; exact hpre.2 (#v[], 0) _ (Nat.le_refl _) (by simp [limbsToNatAux, schoolbookWeightedSum]))
   | m + 1, hm, post, eposts => by
-      have hw_le : 2 ^ w ≤ FieldModel.modulus F := by
-        have : 2 ^ w ≤ 2 ^ (w + cw) := Nat.pow_le_pow_right (by omega) (Nat.le_add_right w cw)
-        omega
-      have hcw_le : 2 ^ cw ≤ FieldModel.modulus F := by
-        have : 2 ^ cw ≤ 2 ^ (w + cw) := Nat.pow_le_pow_right (by omega) (Nat.le_add_left cw w)
-        omega
+      have hw_le : 2 ^ w ≤ FieldModel.modulus F := Nat.le_trans (Nat.pow_le_pow_right (by omega) (Nat.le_add_right w cw)) hmod
+      have hcw_le : 2 ^ cw ≤ FieldModel.modulus F := Nat.le_trans (Nat.pow_le_pow_right (by omega) (Nat.le_add_left cw w)) hmod
       have hih := limbsMulCarryAux_triple hw1 hcw hmod a b m (Nat.le_of_succ_le hm)
       have hcol := schoolbookColGadgetAux_triple (F := F) (H := H) a b m k (Nat.le_refl k)
       have hrbW := assertRangeBits_spec (F := F) (H := H) hw_le
@@ -1677,306 +1047,110 @@ private theorem limbsMulCarryAux_triple {w cw k : Nat}
       sym =>
         vcgen [hih, hcol, hrbW, hrbC]
         · tactic => clear hih hcol hrbW hrbC; split_cmode; all_goals (rename_i hpre; exact hpre.1)
+        · tactic => clear hih hcol hrbW hrbC; split_cmode; all_goals grind
         · tactic =>
-            clear hih hcol hrbW hrbC
-            split_cmode
-            case causal.false | causal.true =>
-              rename_i hpre _
-              exact ⟨limbs_wfBelow_mono hpre.1.1 (by omega), limbs_wfBelow_mono hpre.1.2 (by omega)⟩
-        · tactic =>
-            clear hih hcol hrbW hrbC
-            split_cmode
+            clear hih hcol hrbW hrbC; split_cmode
             case causal.false | causal.true =>
               rename_i _ hprev hcolW
-              exact GenWf.of_lin₂_map
-                (fun _ x y => (((PrimeField.toNat x + PrimeField.toNat y) % 2 ^ w : Nat) : F))
+              exact GenWf.of_lin₂_map (fun _ x y => (((PrimeField.toNat x + PrimeField.toNat y) % 2 ^ w : Nat) : F))
                 hcolW (hprev.2.mono (by omega))
         · tactic =>
-            clear hih hcol hrbW hrbC
-            split_cmode
+            clear hih hcol hrbW hrbC; split_cmode
             case causal.false | causal.true =>
               rename_i _ hprev hcolW _
-              exact GenWf.of_lin₂_map
-                (fun _ x y => (((PrimeField.toNat x + PrimeField.toNat y) / 2 ^ w : Nat) : F))
+              exact GenWf.of_lin₂_map (fun _ x y => (((PrimeField.toNat x + PrimeField.toNat y) / 2 ^ w : Nat) : F))
                 (hcolW.mono (by omega)) (hprev.2.mono (by omega))
         · tactic =>
-            clear hih hcol hrbW hrbC
-            split_cmode
+            clear hih hcol hrbW hrbC; split_cmode
             case complete =>
-              rename_i _ _ _ hp hcOut
-              simp only [Lin.eval_add, Lin.eval_scale, hp, hcOut]
-              have hdivmod : ∀ (u c : F),
-                  (((PrimeField.toNat u + PrimeField.toNat c) % 2 ^ w : Nat) : F) +
-                  ((2 ^ w : Nat) : F) *
-                  (((PrimeField.toNat u + PrimeField.toNat c) / 2 ^ w : Nat) : F) = u + c := by
-                intro u c
-                have h := Nat.div_add_mod (PrimeField.toNat u + PrimeField.toNat c) (2 ^ w)
-                rw [Nat.add_comm] at h
-                have hc := congrArg (Nat.cast (R := F)) h
-                simpa only [Nat.cast_add, Nat.cast_mul, FieldModel.primeField_toNat, FieldModel.cast_toNat] using hc
-              exact (hdivmod _ _).symm
-            case causal.true =>
-              rename_i hprev hcolW hpW hcOutW
-              exact ⟨⟨hcolW.1, hprev.2.1⟩, hpW.1, hcOutW.1⟩
+              let prev := ‹Vector (Lin F) m × Lin F›; let env := ‹Env F›
+              rename_i _ _ _ hp hcOut; simp only [Lin.eval_add, Lin.eval_scale, hp, hcOut]
+              have h := div_mod_cast_eq (F := F) (PrimeField.toNat (col.eval env) + PrimeField.toNat (prev.2.eval env)) (2 ^ w)
+              simp only [Nat.cast_add, FieldModel.primeField_toNat, FieldModel.cast_toNat] at h; exact h.symm
+            case causal.true => rename_i hprev hcolW hpW hcOutW; exact ⟨⟨hcolW.1, hprev.2.1⟩, hpW.1, hcOutW.1⟩
         · tactic =>
-            clear hih hcol hrbW hrbC
-            split_cmode
+            clear hih hcol hrbW hrbC; split_cmode
             case complete =>
-              rename_i _ _ _ hp _ _
-              rw [hp]
-              exact (FieldModel.toNat_natCast_of_lt
-                (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos w)) hw_le)).trans_lt
-                (Nat.mod_lt _ (Nat.two_pow_pos w))
+              let prev := ‹Vector (Lin F) m × Lin F›; let env := ‹Env F›
+              rename_i _ _ _ hp _ _; rw [hp]
+              have hlt := Nat.mod_lt (PrimeField.toNat (col.eval env) + PrimeField.toNat (prev.2.eval env)) (Nat.two_pow_pos w)
+              rwa [FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hlt hw_le)]
             case causal.false | causal.true => solve_wfBelow
         · tactic =>
-            clear hih hcol hrbW hrbC
-            split_cmode
+            clear hih hcol hrbW hrbC; split_cmode
             case complete =>
-              rename_i hpre hprev hcolEq _ hcOut _ _
-              let env : Env F := ‹Env F›
-              let prev : Vector (Lin F) m × Lin F := ‹Vector (Lin F) m × Lin F›
-              rw [hcOut]
-              have hColLe := schoolbookColNat_le hpre.1.1 hpre.1.2 m
-              have hColNatLt : schoolbookColNat (evalShape (In := Limbs k) env a)
-                  (evalShape (In := Limbs k) env b) m < FieldModel.modulus F := by
-                have := schoolbook_col_carry_lt hw1 hcw hColLe hprev.2.1
-                exact Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) this) hmod
-              have hColToNat : FieldModel.toNat (col.eval env) =
-                  schoolbookColNat (evalShape (In := Limbs k) env a)
-                    (evalShape (In := Limbs k) env b) m := by
-                dsimp only [env] at hColNatLt ⊢
-                simp only [evalShape_limbs, schoolbookColNat] at hColNatLt ⊢
-                rw [hcolEq, FieldModel.toNat_natCast_of_lt hColNatLt]
-              have htotLt : PrimeField.toNat (col.eval env) + PrimeField.toNat (prev.2.eval env) <
-                  2 ^ (w + cw) := by
-                simp only [FieldModel.primeField_toNat, hColToNat]
-                exact schoolbook_col_carry_lt hw1 hcw hColLe hprev.2.1
-              have hcDivLt : (PrimeField.toNat (col.eval env) + PrimeField.toNat (prev.2.eval env)) / 2 ^ w <
-                  2 ^ cw := by
-                rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos w)]
-                rw [Nat.pow_add, Nat.mul_comm] at htotLt
-                exact htotLt
-              dsimp only [env, prev] at hcDivLt
-              rw [FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hcDivLt hcw_le)]
-              exact hcDivLt
+              let prev := ‹Vector (Lin F) m × Lin F›
+              rename_i env hpre hprev hcolEq _ hcOut _ _
+              have htot := schoolbook_col_carry_lt hw1 hcw (schoolbookColNat_le hpre.1.1 hpre.1.2 m) hprev.2.1
+              have hColToNat : FieldModel.toNat (col.eval env) = schoolbookColNat (evalShape (In := Limbs k) env a) (evalShape (In := Limbs k) env b) m := by
+                simp only [evalShape_limbs, schoolbookColNat] at htot ⊢
+                rw [hcolEq, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) htot) hmod)]
+              have hcDivLt : (FieldModel.toNat (col.eval env) + FieldModel.toNat (prev.2.eval env)) / 2 ^ w < 2 ^ cw := by
+                rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos w), hColToNat]; rw [Nat.pow_add, Nat.mul_comm] at htot; exact htot
+              rw [hcOut]; simp only [FieldModel.primeField_toNat]
+              rwa [FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hcDivLt hcw_le)]
             case causal.false | causal.true => solve_wfBelow
         · tactic =>
-            clear hih hcol hrbW hrbC
-            split_cmode
+            clear hih hcol hrbW hrbC; split_cmode
             case sound | complete =>
-              rename_i hpre hprev hcolEq _ _ hEq hpLt hcOutLt
-              let env : Env F := ‹Env F›
-              let prev : Vector (Lin F) m × Lin F := ‹Vector (Lin F) m × Lin F›
+              let prev := ‹Vector (Lin F) m × Lin F›
+              rename_i env hpre hprev hcolEq _ _ hEq hpLt hcOutLt
               refine hpre.2 _ _ (by omega) ?_
-              have hColLe := schoolbookColNat_le hpre.1.1 hpre.1.2 m
-              have hLhsLt : schoolbookColNat (evalShape (In := Limbs k) env a)
-                  (evalShape (In := Limbs k) env b) m + FieldModel.toNat (prev.2.eval env) <
-                  FieldModel.modulus F :=
-                Nat.lt_of_lt_of_le (schoolbook_col_carry_lt hw1 hcw hColLe hprev.2.1) hmod
-              have hRhsLt : FieldModel.toNat (pLimb.eval env) + 2 ^ w * FieldModel.toNat (cOut.eval env) <
-                  FieldModel.modulus F := by
-                have hmul : 2 ^ w * (FieldModel.toNat (cOut.eval env) + 1) ≤ 2 ^ w * 2 ^ cw :=
-                  Nat.mul_le_mul_left _ hcOutLt
-                have hstep : FieldModel.toNat (pLimb.eval env) + 2 ^ w * FieldModel.toNat (cOut.eval env) <
-                    2 ^ w * (FieldModel.toNat (cOut.eval env) + 1) := by
-                  rw [Nat.mul_add, Nat.mul_one]; dsimp only [env]; omega
-                rw [Nat.pow_add] at hmod; omega
-              have hNatEq : schoolbookColNat (evalShape (In := Limbs k) env a)
-                  (evalShape (In := Limbs k) env b) m + FieldModel.toNat (prev.2.eval env) =
-                  FieldModel.toNat (pLimb.eval env) + 2 ^ w * FieldModel.toNat (cOut.eval env) := by
+              have hLhsLt := Nat.lt_of_lt_of_le (schoolbook_col_carry_lt hw1 hcw (schoolbookColNat_le hpre.1.1 hpre.1.2 m) hprev.2.1) hmod
+              have hRhsLt : FieldModel.toNat (pLimb.eval env) + 2 ^ w * FieldModel.toNat (cOut.eval env) < FieldModel.modulus F := by
+                have := Nat.mul_le_mul_left (2 ^ w) hcOutLt; rw [Nat.pow_add] at hmod; nlinarith
+              have hNatEq : schoolbookColNat (evalShape (In := Limbs k) env a) (evalShape (In := Limbs k) env b) m +
+                  FieldModel.toNat (prev.2.eval env) = FieldModel.toNat (pLimb.eval env) + 2 ^ w * FieldModel.toNat (cOut.eval env) := by
                 apply FieldModel.natCast_injective_of_lt (F := F) hLhsLt hRhsLt
-                simp only [Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat, env, prev, evalShape_limbs,
-                  schoolbookColNat]
-                have hcolEq' : (schoolbookColNatAux (Vector.map (Lin.eval ‹Env F›) a.limbs)
-                    (Vector.map (Lin.eval ‹Env F›) b.limbs) m k (Nat.le_refl k) : F) = Lin.eval ‹Env F› col :=
-                  hcolEq.symm
-                rw [hcolEq']
-                simpa only [Lin.eval_add, Lin.eval_scale] using hEq
-              refine ⟨fun i hi => ?_, hcOutLt, ?_⟩
-              · by_cases him : i < m
+                simp only [Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat, schoolbookColNat]
+                simpa only [Lin.eval_add, Lin.eval_scale, baseF, baseNat, hcolEq] using hEq
+              refine ⟨fun i hi => by
+                dsimp only; by_cases him : i < m
                 · rw [Vector.getElem_push_lt him]; exact hprev.1 i him
-                · have hieq : i = m := by omega
-                  subst hieq; rw [Vector.getElem_push_eq]; exact hpLt
-              · have hmapPush : (prev.1.push pLimb).map (Lin.eval env) =
-                    (prev.1.map (Lin.eval env)).push (pLimb.eval env) := by
-                  apply Vector.ext; intro i hi
-                  by_cases him : i < m
-                  · simp [Vector.getElem_map, Vector.getElem_push_lt him]
-                  · have hieq : i = m := by omega
-                    subst hieq; simp [Vector.getElem_push_eq]
-                dsimp only [env, prev] at hmapPush hNatEq ⊢
-                simp only [evalShape_limbs] at hNatEq
-                rw [hmapPush, limbsToNat_push]
-                simp only [schoolbookWeightedSum, Nat.pow_succ]
-                have ihSum := hprev.2.2
-                have hpow_m := congrArg (· * (2 ^ w) ^ m) hNatEq
-                have hE1 : (schoolbookColNat { limbs := Vector.map (Lin.eval ‹Env F›) a.limbs }
-                    { limbs := Vector.map (Lin.eval ‹Env F›) b.limbs } m +
-                    FieldModel.toNat (Lin.eval ‹Env F› ‹Vector (Lin F) m × Lin F›.2)) * (2 ^ w) ^ m =
-                    schoolbookColNat { limbs := Vector.map (Lin.eval ‹Env F›) a.limbs }
-                    { limbs := Vector.map (Lin.eval ‹Env F›) b.limbs } m * (2 ^ w) ^ m +
-                    FieldModel.toNat (Lin.eval ‹Env F› ‹Vector (Lin F) m × Lin F›.2) * (2 ^ w) ^ m := by ring
-                have hE2 : (FieldModel.toNat (Lin.eval ‹Env F› pLimb) +
-                    2 ^ w * FieldModel.toNat (Lin.eval ‹Env F› cOut)) * (2 ^ w) ^ m =
-                    FieldModel.toNat (Lin.eval ‹Env F› pLimb) * (2 ^ w) ^ m +
-                    FieldModel.toNat (Lin.eval ‹Env F› cOut) * ((2 ^ w) ^ m * 2 ^ w) := by ring
-                dsimp only [env, prev] at hE1 hE2 hpow_m
-                omega
+                · have hEqI : i = m := by omega
+                  subst hEqI; rw [Vector.getElem_push_eq]; exact hpLt,
+                hcOutLt, ?_⟩
+              rw [vector_map_push, limbsToNat_push]; simp only [schoolbookWeightedSum, Nat.pow_succ, evalShape_limbs] at hNatEq ⊢
+              have hmul := congrArg (· * (2 ^ w) ^ m) hNatEq; have ihSum := hprev.2.2
+              have hassoc : 2 ^ w * FieldModel.toNat (cOut.eval env) * (2 ^ w) ^ m = FieldModel.toNat (cOut.eval env) * ((2 ^ w) ^ m * 2 ^ w) := by ring
+              simp only [Nat.add_mul, hassoc, prev] at hmul
+              omega
             case causal.false | causal.true =>
               rename_i hpre hprev _ hpW hcOutW _ _ _
-              refine hpre.2 _ _ (by omega) ⟨fun i hi => ?_, hcOutW.mono (by omega)⟩
-              by_cases him : i < m
-              · rw [Vector.getElem_push_lt him]; exact (hprev.1 i him).mono (by omega)
-              · have hieq : i = m := by omega
-                subst hieq; rw [Vector.getElem_push_eq]; exact hpW.mono (by omega)
+              refine hpre.2 _ _ (by omega) ⟨fun i hi => by
+                dsimp only; by_cases him : i < m
+                · rw [Vector.getElem_push_lt him]; exact (hprev.1 i him).mono (by omega)
+                · have hEqI : i = m := by omega
+                  subst hEqI; rw [Vector.getElem_push_eq]; exact hpW.mono (by omega),
+                hcOutW.mono (by omega)⟩
 
 theorem limbsMul_relocVerified {w cw k : Nat}
     (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw) (hmod : 2 ^ (w + cw) ≤ FieldModel.modulus F) :
     (limbsMulSpec (F := F) (H := H) (k := k) w).RelocVerified (limbsMul w cw) := by
-  apply cwp_to_relocVerified
-  intro ⟨a, b⟩
-  unfold limbsMul limbsMulSpec
-  dsimp only
+  apply cwp_to_relocVerified; intro ⟨a, b⟩
+  unfold limbsMul limbsMulSpec; dsimp only
   have haux := limbsMulCarryAux_triple (F := F) (H := H) hw1 hcw hmod a b (2 * k) (Nat.le_refl _)
   sym =>
     vcgen [haux]
+    · tactic => clear haux; split_cmode; simp [hw1, hcw, hmod]
+    · tactic => clear haux; split_cmode; all_goals grind
     · tactic =>
-        clear haux
-        split_cmode
-        simp [hw1, hcw, hmod]
-    · tactic =>
-        clear haux
-        split_cmode
-        case sound => rename_i hpre _; exact hpre
-        case complete => rename_i hpre _; exact hpre.1
-        case causal.false | causal.true =>
-          rename_i hpre _
-          exact ⟨limbs_wfBelow_mono hpre.1 (by omega), limbs_wfBelow_mono hpre.2 (by omega)⟩
-    · tactic =>
-        clear haux
-        split_cmode
+        clear haux; split_cmode
         case complete =>
-          rename_i hpre _ hres
-          have hsum := hres.2.2
-          rw [schoolbookWeightedSum_eq_mul] at hsum
-          have hprodLt :=
-            show _ < (2 ^ w) ^ (2 * k) by
-              have hpow : (2 ^ w) ^ (2 * k) = (2 ^ w) ^ k * (2 ^ w) ^ k := by
-                rw [Nat.two_mul, Nat.pow_add]
-              rw [hpow]
-              exact Nat.mul_lt_mul_of_lt_of_lt (limbsToNat_lt hpre.1.1) (limbsToNat_lt hpre.1.2)
-          rw [Lin.eval_zero]
-          apply FieldModel.toNat_eq_zero.mp
-          by_contra hne
-          have hge1 : 1 ≤ _ := Nat.pos_of_ne_zero hne
-          have hbig := Nat.mul_le_mul_right ((2 ^ w) ^ (2 * k)) hge1
-          rw [Nat.one_mul] at hbig
-          omega
-        case causal.true =>
-          rename_i hres
-          exact ⟨hres.2.1, by simp⟩
+          rename_i env hpre _ hres
+          have hsum := hres.2.2; rw [schoolbookWeightedSum_eq_mul] at hsum
+          have hlt : limbsToNat w (evalShape (In := Limbs k) env a) * limbsToNat w (evalShape (In := Limbs k) env b) < (2 ^ w) ^ (2 * k) := by
+            rw [Nat.two_mul, Nat.pow_add]; exact Nat.mul_lt_mul_of_lt_of_lt (limbsToNat_lt hpre.1.1) (limbsToNat_lt hpre.1.2)
+          simpa [Lin.eval_zero, evalShape_limbs] using carry_zero_of_sum_lt (sum := ⟨_⟩) hsum hlt
+        case causal.true => rename_i hres; exact ⟨hres.2.1, by simp⟩
     · tactic =>
-        clear haux
-        split_cmode
+        clear haux; split_cmode
         case sound | complete =>
           rename_i _ hres hFinal0
-          have hsum := hres.2.2
-          simp only [Lin.eval_zero] at hFinal0
+          have hsum := hres.2.2; simp only [Lin.eval_zero] at hFinal0
           rw [hFinal0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, schoolbookWeightedSum_eq_mul] at hsum
-          refine ⟨fun i hi => by simpa [Vector.getElem_map, FieldModel.primeField_toNat] using hres.1 i hi, hsum⟩
-        case causal.false | causal.true =>
-          rename_i _ _ hres _
-          exact fun i hi => (hres.1 i hi).mono (by omega)
-
-private theorem limbsMulCarryAux_causal_triple (w cw : Nat) {k : Nat} (a b : Limbs k (Lin F)) :
-    ∀ (m : Nat) (hm : m ≤ 2 * k)
-      (post : Vector (Lin F) m × Lin F → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd),
-      Std.WP.Triple (limbsMulCarryAux (H := H) w cw a b m hm)
-        (fun mode n =>
-          (match mode with
-            | .sound _ | .complete _ _ => False
-            | .causal noPub =>
-                noPub = false ∧ AllWires.all (Lin.auxBelow n) a ∧ AllWires.all (Lin.auxBelow n) b) ∧
-          ∀ out s, n ≤ s →
-            (match mode with
-              | .sound _ | .complete _ _ => True
-              | .causal noPub =>
-                  noPub = false ∧ (∀ i (hi : i < m), out.1[i].auxBelow s) ∧ out.2.auxBelow s) →
-            post out mode s)
-        post eposts
-  | 0, _, post, _ => by
-      constructor
-      intro mode n ⟨hpre, hcont⟩
-      rw [wp_circuit_eq]; dsimp only [limbsMulCarryAux]; rw [cwp_pure_eq]
-      cases mode with
-      | sound _ | complete _ _ => exact hpre.elim
-      | causal b => exact hcont (#v[], 0) n (Nat.le_refl n) ⟨hpre.1, fun _ hi => by omega, trivial⟩
-  | m + 1, hm, post, eposts => by
-      have hih := limbsMulCarryAux_causal_triple w cw a b m (Nat.le_of_succ_le hm)
-      have hsb := schoolbookColGadgetAux_triple (F := F) (H := H) a b m k (Nat.le_refl k)
-      have hrbW := (Verified.mk (S := { pre _ := False, post _ _ := True })
-        ⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩
-        (assertRangeBits_causal (F := F) (H := H) w)).spec
-      have hrbC := (Verified.mk (S := { pre _ := False, post _ _ := True })
-        ⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩
-        (assertRangeBits_causal (F := F) (H := H) cw)).spec
-      unfold limbsMulCarryAux schoolbookColGadget
-      sym =>
-        vcgen [hih, hsb, hrbW, hrbC]
-        · tactic => clear hih hsb hrbW hrbC; split_cmode; all_goals grind
-        · tactic =>
-            clear hih hsb hrbW hrbC; split_cmode
-            case causal.true => grind
-            case causal.false =>
-              rename_i hpre _
-              exact ⟨fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.1.2.1 i hi).mono (by omega)),
-                fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.1.2.2 i hi).mono (by omega))⟩
-        · tactic =>
-            clear hih hsb hrbW hrbC; split_cmode
-            case causal.true => grind
-            case causal.false =>
-              rename_i _ hprev hcol
-              intro _ e1 e2 heq
-              have h1 := Lin.eval_eq_of_agreeBelow heq ((Lin.wfBelow_false _ _).mp hcol)
-              have h2 := Lin.eval_eq_of_agreeBelow heq (hprev.2.2.mono (by omega))
-              dsimp only; rw [h1, h2]
-        · tactic =>
-            clear hih hsb hrbW hrbC; split_cmode
-            case causal.true => grind
-            case causal.false =>
-              rename_i _ hprev hcol _
-              intro _ e1 e2 heq
-              have h1 := Lin.eval_eq_of_agreeBelow (heq.mono (by omega)) ((Lin.wfBelow_false _ _).mp hcol)
-              have h2 := Lin.eval_eq_of_agreeBelow (heq.mono (by omega)) (hprev.2.2.mono (by omega))
-              dsimp only; rw [h1, h2]
-        · tactic => clear hih hsb hrbW hrbC; split_cmode; all_goals grind
-        · tactic => clear hih hsb hrbW hrbC; split_cmode; all_goals grind
-        · tactic => clear hih hsb hrbW hrbC; split_cmode; all_goals grind
-        · tactic =>
-            clear hih hsb hrbW hrbC; split_cmode
-            case sound | complete | causal.true => grind
-            case causal.false =>
-              rename_i hpre hprev _ hp hc _ _ _
-              refine hpre.2 _ _ (by omega) ⟨rfl, fun i hi => ?_, (Lin.wfBelow_false _ _).mp (hc.mono (by omega))⟩
-              by_cases him : i < m
-              · rw [Vector.getElem_push_lt him]; exact (hprev.2.1 i him).mono (by omega)
-              · have hieq : i = m := by omega
-                subst hieq; rw [Vector.getElem_push_eq]; exact (Lin.wfBelow_false _ _).mp (hp.mono (by omega))
-
-theorem limbsMul_causal (w cw : Nat) {k : Nat} :
-    GadgetCausal (F := F) (H := H) (In := Both (Limbs k) (Limbs k)) (Out := Limbs (2 * k))
-      (limbsMul w cw) := by
-  let Sfalse : Spec F H (Both (Limbs k) (Limbs k)) (Limbs (2 * k)) :=
-    { pre _ := False, post _ _ := True }
-  have hv : Sfalse.Verified (limbsMul w cw) := by
-    apply cwp_to_verified
-    intro ab
-    unfold limbsMul Sfalse
-    have haux := limbsMulCarryAux_causal_triple (F := F) (H := H) w cw ab.1 ab.2 (2 * k) (Nat.le_refl _)
-    vcgen [haux]
-    all_goals (clear haux; split_cmode)
-    all_goals grind
-  exact hv.causal
+          exact ⟨fun i hi => by simpa [Vector.getElem_map, FieldModel.primeField_toNat] using hres.1 i hi, hsum⟩
+        case causal.false | causal.true => grind
 
 /-! ## `limbsMulModLazyWith` / `limbsMulModLazy` and canonical `limbsMulModWith` / `limbsMulMod` -/
 
@@ -1989,11 +1163,9 @@ theorem limbsMul_causal (w cw : Nat) {k : Nat} :
 def limbsMulModLazySpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
     Spec F H (Both (Limbs k) (Limbs k)) (LimbsMulModOut k) where
   pre ab := limbsBounded w ab.1 ∧ limbsBounded w ab.2
-  advice _ ab :=
-    (limbsToNat w ab.1 * limbsToNat w ab.2) / limbsToNat w mLimbs < (2 ^ w) ^ k
+  advice _ ab := (limbsToNat w ab.1 * limbsToNat w ab.2) / limbsToNat w mLimbs < (2 ^ w) ^ k
   post ab out :=
-    limbsBounded w out.quot ∧
-    limbsBounded w out.rem ∧
+    limbsBounded w out.quot ∧ limbsBounded w out.rem ∧
     limbsToNat w ab.1 * limbsToNat w ab.2 =
       limbsToNat w out.quot * limbsToNat w mLimbs + limbsToNat w out.rem
 
@@ -2013,620 +1185,234 @@ theorem limbsMulModLazy_mod_eq {w k : Nat} {mLimbs : Limbs k F}
 def limbsMulModSpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
     Spec F H (Both (Limbs k) (Limbs k)) (LimbsMulModOut k) where
   pre ab := limbsBounded w ab.1 ∧ limbsBounded w ab.2
-  advice _ ab :=
-    (limbsToNat w ab.1 * limbsToNat w ab.2) / limbsToNat w mLimbs < (2 ^ w) ^ k
+  advice _ ab := (limbsToNat w ab.1 * limbsToNat w ab.2) / limbsToNat w mLimbs < (2 ^ w) ^ k
   post ab out :=
-    limbsBounded w out.quot ∧
-    limbsBounded w out.rem ∧
+    limbsBounded w out.quot ∧ limbsBounded w out.rem ∧
     limbsToNat w out.rem = (limbsToNat w ab.1 * limbsToNat w ab.2) % limbsToNat w mLimbs ∧
     limbsToNat w out.quot = (limbsToNat w ab.1 * limbsToNat w ab.2) / limbsToNat w mLimbs
 
 private theorem evalShape_limbsZeroExtend {k : Nat} (env : Env F) (x : Limbs k (Lin F)) :
     evalShape (In := Limbs (2 * k)) env (limbsZeroExtend x) =
       limbsZeroExtend (evalShape (In := Limbs k) env x) := by
-  simp only [evalShape_limbs, limbsZeroExtend]
-  congr 1; apply Vector.ext; intro i hi
-  simp only [Vector.getElem_map, Vector.getElem_ofFn]
-  split_ifs <;> simp
-
-/-- Base-`2^w` limb representation uniqueness: any `w`-bit bounded `Limbs n F` is recovered by
-`natToLimbs n w (limbsToNat w x)`. -/
-theorem limbs_eq_natToLimbs {w n : Nat} {x : Limbs n F} (hx : limbsBounded w x) :
-    x = natToLimbs n w (limbsToNat w x) := by
-  cases x with
-  | mk v =>
-    simp only [natToLimbs]
-    congr 1; apply Vector.ext; intro i hi
-    simp only [Vector.getElem_ofFn]
-    have hsplit : ∀ (m : Nat) (hm : m ≤ n), i < m →
-        (limbsToNatAux w v m hm / (2 ^ w) ^ i) % 2 ^ w = FieldModel.toNat v[i] := by
-      intro m
-      induction m with
-      | zero => intro _ hlt; omega
-      | succ m ih =>
-        intro hm hlt
-        simp only [limbsToNatAux, FieldModel.primeField_toNat]
-        by_cases him : i < m
-        · have hdvd : (2 ^ w) ^ (i + 1) ∣ (2 ^ w) ^ m := Nat.pow_dvd_pow (2 ^ w) him
-          obtain ⟨q', hq'⟩ := hdvd
-          have hmul_div : FieldModel.toNat v[m] * (2 ^ w) ^ m =
-              (FieldModel.toNat v[m] * q' * 2 ^ w) * (2 ^ w) ^ i := by
-            rw [hq', Nat.pow_succ]; ring
-          rw [hmul_div, Nat.add_mul_div_right _ _ (Nat.pow_pos (Nat.two_pow_pos w)),
-              Nat.add_mul_mod_self_right]
-          exact ih (Nat.le_of_succ_le hm) him
-        · have hieq : i = m := by omega
-          subst i
-          have hlow : limbsToNatAux w v m (Nat.le_of_succ_le hm) < (2 ^ w) ^ m :=
-            limbsToNatAux_lt w v m (Nat.le_of_succ_le hm) fun j hj => by
-              simpa [limbsBounded, FieldModel.primeField_toNat] using hx j (by omega)
-          rw [Nat.add_mul_div_right _ _ (Nat.pow_pos (Nat.two_pow_pos w)),
-              Nat.div_eq_of_lt hlow, Nat.zero_add]
-          have hvm : FieldModel.toNat v[m] < 2 ^ w := by
-            simpa [limbsBounded, FieldModel.primeField_toNat] using hx m hi
-          exact Nat.mod_eq_of_lt hvm
-    unfold limbsToNat
-    rw [hsplit n (Nat.le_refl n) hi, FieldModel.cast_toNat]
-
-private theorem limbsBounded_all_eq_true {w k : Nat} {mLimbs : Limbs k F}
-    (hmBd : limbsBounded w mLimbs) :
-    limbsBoundedBool w mLimbs = true :=
-  limbsBoundedBool_eq_true.mpr hmBd
+  simp only [evalShape_limbs, limbsZeroExtend]; congr 1; ext i hi
+  simp only [Vector.getElem_map, Vector.getElem_ofFn]; split_ifs <;> simp
 
 private theorem evalShape_limbsZeroExtend_vec {k : Nat} (env : Env F) (v : Vector (Lin F) k) :
     ({ limbs := (limbsZeroExtend (⟨v⟩ : Limbs k (Lin F))).limbs.map (Lin.eval env) } : Limbs (2 * k) F) =
       limbsZeroExtend ({ limbs := v.map (Lin.eval env) } : Limbs k F) := by
   simpa only [evalShape_limbs] using evalShape_limbsZeroExtend env ⟨v⟩
 
+private theorem limbsMulMod_honest {w k : Nat} {mLimbs : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    {a b : Limbs k F} (ha : limbsBounded w a) (hb : limbsBounded w b)
+    (hqLt : (limbsToNat w a * limbsToNat w b) / limbsToNat w mLimbs < (2 ^ w) ^ k)
+    {qmProd rhsSum : Limbs (2 * k) F} {rhsCarry : F}
+    (hqm : limbsToNat w qmProd = limbsToNat w (natToLimbs (F := F) k w ((limbsToNat w a * limbsToNat w b) / limbsToNat w mLimbs)) * limbsToNat w mLimbs)
+    (hsum : limbsToNat w rhsSum + FieldModel.toNat rhsCarry * (2 ^ w) ^ (2 * k) =
+      limbsToNat w qmProd + limbsToNat w (limbsZeroExtend (natToLimbs (F := F) k w ((limbsToNat w a * limbsToNat w b) % limbsToNat w mLimbs)))) :
+    rhsCarry = 0 ∧ limbsToNat w rhsSum = limbsToNat w a * limbsToNat w b :=
+  euclid_honest_check hw hmBd hmPos
+    (by rw [Nat.two_mul, Nat.pow_add]; exact Nat.mul_lt_mul_of_lt_of_lt (limbsToNat_lt ha) (limbsToNat_lt hb))
+    hqLt hqm hsum
+
 theorem limbsMulModLazyWith_relocVerified {w k : Nat} {mLimbs : Limbs k F}
-    (hw : 2 ^ w ≤ FieldModel.modulus F)
-    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
     {mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F))}
-    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
-      Circuit F H (LimbsAddOut (2 * k) (Lin F))}
+    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) → Circuit F H (LimbsAddOut (2 * k) (Lin F))}
     (hmul : (limbsMulSpec (F := F) (H := H) w).RelocVerified mul')
     (hadd : (limbsAddSpec (F := F) (H := H) w).RelocVerified add') :
     (limbsMulModLazySpec (F := F) (H := H) w mLimbs).RelocVerified
       (limbsMulModLazyWith w mLimbs mul' add') := by
-  apply cwp_to_relocVerified
-  intro ⟨a, b⟩
-  unfold limbsMulModLazyWith limbsMulModLazySpec
-  dsimp only
-  have hmAll := limbsBounded_all_eq_true hmBd
-  have hmNe : (limbsToNat w mLimbs != 0) = true := by simp [bne_iff_ne, Nat.ne_of_gt hmPos]
+  apply cwp_to_relocVerified; intro ⟨a, b⟩
+  unfold limbsMulModLazyWith limbsMulModLazySpec; dsimp only
+  have hmAll := limbsBoundedBool_eq_true.mpr hmBd
   have hmNe0 : limbsToNat w mLimbs ≠ 0 := Nat.ne_of_gt hmPos
-  have hmulS := hmul.spec
-  have haddS := hadd.spec
+  have hmulS := hmul.spec; have haddS := hadd.spec
   have hrb := assertLimbsRange_spec (F := F) (H := H) (k := k) hw
   sym =>
     vcgen [hmulS, haddS, hrb]
-    · tactic => clear hmulS haddS hrb; split_cmode; simp [hmAll, hmNe]
+    · tactic => clear hmulS haddS hrb; split_cmode; simp [hmAll, hmNe0]
     · tactic =>
         clear hmulS haddS hrb; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _
-          exact genWf_of_limbs₂_map
-            (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) / limbsToNat w mLimbs)).limbs)
+          exact genWf_of_limbs₂_map (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) / limbsToNat w mLimbs)).limbs)
             (limbs_wfBelow_mono hpre.1 (by omega)) (limbs_wfBelow_mono hpre.2 (by omega))
     · tactic =>
         clear hmulS haddS hrb; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _ _
-          exact genWf_of_limbs₂_map
-            (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) % limbsToNat w mLimbs)).limbs)
+          exact genWf_of_limbs₂_map (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) % limbsToNat w mLimbs)).limbs)
             (limbs_wfBelow_mono hpre.1 (by omega)) (limbs_wfBelow_mono hpre.2 (by omega))
     · tactic =>
         clear hmulS haddS hrb; split_cmode
-        case complete =>
-          rename_i hq _
-          simp only [hq.2, hmNe0, ↓reduceIte]
-          exact limbsBounded_natToLimbs hw _
-        case causal.false | causal.true =>
-          rename_i hq _
-          exact limbs_wfBelow_mono hq (by omega)
+        case complete => rename_i hq _; simp [hq.2, limbsBounded_natToLimbs hw]
+        case causal.false | causal.true => grind
     · tactic =>
         clear hmulS haddS hrb; split_cmode
-        case complete =>
-          rename_i hr _
-          simp only [hr.2, hmNe0, ↓reduceIte]
-          exact limbsBounded_natToLimbs hw _
-        case causal.false | causal.true =>
-          rename_i hr _
-          exact limbs_wfBelow_mono hr (by omega)
+        case complete => rename_i hr _; simp [hr.2, limbsBounded_natToLimbs hw]
+        case causal.false | causal.true => grind
+    · tactic => clear hmulS haddS hrb; split_cmode; all_goals grind [limbsMulSpec]
     · tactic =>
         clear hmulS haddS hrb; split_cmode
-        case sound => rename_i hpre _ _ _ _ _; exact hpre
-        case complete => rename_i hpre _ _ _ _ _; exact ⟨hpre.1, trivial⟩
-        case causal.false | causal.true =>
-          rename_i hpre _ _ _ _ _
-          exact ⟨limbs_wfBelow_mono hpre.1 (by omega), limbs_wfBelow_mono hpre.2 (by omega)⟩
+        case sound => rename_i hqBd _ _; exact ⟨hqBd, by simpa only [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩
+        case complete => rename_i hqBd _ _; exact ⟨⟨hqBd, by simpa only [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩, trivial⟩
+        case causal.false | causal.true => rename_i hqW _ _ _ _; exact ⟨limbs_wfBelow_mono hqW (by omega), limbsConst_wfBelow mLimbs⟩
     · tactic =>
         clear hmulS haddS hrb; split_cmode
-        case sound => rename_i hqBd _ _; exact ⟨hqBd, by simpa [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩
-        case complete => rename_i hqBd _ _; exact ⟨⟨hqBd, by simpa [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩, trivial⟩
+        case sound => rename_i hrBd _ hQm; exact ⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩
+        case complete => rename_i hrBd _ hQm; exact ⟨⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩, trivial⟩
         case causal.false | causal.true =>
-          rename_i hq _ _ _ _
-          exact ⟨limbs_wfBelow_mono hq (by omega), limbsConst_wfBelow mLimbs⟩
-    · tactic =>
-        clear hmulS haddS hrb; split_cmode
-        case sound =>
-          rename_i hrBd _ hQm
-          simp only [limbsMulSpec] at hQm
-          exact ⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩
-        case complete =>
-          rename_i hrBd _ hQm
-          simp only [limbsMulSpec] at hQm
-          exact ⟨⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩, trivial⟩
-        case causal.false | causal.true =>
-          rename_i hr _ _ _ hQm
-          exact ⟨limbs_wfBelow_mono hQm (by omega), limbsZeroExtend_wfBelow (limbs_wfBelow_mono hr (by omega))⟩
+          rename_i hrW _ _ _ hQmW
+          exact ⟨hQmW, limbsZeroExtend_wfBelow (limbs_wfBelow_mono hrW (by omega))⟩
     · tactic =>
         clear hmulS haddS hrb; split_cmode
         case complete =>
-          rename_i hpre _ hq hr _ _ _ hQm hAdd
-          let env : Env F := ‹Env F›
-          simp only [limbsMulSpec, limbsAddSpec] at hQm hAdd
-          have hqEval : evalShape (In := Limbs k) env ⟨qVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hq.2, hmNe0, ↓reduceIte]
-          have hrEval : evalShape (In := Limbs k) env ⟨rVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hr.2, hmNe0, ↓reduceIte]
-          have hqVal : limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs := by
-            rw [hqEval]; exact limbsToNat_natToLimbs hw hpre.2
-          have hrVal : limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs := by
-            rw [hrEval]
-            exact limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))
-          have hSum := hAdd.2.2
-          have hQm2 : limbsToNat w (evalShape (In := Limbs (2 * k)) env qmProd) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs := by
-            have h := hQm.2
-            have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by
-              simpa only [evalShape_limbs] using evalShape_limbsConst env mLimbs
-            simpa only [env, evalShape_limbs, hmc] using h
-          dsimp only [env] at hqVal hrVal hQm2
-          simp only [evalShape_limbs] at hqVal hrVal hQm2
-          rw [evalShape_limbsZeroExtend_vec, limbsToNat_zeroExtend, hQm2, hqVal, hrVal,
-            Nat.mul_comm _ (limbsToNat w mLimbs), Nat.div_add_mod] at hSum
-          have hProdLt : limbsToNat w (evalShape (In := Limbs k) env a) *
-              limbsToNat w (evalShape (In := Limbs k) env b) < (2 ^ w) ^ (2 * k) := by
-            have hpow : (2 ^ w) ^ (2 * k) = (2 ^ w) ^ k * (2 ^ w) ^ k := by rw [Nat.two_mul, Nat.pow_add]
-            rw [hpow]; exact Nat.mul_lt_mul_of_lt_of_lt (limbsToNat_lt hpre.1.1) (limbsToNat_lt hpre.1.2)
-          have hCarry0Nat : FieldModel.toNat (rhs.carry.eval env) = 0 := by
-            by_contra hne
-            have hge1 : 1 ≤ FieldModel.toNat (rhs.carry.eval env) := by omega
-            have hbig : (2 ^ w) ^ (2 * k) ≤ FieldModel.toNat (rhs.carry.eval env) * (2 ^ w) ^ (2 * k) := by
-              simpa using Nat.mul_le_mul_right ((2 ^ w) ^ (2 * k)) hge1
-            dsimp only [env] at hProdLt hbig
-            simp only [evalShape_limbs] at hProdLt
-            omega
-          simpa using FieldModel.toNat_eq_zero.mp hCarry0Nat
-        case causal.true =>
-          rename_i hAdd
-          exact ⟨hAdd.2.1, by simp⟩
+          rename_i env hpre _ hq hr _ _ _ hQm hAdd
+          simp only [limbsMulSpec, limbsAddSpec, evalShape_limbsZeroExtend_vec, hq.2, hr.2, hmNe0, ↓reduceIte] at hQm hAdd
+          have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by simpa [evalShape_limbs] using evalShape_limbsConst env mLimbs
+          rw [hmc] at hQm
+          simpa [Lin.eval_zero] using (limbsMulMod_honest hw hmBd hmPos hpre.1.1 hpre.1.2 hpre.2 hQm.2 hAdd.2.2).1
+        case causal.true => rename_i hAdd; exact ⟨hAdd.2.1, by simp⟩
     · tactic =>
         clear hmulS haddS hrb; split_cmode
         case complete =>
-          rename_i hpre _ hq hr _ _ hAb hQm hAdd hCarry0
-          let env : Env F := ‹Env F›
-          simp only [limbsMulSpec, limbsAddSpec, Lin.eval_zero] at hAb hQm hAdd hCarry0
-          have hqEval : evalShape (In := Limbs k) env ⟨qVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hq.2, hmNe0, ↓reduceIte]
-          have hrEval : evalShape (In := Limbs k) env ⟨rVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hr.2, hmNe0, ↓reduceIte]
-          have hqVal : limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs := by
-            rw [hqEval]; exact limbsToNat_natToLimbs hw hpre.2
-          have hrVal : limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs := by
-            rw [hrEval]
-            exact limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))
-          have hSum := hAdd.2.2
-          have hQm2 : limbsToNat w (evalShape (In := Limbs (2 * k)) env qmProd) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs := by
-            have h := hQm.2
-            have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by
-              simpa only [evalShape_limbs] using evalShape_limbsConst env mLimbs
-            simpa only [env, evalShape_limbs, hmc] using h
-          dsimp only [env] at hqVal hrVal hQm2
-          simp only [evalShape_limbs] at hqVal hrVal hQm2
-          rw [hCarry0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, evalShape_limbsZeroExtend_vec,
-            limbsToNat_zeroExtend, hQm2, hqVal, hrVal, Nat.mul_comm _ (limbsToNat w mLimbs), Nat.div_add_mod] at hSum
-          have hEq := (limbs_eq_natToLimbs hAb.1).trans
-            ((congrArg (natToLimbs (2 * k) w) (hAb.2.trans hSum.symm)).trans (limbs_eq_natToLimbs hAdd.1).symm)
+          rename_i env hpre _ hq hr _ _ hAb hQm hAdd _
+          simp only [limbsMulSpec, limbsAddSpec, evalShape_limbsZeroExtend_vec, hq.2, hr.2, hmNe0, ↓reduceIte] at hAb hQm hAdd
+          have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by simpa [evalShape_limbs] using evalShape_limbsConst env mLimbs
+          rw [hmc] at hQm
+          have hEq := limbs_eq_of_toNat_eq hAb.1 hAdd.1 (hAb.2.trans (limbsMulMod_honest hw hmBd hmPos hpre.1.1 hpre.1.2 hpre.2 hQm.2 hAdd.2.2).2.symm)
           simpa [evalShape_limbs] using congrArg Limbs.limbs hEq
-        case causal.false | causal.true =>
-          rename_i hAb _ hAdd _
-          exact ⟨limbs_wfBelow_mono hAb (by omega), limbs_wfBelow_mono hAdd.1 (by omega)⟩
+        case causal.false | causal.true => grind
     · tactic =>
         clear hmulS haddS hrb; split_cmode
         case sound | complete =>
+          let env := ‹Env F›
           rename_i hqBd hrBd hAb hQm hAdd hCarry0 hEq
-          let env : Env F := ‹Env F›
-          simp only [limbsMulSpec, limbsAddSpec, Lin.eval_zero] at hAb hQm hAdd hCarry0
-          refine ⟨hqBd, hrBd, ?_⟩
+          simp only [limbsMulSpec, limbsAddSpec, Lin.eval_zero, evalShape_limbsZeroExtend_vec] at hAb hQm hAdd hCarry0
+          have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by simpa [evalShape_limbs] using evalShape_limbsConst env mLimbs
+          rw [hmc] at hQm
           have hSum := hAdd.2.2
-          rw [hCarry0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, evalShape_limbsZeroExtend_vec,
-            limbsToNat_zeroExtend] at hSum
-          have hQm2 : limbsToNat w (evalShape (In := Limbs (2 * k)) env qmProd) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs := by
-            have h := hQm.2
-            have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by
-              simpa only [evalShape_limbs] using evalShape_limbsConst env mLimbs
-            simpa only [env, evalShape_limbs, hmc] using h
-          dsimp only [env] at hQm2
-          simp only [evalShape_limbs] at hQm2
-          rw [← hAb.2, hEq, hSum, hQm2]
-        case causal.false | causal.true =>
-          rename_i hq hr _ _ _ _ _ _ _
-          exact ⟨limbs_wfBelow_mono hq (by omega), limbs_wfBelow_mono hr (by omega)⟩
+          rw [hCarry0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, limbsToNat_zeroExtend] at hSum
+          exact ⟨hqBd, hrBd, by rw [← hAb.2, hEq, hSum, hQm.2]⟩
+        case causal.false | causal.true => grind
 
 theorem limbsMulModLazy_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
     (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw) (hmod : 2 ^ (w + cw) ≤ FieldModel.modulus F)
     (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
     (hAddMod : 2 ^ (w + 1) ≤ FieldModel.modulus F) :
     (limbsMulModLazySpec (F := F) (H := H) w mLimbs).RelocVerified
-      (limbsMulModLazy (F := F) (H := H) (k := k) w cw mLimbs) := by
-  have hw : 2 ^ w ≤ FieldModel.modulus F := by
-    have : 2 ^ w ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (Nat.le_succ w); omega
-  exact limbsMulModLazyWith_relocVerified hw hmBd hmPos
-    (limbsMul_relocVerified hw1 hcw hmod) (limbsAdd_relocVerified hAddMod)
+      (limbsMulModLazy (F := F) (H := H) (k := k) w cw mLimbs) :=
+  limbsMulModLazyWith_relocVerified (Nat.le_trans (Nat.pow_le_pow_right (by omega) (Nat.le_succ w)) hAddMod)
+    hmBd hmPos (limbsMul_relocVerified hw1 hcw hmod) (limbsAdd_relocVerified hAddMod)
+
 theorem limbsMulModWith_relocVerified {w k : Nat} {mLimbs : Limbs k F}
-    (hw : 2 ^ w ≤ FieldModel.modulus F)
-    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
     {mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F))}
-    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
-      Circuit F H (LimbsAddOut (2 * k) (Lin F))}
+    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) → Circuit F H (LimbsAddOut (2 * k) (Lin F))}
     (hmul : (limbsMulSpec (F := F) (H := H) w).RelocVerified mul')
     (hadd : (limbsAddSpec (F := F) (H := H) w).RelocVerified add') :
     (limbsMulModSpec (F := F) (H := H) w mLimbs).RelocVerified
       (limbsMulModWith w mLimbs mul' add') := by
-  apply cwp_to_relocVerified
-  intro ⟨a, b⟩
-  unfold limbsMulModWith limbsMulModSpec
-  dsimp only
-  have hmAll := limbsBounded_all_eq_true hmBd
-  have hmNe : (limbsToNat w mLimbs != 0) = true := by simp [bne_iff_ne, Nat.ne_of_gt hmPos]
+  apply cwp_to_relocVerified; intro ⟨a, b⟩
+  unfold limbsMulModWith limbsMulModSpec; dsimp only
+  have hmAll := limbsBoundedBool_eq_true.mpr hmBd
   have hmNe0 : limbsToNat w mLimbs ≠ 0 := Nat.ne_of_gt hmPos
-  have hmulS := hmul.spec
-  have haddS := hadd.spec
+  have hmulS := hmul.spec; have haddS := hadd.spec
   have hrb := assertLimbsRange_spec (F := F) (H := H) (k := k) hw
   have hlt := assertLimbsLessThanConst_spec (F := F) (H := H) hw hmBd
   sym =>
     vcgen [hmulS, haddS, hrb, hlt]
-    · tactic => clear hmulS haddS hrb hlt; split_cmode; simp [hmAll, hmNe, hw]
+    · tactic => clear hmulS haddS hrb hlt; split_cmode; simp [hmAll, hmNe0, hw]
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _
-          exact genWf_of_limbs₂_map
-            (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) / limbsToNat w mLimbs)).limbs)
+          exact genWf_of_limbs₂_map (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) / limbsToNat w mLimbs)).limbs)
             (limbs_wfBelow_mono hpre.1 (by omega)) (limbs_wfBelow_mono hpre.2 (by omega))
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _ _
-          exact genWf_of_limbs₂_map
-            (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) % limbsToNat w mLimbs)).limbs)
+          exact genWf_of_limbs₂_map (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) % limbsToNat w mLimbs)).limbs)
             (limbs_wfBelow_mono hpre.1 (by omega)) (limbs_wfBelow_mono hpre.2 (by omega))
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
-        case complete =>
-          rename_i hq _
-          simp only [hq.2, hmNe0, ↓reduceIte]
-          exact limbsBounded_natToLimbs hw _
-        case causal.false | causal.true =>
-          rename_i hq _
-          exact limbs_wfBelow_mono hq (by omega)
+        case complete => rename_i hq _; simp [hq.2, limbsBounded_natToLimbs hw]
+        case causal.false | causal.true => grind
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
-        case complete =>
-          rename_i hr _
-          simp only [hr.2, hmNe0, ↓reduceIte]
-          exact limbsBounded_natToLimbs hw _
-        case causal.false | causal.true =>
-          rename_i hr _
-          exact limbs_wfBelow_mono hr (by omega)
+        case complete => rename_i hr _; simp [hr.2, limbsBounded_natToLimbs hw]
+        case causal.false | causal.true => grind
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
         case sound => rename_i hrBd; exact hrBd
         case complete =>
-          rename_i hr _ hrBd
-          refine ⟨hrBd, ?_⟩
+          rename_i hr _ hrBd; refine ⟨hrBd, ?_⟩
           simp only [hr.2, hmNe0, ↓reduceIte]
           rw [limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))]
           exact Nat.mod_lt _ hmPos
-        case causal.false | causal.true =>
-          rename_i hr _ _
-          exact limbs_wfBelow_mono hr (by omega)
+        case causal.false | causal.true => grind
+    · tactic => clear hmulS haddS hrb hlt; split_cmode; all_goals grind [limbsMulSpec]
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
-        case sound => rename_i hpre _ _ _ _ _ _; exact hpre
-        case complete => rename_i hpre _ _ _ _ _ _; exact ⟨hpre.1, trivial⟩
-        case causal.false | causal.true =>
-          rename_i hpre _ _ _ _ _ _
-          exact ⟨limbs_wfBelow_mono hpre.1 (by omega), limbs_wfBelow_mono hpre.2 (by omega)⟩
+        case sound => rename_i hqBd _ _ _; exact ⟨hqBd, by simpa only [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩
+        case complete => rename_i hqBd _ _ _; exact ⟨⟨hqBd, by simpa only [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩, trivial⟩
+        case causal.false | causal.true => rename_i hqW _ _ _ _ _; exact ⟨limbs_wfBelow_mono hqW (by omega), limbsConst_wfBelow mLimbs⟩
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
-        case sound => rename_i hqBd _ _ _; exact ⟨hqBd, by simpa [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩
-        case complete => rename_i hqBd _ _ _; exact ⟨⟨hqBd, by simpa [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩, trivial⟩
+        case sound => rename_i hrBd _ _ hQm; exact ⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩
+        case complete => rename_i hrBd _ _ hQm; exact ⟨⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩, trivial⟩
         case causal.false | causal.true =>
-          rename_i hq _ _ _ _ _
-          exact ⟨limbs_wfBelow_mono hq (by omega), limbsConst_wfBelow mLimbs⟩
-    · tactic =>
-        clear hmulS haddS hrb hlt; split_cmode
-        case sound =>
-          rename_i hrBd _ _ hQm
-          simp only [limbsMulSpec] at hQm
-          exact ⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩
-        case complete =>
-          rename_i hrBd _ _ hQm
-          simp only [limbsMulSpec] at hQm
-          exact ⟨⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩, trivial⟩
-        case causal.false | causal.true =>
-          rename_i hr _ _ _ _ hQm
-          exact ⟨limbs_wfBelow_mono hQm (by omega), limbsZeroExtend_wfBelow (limbs_wfBelow_mono hr (by omega))⟩
+          rename_i hrW _ _ _ _ hQmW
+          exact ⟨hQmW, limbsZeroExtend_wfBelow (limbs_wfBelow_mono hrW (by omega))⟩
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
         case complete =>
-          rename_i hpre _ hq hr _ _ _ _ hQm hAdd
-          let env : Env F := ‹Env F›
-          simp only [limbsMulSpec, limbsAddSpec] at hQm hAdd
-          have hqEval : evalShape (In := Limbs k) env ⟨qVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hq.2, hmNe0, ↓reduceIte]
-          have hrEval : evalShape (In := Limbs k) env ⟨rVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hr.2, hmNe0, ↓reduceIte]
-          have hqVal : limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs := by
-            rw [hqEval]; exact limbsToNat_natToLimbs hw hpre.2
-          have hrVal : limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs := by
-            rw [hrEval]
-            exact limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))
-          have hSum := hAdd.2.2
-          have hQm2 : limbsToNat w (evalShape (In := Limbs (2 * k)) env qmProd) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs := by
-            have h := hQm.2
-            have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by
-              simpa only [evalShape_limbs] using evalShape_limbsConst env mLimbs
-            simpa only [env, evalShape_limbs, hmc] using h
-          dsimp only [env] at hqVal hrVal hQm2
-          simp only [evalShape_limbs] at hqVal hrVal hQm2
-          rw [evalShape_limbsZeroExtend_vec, limbsToNat_zeroExtend, hQm2, hqVal, hrVal,
-            Nat.mul_comm _ (limbsToNat w mLimbs), Nat.div_add_mod] at hSum
-          have hProdLt : limbsToNat w (evalShape (In := Limbs k) env a) *
-              limbsToNat w (evalShape (In := Limbs k) env b) < (2 ^ w) ^ (2 * k) := by
-            have hpow : (2 ^ w) ^ (2 * k) = (2 ^ w) ^ k * (2 ^ w) ^ k := by rw [Nat.two_mul, Nat.pow_add]
-            rw [hpow]; exact Nat.mul_lt_mul_of_lt_of_lt (limbsToNat_lt hpre.1.1) (limbsToNat_lt hpre.1.2)
-          have hCarry0Nat : FieldModel.toNat (rhs.carry.eval env) = 0 := by
-            by_contra hne
-            have hge1 : 1 ≤ FieldModel.toNat (rhs.carry.eval env) := by omega
-            have hbig : (2 ^ w) ^ (2 * k) ≤ FieldModel.toNat (rhs.carry.eval env) * (2 ^ w) ^ (2 * k) := by
-              simpa using Nat.mul_le_mul_right ((2 ^ w) ^ (2 * k)) hge1
-            dsimp only [env] at hProdLt hbig
-            simp only [evalShape_limbs] at hProdLt
-            omega
-          simpa using FieldModel.toNat_eq_zero.mp hCarry0Nat
-        case causal.true =>
-          rename_i hAdd
-          exact ⟨hAdd.2.1, by simp⟩
+          rename_i env hpre _ hq hr _ _ _ _ hQm hAdd
+          simp only [limbsMulSpec, limbsAddSpec, evalShape_limbsZeroExtend_vec, hq.2, hr.2, hmNe0, ↓reduceIte] at hQm hAdd
+          have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by simpa [evalShape_limbs] using evalShape_limbsConst env mLimbs
+          rw [hmc] at hQm
+          simpa [Lin.eval_zero] using (limbsMulMod_honest hw hmBd hmPos hpre.1.1 hpre.1.2 hpre.2 hQm.2 hAdd.2.2).1
+        case causal.true => rename_i hAdd; exact ⟨hAdd.2.1, by simp⟩
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
         case complete =>
-          rename_i hpre _ hq hr _ _ _ hAb hQm hAdd hCarry0
-          let env : Env F := ‹Env F›
-          simp only [limbsMulSpec, limbsAddSpec, Lin.eval_zero] at hAb hQm hAdd hCarry0
-          have hqEval : evalShape (In := Limbs k) env ⟨qVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hq.2, hmNe0, ↓reduceIte]
-          have hrEval : evalShape (In := Limbs k) env ⟨rVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hr.2, hmNe0, ↓reduceIte]
-          have hqVal : limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs := by
-            rw [hqEval]; exact limbsToNat_natToLimbs hw hpre.2
-          have hrVal : limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) *
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs := by
-            rw [hrEval]
-            exact limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))
-          have hSum := hAdd.2.2
-          have hQm2 : limbsToNat w (evalShape (In := Limbs (2 * k)) env qmProd) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs := by
-            have h := hQm.2
-            have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by
-              simpa only [evalShape_limbs] using evalShape_limbsConst env mLimbs
-            simpa only [env, evalShape_limbs, hmc] using h
-          dsimp only [env] at hqVal hrVal hQm2
-          simp only [evalShape_limbs] at hqVal hrVal hQm2
-          rw [hCarry0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, evalShape_limbsZeroExtend_vec,
-            limbsToNat_zeroExtend, hQm2, hqVal, hrVal, Nat.mul_comm _ (limbsToNat w mLimbs), Nat.div_add_mod] at hSum
-          have hEq := (limbs_eq_natToLimbs hAb.1).trans
-            ((congrArg (natToLimbs (2 * k) w) (hAb.2.trans hSum.symm)).trans (limbs_eq_natToLimbs hAdd.1).symm)
+          rename_i env hpre _ hq hr _ _ _ hAb hQm hAdd _
+          simp only [limbsMulSpec, limbsAddSpec, evalShape_limbsZeroExtend_vec, hq.2, hr.2, hmNe0, ↓reduceIte] at hAb hQm hAdd
+          have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by simpa [evalShape_limbs] using evalShape_limbsConst env mLimbs
+          rw [hmc] at hQm
+          have hEq := limbs_eq_of_toNat_eq hAb.1 hAdd.1 (hAb.2.trans (limbsMulMod_honest hw hmBd hmPos hpre.1.1 hpre.1.2 hpre.2 hQm.2 hAdd.2.2).2.symm)
           simpa [evalShape_limbs] using congrArg Limbs.limbs hEq
-        case causal.false | causal.true =>
-          rename_i hAb _ hAdd _
-          exact ⟨limbs_wfBelow_mono hAb (by omega), limbs_wfBelow_mono hAdd.1 (by omega)⟩
+        case causal.false | causal.true => grind
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
         case sound | complete =>
+          let env := ‹Env F›
           rename_i hqBd hrBd hrLt hAb hQm hAdd hCarry0 hEq
-          let env : Env F := ‹Env F›
-          simp only [limbsMulSpec, limbsAddSpec, Lin.eval_zero] at hAb hQm hAdd hCarry0
+          simp only [limbsMulSpec, limbsAddSpec, Lin.eval_zero, evalShape_limbsZeroExtend_vec] at hAb hQm hAdd hCarry0
+          have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by simpa [evalShape_limbs] using evalShape_limbsConst env mLimbs
+          rw [hmc] at hQm
           have hSum := hAdd.2.2
-          rw [hCarry0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, evalShape_limbsZeroExtend_vec,
-            limbsToNat_zeroExtend] at hSum
-          have hQm2 : limbsToNat w (evalShape (In := Limbs (2 * k)) env qmProd) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs := by
-            have h := hQm.2
-            have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by
-              simpa only [evalShape_limbs] using evalShape_limbsConst env mLimbs
-            simpa only [env, evalShape_limbs, hmc] using h
-          have hEuc : limbsToNat w (evalShape (In := Limbs k) env a) * limbsToNat w (evalShape (In := Limbs k) env b) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs +
-              limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) := by
-            dsimp only [env] at hQm2 ⊢
-            simp only [evalShape_limbs] at hQm2 ⊢
-            rw [← hAb.2, hEq, hSum, hQm2]
-          dsimp only [env] at hEuc
-          simp only [evalShape_limbs] at hEuc
-          refine ⟨hqBd, hrBd, ?_, ?_⟩
-          · rw [hEuc, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hrLt]
-          · rw [hEuc, Nat.add_comm (_ * _), Nat.mul_comm (_ : Nat) (limbsToNat w mLimbs),
-              Nat.add_mul_div_left _ _ hmPos, Nat.div_eq_of_lt hrLt, Nat.zero_add]
-        case causal.false | causal.true =>
-          rename_i hq hr _ _ _ _ _ _ _ _
-          exact ⟨limbs_wfBelow_mono hq (by omega), limbs_wfBelow_mono hr (by omega)⟩
-
-theorem limbsMulModWith_causal (w : Nat) {k : Nat} (mLimbs : Limbs k F)
-    {mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F))}
-    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
-      Circuit F H (LimbsAddOut (2 * k) (Lin F))}
-    (hmul : GadgetCausal (In := Both (Limbs k) (Limbs k)) (Out := Limbs (2 * k)) mul')
-    (hadd : GadgetCausal (In := Both (Limbs (2 * k)) (Limbs (2 * k))) (Out := LimbsAddOut (2 * k)) add') :
-    GadgetCausal (In := Both (Limbs k) (Limbs k)) (Out := LimbsMulModOut k)
-      (limbsMulModWith w mLimbs mul' add') := by
-  let Sfalse : Spec F H (Both (Limbs k) (Limbs k)) (LimbsMulModOut k) :=
-    { pre _ := False, post _ _ := True }
-  have hv : Sfalse.Verified (limbsMulModWith w mLimbs mul' add') := by
-    have hVmul : (Spec.mk (F := F) (H := H) (In := Both (Limbs k) (Limbs k)) (Out := Limbs (2 * k))
-        (fun _ => False) (fun _ _ => True) (fun _ _ => True)).Verified mul' :=
-      ⟨⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩, hmul⟩
-    have hVadd : (Spec.mk (F := F) (H := H) (In := Both (Limbs (2 * k)) (Limbs (2 * k)))
-        (Out := LimbsAddOut (2 * k)) (fun _ => False) (fun _ _ => True) (fun _ _ => True)).Verified add' :=
-      ⟨⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩, hadd⟩
-    have hVrng : (Spec.mk (F := F) (H := H) (In := Limbs k) (Out := UnitShape)
-        (fun _ => False) (fun _ _ => True) (fun _ _ => True)).Verified (assertLimbsRange w) :=
-      ⟨⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩, assertLimbsRange_causal w⟩
-    have hVlt : (Spec.mk (F := F) (H := H) (In := Limbs k) (Out := UnitShape)
-        (fun _ => False) (fun _ _ => True) (fun _ _ => True)).Verified (assertLimbsLessThanConst w mLimbs) :=
-      ⟨⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩, assertLimbsLessThanConst_causal w mLimbs⟩
-    have hVeq (a b : Limbs (2 * k) (Lin F))
-        (post : Unit → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
-        Std.WP.Triple (assertLimbsEq a b) _ post eposts :=
-      (assertLimbsEq_relocVerified (F := F) (H := H) (k := 2 * k)).spec (a, b) post eposts
-    apply cwp_to_verified
-    intro ⟨a, b⟩
-    unfold limbsMulModWith Sfalse
-    dsimp only
-    have hMul := hVmul.spec
-    have hAdd := hVadd.spec
-    have hRng := hVrng.spec
-    have hLt := hVlt.spec
-    sym =>
-      vcgen [hMul, hAdd, hRng, hLt, hVeq]
-      · tactic => clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode; grind
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hpre _
-            exact genWf_of_limbs₂_map
-              (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) / limbsToNat w mLimbs)).limbs)
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2 i hi).mono (by omega)))
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hpre _ _
-            exact genWf_of_limbs₂_map
-              (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av * limbsToNat w bv) % limbsToNat w mLimbs)).limbs)
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2 i hi).mono (by omega)))
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hq _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hq i hi).mono (by omega))⟩
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hr _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hr i hi).mono (by omega))⟩
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hr _ _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hr i hi).mono (by omega))⟩
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hpre _ _ _ _ _ _
-            exact ⟨rfl, fun i hi => (hpre.2.1 i hi).mono (by omega), fun i hi => (hpre.2.2 i hi).mono (by omega)⟩
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hq _ _ _ _ _
-            refine ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hq i hi).mono (by omega)), fun i hi => ?_⟩
-            simp [limbsConst, Vector.getElem_map]
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hr _ _ _ _ hqm
-            refine ⟨rfl, hqm.2, fun i hi => ?_⟩
-            simp only [limbsZeroExtend, Vector.getElem_ofFn]
-            split_ifs with hlt
-            · exact (Lin.wfBelow_false _ _).mp ((hr i hlt).mono (by omega))
-            · trivial
-      · tactic => clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode; all_goals grind
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hAb _ hAdd _
-            exact ⟨fun i hi => (Lin.wfBelow_false _ _).mpr ((hAb.2 i hi).mono (by omega)),
-              fun i hi => (Lin.wfBelow_false _ _).mpr ((hAdd.2.1 i hi).mono (by omega))⟩
-      · tactic =>
-          clear hMul hAdd hRng hLt hVeq hVmul hVadd hVrng hVlt; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hq hr _ _ _ _ _ _ _ _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hq i hi).mono (by omega)),
-              fun i hi => (Lin.wfBelow_false _ _).mp ((hr i hi).mono (by omega))⟩
-  exact hv.causal
+          rw [hCarry0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, limbsToNat_zeroExtend] at hSum
+          have hEuc : limbsToNat w ({ limbs := Vector.map (Lin.eval env) a.limbs } : Limbs k F) *
+                limbsToNat w ({ limbs := Vector.map (Lin.eval env) b.limbs } : Limbs k F) =
+              limbsToNat w ({ limbs := Vector.map (Lin.eval env) qVec } : Limbs k F) * limbsToNat w mLimbs +
+                limbsToNat w ({ limbs := Vector.map (Lin.eval env) rVec } : Limbs k F) := by
+            rw [← hAb.2, hEq, hSum, hQm.2]
+          exact ⟨hqBd, hrBd,
+            by rw [hEuc, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hrLt],
+            by rw [hEuc, Nat.add_comm (_ * _), Nat.mul_comm (_ : Nat) (limbsToNat w mLimbs), Nat.add_mul_div_left _ _ hmPos, Nat.div_eq_of_lt hrLt, Nat.zero_add]⟩
+        case causal.false | causal.true => grind
 
 theorem limbsMulMod_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
     (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw) (hmod : 2 ^ (w + cw) ≤ FieldModel.modulus F)
     (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
     (hAddMod : 2 ^ (w + 1) ≤ FieldModel.modulus F) :
     (limbsMulModSpec (F := F) (H := H) w mLimbs).RelocVerified
-      (limbsMulMod (F := F) (H := H) (k := k) w cw mLimbs) := by
-  have hw : 2 ^ w ≤ FieldModel.modulus F := by
-    have : 2 ^ w ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (Nat.le_succ w); omega
-  exact limbsMulModWith_relocVerified hw hmBd hmPos
-    (limbsMul_relocVerified hw1 hcw hmod) (limbsAdd_relocVerified hAddMod)
-theorem limbsMulMod_causal (w cw : Nat) {k : Nat} (mLimbs : Limbs k F) :
-    GadgetCausal (F := F) (H := H) (In := Both (Limbs k) (Limbs k)) (Out := LimbsMulModOut k)
-      (limbsMulMod w cw mLimbs) :=
-  limbsMulModWith_causal w mLimbs (limbsMul_causal w cw) (limbsAdd_causal w)
+      (limbsMulMod (F := F) (H := H) (k := k) w cw mLimbs) :=
+  limbsMulModWith_relocVerified (Nat.le_trans (Nat.pow_le_pow_right (by omega) (Nat.le_succ w)) hAddMod)
+    hmBd hmPos (limbsMul_relocVerified hw1 hcw hmod) (limbsAdd_relocVerified hAddMod)
 
 end AddAndMulProofs
 
@@ -2708,8 +1494,7 @@ def limbsOfBitsSpec (k w : Nat) : Spec F H (Vec (k * w)) (Limbs k) where
 
 theorem limbsOfBits_relocVerified (k w : Nat) (hw : 2 ^ w ≤ FieldModel.modulus F) :
     (limbsOfBitsSpec (F := F) (H := H) k w).RelocVerified (limbsOfBits k w) := by
-  apply cwp_to_relocVerified
-  intro bits
+  apply cwp_to_relocVerified; intro bits
   unfold limbsOfBits limbsOfBitsSpec
   sym =>
     vcgen
@@ -2718,73 +1503,20 @@ theorem limbsOfBits_relocVerified (k w : Nat) (hw : 2 ^ w ≤ FieldModel.modulus
         split_cmode
         case sound | complete =>
           rename_i env hpre _
-          have hbool : ∀ i : Fin (k * w), IsBool (bits[i].eval env) := by
-            intro i
-            first
-            | simpa using hpre i
-            | simpa using hpre.1 i
-          have hnat : limbsToNat w (evalShape (In := Limbs k) env (limbsOfBitsLin k w bits)) =
-              bitsToNat (bits.map (Lin.eval env)) := by
-            unfold limbsToNat; rw [evalShape_limbs]
-            exact bitsPrefixNat_of_limbsOfBitsLin hw env bits hbool k (Nat.le_refl k)
-          have hbd : limbsBounded w (evalShape (In := Limbs k) env (limbsOfBitsLin k w bits)) := by
-            intro i hi
-            simp only [evalShape_limbs, Vector.getElem_map, limbsOfBitsLin, Vector.getElem_ofFn,
-              Lin.eval_compact, FieldModel.primeField_toNat]
-            have hslice_bool : ∀ j : Fin w, IsBool ((limbBitsSlice k w bits ⟨i, hi⟩)[j].eval env) := by
-              intro j; simpa [limbBitsSlice] using hbool ⟨i * w + j.val, limbSlice_idx_lt hi j.isLt⟩
-            have heval := fromBitsLin_eval env (limbBitsSlice k w bits ⟨i, hi⟩) hslice_bool
-            have hlt_pow : bitsToNat ((limbBitsSlice k w bits ⟨i, hi⟩).map (Lin.eval env)) < 2 ^ w :=
-              bitsToNat_lt _
-            rw [heval, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hlt_pow hw)]
-            exact hlt_pow
-          refine ⟨hbd, hnat, ?_⟩
-          simpa only [evalShape_limbs] using (limbs_eq_natToLimbs hbd).trans (congrArg (natToLimbs k w) hnat)
+          have hbool : ∀ i : Fin (k * w), IsBool (bits[i].eval env) := fun i => by first | simpa using hpre i | simpa using hpre.1 i
+          have hnat : limbsToNat w (evalShape (In := Limbs k) env (limbsOfBitsLin k w bits)) = bitsToNat (bits.map (Lin.eval env)) :=
+            bitsPrefixNat_of_limbsOfBitsLin hw env bits hbool k (Nat.le_refl k)
+          have hbd : limbsBounded w (evalShape (In := Limbs k) env (limbsOfBitsLin k w bits)) := fun i hi => by
+            simp only [evalShape_limbs, Vector.getElem_map, limbsOfBitsLin, Vector.getElem_ofFn, Lin.eval_compact, FieldModel.primeField_toNat]
+            have heval := fromBitsLin_eval env (limbBitsSlice k w bits ⟨i, hi⟩) fun j => by
+              simpa [limbBitsSlice] using hbool ⟨i * w + j.val, limbSlice_idx_lt hi j.isLt⟩
+            rw [heval, FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le (bitsToNat_lt _) hw)]
+            exact bitsToNat_lt _
+          exact ⟨hbd, hnat, by simpa only [evalShape_limbs] using (limbs_eq_natToLimbs hbd).trans (congrArg (natToLimbs k w) hnat)⟩
         case causal.false | causal.true =>
-          rename_i hpre _
-          intro i hi
-          simp only [limbsOfBitsLin, Vector.getElem_ofFn]
-          exact Lin.wfBelow_compact (fromBitsLin_wfBelow
-            (limbBitsSlice_wfBelow (fun j hj => (hpre j hj).mono (by omega)) ⟨i, hi⟩))
-
-@[spec] theorem limbsOfBits_spec (k w : Nat) (hw : 2 ^ w ≤ FieldModel.modulus F)
-    (bits : Vector (Lin F) (k * w))
-    (post : Limbs k (Lin F) → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
-    Std.WP.Triple (limbsOfBits (H := H) k w bits)
-      (fun mode n =>
-        (match mode with
-          | .sound env | .complete _ env => ∀ i : Fin (k * w), IsBool (bits[i].eval env)
-          | .causal noPub => ∀ (i : Nat) (hi : i < k * w), bits[i].wfBelow noPub n) ∧
-        ∀ (out : Limbs k (Lin F)) (m : Nat), n ≤ m →
-          (match mode with
-            | .sound env | .complete _ env =>
-                limbsBounded w (evalShape (In := Limbs k) env out) ∧
-                limbsToNat w (evalShape (In := Limbs k) env out) = bitsToNat (bits.map (Lin.eval env)) ∧
-                evalShape (In := Limbs k) env out = natToLimbs k w (bitsToNat (bits.map (Lin.eval env)))
-            | .causal noPub => AllWires.all (Lin.wfBelow noPub m) out) →
-          post out mode m)
-      post eposts := by
-  have ht := (limbsOfBits_relocVerified (F := F) (H := H) k w hw).spec bits post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
-  intro mode n ⟨hpre, hcont⟩
-  cases mode with
-  | sound _ => exact ⟨by simpa [limbsOfBitsSpec] using hpre,
-      fun r m hnm hr => hcont r m hnm (by simpa [limbsOfBitsSpec] using hr)⟩
-  | complete _ _ =>
-      exact ⟨⟨by simpa [limbsOfBitsSpec] using hpre, trivial⟩,
-        fun r m hnm hr => hcont r m hnm (by simpa [limbsOfBitsSpec] using hr)⟩
-  | causal _ => exact ⟨hpre, hcont⟩
-
-theorem limbsOfBits_causal (k w : Nat) :
-    GadgetCausal (F := F) (H := H) (In := Vec (k * w)) (Out := Limbs k) (limbsOfBits k w) := by
-  intro n bits hbits
-  simp only [limbsOfBits, opsCausal_scope, output_scope, size_scope,
-    opsCausal_bind_guard, output_bind_guard, size_bind_guard, opsCausal_pure,
-    Circuit.output_pure, Circuit.size_pure, Nat.add_zero, true_and]
-  intro i hi
-  simp only [limbsOfBitsLin, Vector.getElem_ofFn]
-  exact (Lin.wfBelow_compact (noPub := false) (fromBitsLin_wfBelow (noPub := false)
-    (limbBitsSlice_wfBelow (noPub := false) (fun j hj => ⟨trivial, hbits j hj⟩) ⟨i, hi⟩))).2
+          rename_i hpre _; intro i hi; simp only [limbsOfBitsLin, Vector.getElem_ofFn]
+          exact Lin.wfBelow_compact (fromBitsPrefix_wfBelow
+            (limbBitsSlice_wfBelow (fun j hj => (hpre j hj).mono (by omega)) ⟨i, hi⟩) w)
 
 private theorem limbsToFieldAux_eval (w : Nat) {k : Nat} (env : Env F) (xs : Vector (Lin F) k) :
     ∀ (m : Nat) (hm : m ≤ k),
@@ -2793,17 +1525,15 @@ private theorem limbsToFieldAux_eval (w : Nat) {k : Nat} (env : Env F) (xs : Vec
   | 0, _ => by simp [limbsToFieldAux, limbsToNatAux]
   | m + 1, hm => by
     simp only [limbsToFieldAux, limbsToNatAux, Lin.eval_add, Lin.eval_scale, Vector.getElem_map,
-      FieldModel.primeField_toNat, Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat]
-    rw [limbsToFieldAux_eval w env xs m (Nat.le_of_succ_le hm)]
+      FieldModel.primeField_toNat, Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat,
+      limbsToFieldAux_eval w env xs m (Nat.le_of_succ_le hm)]
     ring
 
 /-- Evaluating `limbsToField w x` equals the field cast of `limbsToNat w x`. -/
 theorem limbsToField_eval (w : Nat) {k : Nat} (env : Env F) (x : Limbs k (Lin F)) :
     (limbsToField w x).eval env =
-      ((limbsToNat w (evalShape (In := Limbs k) env x) : Nat) : F) := by
-  unfold limbsToField limbsToNat
-  rw [evalShape_limbs]
-  exact limbsToFieldAux_eval w env x.limbs k (Nat.le_refl k)
+      ((limbsToNat w (evalShape (In := Limbs k) env x) : Nat) : F) :=
+  limbsToFieldAux_eval w env x.limbs k (Nat.le_refl k)
 
 /-- Specification of `limbsToFieldGadget w`: zero-constraint recomposition to
 `((limbsToNat w x : Nat) : F)`. -/
@@ -2812,9 +1542,7 @@ def limbsToFieldSpec (w : Nat) {k : Nat} : Spec F H (Limbs k) Single where
 
 theorem limbsToFieldGadget_relocVerified (w : Nat) {k : Nat} :
     (limbsToFieldSpec (F := F) (H := H) (k := k) w).RelocVerified (limbsToFieldGadget w) := by
-  apply cwp_to_relocVerified
-  intro x
-  unfold limbsToFieldGadget limbsToFieldSpec
+  apply cwp_to_relocVerified; intro x; unfold limbsToFieldGadget limbsToFieldSpec
   sym =>
     vcgen
     · tactic =>
@@ -2829,82 +1557,58 @@ theorem bitsPrefixNat_zeroPad {m n : Nat} (hle : m ≤ n) (v : Vector F m) :
   | 0, _ => by simp [bitsPrefixNat]
   | j + 1, hj => by
     have ih := bitsPrefixNat_zeroPad hle v j (Nat.le_of_succ_le hj)
-    have hj_lt : j < n := hj
     set pad : Vector F n := Vector.ofFn fun i : Fin n => if h : i.val < m then v[i.val] else 0
-    have hget_pad : pad.getD j 0 = if h : j < m then v[j] else 0 := by
-      simp [Vector.getD, hj_lt, pad]
+    have hget : pad.getD j 0 = if h : j < m then v[j] else 0 := by simp [Vector.getD, show j < n by omega, pad]
     by_cases hjm : j < m
-    · have hle_j : j ≤ m := Nat.le_of_lt hjm
-      have hle_j1 : j + 1 ≤ m := hjm
-      have hget_v : v.getD j 0 = v[j] := by simp [Vector.getD, hjm]
-      simp only [bitsPrefixNat, ih, hle_j, hle_j1, ↓reduceIte, hget_pad, hjm, ↓reduceDIte, hget_v]
-    · have hnot_le_j1 : ¬ (j + 1 ≤ m) := by omega
-      have hpad0 : pad.getD j 0 = 0 := by simp [hget_pad, hjm]
+    · have hget_v : v.getD j 0 = v[j] := by simp [Vector.getD, hjm]
+      simp only [bitsPrefixNat, ih, Nat.le_of_lt hjm, show j + 1 ≤ m by omega, hjm, ↓reduceIte, ↓reduceDIte, hget, hget_v]
+    · have hpad0 : pad.getD j 0 = 0 := by simp [hget, hjm]
       by_cases hjeq : j = m
-      · subst j
-        simp [bitsPrefixNat, ih, hpad0, hnot_le_j1]
-      · have hnot_le_j : ¬ (j ≤ m) := by omega
-        simp [bitsPrefixNat, ih, hnot_le_j, hnot_le_j1, hpad0]
+      · subst j; simp [bitsPrefixNat, ih, hpad0]
+      · simp [bitsPrefixNat, ih, hpad0, show ¬ (j ≤ m) by omega, show ¬ (j + 1 ≤ m) by omega]
 
 theorem bitsToNat_zeroPad {m n : Nat} (hle : m ≤ n) (v : Vector F m) :
     bitsToNat (Vector.ofFn fun i : Fin n => if h : i.val < m then v[i.val] else 0) =
       bitsToNat v := by
-  unfold bitsToNat
-  rw [bitsPrefixNat_zeroPad hle v n (Nat.le_refl n)]
-  by_cases heq : n = m
-  · subst heq; simp
-  · have hnot : ¬ (n ≤ m) := by omega
-    simp [hnot]
+  unfold bitsToNat; rw [bitsPrefixNat_zeroPad hle v n (Nat.le_refl n)]
+  split_ifs with h; · exact congrArg (bitsPrefixNat v) (by omega)
+  · rfl
 
 /-- Specification of `fieldToLimbs`: unconditionally converts any field element `x` into `k`
 `w`-bit bounded limbs encoding `FieldModel.toNat x` (`natToLimbs k w (FieldModel.toNat x)`). -/
 def fieldToLimbsSpec (k w : Nat) : Spec F H Single (Limbs k) where
   post x out :=
-    limbsBounded w out ∧
-    limbsToNat w out = FieldModel.toNat x ∧
-    out = natToLimbs k w (FieldModel.toNat x)
+    limbsBounded w out ∧ limbsToNat w out = FieldModel.toNat x ∧ out = natToLimbs k w (FieldModel.toNat x)
 
 theorem fieldToLimbs_relocVerified (k w fullBits : Nat) (hle : fullBits ≤ k * w)
     (hFull : FieldModel.modulus F ≤ 2 ^ fullBits) (hw : 2 ^ w ≤ FieldModel.modulus F) :
     (fieldToLimbsSpec (F := F) (H := H) k w).RelocVerified (fieldToLimbs k w fullBits hle) := by
-  apply cwp_to_relocVerified
-  intro x
-  unfold fieldToLimbs fieldToLimbsSpec
+  apply cwp_to_relocVerified; intro x; unfold fieldToLimbs fieldToLimbsSpec
   have htb := (toBitsCanonical_relocVerified (F := F) (H := H) fullBits hFull).spec x
-  have hlob := limbsOfBits_spec (F := F) (H := H) k w hw
+  have hlob := (limbsOfBits_relocVerified (F := F) (H := H) k w hw).spec
   sym =>
     vcgen [htb, hlob]
     · tactic => clear htb hlob; split_cmode; all_goals grind [toBitsStrictModulusSpec]
     · tactic =>
-        clear htb hlob
-        split_cmode
-        case sound | complete =>
-          rename_i env _ hbits
-          simp only [toBitsStrictModulusSpec] at hbits
-          intro i
-          simp only [padded, Fin.getElem_fin, Vector.getElem_ofFn]
-          split_ifs with hi
-          · simpa using hbits.1 ⟨i.val, hi⟩
-          · exact Or.inl (Lin.eval_zero env)
+        clear htb hlob; split_cmode
+        case sound =>
+          rename_i env _ hbits; simp only [toBitsStrictModulusSpec] at hbits
+          intro i; simp only [padded, Fin.getElem_fin, Vector.getElem_ofFn, Vector.getElem_map]
+          split_ifs with hi; simpa using hbits.1 ⟨i.val, hi⟩; exact Or.inl (Lin.eval_zero env)
+        case complete =>
+          rename_i env _ hbits; simp only [toBitsStrictModulusSpec] at hbits
+          refine ⟨fun i => ?_, trivial⟩
+          simp only [padded, Fin.getElem_fin, Vector.getElem_ofFn, Vector.getElem_map]
+          split_ifs with hi; simpa using hbits.1 ⟨i.val, hi⟩; exact Or.inl (Lin.eval_zero env)
         case causal.false | causal.true =>
-          rename_i _ hbits
-          intro i hi
-          dsimp only [padded]
-          rw [Vector.getElem_ofFn]
-          split_ifs with hlt
-          · exact hbits i hlt
-          · simp
+          rename_i _ hbits; intro i hi; simp only [padded, Vector.getElem_ofFn]; split_ifs with hlt; exact hbits i hlt; simp
     · tactic =>
-        clear htb hlob
-        split_cmode
+        clear htb hlob; split_cmode
         case sound | complete =>
-          rename_i env _ hbits hof
-          simp only [toBitsStrictModulusSpec] at hbits
-          have hpad_map : padded.map (Lin.eval env) =
-              Vector.ofFn fun i : Fin (k * w) =>
-                if h : i.val < fullBits then (Vector.map (Lin.eval env) bits)[i.val] else 0 := by
-            apply Vector.ext; intro i hi
-            by_cases hi' : i < fullBits <;> simp [padded, hi']
+          rename_i env _ hbits hof; simp only [toBitsStrictModulusSpec, limbsOfBitsSpec] at hbits hof
+          have hpad_map : padded.map (Lin.eval env) = Vector.ofFn fun i : Fin (k * w) =>
+              if h : i.val < fullBits then (Vector.map (Lin.eval env) bits)[i.val] else 0 := by
+            ext i hi; by_cases hi' : i < fullBits <;> simp [padded, hi']
           have hpad_nat : bitsToNat (padded.map (Lin.eval env)) = FieldModel.toNat (x.eval env) := by
             rw [hpad_map, bitsToNat_zeroPad hle, hbits.2.2.1]
           exact ⟨hof.1, hof.2.1.trans hpad_nat, by rw [hof.2.2, hpad_nat]⟩
@@ -2918,225 +1622,121 @@ integer `x` modulo `mLimbs`, guaranteeing `limbsBounded w out` and
 def limbsReduceSpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
     Spec F H (Limbs k) (Limbs k) where
   pre x := limbsBounded w x
-  post x out :=
-    limbsBounded w out ∧
-    limbsToNat w out = limbsToNat w x % limbsToNat w mLimbs
+  post x out := limbsBounded w out ∧ limbsToNat w out = limbsToNat w x % limbsToNat w mLimbs
 
 theorem limbsReduceWith_relocVerified {w k : Nat} {mLimbs : Limbs k F}
-    (hw : 2 ^ w ≤ FieldModel.modulus F)
-    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
     {mul' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs (2 * k) (Lin F))}
-    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) →
-      Circuit F H (LimbsAddOut (2 * k) (Lin F))}
+    {add' : Both (Limbs (2 * k)) (Limbs (2 * k)) (Lin F) → Circuit F H (LimbsAddOut (2 * k) (Lin F))}
     (hmul : (limbsMulSpec (F := F) (H := H) w).RelocVerified mul')
     (hadd : (limbsAddSpec (F := F) (H := H) w).RelocVerified add') :
     (limbsReduceSpec (F := F) (H := H) w mLimbs).RelocVerified
       (limbsReduceWith w mLimbs mul' add') := by
-  apply cwp_to_relocVerified
-  intro x
-  unfold limbsReduceWith limbsReduceSpec
-  have hmAll := limbsBounded_all_eq_true hmBd
-  have hmNe : (limbsToNat w mLimbs != 0) = true := by simp [bne_iff_ne, Nat.ne_of_gt hmPos]
+  apply cwp_to_relocVerified; intro x; unfold limbsReduceWith limbsReduceSpec
+  have hmAll := limbsBoundedBool_eq_true.mpr hmBd
   have hmNe0 : limbsToNat w mLimbs ≠ 0 := Nat.ne_of_gt hmPos
-  have hmulS := hmul.spec
-  have haddS := hadd.spec
+  have hmulS := hmul.spec; have haddS := hadd.spec
   have hrb := assertLimbsRange_spec (F := F) (H := H) (k := k) hw
   have hlt := assertLimbsLessThanConst_spec (F := F) (H := H) hw hmBd
+  have hHonest : ∀ (xv : Limbs k F) (qmProd rhsSum : Limbs (2 * k) F) (rhsCarry : F),
+      limbsBounded w xv →
+      limbsToNat w qmProd = limbsToNat w (natToLimbs k w (limbsToNat w xv / limbsToNat w mLimbs)) * limbsToNat w mLimbs →
+      limbsToNat w rhsSum + FieldModel.toNat rhsCarry * (2 ^ w) ^ (2 * k) =
+        limbsToNat w qmProd + limbsToNat w (limbsZeroExtend (natToLimbs k w (limbsToNat w xv % limbsToNat w mLimbs))) →
+      rhsCarry = 0 ∧ limbsToNat w rhsSum = limbsToNat w xv := fun xv _ _ _ hxv =>
+    euclid_honest_check hw hmBd hmPos
+      (Nat.lt_of_lt_of_le (limbsToNat_lt hxv) (Nat.pow_le_pow_right (Nat.two_pow_pos w) (by omega)))
+      (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (limbsToNat_lt hxv))
   sym =>
     vcgen [hmulS, haddS, hrb, hlt]
-    · tactic => clear hmulS haddS hrb hlt; split_cmode; simp [hmAll, hmNe, hw]
+    · tactic => clear hmulS haddS hrb hlt hHonest; split_cmode; simp [hmAll, hmNe0, hw]
     · tactic =>
-        clear hmulS haddS hrb hlt; split_cmode
+        clear hmulS haddS hrb hlt hHonest; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _
-          exact genWf_of_limbs_map
-            (fun _ xv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else limbsToNat w xv / limbsToNat w mLimbs)).limbs)
+          exact genWf_of_limbs_map (fun _ xv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else limbsToNat w xv / limbsToNat w mLimbs)).limbs)
             (limbs_wfBelow_mono hpre (by omega))
     · tactic =>
-        clear hmulS haddS hrb hlt; split_cmode
+        clear hmulS haddS hrb hlt hHonest; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _ _
-          exact genWf_of_limbs_map
-            (fun _ xv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else limbsToNat w xv % limbsToNat w mLimbs)).limbs)
+          exact genWf_of_limbs_map (fun _ xv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else limbsToNat w xv % limbsToNat w mLimbs)).limbs)
             (limbs_wfBelow_mono hpre (by omega))
     · tactic =>
-        clear hmulS haddS hrb hlt; split_cmode
-        case complete =>
-          rename_i hq _
-          dsimp only [q]
-          simp only [hq.2, mNat, hmNe0, ↓reduceIte]
-          exact limbsBounded_natToLimbs hw _
-        case causal.false | causal.true =>
-          rename_i hq _
-          exact limbs_wfBelow_mono hq (by omega)
+        clear hmulS haddS hrb hlt hHonest; split_cmode
+        case complete => rename_i hq _; simp [q, hq.2, limbsBounded_natToLimbs hw]
+        case causal.false | causal.true => grind
     · tactic =>
-        clear hmulS haddS hrb hlt; split_cmode
-        case complete =>
-          rename_i hr _
-          dsimp only [r]
-          simp only [hr.2, mNat, hmNe0, ↓reduceIte]
-          exact limbsBounded_natToLimbs hw _
-        case causal.false | causal.true =>
-          rename_i hr _
-          exact limbs_wfBelow_mono hr (by omega)
+        clear hmulS haddS hrb hlt hHonest; split_cmode
+        case complete => rename_i hr _; simp [r, hr.2, limbsBounded_natToLimbs hw]
+        case causal.false | causal.true => grind
     · tactic =>
-        clear hmulS haddS hrb hlt; split_cmode
+        clear hmulS haddS hrb hlt hHonest; split_cmode
         case sound => rename_i hrBd; exact hrBd
         case complete =>
-          rename_i hr _ hrBd
-          refine ⟨hrBd, ?_⟩
-          dsimp only [r]
-          simp only [hr.2, mNat, hmNe0, ↓reduceIte]
+          rename_i hr _ hrBd; refine ⟨hrBd, ?_⟩
+          simp only [r, hr.2, mNat, hmNe0, ↓reduceIte]
           rw [limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))]
           exact Nat.mod_lt _ hmPos
-        case causal.false | causal.true =>
-          rename_i hr _ _
-          exact limbs_wfBelow_mono hr (by omega)
+        case causal.false | causal.true => grind
     · tactic =>
-        clear hmulS haddS hrb hlt; split_cmode
-        case sound => rename_i hqBd _ _; exact ⟨hqBd, by simpa [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩
-        case complete => rename_i hqBd _ _; exact ⟨⟨hqBd, by simpa [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩, trivial⟩
-        case causal.false | causal.true =>
-          rename_i hq _ _ _ _
-          exact ⟨limbs_wfBelow_mono hq (by omega), limbsConst_wfBelow mLimbs⟩
+        clear hmulS haddS hrb hlt hHonest; split_cmode
+        case sound => rename_i hqBd _ _; exact ⟨hqBd, by simpa only [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩
+        case complete => rename_i hqBd _ _; exact ⟨⟨hqBd, by simpa only [← evalShape_limbs, evalShape_limbsConst] using hmBd⟩, trivial⟩
+        case causal.false | causal.true => rename_i hqW _ _ _ _; exact ⟨limbs_wfBelow_mono hqW (by omega), limbsConst_wfBelow mLimbs⟩
     · tactic =>
-        clear hmulS haddS hrb hlt; split_cmode
-        case sound =>
-          rename_i hrBd _ hQm
-          simp only [limbsMulSpec] at hQm
-          exact ⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩
-        case complete =>
-          rename_i hrBd _ hQm
-          simp only [limbsMulSpec] at hQm
-          exact ⟨⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩, trivial⟩
+        clear hmulS haddS hrb hlt hHonest; split_cmode
+        case sound => rename_i hrBd _ hQm; exact ⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩
+        case complete => rename_i hrBd _ hQm; exact ⟨⟨hQm.1, by rw [evalShape_limbsZeroExtend_vec]; exact limbsBounded_zeroExtend hrBd⟩, trivial⟩
         case causal.false | causal.true =>
-          rename_i hr _ _ _ hQm
-          exact ⟨limbs_wfBelow_mono hQm (by omega), limbsZeroExtend_wfBelow (limbs_wfBelow_mono hr (by omega))⟩
+          rename_i hrW _ _ _ hQmW
+          exact ⟨hQmW, limbsZeroExtend_wfBelow (limbs_wfBelow_mono hrW (by omega))⟩
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
         case complete =>
-          rename_i hpre _ hq hr _ _ _ hQm hAdd
-          let env : Env F := ‹Env F›
-          simp only [limbsMulSpec, limbsAddSpec] at hQm hAdd
-          have hqEval : evalShape (In := Limbs k) env ⟨qVec⟩ =
-              natToLimbs k w (limbsToNat w (evalShape (In := Limbs k) env x) / limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hq.2, mNat, hmNe0, ↓reduceIte]
-          have hrEval : evalShape (In := Limbs k) env ⟨rVec⟩ =
-              natToLimbs k w (limbsToNat w (evalShape (In := Limbs k) env x) % limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hr.2, mNat, hmNe0, ↓reduceIte]
-          have hxLt := limbsToNat_lt hpre.1
-          have hqVal : limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) =
-              limbsToNat w (evalShape (In := Limbs k) env x) / limbsToNat w mLimbs := by
-            rw [hqEval]; exact limbsToNat_natToLimbs hw (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hxLt)
-          have hrVal : limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              limbsToNat w (evalShape (In := Limbs k) env x) % limbsToNat w mLimbs := by
-            rw [hrEval]
-            exact limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))
-          have hSum := hAdd.2.2
-          have hQm2 : limbsToNat w (evalShape (In := Limbs (2 * k)) env qmProd) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs := by
-            have h := hQm.2
-            have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by
-              simpa only [evalShape_limbs] using evalShape_limbsConst env mLimbs
-            simpa only [env, evalShape_limbs, hmc] using h
-          dsimp only [env] at hqVal hrVal hQm2
-          simp only [evalShape_limbs] at hqVal hrVal hQm2
-          rw [evalShape_limbsZeroExtend_vec, limbsToNat_zeroExtend, hQm2, hqVal, hrVal,
-            Nat.mul_comm _ (limbsToNat w mLimbs), Nat.div_add_mod] at hSum
-          have hxLt2k : limbsToNat w (evalShape (In := Limbs k) env x) < (2 ^ w) ^ (2 * k) :=
-            Nat.lt_of_lt_of_le hxLt (Nat.pow_le_pow_right (Nat.two_pow_pos w) (by omega))
-          have hCarry0Nat : FieldModel.toNat (rhs.carry.eval env) = 0 := by
-            by_contra hne
-            have hge1 : 1 ≤ FieldModel.toNat (rhs.carry.eval env) := by omega
-            have hbig : (2 ^ w) ^ (2 * k) ≤ FieldModel.toNat (rhs.carry.eval env) * (2 ^ w) ^ (2 * k) := by
-              simpa using Nat.mul_le_mul_right ((2 ^ w) ^ (2 * k)) hge1
-            dsimp only [env] at hxLt2k hbig
-            simp only [evalShape_limbs] at hxLt2k
-            omega
-          simpa using FieldModel.toNat_eq_zero.mp hCarry0Nat
-        case causal.true =>
-          rename_i hAdd
-          exact ⟨hAdd.2.1, by simp⟩
+          rename_i env hpre _ hq hr _ _ _ hQm hAdd
+          simp only [limbsMulSpec, limbsAddSpec, rExt, q, r, evalShape_limbsZeroExtend_vec, hq.2, hr.2, mNat, hmNe0, ↓reduceIte] at hQm hAdd
+          have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by simpa [evalShape_limbs] using evalShape_limbsConst env mLimbs
+          rw [hmc] at hQm
+          simpa [Lin.eval_zero] using (hHonest _ _ _ _ hpre.1 hQm.2 hAdd.2.2).1
+        case causal.true => rename_i hAdd; exact ⟨hAdd.2.1, by simp⟩
     · tactic =>
         clear hmulS haddS hrb hlt; split_cmode
         case complete =>
-          rename_i hpre _ hq hr _ _ _ hQm hAdd hCarry0
-          let env : Env F := ‹Env F›
-          simp only [limbsMulSpec, limbsAddSpec, Lin.eval_zero] at hQm hAdd hCarry0
-          have hqEval : evalShape (In := Limbs k) env ⟨qVec⟩ =
-              natToLimbs k w (limbsToNat w (evalShape (In := Limbs k) env x) / limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hq.2, mNat, hmNe0, ↓reduceIte]
-          have hrEval : evalShape (In := Limbs k) env ⟨rVec⟩ =
-              natToLimbs k w (limbsToNat w (evalShape (In := Limbs k) env x) % limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hr.2, mNat, hmNe0, ↓reduceIte]
-          have hxLt := limbsToNat_lt hpre.1
-          have hqVal : limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) =
-              limbsToNat w (evalShape (In := Limbs k) env x) / limbsToNat w mLimbs := by
-            rw [hqEval]; exact limbsToNat_natToLimbs hw (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hxLt)
-          have hrVal : limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              limbsToNat w (evalShape (In := Limbs k) env x) % limbsToNat w mLimbs := by
-            rw [hrEval]
-            exact limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))
-          have hSum := hAdd.2.2
-          have hQm2 : limbsToNat w (evalShape (In := Limbs (2 * k)) env qmProd) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs := by
-            have h := hQm.2
-            have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by
-              simpa only [evalShape_limbs] using evalShape_limbsConst env mLimbs
-            simpa only [env, evalShape_limbs, hmc] using h
-          dsimp only [env] at hqVal hrVal hQm2
-          simp only [evalShape_limbs] at hqVal hrVal hQm2
-          rw [hCarry0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, evalShape_limbsZeroExtend_vec,
-            limbsToNat_zeroExtend, hQm2, hqVal, hrVal, Nat.mul_comm _ (limbsToNat w mLimbs), Nat.div_add_mod] at hSum
-          have hxExtBd : limbsBounded w (evalShape (In := Limbs (2 * k)) env (limbsZeroExtend x)) := by
-            rw [evalShape_limbsZeroExtend]; exact limbsBounded_zeroExtend hpre.1
-          have hNatValEq : limbsToNat w (evalShape (In := Limbs (2 * k)) env (limbsZeroExtend x)) =
-              limbsToNat w (evalShape (In := Limbs (2 * k)) env rhs.sum) := by
-            dsimp only [env] at hSum ⊢
-            simp only [evalShape_limbs] at hSum ⊢
-            rw [evalShape_limbsZeroExtend_vec, limbsToNat_zeroExtend, hSum]
-          have hEq := (limbs_eq_natToLimbs hxExtBd).trans
-            ((congrArg (natToLimbs (2 * k) w) hNatValEq).trans (limbs_eq_natToLimbs hAdd.1).symm)
+          rename_i env hpre _ hq hr _ _ _ hQm hAdd _
+          simp only [limbsMulSpec, limbsAddSpec, rExt, q, r, evalShape_limbsZeroExtend_vec, hq.2, hr.2, mNat, hmNe0, ↓reduceIte] at hQm hAdd
+          have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by simpa [evalShape_limbs] using evalShape_limbsConst env mLimbs
+          rw [hmc] at hQm
+          have hEq := limbs_eq_of_toNat_eq (limbsBounded_zeroExtend hpre.1) hAdd.1
+            ((limbsToNat_zeroExtend w _).trans (hHonest _ _ _ _ hpre.1 hQm.2 hAdd.2.2).2.symm)
+          rw [← evalShape_limbsZeroExtend_vec] at hEq
           simpa [evalShape_limbs] using congrArg Limbs.limbs hEq
         case causal.false | causal.true =>
-          rename_i hpre _ _ _ _ _ _ _ hAdd _
-          exact ⟨limbsZeroExtend_wfBelow (limbs_wfBelow_mono hpre (by omega)),
-            limbs_wfBelow_mono hAdd.1 (by omega)⟩
+          rename_i hAdd _
+          exact ⟨limbsZeroExtend_wfBelow (limbs_wfBelow_mono ‹AllWires.all (Lin.wfBelow _ _) x› (by omega)), limbs_wfBelow_mono hAdd.1 (by omega)⟩
     · tactic =>
-        clear hmulS haddS hrb hlt; split_cmode
+        clear hmulS haddS hrb hlt hHonest; split_cmode
         case sound | complete =>
+          let env := ‹Env F›
           rename_i hrBd hrLt hQm hAdd hCarry0 hEq
-          let env : Env F := ‹Env F›
-          simp only [limbsMulSpec, limbsAddSpec, Lin.eval_zero] at hQm hAdd hCarry0
-          have hSum := hAdd.2.2
-          rw [hCarry0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, evalShape_limbsZeroExtend_vec,
-            limbsToNat_zeroExtend] at hSum
-          have hQm2 : limbsToNat w (evalShape (In := Limbs (2 * k)) env qmProd) =
-              limbsToNat w (evalShape (In := Limbs k) env ⟨qVec⟩) * limbsToNat w mLimbs := by
-            have h := hQm.2
-            have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by
-              simpa only [evalShape_limbs] using evalShape_limbsConst env mLimbs
-            simpa only [env, evalShape_limbs, hmc] using h
+          simp only [limbsMulSpec, limbsAddSpec, Lin.eval_zero, rExt, r, evalShape_limbsZeroExtend_vec] at hQm hAdd hCarry0
+          have hmc : ({ limbs := Vector.map (Lin.eval env) (limbsConst mLimbs).limbs } : Limbs k F) = mLimbs := by simpa [evalShape_limbs] using evalShape_limbsConst env mLimbs
+          rw [hmc] at hQm
+          have hSum := hAdd.2.2; rw [hCarry0, FieldModel.toNat_zero, zero_mul, Nat.add_zero, limbsToNat_zeroExtend] at hSum
           have hEqNat := congrArg (limbsToNat w) hEq
           rw [evalShape_limbsZeroExtend_vec, limbsToNat_zeroExtend] at hEqNat
-          dsimp only [env] at hQm2
-          simp only [evalShape_limbs] at hQm2
-          refine ⟨hrBd, ?_⟩
-          rw [hEqNat, hSum, hQm2, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hrLt]
-        case causal.false | causal.true =>
-          rename_i hr _ _ _ _ _ _ _
-          exact limbs_wfBelow_mono hr (by omega)
+          exact ⟨hrBd, by rw [hEqNat, hSum, hQm.2, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hrLt]⟩
+        case causal.false | causal.true => grind
 
 theorem limbsReduce_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
     (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw) (hmod : 2 ^ (w + cw) ≤ FieldModel.modulus F)
     (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
     (hAddMod : 2 ^ (w + 1) ≤ FieldModel.modulus F) :
     (limbsReduceSpec (F := F) (H := H) w mLimbs).RelocVerified
-      (limbsReduce (F := F) (H := H) (k := k) w cw mLimbs) := by
-  have hw : 2 ^ w ≤ FieldModel.modulus F := by
-    have : 2 ^ w ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (Nat.le_succ w); omega
-  exact limbsReduceWith_relocVerified hw hmBd hmPos
-    (limbsMul_relocVerified hw1 hcw hmod) (limbsAdd_relocVerified hAddMod)
+      (limbsReduce (F := F) (H := H) (k := k) w cw mLimbs) :=
+  limbsReduceWith_relocVerified (Nat.le_trans (Nat.pow_le_pow_right (by omega) (Nat.le_succ w)) hAddMod)
+    hmBd hmPos (limbsMul_relocVerified hw1 hcw hmod) (limbsAdd_relocVerified hAddMod)
+
 /-! ## `limbsAddModWith` / `limbsAddMod` -/
 
 /-- Specification of `limbsAddModWith` / `limbsAddMod`:
@@ -3147,402 +1747,154 @@ theorem limbsReduce_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
 def limbsAddModSpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
     Spec F H (Both (Limbs k) (Limbs k)) (Limbs k) where
   pre ab := limbsBounded w ab.1 ∧ limbsBounded w ab.2
-  advice _ ab :=
-    limbsToNat w ab.1 + limbsToNat w ab.2 < 2 * limbsToNat w mLimbs
+  advice _ ab := limbsToNat w ab.1 + limbsToNat w ab.2 < 2 * limbsToNat w mLimbs
   post ab out :=
-    limbsBounded w out ∧
-    limbsToNat w out = (limbsToNat w ab.1 + limbsToNat w ab.2) % limbsToNat w mLimbs
+    limbsBounded w out ∧ limbsToNat w out = (limbsToNat w ab.1 + limbsToNat w ab.2) % limbsToNat w mLimbs
 
 /-- Convenience lemma: inputs strictly below `mLimbs` satisfy `limbsAddModSpec.advice`. -/
 theorem limbsAddModSpec_advice_of_lt {w k : Nat} {mLimbs a b : Limbs k F} (h : H)
-    (ha : limbsToNat w a < limbsToNat w mLimbs)
-    (hb : limbsToNat w b < limbsToNat w mLimbs) :
+    (ha : limbsToNat w a < limbsToNat w mLimbs) (hb : limbsToNat w b < limbsToNat w mLimbs) :
     (limbsAddModSpec (H := H) w mLimbs).advice h (a, b) := by
-  simp only [limbsAddModSpec]
-  omega
+  simp only [limbsAddModSpec]; omega
 
 private theorem qmLimbs_eval_prop {w k : Nat} (env : Env F) (qBit : Lin F)
-    (mLimbs : Limbs k F) (hmBd : limbsBounded w mLimbs)
-    (hqBool : IsBool (qBit.eval env)) :
+    (mLimbs : Limbs k F) (hmBd : limbsBounded w mLimbs) (hqBool : IsBool (qBit.eval env)) :
     let qm : Limbs k (Lin F) := ⟨mLimbs.limbs.map fun l => .scale l qBit⟩
     limbsBounded w (evalShape (In := Limbs k) env qm) ∧
     limbsToNat w (evalShape (In := Limbs k) env qm) =
       FieldModel.toNat (qBit.eval env) * limbsToNat w mLimbs := by
-  intro qm
-  rcases hqBool with h0 | h1
+  intro qm; rcases hqBool with h0 | h1
   · have heval0 : evalShape (In := Limbs k) env qm = ⟨Vector.replicate k (0 : F)⟩ := by
-      simp only [evalShape_limbs, qm]
-      congr 1; apply Vector.ext; intro i hi
-      simp [h0]
-    have hbd0 : limbsBounded w (evalShape (In := Limbs k) env qm) := by
-      intro i hi
-      rw [heval0]
-      simp [FieldModel.primeField_toNat, Nat.two_pow_pos w]
-    have hval0 : limbsToNat w (evalShape (In := Limbs k) env qm) = 0 := by
-      rw [heval0]
-      have haux : ∀ (m : Nat) (hm : m ≤ k),
-          limbsToNatAux w (Vector.replicate k (0 : F)) m hm = 0 := by
-        intro m
-        induction m with
-        | zero => intro _; rfl
-        | succ m ih =>
-          intro hm
-          simp [limbsToNatAux, FieldModel.primeField_toNat, ih (Nat.le_of_succ_le hm)]
-      exact haux k (Nat.le_refl k)
-    refine ⟨hbd0, ?_⟩
-    rw [hval0, h0, FieldModel.toNat_zero, zero_mul]
+      simp only [evalShape_limbs, qm]; congr 1; ext i hi; simp [h0]
+    have haux : ∀ (m : Nat) (hm : m ≤ k), limbsToNatAux w (Vector.replicate k (0 : F)) m hm = 0 := by
+      intro m; induction m with
+      | zero => intro _; rfl
+      | succ m ih => intro hm; simp [limbsToNatAux, FieldModel.primeField_toNat, ih (Nat.le_of_succ_le hm)]
+    exact ⟨fun i hi => by rw [heval0]; simp [FieldModel.primeField_toNat, Nat.two_pow_pos w],
+      by rw [heval0, limbsToNat, haux k (Nat.le_refl k), h0, FieldModel.toNat_zero, zero_mul]⟩
   · have heval1 : evalShape (In := Limbs k) env qm = mLimbs := by
-      cases mLimbs with
-      | mk v =>
-        simp only [evalShape_limbs, qm]
-        congr 1; apply Vector.ext; intro i hi
-        simp [h1]
-    refine ⟨by rw [heval1]; exact hmBd, ?_⟩
-    rw [heval1, h1, FieldModel.toNat_one, one_mul]
+      cases mLimbs; simp only [evalShape_limbs, qm]; congr 1; ext i hi; simp [h1]
+    exact ⟨heval1 ▸ hmBd, by rw [heval1, h1, FieldModel.toNat_one, one_mul]⟩
+
+private theorem addMod_honest_eq {w k : Nat} {mLimbs a b lSum rSum : Limbs k F} {lCarry rCarry : F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    (hadv : limbsToNat w a + limbsToNat w b < 2 * limbsToNat w mLimbs)
+    (hlBd : limbsBounded w lSum) (hrBd : limbsBounded w rSum)
+    (hlBool : IsBool lCarry) (hrBool : IsBool rCarry)
+    (hL : limbsToNat w lSum + FieldModel.toNat lCarry * (2 ^ w) ^ k = limbsToNat w a + limbsToNat w b)
+    (hR : limbsToNat w rSum + FieldModel.toNat rCarry * (2 ^ w) ^ k =
+      FieldModel.toNat (if limbsToNat w a + limbsToNat w b < limbsToNat w mLimbs then (0 : F) else 1) * limbsToNat w mLimbs +
+        limbsToNat w (natToLimbs (F := F) k w ((limbsToNat w a + limbsToNat w b) % limbsToNat w mLimbs))) :
+    lSum = rSum ∧ lCarry = rCarry := by
+  rw [limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))] at hR
+  have hEq : limbsToNat w lSum + FieldModel.toNat lCarry * (2 ^ w) ^ k =
+      limbsToNat w rSum + FieldModel.toNat rCarry * (2 ^ w) ^ k := by
+    rw [hL, hR]; split_ifs with hlt
+    · simp [Nat.mod_eq_of_lt hlt]
+    · have hdiv1 : (limbsToNat w a + limbsToNat w b) / limbsToNat w mLimbs = 1 := by
+        have h1 := (Nat.le_div_iff_mul_le hmPos).mpr (by omega : 1 * limbsToNat w mLimbs ≤ limbsToNat w a + limbsToNat w b)
+        have h2 := (Nat.div_lt_iff_lt_mul hmPos).mpr (by omega : limbsToNat w a + limbsToNat w b < 2 * limbsToNat w mLimbs)
+        omega
+      have hdm := Nat.div_add_mod (limbsToNat w a + limbsToNat w b) (limbsToNat w mLimbs)
+      rw [hdiv1, Nat.mul_one] at hdm; simp [hdm]
+  have hLlt := limbsToNat_lt hlBd; have hRlt := limbsToNat_lt hrBd
+  have hC : FieldModel.toNat lCarry = FieldModel.toNat rCarry := by
+    rcases hlBool with h1 | h1 <;> rcases hrBool with h2 | h2 <;> simp [h1, h2] at hEq ⊢ <;> omega
+  exact ⟨limbs_eq_of_toNat_eq hlBd hrBd (by rw [hC] at hEq; omega), FieldModel.toNat_injective hC⟩
 
 theorem limbsAddModWith_relocVerified {w k : Nat} {mLimbs : Limbs k F}
-    (hw : 2 ^ w ≤ FieldModel.modulus F)
-    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
     {add' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (LimbsAddOut k (Lin F))}
     (hadd : (limbsAddSpec (F := F) (H := H) w).RelocVerified add') :
     (limbsAddModSpec (F := F) (H := H) w mLimbs).RelocVerified
       (limbsAddModWith w mLimbs add') := by
-  apply cwp_to_relocVerified
-  intro ⟨a, b⟩
-  unfold limbsAddModWith limbsAddModSpec
-  dsimp only
-  have hmAll := limbsBounded_all_eq_true hmBd
-  have hmNe : (limbsToNat w mLimbs != 0) = true := by simp [bne_iff_ne, Nat.ne_of_gt hmPos]
+  apply cwp_to_relocVerified; intro ⟨a, b⟩; unfold limbsAddModWith limbsAddModSpec; dsimp only
+  have hmAll := limbsBoundedBool_eq_true.mpr hmBd
   have hmNe0 : limbsToNat w mLimbs ≠ 0 := Nat.ne_of_gt hmPos
   have haddS := hadd.spec
   have hrb := assertLimbsRange_spec (F := F) (H := H) (k := k) hw
   have hlt := assertLimbsLessThanConst_spec (F := F) (H := H) hw hmBd
   sym =>
     vcgen [haddS, hrb, hlt]
-    · tactic => clear haddS hrb hlt; split_cmode; simp [hmAll, hmNe, hw]
+    · tactic => clear haddS hrb hlt; split_cmode; simp [hmAll, hmNe0, hw]
     · tactic =>
         clear haddS hrb hlt; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _
-          exact genWf_of_limbs₂_map
-            (fun _ av bv => if limbsToNat w av + limbsToNat w bv < limbsToNat w mLimbs then (0 : F) else 1)
+          exact genWf_of_limbs₂_map (fun _ av bv => if limbsToNat w av + limbsToNat w bv < limbsToNat w mLimbs then (0 : F) else 1)
             (limbs_wfBelow_mono hpre.1 (by omega)) (limbs_wfBelow_mono hpre.2 (by omega))
     · tactic =>
         clear haddS hrb hlt; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _ _
-          exact genWf_of_limbs₂_map
-            (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av + limbsToNat w bv) % limbsToNat w mLimbs)).limbs)
+          exact genWf_of_limbs₂_map (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av + limbsToNat w bv) % limbsToNat w mLimbs)).limbs)
             (limbs_wfBelow_mono hpre.1 (by omega)) (limbs_wfBelow_mono hpre.2 (by omega))
+    · tactic => clear haddS hrb hlt; split_cmode; all_goals grind
     · tactic =>
         clear haddS hrb hlt; split_cmode
-        case complete =>
-          rename_i hq _
-          let env : Env F := ‹Env F›
-          rw [hq]
-          by_cases hlt : limbsToNat w (evalShape (In := Limbs k) env a) +
-              limbsToNat w (evalShape (In := Limbs k) env b) < limbsToNat w mLimbs
-          · simp only [env, evalShape_limbs] at hlt
-            simp only [hlt, ↓reduceIte, true_or]
-          · simp only [env, evalShape_limbs] at hlt
-            simp only [hlt, ↓reduceIte, or_true]
-        case causal.true => rename_i hq _; exact hq.1
-    · tactic =>
-        clear haddS hrb hlt; split_cmode
-        case complete =>
-          rename_i hr _
-          simp only [hr.2, hmNe0, ↓reduceIte]
-          exact limbsBounded_natToLimbs hw _
-        case causal.false | causal.true =>
-          rename_i hr _
-          exact limbs_wfBelow_mono hr (by omega)
+        case complete => rename_i hr _; simp [hr.2, limbsBounded_natToLimbs hw]
+        case causal.false | causal.true => grind
     · tactic =>
         clear haddS hrb hlt; split_cmode
         case sound => rename_i hrBd; exact hrBd
         case complete =>
-          rename_i hr _ hrBd
-          refine ⟨hrBd, ?_⟩
-          simp only [hr.2, hmNe0, ↓reduceIte]
-          rw [limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))]
-          exact Nat.mod_lt _ hmPos
-        case causal.false | causal.true =>
-          rename_i hr _ _
-          exact limbs_wfBelow_mono hr (by omega)
+          rename_i hr _ hrBd; refine ⟨hrBd, ?_⟩; simp only [hr.2, hmNe0, ↓reduceIte]
+          rw [limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))]; exact Nat.mod_lt _ hmPos
+        case causal.false | causal.true => grind
+    · tactic => clear haddS hrb hlt; split_cmode; all_goals grind [limbsAddSpec]
     · tactic =>
         clear haddS hrb hlt; split_cmode
-        case sound => rename_i hpre _ _ _ _ _ _; exact hpre
-        case complete => rename_i hpre _ _ _ _ _ _; exact ⟨hpre.1, trivial⟩
-        case causal.false | causal.true =>
-          rename_i hpre _ _ _ _ _ _
-          exact ⟨limbs_wfBelow_mono hpre.1 (by omega), limbs_wfBelow_mono hpre.2 (by omega)⟩
-    · tactic =>
-        clear haddS hrb hlt; split_cmode
-        case sound =>
-          rename_i hqBool hrBd _ _
-          have ⟨hqmBd, _⟩ := qmLimbs_eval_prop _ qBit mLimbs hmBd hqBool
-          exact ⟨hqmBd, hrBd⟩
-        case complete =>
-          rename_i hqBool hrBd _ _
-          have ⟨hqmBd, _⟩ := qmLimbs_eval_prop _ qBit mLimbs hmBd hqBool
-          exact ⟨⟨hqmBd, hrBd⟩, trivial⟩
+        case sound => rename_i hqBool hrBd _ _; exact ⟨(qmLimbs_eval_prop _ qBit mLimbs hmBd hqBool).1, hrBd⟩
+        case complete => rename_i hqBool hrBd _ _; exact ⟨⟨(qmLimbs_eval_prop _ qBit mLimbs hmBd hqBool).1, hrBd⟩, trivial⟩
         case causal.false | causal.true =>
           rename_i hq hr _ _ _ _
-          exact ⟨fun i hi => by simp only [Vector.getElem_map, Lin.wfBelow_scale]; exact hq.mono (by omega),
-            limbs_wfBelow_mono hr (by omega)⟩
+          exact ⟨fun i hi => by simp only [Vector.getElem_map, Lin.wfBelow_scale]; exact hq.mono (by omega), limbs_wfBelow_mono hr (by omega)⟩
     · tactic =>
         clear haddS hrb hlt; split_cmode
         case complete =>
-          rename_i hpre _ hq hr hqBool _ _ hLhs hRhs
-          let env : Env F := ‹Env F›
+          rename_i env hpre _ hq hr hqBool _ _ hLhs hRhs
           simp only [limbsAddSpec] at hLhs hRhs
-          have ⟨_, hqmVal⟩ := qmLimbs_eval_prop env qBit mLimbs hmBd hqBool
-          have hrEval : evalShape (In := Limbs k) env ⟨rVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hr.2, hmNe0, ↓reduceIte]
-          have hrVal : limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs := by
-            rw [hrEval]
-            exact limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))
-          have hQmR_eq : FieldModel.toNat (qBit.eval env) * limbsToNat w mLimbs +
-              limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b) := by
-            dsimp only [env] at hrVal ⊢
-            rw [hq, hrVal]
-            by_cases hlt : limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b) < limbsToNat w mLimbs
-            · simp only [env, evalShape_limbs] at hlt
-              simp [hlt, Nat.mod_eq_of_lt hlt]
-            · have hdiv1 : (limbsToNat w (evalShape (In := Limbs k) env a) +
-                  limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs = 1 := by
-                have h1 : 1 ≤ (limbsToNat w (evalShape (In := Limbs k) env a) +
-                    limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs :=
-                  (Nat.le_div_iff_mul_le hmPos).mpr (by omega)
-                have h2 : (limbsToNat w (evalShape (In := Limbs k) env a) +
-                    limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs < 2 :=
-                  (Nat.div_lt_iff_lt_mul hmPos).mpr (by
-                    have hpre2 := hpre.2
-                    dsimp only [env] at hpre2 ⊢
-                    simp only [evalShape_limbs] at hpre2 ⊢
-                    omega)
-                omega
-              have hdm := Nat.div_add_mod (limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b)) (limbsToNat w mLimbs)
-              rw [hdiv1, Nat.mul_one] at hdm
-              simp only [env, evalShape_limbs] at hlt hdm
-              simp [hlt, hdm]
-          have hBothEq : limbsToNat w (evalShape (In := Limbs k) env lhs.sum) +
-              FieldModel.toNat (lhs.carry.eval env) * (2 ^ w) ^ k =
-              limbsToNat w (evalShape (In := Limbs k) env rhs.sum) +
-              FieldModel.toNat (rhs.carry.eval env) * (2 ^ w) ^ k := by
-            dsimp only [env] at hqmVal hQmR_eq ⊢
-            simp only [evalShape_limbs] at hqmVal hQmR_eq ⊢
-            rw [hLhs.2.2, hRhs.2.2, hqmVal]; exact hQmR_eq.symm
-          have hLhsLt := limbsToNat_lt hLhs.1
-          have hRhsLt := limbsToNat_lt hRhs.1
-          have hCarryNatEq : FieldModel.toNat (lhs.carry.eval env) = FieldModel.toNat (rhs.carry.eval env) := by
-            dsimp only [env] at hBothEq ⊢
-            simp only [evalShape_limbs] at hBothEq
-            rcases hLhs.2.1 with h1 | h1 <;> rcases hRhs.2.1 with h2 | h2 <;> simp [h1, h2] at hBothEq ⊢ <;> omega
-          have hSumNatEq : limbsToNat w (evalShape (In := Limbs k) env lhs.sum) =
-              limbsToNat w (evalShape (In := Limbs k) env rhs.sum) := by rw [hCarryNatEq] at hBothEq; omega
-          have hEq := (limbs_eq_natToLimbs hLhs.1).trans
-            ((congrArg (natToLimbs k w) (by simpa [env, evalShape_limbs] using hSumNatEq)).trans (limbs_eq_natToLimbs hRhs.1).symm)
-          simpa [evalShape_limbs] using congrArg Limbs.limbs hEq
-        case causal.false | causal.true =>
-          rename_i hLhs hRhs
-          exact ⟨limbs_wfBelow_mono hLhs.1 (by omega), limbs_wfBelow_mono hRhs.1 (by omega)⟩
+          have hqm := (qmLimbs_eval_prop env qBit mLimbs hmBd hqBool).2
+          simp only [evalShape_limbs] at hqm
+          have hR := hRhs.2.2; rw [hqm, hq] at hR
+          simp only [hr.2, hmNe0, ↓reduceIte] at hR
+          have heq := (addMod_honest_eq hw hmBd hmPos hpre.2 hLhs.1 hRhs.1 hLhs.2.1 hRhs.2.1 hLhs.2.2 hR).1
+          simpa [evalShape_limbs] using congrArg Limbs.limbs heq
+        case causal.false | causal.true => grind
     · tactic =>
         clear haddS hrb hlt; split_cmode
         case complete =>
-          rename_i hpre _ hq hr hqBool _ _ hLhs hRhs _
-          let env : Env F := ‹Env F›
+          rename_i env hpre _ hq hr hqBool _ _ hLhs hRhs _
           simp only [limbsAddSpec] at hLhs hRhs
-          have ⟨_, hqmVal⟩ := qmLimbs_eval_prop env qBit mLimbs hmBd hqBool
-          have hrEval : evalShape (In := Limbs k) env ⟨rVec⟩ =
-              natToLimbs k w ((limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs) := by
-            simp only [env, evalShape_limbs, hr.2, hmNe0, ↓reduceIte]
-          have hrVal : limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              (limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b)) % limbsToNat w mLimbs := by
-            rw [hrEval]
-            exact limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))
-          have hQmR_eq : FieldModel.toNat (qBit.eval env) * limbsToNat w mLimbs +
-              limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) =
-              limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b) := by
-            dsimp only [env] at hrVal ⊢
-            rw [hq, hrVal]
-            by_cases hlt : limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b) < limbsToNat w mLimbs
-            · simp only [env, evalShape_limbs] at hlt
-              simp [hlt, Nat.mod_eq_of_lt hlt]
-            · have hdiv1 : (limbsToNat w (evalShape (In := Limbs k) env a) +
-                  limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs = 1 := by
-                have h1 : 1 ≤ (limbsToNat w (evalShape (In := Limbs k) env a) +
-                    limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs :=
-                  (Nat.le_div_iff_mul_le hmPos).mpr (by omega)
-                have h2 : (limbsToNat w (evalShape (In := Limbs k) env a) +
-                    limbsToNat w (evalShape (In := Limbs k) env b)) / limbsToNat w mLimbs < 2 :=
-                  (Nat.div_lt_iff_lt_mul hmPos).mpr (by
-                    have hpre2 := hpre.2
-                    dsimp only [env] at hpre2 ⊢
-                    simp only [evalShape_limbs] at hpre2 ⊢
-                    omega)
-                omega
-              have hdm := Nat.div_add_mod (limbsToNat w (evalShape (In := Limbs k) env a) +
-                limbsToNat w (evalShape (In := Limbs k) env b)) (limbsToNat w mLimbs)
-              rw [hdiv1, Nat.mul_one] at hdm
-              simp only [env, evalShape_limbs] at hlt hdm
-              simp [hlt, hdm]
-          have hBothEq : limbsToNat w (evalShape (In := Limbs k) env lhs.sum) +
-              FieldModel.toNat (lhs.carry.eval env) * (2 ^ w) ^ k =
-              limbsToNat w (evalShape (In := Limbs k) env rhs.sum) +
-              FieldModel.toNat (rhs.carry.eval env) * (2 ^ w) ^ k := by
-            dsimp only [env] at hqmVal hQmR_eq ⊢
-            simp only [evalShape_limbs] at hqmVal hQmR_eq ⊢
-            rw [hLhs.2.2, hRhs.2.2, hqmVal]; exact hQmR_eq.symm
-          have hLhsLt := limbsToNat_lt hLhs.1
-          have hRhsLt := limbsToNat_lt hRhs.1
-          have hCarryNatEq : FieldModel.toNat (lhs.carry.eval env) = FieldModel.toNat (rhs.carry.eval env) := by
-            dsimp only [env] at hBothEq ⊢
-            simp only [evalShape_limbs] at hBothEq
-            rcases hLhs.2.1 with h1 | h1 <;> rcases hRhs.2.1 with h2 | h2 <;> simp [h1, h2] at hBothEq ⊢ <;> omega
-          exact FieldModel.toNat_injective hCarryNatEq
-        case causal.true =>
-          rename_i hLhs hRhs _
-          exact ⟨hLhs.2.1, hRhs.2.1⟩
+          have hqm := (qmLimbs_eval_prop env qBit mLimbs hmBd hqBool).2
+          simp only [evalShape_limbs] at hqm
+          have hR := hRhs.2.2; rw [hqm, hq] at hR
+          simp only [hr.2, hmNe0, ↓reduceIte] at hR
+          exact (addMod_honest_eq hw hmBd hmPos hpre.2 hLhs.1 hRhs.1 hLhs.2.1 hRhs.2.1 hLhs.2.2 hR).2
+        case causal.true => rename_i hLhs hRhs _; exact ⟨hLhs.2.1, hRhs.2.1⟩
     · tactic =>
         clear haddS hrb hlt; split_cmode
         case sound | complete =>
+          let env := ‹Env F›
           rename_i hqBool hrBd hrLt hLhs hRhs hSumEq hCarryEq
-          let env : Env F := ‹Env F›
           simp only [limbsAddSpec] at hLhs hRhs
-          have ⟨_, hqmVal⟩ := qmLimbs_eval_prop env qBit mLimbs hmBd hqBool
-          have hSumEqL : evalShape (In := Limbs k) env lhs.sum = evalShape (In := Limbs k) env rhs.sum := by
-            simp only [evalShape_limbs]; congr 1
-          refine ⟨hrBd, ?_⟩
-          have hAddEq : limbsToNat w (evalShape (In := Limbs k) env a) +
-              limbsToNat w (evalShape (In := Limbs k) env b) =
+          have hqm := (qmLimbs_eval_prop env qBit mLimbs hmBd hqBool).2
+          simp only [evalShape_limbs] at hqm
+          have hAddEq : limbsToNat w ({ limbs := Vector.map (Lin.eval env) a.limbs } : Limbs k F) +
+                limbsToNat w ({ limbs := Vector.map (Lin.eval env) b.limbs } : Limbs k F) =
               FieldModel.toNat (qBit.eval env) * limbsToNat w mLimbs +
-              limbsToNat w (evalShape (In := Limbs k) env ⟨rVec⟩) := by
-            dsimp only [env] at hqmVal hSumEqL ⊢
-            simp only [evalShape_limbs] at hqmVal hSumEqL ⊢
-            rw [← hLhs.2.2, hSumEqL, hCarryEq, hRhs.2.2, hqmVal]
-          dsimp only [env] at hAddEq
-          simp only [evalShape_limbs] at hAddEq
-          rw [hAddEq, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hrLt]
-        case causal.false | causal.true =>
-          rename_i hr _ _ _ _ _ _ _
-          exact limbs_wfBelow_mono hr (by omega)
-
-theorem limbsAddModWith_causal (w : Nat) {k : Nat} (mLimbs : Limbs k F)
-    {add' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (LimbsAddOut k (Lin F))}
-    (hadd : GadgetCausal (In := Both (Limbs k) (Limbs k)) (Out := LimbsAddOut k) add') :
-    GadgetCausal (In := Both (Limbs k) (Limbs k)) (Out := Limbs k)
-      (limbsAddModWith w mLimbs add') := by
-  let Sfalse : Spec F H (Both (Limbs k) (Limbs k)) (Limbs k) :=
-    { pre _ := False, post _ _ := True }
-  have hv : Sfalse.Verified (limbsAddModWith w mLimbs add') := by
-    have hVadd : (Spec.mk (F := F) (H := H) (In := Both (Limbs k) (Limbs k))
-        (Out := LimbsAddOut k) (fun _ => False) (fun _ _ => True) (fun _ _ => True)).Verified add' :=
-      ⟨⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩, hadd⟩
-    have hVrng : (Spec.mk (F := F) (H := H) (In := Limbs k) (Out := UnitShape)
-        (fun _ => False) (fun _ _ => True) (fun _ _ => True)).Verified (assertLimbsRange w) :=
-      ⟨⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩, assertLimbsRange_causal w⟩
-    have hVlt : (Spec.mk (F := F) (H := H) (In := Limbs k) (Out := UnitShape)
-        (fun _ => False) (fun _ _ => True) (fun _ _ => True)).Verified (assertLimbsLessThanConst w mLimbs) :=
-      ⟨⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩, assertLimbsLessThanConst_causal w mLimbs⟩
-    have hVeq (a b : Limbs k (Lin F))
-        (post : Unit → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
-        Std.WP.Triple (assertLimbsEq a b) _ post eposts :=
-      (assertLimbsEq_relocVerified (F := F) (H := H) (k := k)).spec (a, b) post eposts
-    apply cwp_to_verified
-    intro ⟨a, b⟩
-    unfold limbsAddModWith Sfalse
-    dsimp only
-    have hAdd := hVadd.spec
-    have hRng := hVrng.spec
-    have hLt := hVlt.spec
-    sym =>
-      vcgen [hAdd, hRng, hLt, hVeq]
-      · tactic => clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode; grind
-      · tactic =>
-          clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hpre _
-            exact genWf_of_limbs₂_map
-              (fun _ av bv => if limbsToNat w av + limbsToNat w bv < limbsToNat w mLimbs then (0 : F) else 1)
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2 i hi).mono (by omega)))
-      · tactic =>
-          clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hpre _ _
-            exact genWf_of_limbs₂_map
-              (fun _ av bv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av + limbsToNat w bv) % limbsToNat w mLimbs)).limbs)
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2 i hi).mono (by omega)))
-      · tactic => clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode; all_goals grind
-      · tactic =>
-          clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hr _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hr i hi).mono (by omega))⟩
-      · tactic =>
-          clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hr _ _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hr i hi).mono (by omega))⟩
-      · tactic =>
-          clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hpre _ _ _ _ _ _
-            exact ⟨rfl, fun i hi => (hpre.2.1 i hi).mono (by omega), fun i hi => (hpre.2.2 i hi).mono (by omega)⟩
-      · tactic =>
-          clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hq hr _ _ _ _
-            refine ⟨rfl, fun i hi => ?_, fun i hi => (Lin.wfBelow_false _ _).mp ((hr i hi).mono (by omega))⟩
-            simp only [Vector.getElem_map]
-            exact (Lin.wfBelow_false _ _).mp (hq.mono (by omega))
-      · tactic =>
-          clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hLhs hRhs
-            exact ⟨fun i hi => (Lin.wfBelow_false _ _).mpr ((hLhs.2.1 i hi).mono (by omega)),
-              fun i hi => (Lin.wfBelow_false _ _).mpr ((hRhs.2.1 i hi).mono (by omega))⟩
-      · tactic => clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode; all_goals grind
-      · tactic =>
-          clear hAdd hRng hLt hVeq hVadd hVrng hVlt; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hr _ _ _ _ _ _ _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hr i hi).mono (by omega))⟩
-  exact hv.causal
+                limbsToNat w ({ limbs := Vector.map (Lin.eval env) rVec } : Limbs k F) := by
+            rw [← hLhs.2.2, hSumEq, hCarryEq, hRhs.2.2, hqm]
+          exact ⟨hrBd, by rw [hAddEq, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hrLt]⟩
+        case causal.false | causal.true => grind
 
 theorem limbsAddMod_relocVerified {w k : Nat} {mLimbs : Limbs k F}
     (hAddMod : 2 ^ (w + 1) ≤ FieldModel.modulus F)
     (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs) :
     (limbsAddModSpec (F := F) (H := H) w mLimbs).RelocVerified
-      (limbsAddMod (F := F) (H := H) (k := k) w mLimbs) := by
-  have hw : 2 ^ w ≤ FieldModel.modulus F := by
-    have : 2 ^ w ≤ 2 ^ (w + 1) := Nat.pow_le_pow_right (by omega) (Nat.le_succ w); omega
-  exact limbsAddModWith_relocVerified hw hmBd hmPos (limbsAdd_relocVerified hAddMod)
-theorem limbsAddMod_causal (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
-    GadgetCausal (F := F) (H := H) (In := Both (Limbs k) (Limbs k)) (Out := Limbs k)
-      (limbsAddMod w mLimbs) :=
-  limbsAddModWith_causal w mLimbs (limbsAdd_causal w)
+      (limbsAddMod (F := F) (H := H) (k := k) w mLimbs) :=
+  limbsAddModWith_relocVerified (Nat.le_trans (Nat.pow_le_pow_right (by omega) (Nat.le_succ w)) hAddMod)
+    hmBd hmPos (limbsAdd_relocVerified hAddMod)
 
 /-! ## `limbsMulAddModWith` / `limbsMulAddMod` -/
 
@@ -3557,22 +1909,17 @@ def limbsMulAddModSpec (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
       2 * limbsToNat w mLimbs
   post inp out :=
     limbsBounded w out ∧
-    limbsToNat w out =
-      (limbsToNat w inp.1 + limbsToNat w inp.2.1 * limbsToNat w inp.2.2) % limbsToNat w mLimbs
+    limbsToNat w out = (limbsToNat w inp.1 + limbsToNat w inp.2.1 * limbsToNat w inp.2.2) % limbsToNat w mLimbs
 
 /-- Convenience lemma: if `x₁ < m`, `r < m` (e.g. a 128-bit challenge), and `x₂` is `w`-bounded,
 then `(x₁, r, x₂)` satisfies `limbsMulAddModSpec.advice`. -/
 theorem limbsMulAddMod_advice_of_lt {w k : Nat} {mLimbs x₁ r x₂ : Limbs k F} (h : H)
     (hmPos : 0 < limbsToNat w mLimbs)
-    (hx1 : limbsToNat w x₁ < limbsToNat w mLimbs)
-    (hr : limbsToNat w r < limbsToNat w mLimbs)
+    (hx1 : limbsToNat w x₁ < limbsToNat w mLimbs) (hr : limbsToNat w r < limbsToNat w mLimbs)
     (hx2 : limbsBounded w x₂) :
-    (limbsMulAddModSpec (H := H) w mLimbs).advice h (x₁, r, x₂) := by
-  simp only [limbsMulAddModSpec]
-  refine ⟨mul_div_lt_of_lt_mod hr (limbsToNat_lt hx2) hmPos, ?_⟩
-  have hmod : (limbsToNat w r * limbsToNat w x₂) % limbsToNat w mLimbs < limbsToNat w mLimbs :=
-    Nat.mod_lt _ hmPos
-  omega
+    (limbsMulAddModSpec (H := H) w mLimbs).advice h (x₁, r, x₂) :=
+  ⟨mul_div_lt_of_lt_mod hr (limbsToNat_lt hx2) hmPos,
+   by dsimp only [limbsMulAddModSpec]; have := Nat.mod_lt (limbsToNat w r * limbsToNat w x₂) hmPos; omega⟩
 
 theorem limbsMulAddModWith_relocVerified {w k : Nat} {mLimbs : Limbs k F}
     {mulMod' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (LimbsMulModOut k (Lin F))}
@@ -3581,57 +1928,14 @@ theorem limbsMulAddModWith_relocVerified {w k : Nat} {mLimbs : Limbs k F}
     (haddMod : (limbsAddModSpec (F := F) (H := H) w mLimbs).RelocVerified addMod') :
     (limbsMulAddModSpec (F := F) (H := H) w mLimbs).RelocVerified
       (fun inp => limbsMulAddModWith mulMod' addMod' inp.1 inp.2.1 inp.2.2) := by
-  apply cwp_to_relocVerified
-  intro ⟨x₁, r, x₂⟩
-  unfold limbsMulAddModWith limbsMulAddModSpec
-  dsimp only
-  have hmS := hmulMod.spec
-  have haS := haddMod.spec
+  apply cwp_to_relocVerified; intro ⟨x₁, r, x₂⟩
+  unfold limbsMulAddModWith limbsMulAddModSpec; dsimp only
+  have hmS := hmulMod.spec; have haS := haddMod.spec
   sym =>
     vcgen [hmS, haS]
-    · tactic =>
-        clear hmS haS
-        split_cmode
-        case sound => rename_i hpre; exact ⟨hpre.2.1, hpre.2.2⟩
-        case complete => rename_i hpre; exact ⟨⟨hpre.1.2.1, hpre.1.2.2⟩, hpre.2.1⟩
-        case causal.false | causal.true => rename_i hpre; exact ⟨hpre.2.1, hpre.2.2⟩
-    · tactic =>
-        clear hmS haS
-        split_cmode
-        case sound =>
-          rename_i hpre hmul
-          simp only [limbsMulModSpec] at hmul
-          exact ⟨hpre.1, hmul.2.1⟩
-        case complete =>
-          rename_i hpre hmul
-          simp only [limbsMulModSpec] at hmul
-          exact ⟨⟨hpre.1.1, hmul.2.1⟩, by simpa [limbsAddModSpec, hmul.2.2.1] using hpre.2.2⟩
-        case causal.false | causal.true =>
-          rename_i hpre hmul
-          exact ⟨limbs_wfBelow_mono hpre.1 (by omega), hmul.2⟩
-    · tactic =>
-        clear hmS haS
-        split_cmode
-        case sound | complete =>
-          rename_i _ hmul hadd
-          simp only [limbsMulModSpec, limbsAddModSpec] at hmul hadd
-          exact ⟨hadd.1, by rw [hadd.2, hmul.2.2.1, Nat.add_mod_mod]⟩
-        case causal.false | causal.true => exact ‹_›
-
-omit [FieldModel F] in
-theorem limbsMulAddModWith_causal {k : Nat}
-    {mulMod' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (LimbsMulModOut k (Lin F))}
-    {addMod' : Both (Limbs k) (Limbs k) (Lin F) → Circuit F H (Limbs k (Lin F))}
-    (hmulMod : GadgetCausal (In := Both (Limbs k) (Limbs k)) (Out := LimbsMulModOut k) mulMod')
-    (haddMod : GadgetCausal (In := Both (Limbs k) (Limbs k)) (Out := Limbs k) addMod') :
-    GadgetCausal (In := Triple (Limbs k) (Limbs k) (Limbs k)) (Out := Limbs k)
-      (fun inp => limbsMulAddModWith mulMod' addMod' inp.1 inp.2.1 inp.2.2) := by
-  intro n inp hinp
-  simp only [limbsMulAddModWith, allWires_both, opsCausal_scope, output_scope, size_scope] at hinp ⊢
-  refine causal_bind (P := fun m out => AllWires.all (Lin.auxBelow m) out)
-    (Q := fun m out => AllWires.all (Lin.auxBelow m) out)
-    (hmulMod n (inp.2.1, inp.2.2) ⟨hinp.2.1, hinp.2.2⟩) fun m1 prod hm01 hprod => ?_
-  exact haddMod m1 (inp.1, prod.rem) ⟨fun i hi => (hinp.1 i hi).mono hm01, hprod.2⟩
+    all_goals tactic =>
+      clear hmS haS; split_cmode
+      all_goals grind [limbsMulModSpec, limbsAddModSpec, Nat.add_mod_mod]
 
 theorem limbsMulAddMod_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
     (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw) (hmod : 2 ^ (w + cw) ≤ FieldModel.modulus F)
@@ -3642,10 +1946,6 @@ theorem limbsMulAddMod_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
   limbsMulAddModWith_relocVerified
     (limbsMulMod_relocVerified hw1 hcw hmod hmBd hmPos hAddMod)
     (limbsAddMod_relocVerified hAddMod hmBd hmPos)
-theorem limbsMulAddMod_causal (w cw : Nat) {k : Nat} (mLimbs : Limbs k F) :
-    GadgetCausal (F := F) (H := H) (In := Triple (Limbs k) (Limbs k) (Limbs k)) (Out := Limbs k)
-      (fun inp => limbsMulAddMod w cw mLimbs inp.1 inp.2.1 inp.2.2) :=
-  limbsMulAddModWith_causal (limbsMulMod_causal w cw mLimbs) (limbsAddMod_causal w mLimbs)
 
 /-! ## `assertLimbsCanonicalFast` (shared-bit canonical check) -/
 
@@ -3662,26 +1962,13 @@ private theorem bitsPrefixNat_flattenLimbBits_step {k w : Nat}
   | 0, _ => by simp [bitsPrefixNat]
   | j + 1, hj => by
     have ih := bitsPrefixNat_flattenLimbBits_step limbBits m hm j (Nat.le_of_succ_le hj)
-    have hlt_kw : m * w + j < k * w := by
-      calc m * w + j < m * w + w := Nat.add_lt_add_left hj _
-        _ = (m + 1) * w := by rw [Nat.succ_mul]
-        _ ≤ k * w := Nat.mul_le_mul_right w hm
+    have hlt_kw : m * w + j < k * w := limbSlice_idx_lt hm hj
     have hwPos : 0 < w := by omega
-    have hdiv : (m * w + j) / w = m := by
-      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hwPos, Nat.div_eq_of_lt hj, Nat.zero_add]
-    have hmod : (m * w + j) % w = j := by
-      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hj]
-    have hjlt : j < w := hj
+    have hdiv : (m * w + j) / w = m := by rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hwPos, Nat.div_eq_of_lt hj, Nat.zero_add]
+    have hmod : (m * w + j) % w = j := by rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hj]
     have hget : (flattenLimbBits limbBits).getD (m * w + j) 0 = limbBits[m].getD j 0 := by
-      have h1 : (flattenLimbBits limbBits).getD (m * w + j) 0 = (flattenLimbBits limbBits)[m * w + j] := by
-        simp [Vector.getD, Array.getD, hlt_kw]
-      have h2 : limbBits[m].getD j 0 = limbBits[m][j] := by
-        simp [Vector.getD, Array.getD, hjlt]
-      rw [h1, h2]
-      simp [flattenLimbBits, hdiv, hmod]
-    have hstep : m * w + (j + 1) = (m * w + j) + 1 := by omega
-    rw [hstep, bitsPrefixNat, bitsPrefixNat, ih, hget, Nat.pow_add, Nat.pow_mul]
-    ring
+      simp [Vector.getD, Array.getD, hlt_kw, show j < w by omega, flattenLimbBits, hdiv, hmod]
+    rw [show m * w + (j + 1) = (m * w + j) + 1 by omega, bitsPrefixNat, bitsPrefixNat, ih, hget, Nat.pow_add, Nat.pow_mul]; ring
 
 private theorem bitsPrefixNat_flattenLimbBits_limbs {k w : Nat}
     (limbBits : Vector (Vector F w) k) (x : Limbs k F)
@@ -3690,232 +1977,100 @@ private theorem bitsPrefixNat_flattenLimbBits_limbs {k w : Nat}
       bitsPrefixNat (flattenLimbBits limbBits) (m * w) = limbsToNatAux w x.limbs m hm
   | 0, _ => by simp [bitsPrefixNat, limbsToNatAux]
   | m + 1, hm => by
-    have hmul : (m + 1) * w = m * w + w := Nat.succ_mul m w
-    rw [hmul, bitsPrefixNat_flattenLimbBits_step limbBits m hm w (Nat.le_refl w),
-        bitsPrefixNat_flattenLimbBits_limbs limbBits x hx m (Nat.le_of_succ_le hm)]
-    simp only [limbsToNatAux, FieldModel.primeField_toNat]
-    have hbm : bitsPrefixNat limbBits[m] w = FieldModel.toNat x.limbs[m] := hx m hm
-    rw [hbm]
-
-private theorem bitsToNat_flattenLimbBits {k w : Nat}
-    (limbBits : Vector (Vector F w) k) (x : Limbs k F)
-    (hx : ∀ i (hi : i < k), bitsToNat limbBits[i] = FieldModel.toNat x.limbs[i]) :
-    bitsToNat (flattenLimbBits limbBits) = limbsToNat w x :=
-  bitsPrefixNat_flattenLimbBits_limbs limbBits x hx k (Nat.le_refl k)
+    rw [Nat.succ_mul, bitsPrefixNat_flattenLimbBits_step limbBits m hm w (Nat.le_refl w),
+      bitsPrefixNat_flattenLimbBits_limbs limbBits x hx m (Nat.le_of_succ_le hm)]
+    simp only [limbsToNatAux, FieldModel.primeField_toNat]; rw [show bitsPrefixNat limbBits[m] w = FieldModel.toNat x.limbs[m] from hx m hm]
 
 private theorem flattenLimbBits_map {α β : Type} {k w : Nat} (f : α → β)
     (limbBits : Vector (Vector α w) k) :
     (flattenLimbBits limbBits).map f = flattenLimbBits (limbBits.map (Vector.map f)) := by
-  ext i hi
-  simp [flattenLimbBits]
+  ext i hi; simp [flattenLimbBits]
+
+private theorem mapVec_toBits_triple {w k : Nat} (hw : 2 ^ w ≤ FieldModel.modulus F)
+    (x : Limbs k (Lin F)) (post : Vector (Vector (Lin F) w) k → CMode F H → Nat → Prop)
+    (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (Circuit.mapVec x.limbs (toBits (H := H) w))
+      (fun mode n =>
+        (match mode with
+          | .sound _ => True
+          | .complete _ env => limbsBounded w (evalShape (In := Limbs k) env x)
+          | .causal noPub => AllWires.all (Lin.wfBelow noPub n) x) ∧
+        ∀ ys m, n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                (∀ j : Fin (k * w), IsBool (((flattenLimbBits ys).map (Lin.eval env))[j])) ∧
+                limbsBounded w (evalShape (In := Limbs k) env x) ∧
+                bitsToNat ((flattenLimbBits ys).map (Lin.eval env)) =
+                  limbsToNat w (evalShape (In := Limbs k) env x)
+            | .causal noPub => ∀ j (hj : j < k * w), (flattenLimbBits ys)[j].wfBelow noPub m) →
+          post ys mode m)
+      post eposts := by
+  constructor; intro mode n ⟨hpre, hcont⟩
+  let Inv : Nat → List (Vector (Lin F) w) → CMode F H → Nat → Prop := fun i acc mode' cur =>
+    mode' = mode ∧ n ≤ cur ∧ ∃ hlen : acc.length = i,
+    match mode with
+    | .sound env | .complete _ env =>
+        ∀ j (hj : j < i) (hjk : j < k),
+          (∀ b : Fin w, IsBool (((acc[j]'(hlen ▸ hj)).map (Lin.eval env))[b])) ∧
+          bitsToNat ((acc[j]'(hlen ▸ hj)).map (Lin.eval env)) = FieldModel.toNat (x.limbs[j].eval env) ∧
+          FieldModel.toNat (x.limbs[j].eval env) < 2 ^ w
+    | .causal noPub => ∀ j (hj : j < i) b (hb : b < w), (acc[j]'(hlen ▸ hj))[b].wfBelow noPub cur
+  refine (mapVec_spec x.limbs (toBits (H := H) w) Inv post eposts (fun i hi acc hlen => by
+    refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ((toBits_relocVerified_canonical w hw).spec x.limbs[i] _ eposts) ?_)
+    intro mode' cur hInv; rcases hInv with ⟨rfl, hnc, _, hdone⟩
+    refine ⟨by cases mode' with
+      | sound _ => trivial
+      | complete _ _ => exact ⟨trivial, by simpa [toBitsCanonicalSpec, limbsBounded, evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using hpre i hi⟩
+      | causal _ => exact (hpre i hi).mono hnc,
+      fun y cur' hcc' hy => ⟨rfl, Nat.le_trans hnc hcc', by simp [hlen], by
+        cases mode' with
+        | sound _ | complete _ _ =>
+            simp only [toBitsCanonicalSpec] at hy; intro j hj hjk
+            by_cases hji : j < i
+            · simpa [List.getElem_append_left (by omega : j < acc.length)] using hdone j hji hjk
+            · have : j = i := by omega
+              subst this; simp only [List.getElem_append_right (by omega : acc.length ≤ j), hlen, Nat.sub_self, List.getElem_cons_zero]
+              exact ⟨fun b => by simpa [Vector.getElem_map] using hy.1 b, hy.2.2.1, hy.2.1⟩
+        | causal _ =>
+            intro j hj b hb; by_cases hji : j < i
+            · simpa [List.getElem_append_left (by omega : j < acc.length)] using (hdone j hji b hb).mono hcc'
+            · have : j = i := by omega
+              subst this; simpa [List.getElem_append_right (by omega : acc.length ≤ j), hlen] using hy b hb⟩⟩)
+    (fun ys mode' cur hInv => by
+      rcases hInv with ⟨rfl, hnc, _, hdone⟩
+      exact hcont ys cur hnc (by
+        cases mode' with
+        | sound env | complete _ env =>
+            have hEach : ∀ i (hi : i < k), (∀ b : Fin w, IsBool ((ys[i].map (Lin.eval env))[b])) ∧
+                bitsToNat (ys[i].map (Lin.eval env)) = FieldModel.toNat (x.limbs[i].eval env) ∧
+                FieldModel.toNat (x.limbs[i].eval env) < 2 ^ w := fun i hi => by simpa using hdone i hi hi
+            refine ⟨fun j => by
+              have hwPos : 0 < w := by rcases Nat.eq_zero_or_pos w with rfl | hp; exact absurd j.isLt (by simp); exact hp
+              simpa [flattenLimbBits] using (hEach (j.val / w) (Nat.div_lt_of_lt_mul (Nat.mul_comm k w ▸ j.isLt))).1 ⟨j.val % w, Nat.mod_lt j.val hwPos⟩,
+              fun i hi => by simpa [evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using (hEach i hi).2.2,
+              by rw [flattenLimbBits_map, bitsToNat, bitsPrefixNat_flattenLimbBits_limbs (ys.map (Vector.map (Lin.eval env)))
+                (evalShape (In := Limbs k) env x) (fun i hi => by simpa [evalShape_limbs] using (hEach i hi).2.1) k (Nat.le_refl k)]; rfl⟩
+        | causal _ =>
+            intro j hj
+            have hwPos : 0 < w := by rcases Nat.eq_zero_or_pos w with rfl | hp; omega; exact hp
+            simpa [flattenLimbBits, Vector.getElem_ofFn] using hdone (j / w) (Nat.div_lt_of_lt_mul (Nat.mul_comm k w ▸ hj)) (j % w) (Nat.mod_lt j hwPos)))).le_wp mode n ⟨rfl, Nat.le_refl n, rfl, by cases mode <;> simp⟩
 
 theorem assertLimbsCanonicalFast_relocVerified {w k : Nat} {mLimbs : Limbs k F}
     (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
     (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).RelocVerified
       (assertLimbsCanonicalFast w mLimbs) := by
-  apply cwp_to_assert_relocVerified
-  intro x
+  apply cwp_to_assert_relocVerified; intro x
   unfold assertLimbsCanonicalFast assertLimbsCanonicalSpec
-  have hmBool : limbsBoundedBool w mLimbs = true := limbsBoundedBool_eq_true.mpr hmBd
   have hguard : (limbsBoundedBool w mLimbs && decide (2 ^ w ≤ FieldModel.modulus F)) = true := by
-    simp [hmBool, hw]
-  let Inv : Nat → List (Vector (Lin F) w) → CMode F H → Nat → Prop := fun i acc mode cur =>
-    ∃ hlen : acc.length = i,
-    match mode with
-    | .sound env =>
-        ∀ (j : Nat) (hj : j < i) (hjk : j < k),
-          (∀ b : Fin w, IsBool (((acc[j]'(hlen ▸ hj)).map (Lin.eval env))[b])) ∧
-          bitsToNat ((acc[j]'(hlen ▸ hj)).map (Lin.eval env)) = FieldModel.toNat (x.limbs[j].eval env) ∧
-          FieldModel.toNat (x.limbs[j].eval env) < 2 ^ w
-    | .complete _ env =>
-        (limbsBounded w (evalShape (In := Limbs k) env x) ∧
-          limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs) ∧
-        ∀ (j : Nat) (hj : j < i) (hjk : j < k),
-          (∀ b : Fin w, IsBool (((acc[j]'(hlen ▸ hj)).map (Lin.eval env))[b])) ∧
-          bitsToNat ((acc[j]'(hlen ▸ hj)).map (Lin.eval env)) = FieldModel.toNat (x.limbs[j].eval env) ∧
-          FieldModel.toNat (x.limbs[j].eval env) < 2 ^ w
-    | .causal noPub =>
-        AllWires.all (Lin.wfBelow noPub cur) x ∧
-        ∀ (j : Nat) (hj : j < i) (b : Nat) (hb : b < w), (acc[j]'(hlen ▸ hj))[b].wfBelow noPub cur
-  have hstep : ∀ (i : Nat) (hi : i < k) (acc : List (Vector (Lin F) w)),
-      acc.length = i →
-      Std.WP.Triple (toBits (H := H) w x.limbs[i])
-        (Inv i acc) (fun y => Inv (i + 1) (acc ++ [y])) Std.WP.EStackEnd.mk := by
-    intro i hi acc hlen
-    have htb := (toBits_relocVerified_canonical (F := F) (H := H) w hw).spec x.limbs[i]
-    sym =>
-      vcgen [htb]
-      · tactic =>
-          clear htb
-          split_cmode
-          case sound => trivial
-          case complete =>
-            rename_i hinv
-            exact ⟨trivial, by simpa [toBitsCanonicalSpec, limbsBounded, evalShape_limbs,
-              Vector.getElem_map, FieldModel.primeField_toNat] using hinv.2.1.1 i hi⟩
-          case causal.false | causal.true => rename_i hinv; exact hinv.2.1 i hi
-      · tactic =>
-          clear htb
-          split_cmode
-          case sound =>
-            rename_i hinv hy
-            simp only [toBitsCanonicalSpec] at hy
-            refine ⟨by simp [hlen], fun j hj hjk => ?_⟩
-            by_cases hji : j < i
-            · simpa [List.getElem_append_left (by omega : j < acc.length)] using hinv.2 j hji hjk
-            · have hjeq : j = i := by omega
-              subst hjeq
-              simp only [List.getElem_append_right (by omega : acc.length ≤ j), hlen, Nat.sub_self,
-                List.getElem_cons_zero]
-              exact ⟨fun b => by simpa [Vector.getElem_map] using hy.1 b, hy.2.2.1, hy.2.1⟩
-          case complete =>
-            rename_i hinv hy
-            simp only [toBitsCanonicalSpec] at hy
-            refine ⟨by simp [hlen], hinv.2.1, fun j hj hjk => ?_⟩
-            by_cases hji : j < i
-            · simpa [List.getElem_append_left (by omega : j < acc.length)] using hinv.2.2 j hji hjk
-            · have hjeq : j = i := by omega
-              subst hjeq
-              simp only [List.getElem_append_right (by omega : acc.length ≤ j), hlen, Nat.sub_self,
-                List.getElem_cons_zero]
-              exact ⟨fun b => by simpa [Vector.getElem_map] using hy.1 b, hy.2.2.1, hy.2.1⟩
-          case causal.false | causal.true =>
-            rename_i hinv hy
-            refine ⟨by simp [hlen], limbs_wfBelow_mono hinv.2.1 (by omega), fun j hj b hb => ?_⟩
-            by_cases hji : j < i
-            · simpa [List.getElem_append_left (by omega : j < acc.length)] using
-                (hinv.2.2 j hji b hb).mono (by omega)
-            · have hjeq : j = i := by omega
-              subst hjeq
-              simpa [List.getElem_append_right (by omega : acc.length ≤ j), hlen] using hy b hb
-  have hmap := mapVec_spec x.limbs (toBits (H := H) w) Inv
-    (fun ys mode cur =>
-      match mode with
-      | .sound env | .complete _ env =>
-          (∀ j : Fin (k * w), IsBool (((flattenLimbBits ys).map (Lin.eval env))[j])) ∧
-          limbsBounded w (evalShape (In := Limbs k) env x) ∧
-          bitsToNat ((flattenLimbBits ys).map (Lin.eval env)) =
-            limbsToNat w (evalShape (In := Limbs k) env x) ∧
-          (match mode with
-            | .complete _ _ => limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
-            | _ => True)
-      | .causal noPub =>
-          ∀ (j : Nat) (hj : j < k * w), (flattenLimbBits ys)[j].wfBelow noPub cur)
-    Std.WP.EStackEnd.mk hstep
-    (fun ys mode cur hinv => by
-      cases mode with
-      | sound env =>
-          have hEach : ∀ i (hi : i < k),
-              (∀ b : Fin w, IsBool ((ys[i].map (Lin.eval env))[b])) ∧
-              bitsToNat (ys[i].map (Lin.eval env)) = FieldModel.toNat (x.limbs[i].eval env) ∧
-              FieldModel.toNat (x.limbs[i].eval env) < 2 ^ w := fun i hi => by
-            simpa using hinv.2 i hi hi
-          refine ⟨fun j => ?_, fun i hi => by simpa [evalShape_limbs, Vector.getElem_map, FieldModel.primeField_toNat] using (hEach i hi).2.2, ?_, trivial⟩
-          · simp only [flattenLimbBits]
-            have hwPos : 0 < w := by
-              rcases Nat.eq_zero_or_pos w with rfl | hp
-              · exact absurd j.isLt (by simp)
-              · exact hp
-            simpa using (hEach (j.val / w) (Nat.div_lt_of_lt_mul (Nat.mul_comm k w ▸ j.isLt))).1 ⟨j.val % w, Nat.mod_lt j.val hwPos⟩
-          · rw [flattenLimbBits_map, bitsToNat_flattenLimbBits (ys.map (Vector.map (Lin.eval env)))
-              (evalShape (In := Limbs k) env x) (fun i hi => by simpa [evalShape_limbs] using (hEach i hi).2.1)]
-      | complete _ env =>
-          have hEach : ∀ i (hi : i < k),
-              (∀ b : Fin w, IsBool ((ys[i].map (Lin.eval env))[b])) ∧
-              bitsToNat (ys[i].map (Lin.eval env)) = FieldModel.toNat (x.limbs[i].eval env) ∧
-              FieldModel.toNat (x.limbs[i].eval env) < 2 ^ w := fun i hi => by
-            simpa using hinv.2.2 i hi hi
-          refine ⟨fun j => ?_, hinv.2.1.1, ?_, hinv.2.1.2⟩
-          · simp only [flattenLimbBits]
-            have hwPos : 0 < w := by
-              rcases Nat.eq_zero_or_pos w with rfl | hp
-              · exact absurd j.isLt (by simp)
-              · exact hp
-            simpa using (hEach (j.val / w) (Nat.div_lt_of_lt_mul (Nat.mul_comm k w ▸ j.isLt))).1 ⟨j.val % w, Nat.mod_lt j.val hwPos⟩
-          · rw [flattenLimbBits_map, bitsToNat_flattenLimbBits (ys.map (Vector.map (Lin.eval env)))
-              (evalShape (In := Limbs k) env x) (fun i hi => by simpa [evalShape_limbs] using (hEach i hi).2.1)]
-      | causal noPub =>
-          intro j hj
-          simp only [flattenLimbBits, Vector.getElem_ofFn]
-          have hwPos : 0 < w := by
-            rcases Nat.eq_zero_or_pos w with rfl | hp
-            · omega
-            · exact hp
-          simpa using hinv.2.2 (j / w) (Nat.div_lt_of_lt_mul (Nat.mul_comm k w ▸ hj)) (j % w) (Nat.mod_lt j hwPos))
-  have hbody : Std.WP.Triple
-      (do
-        let limbBits ← Circuit.mapVec x.limbs (toBits (H := H) w)
-        assertLessThanConstFast (H := H) (k * w) (limbsToNat w mLimbs) (flattenLimbBits limbBits))
-      (Inv 0 [])
-      (fun _ mode _ =>
-        match mode with
-        | .sound env | .complete _ env =>
-            limbsBounded w (evalShape (In := Limbs k) env x) ∧
-            limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
-        | .causal _ => True)
-      Std.WP.EStackEnd.mk := by
-    refine Std.WP.Triple.intro (fun mode n hinv => ?_)
-    rw [wp_circuit_eq]
-    apply cwp_bind_le
-    refine cwp_monotone _ (fun ys mode' m hys => ?_) mode n (by
-      have hm := hmap.le_wp mode n hinv
-      rwa [wp_circuit_eq] at hm)
-    have hlt := (assertLessThanConstFast_relocVerified (F := F) (H := H) (k * w)
-      (limbsToNat w mLimbs)).spec (flattenLimbBits ys)
-      (fun _ mode _ =>
-        match mode with
-        | .sound env | .complete _ env =>
-            limbsBounded w (evalShape (In := Limbs k) env x) ∧
-            limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
-        | .causal _ => True)
-      Std.WP.EStackEnd.mk
-    rw [← wp_circuit_eq]
-    apply hlt.le_wp mode' m
-    cases mode' with
-    | sound env =>
-        refine ⟨by simpa [assertLessThanConstSpec, evalShape_vec] using hys.1, fun _ _ hlt_r => ?_⟩
-        change bitsToNat ((flattenLimbBits ys).map (Lin.eval env)) < limbsToNat w mLimbs at hlt_r
-        exact ⟨hys.2.1, hys.2.2.1 ▸ hlt_r⟩
-    | complete _ env =>
-        refine ⟨⟨by simpa [assertLessThanConstSpec, evalShape_vec] using hys.1, ?_, trivial⟩,
-          fun _ _ _ => ⟨hys.2.1, hys.2.2.2⟩⟩
-        change bitsToNat ((flattenLimbBits ys).map (Lin.eval env)) < limbsToNat w mLimbs
-        exact hys.2.2.1.symm ▸ hys.2.2.2
-    | causal _ => exact ⟨hys, fun _ _ _ => trivial⟩
-  have hseq : Std.WP.Triple
-      (do
-        guard (limbsBoundedBool w mLimbs && decide (2 ^ w ≤ PrimeField.modulus F))
-          s!"assertLimbsCanonicalFast: invalid modulus limbs or 2^{w} > modulus {PrimeField.modulus F}"
-        let limbBits ← Circuit.mapVec x.limbs (toBits (H := H) w)
-        assertLessThanConstFast (H := H) (k * w) (limbsToNat w mLimbs) (flattenLimbBits limbBits))
-      (fun mode n =>
-        match mode with
-        | .sound _ => True
-        | .complete _ env =>
-            True ∧ (limbsBounded w (evalShape (In := Limbs k) env x) ∧
-              limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs) ∧ True
-        | .causal noPub => AllWires.all (Lin.wfBelow noPub n) x)
-      (fun _ mode _ =>
-        match mode with
-        | .sound env | .complete _ env =>
-            limbsBounded w (evalShape (In := Limbs k) env x) ∧
-            limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
-        | .causal _ => True)
-      Std.WP.EStackEnd.mk := by
-    sym =>
-      vcgen [hbody]
-      · tactic => clear hbody hmap hstep; split_cmode; exact hguard
-      · tactic =>
-          clear hbody hmap hstep
-          split_cmode
-          case sound => exact ⟨rfl, fun j hj => by omega⟩
-          case complete => rename_i hpre _; exact ⟨rfl, hpre.2.1, fun j hj => by omega⟩
-          case causal.false | causal.true =>
-            rename_i hpre _
-            exact ⟨rfl, limbs_wfBelow_mono hpre (by omega), fun j hj => by omega⟩
-  exact Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
-    (scope_spec "assertLimbsCanonicalFast" _ _ Std.WP.EStackEnd.mk)
-    (fun mode n hpre => hseq.le_wp mode n hpre))
+    simp [limbsBoundedBool_eq_true.mpr hmBd, hw]
+  have hmap := mapVec_toBits_triple (F := F) (H := H) hw x
+  have hlt := (assertLessThanConstFast_relocVerified (F := F) (H := H) (k * w) (limbsToNat w mLimbs)).spec
+  sym =>
+    vcgen [hmap, hlt]
+    · tactic => clear hmap hlt; split_cmode; exact hguard
+    all_goals tactic =>
+      clear hmap hlt; split_cmode
+      all_goals grind [assertLessThanConstSpec]
 
 @[spec] theorem assertLimbsCanonicalFast_spec {w k : Nat} {mLimbs : Limbs k F}
     (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs)
@@ -3929,120 +2084,20 @@ theorem assertLimbsCanonicalFast_relocVerified {w k : Nat} {mLimbs : Limbs k F}
               limbsBounded w (evalShape (In := Limbs k) env x) ∧
               limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
           | .causal noPub => AllWires.all (Lin.wfBelow noPub n) x) ∧
-        ∀ m, n ≤ m →
-          (match mode with
-            | .sound env | .complete _ env =>
-                limbsBounded w (evalShape (In := Limbs k) env x) ∧
-                limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
-            | .causal _ => True) →
-          post () mode m)
-      post eposts := by
-  have ht := (assertLimbsCanonicalFast_relocVerified (F := F) (H := H) hw hmBd).spec x post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
-  intro mode n ⟨hpre, hcont⟩
-  cases mode with
-  | sound _ => exact ⟨trivial, fun m hnm hp => hcont m hnm (by simpa [assertLimbsCanonicalSpec] using hp)⟩
-  | complete _ _ =>
-      exact ⟨⟨trivial, by simpa [assertLimbsCanonicalSpec] using hpre, trivial⟩,
-        fun m hnm hp => hcont m hnm (by simpa [assertLimbsCanonicalSpec] using hp)⟩
-  | causal _ => exact ⟨hpre, hcont⟩
+        ∀ m, n ≤ m → (match mode with
+          | .sound env | .complete _ env =>
+              limbsBounded w (evalShape (In := Limbs k) env x) ∧
+              limbsToNat w (evalShape (In := Limbs k) env x) < limbsToNat w mLimbs
+          | .causal _ => True) → post () mode m) post eposts := by
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    ((assertLimbsCanonicalFast_relocVerified (F := F) (H := H) hw hmBd).spec x post eposts) ?_)
+  intro mode n ⟨hpre, hcont⟩; cases mode <;> simp only [assertLimbsCanonicalSpec] at * <;> grind
 
 theorem assertLimbsCanonicalFast_implements {w k : Nat} {mLimbs : Limbs k F}
     (hw : 2 ^ w ≤ FieldModel.modulus F) (hmBd : limbsBounded w mLimbs) :
     (assertLimbsCanonicalSpec (F := F) (H := H) w mLimbs).Implements
       (assertLimbsCanonicalFast w mLimbs) :=
   (assertLimbsCanonicalFast_relocVerified hw hmBd).implements
-theorem assertLimbsCanonicalFast_causal (w : Nat) {k : Nat} (mLimbs : Limbs k F) :
-    GadgetCausal (F := F) (H := H) (In := Limbs k) (Out := UnitShape)
-      (assertLimbsCanonicalFast w mLimbs) := by
-  let Sfalse : Spec F H (Limbs k) UnitShape := { pre _ := False, post _ _ := True }
-  have hv : Sfalse.Verified (assertLimbsCanonicalFast w mLimbs) := by
-    have hVtb : (Spec.mk (F := F) (H := H) (In := Single) (Out := Vec w)
-        (fun _ => False) (fun _ _ => True) (fun _ _ => True)).Verified (toBits w) :=
-      ⟨⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩, toBits_causal w⟩
-    have hVlt : (Spec.mk (F := F) (H := H) (In := Vec (k * w)) (Out := UnitShape)
-        (fun _ => False) (fun _ _ => True) (fun _ _ => True)).Verified
-        (assertLessThanConstFast (k * w) (limbsToNat w mLimbs)) :=
-      ⟨⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩,
-        assertLessThanConstFast_causal (k * w) (limbsToNat w mLimbs)⟩
-    apply cwp_to_verified
-    intro x
-    unfold assertLimbsCanonicalFast Sfalse
-    have hMap (post : Vector (Vector (Lin F) w) k → CMode F H → Nat → Prop)
-        (eposts : Std.WP.EStackEnd) :
-        Std.WP.Triple (Circuit.mapVec x.limbs (toBits w))
-          (fun mode n =>
-            (match mode with
-              | .sound _ | .complete _ _ => False
-              | .causal b => b = false ∧ ∀ i (hi : i < k), x.limbs[i].auxBelow n) ∧
-            ∀ out m, n ≤ m →
-              (match mode with
-                | .sound _ | .complete _ _ => True
-                | .causal b =>
-                    b = false ∧ ∀ i (hi : i < k) (j : Nat) (hj : j < w), out[i][j].auxBelow m) →
-              post out mode m)
-          post eposts := by
-      constructor
-      intro mode n ⟨hpre, hcont⟩
-      let Inv : Nat → List (Vector (Lin F) w) → CMode F H → Nat → Prop := fun i acc mode' s =>
-        mode' = mode ∧ n ≤ s ∧ acc.length = i ∧
-        match mode with
-        | .sound _ | .complete _ _ => False
-        | .causal b =>
-            b = false ∧ ∀ r (hr : r < acc.length) (j : Nat) (hj : j < w), acc[r][j].auxBelow s
-      have hloop := mapVec_spec x.limbs (toBits (H := H) w) Inv post eposts
-        (fun i hi acc hlen => by
-          refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre (hVtb.spec x.limbs[i] _ eposts) ?_)
-          intro mode' s hinv
-          rcases hinv with ⟨rfl, hns, haccLen, hdone⟩
-          cases mode' with
-          | sound _ | complete _ _ => exact hdone.elim
-          | causal b =>
-              refine ⟨⟨hdone.1, (hpre.2 i hi).mono hns⟩, fun y s' hss' hy =>
-                ⟨rfl, Nat.le_trans hns hss', by simp [haccLen], hdone.1, fun r hr j hj => ?_⟩⟩
-              by_cases hri : r < acc.length
-              · rw [List.getElem_append_left hri]; exact (hdone.2 r hri j hj).mono hss'
-              · have hreq : r = acc.length := by simp at hr; omega
-                subst hreq; rw [List.getElem_append_right (Nat.le_refl _)]
-                simpa using hy.2 j hj)
-        (fun ys mode' s hinv => by
-          rcases hinv with ⟨rfl, hns, _, hdone⟩
-          cases mode' with
-          | sound _ | complete _ _ => exact hdone.elim
-          | causal b =>
-              apply hcont ys s hns ⟨hdone.1, fun r hr j hj => ?_⟩
-              have hget : ys.toList[r]'(by simp [hr]) = ys[r] := by simp
-              exact hget ▸ hdone.2 r (by simp [hr]) j hj)
-      exact hloop.le_wp mode n ⟨rfl, Nat.le_refl n, rfl, by
-        cases mode with
-        | sound _ | complete _ _ => exact hpre.elim
-        | causal b => exact ⟨hpre.1, fun _ hr => by simp at hr⟩⟩
-    have hLt := hVlt.spec
-    sym =>
-      vcgen [hMap, hLt]
-      · tactic => clear hMap hLt; split_cmode; grind
-      · tactic =>
-          clear hMap hLt; split_cmode
-          case complete => grind
-          case causal.true => rename_i h _; cases h.1
-          case causal.false => rename_i h _; exact ⟨rfl, fun i hi => (h.2 i hi).mono (by omega)⟩
-      · tactic =>
-          clear hMap hLt; split_cmode
-          case complete => grind
-          case causal.true => rename_i h _ _; cases h.1
-          case causal.false =>
-            rename_i _ _ hbits
-            refine ⟨rfl, fun t ht => ?_⟩
-            by_cases hw0 : w = 0
-            · subst hw0; simp at ht
-            · have hq : t / w < k := Nat.div_lt_of_lt_mul (by rwa [Nat.mul_comm])
-              have hr : t % w < w := Nat.mod_lt t (Nat.pos_of_ne_zero hw0)
-              simpa [flattenLimbBits, Vector.getElem_ofFn, hw0] using hbits.2 (t / w) hq (t % w) hr
-      · tactic =>
-          clear hMap hLt; split_cmode
-          case causal.true => rename_i h _ _ _; cases h.1
-          case causal.false => exact ⟨rfl, trivial⟩
-  exact hv.causal
 
 end FastCanonicalProofs
 
@@ -4052,38 +2107,125 @@ section FastMulAddModProofs
 
 variable {F H : Type} [FieldModel F]
 
-/-- Native positive column `t` of `x₁ + r * x₂`. -/
+/-- Generic base-`B` weighted sum `∑_{i < n} f i * B ^ i`. -/
+private def wSum (B : Nat) (f : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => wSum B f n + f n * B ^ n
+
+private theorem wSum_add (B : Nat) (f g : Nat → Nat) :
+    ∀ n, wSum B (fun t => f t + g t) n = wSum B f n + wSum B g n
+  | 0 => rfl
+  | n + 1 => by simp only [wSum, wSum_add B f g n]; ring
+
+private theorem wSum_pair (w : Nat) (f : Nat → Nat) :
+    ∀ m, wSum (2 ^ (2 * w)) (fun j => f (2 * j) + 2 ^ w * f (2 * j + 1)) m = wSum (2 ^ w) f (2 * m)
+  | 0 => rfl
+  | m + 1 => by
+      have hp1 : (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m) := by rw [← Nat.pow_mul, ← Nat.pow_mul]; congr 1; ring
+      have hp2 : 2 ^ w * (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m + 1) := by rw [hp1, Nat.pow_succ, Nat.mul_comm]
+      rw [show 2 * (m + 1) = (2 * m + 1) + 1 by omega]; simp only [wSum, wSum_pair w f m]
+      calc wSum (2 ^ w) f (2 * m) + (f (2 * m) + 2 ^ w * f (2 * m + 1)) * (2 ^ (2 * w)) ^ m
+          = wSum (2 ^ w) f (2 * m) + f (2 * m) * (2 ^ (2 * w)) ^ m + f (2 * m + 1) * (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
+        _ = _ := by rw [hp2, hp1]
+
+private theorem wSum_mono (B : Nat) (f : Nat → Nat) : ∀ a b, a ≤ b → wSum B f a ≤ wSum B f b
+  | _, 0, h => by cases Nat.eq_zero_of_le_zero h; exact Nat.le_refl _
+  | a, b + 1, h => by
+      by_cases h1 : a ≤ b
+      · exact Nat.le_trans (wSum_mono B f a b h1) (Nat.le_add_right _ _)
+      · have : a = b + 1 := by omega
+        subst this; exact Nat.le_refl _
+
+private theorem wSum_sub_dvd (B : Nat) (f : Nat → Nat) : ∀ a b, a ≤ b → B ^ a ∣ (wSum B f b - wSum B f a)
+  | _, 0, h => by cases Nat.eq_zero_of_le_zero h; simp
+  | a, b + 1, h => by
+      by_cases h1 : a ≤ b
+      · rw [wSum, Nat.add_comm (wSum B f b), Nat.add_sub_assoc (wSum_mono B f a b h1)]
+        exact Nat.dvd_add (dvd_mul_of_dvd_right (Nat.pow_dvd_pow B h1) _) (wSum_sub_dvd B f a b h1)
+      · have : a = b + 1 := by omega
+        subst this; simp
+
+private theorem wSum_schoolbook (w : Nat) {k : Nat} (a b : Limbs k F) :
+    ∀ n, wSum (2 ^ w) (schoolbookColNat a b) n = schoolbookWeightedSum w a b n
+  | 0 => rfl
+  | n + 1 => by simp only [wSum, schoolbookWeightedSum, wSum_schoolbook w a b n]
+
+private theorem wSum_limbs_le (w : Nat) {k : Nat} (x : Limbs k F) :
+    ∀ m (hm : m ≤ k), wSum (2 ^ w) (fun t => if h : t < k then FieldModel.toNat x.limbs[t] else 0) m =
+      limbsToNatAux w x.limbs m hm
+  | 0, _ => rfl
+  | m + 1, hm => by simp only [wSum, limbsToNatAux, FieldModel.primeField_toNat, show m < k by omega, ↓reduceDIte, wSum_limbs_le w x m (Nat.le_of_succ_le hm)]
+
+private theorem wSum_limbs_ge (w : Nat) {k : Nat} (x : Limbs k F) :
+    ∀ m, k ≤ m → wSum (2 ^ w) (fun t => if h : t < k then FieldModel.toNat x.limbs[t] else 0) m = limbsToNat w x
+  | 0, hk => by cases Nat.eq_zero_of_le_zero hk; rfl
+  | m + 1, hk => by
+      by_cases hkm : k ≤ m
+      · simp [wSum, show ¬ (m < k) by omega, wSum_limbs_ge w x m hkm]
+      · have : m + 1 = k := by omega
+        subst this; exact wSum_limbs_le w x (m + 1) (Nat.le_refl _)
+
+private theorem wSum_shifted_limbs (w : Nat) {k : Nat} (c : Nat) (mLimbs : Limbs k F) :
+    ∀ n (hn : n ≤ 2 * k),
+      wSum (2 ^ w) (fun t => if h : k ≤ t ∧ t - k < k then c * FieldModel.toNat mLimbs.limbs[t - k] else 0) n =
+        if h : k ≤ n then c * (2 ^ w) ^ k * limbsToNatAux w mLimbs.limbs (n - k) (by omega) else 0
+  | 0, _ => by by_cases hk : k ≤ 0 <;> simp [wSum, hk, limbsToNatAux]
+  | n + 1, hn => by
+      rw [wSum, wSum_shifted_limbs w c mLimbs n (Nat.le_of_succ_le hn)]
+      by_cases hkn : k ≤ n
+      · have hcond : k ≤ n ∧ n - k < k := ⟨hkn, by omega⟩
+        have hstep : (n + 1) - k = (n - k) + 1 := by omega
+        have hp : (2 ^ w) ^ n = (2 ^ w) ^ k * (2 ^ w) ^ (n - k) := by rw [← Nat.pow_add, Nat.add_sub_of_le hkn]
+        simp only [dite_eq_left hkn, dite_eq_left (show k ≤ n + 1 by omega), dite_eq_left hcond]
+        have hl : limbsToNatAux w mLimbs.limbs (n + 1 - k) (by omega) =
+            limbsToNatAux w mLimbs.limbs (n - k) (by omega) + FieldModel.toNat mLimbs.limbs[n - k] * (2 ^ w) ^ (n - k) := by
+          have h1 : limbsToNatAux w mLimbs.limbs ((n - k) + 1) (by omega) =
+              limbsToNatAux w mLimbs.limbs (n - k) (by omega) + FieldModel.toNat mLimbs.limbs[n - k] * (2 ^ w) ^ (n - k) := by
+            simp [limbsToNatAux, FieldModel.primeField_toNat]
+          have heq : ∀ (a b : Nat) (ha : a ≤ k) (hb : b ≤ k), a = b →
+              limbsToNatAux w mLimbs.limbs a ha = limbsToNatAux w mLimbs.limbs b hb := fun _ _ _ _ h => by subst h; rfl
+          exact (heq _ _ _ _ hstep).trans h1
+        rw [hl, hp]; ring
+      · have hnot : ¬ (k ≤ n ∧ n - k < k) := fun h => hkn h.1
+        simp only [dite_eq_right hkn, dite_eq_right hnot, zero_mul, Nat.add_zero]
+        by_cases hkn1 : k ≤ n + 1
+        · simp [hkn1, show n + 1 - k = 0 by omega, limbsToNatAux]
+        · simp [hkn1]
+
 private def mulAddPosColNat {k : Nat} (x₁ r x₂ : Limbs k F) (t : Nat) : Nat :=
   schoolbookColNat r x₂ t + if h : t < k then FieldModel.toNat x₁.limbs[t] else 0
 
-/-- Native negative column `t` of `(qLo + qHi * B^k) * m + rem`. -/
-private def mulAddNegColNat {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F) (rem : Limbs k F)
-    (t : Nat) : Nat :=
+private def mulAddNegColNat {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F) (rem : Limbs k F) (t : Nat) : Nat :=
   schoolbookColNat qLo mLimbs t +
     (if h : k ≤ t ∧ t - k < k then FieldModel.toNat qHi * FieldModel.toNat mLimbs.limbs[t - k] else 0) +
     (if h : t < k then FieldModel.toNat rem.limbs[t] else 0)
 
-/-- Native base-`2^(2w)` positive super-column `j`. -/
 private def mulAddPosSupNat (w : Nat) {k : Nat} (x₁ r x₂ : Limbs k F) (j : Nat) : Nat :=
   mulAddPosColNat x₁ r x₂ (2 * j) + 2 ^ w * mulAddPosColNat x₁ r x₂ (2 * j + 1)
 
-/-- Native base-`2^(2w)` negative super-column `j`. -/
-private def mulAddNegSupNat (w : Nat) {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F) (rem : Limbs k F)
-    (j : Nat) : Nat :=
+private def mulAddNegSupNat (w : Nat) {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F) (rem : Limbs k F) (j : Nat) : Nat :=
   mulAddNegColNat mLimbs qLo qHi rem (2 * j) + 2 ^ w * mulAddNegColNat mLimbs qLo qHi rem (2 * j + 1)
 
-/-- Weighted sum of the first `m` base-`2^(2w)` positive super-columns. -/
-private def posSupWeightedSum (w : Nat) {k : Nat} (x₁ r x₂ : Limbs k F) : Nat → Nat
-  | 0 => 0
-  | m + 1 => posSupWeightedSum w x₁ r x₂ m + mulAddPosSupNat w x₁ r x₂ m * (2 ^ (2 * w)) ^ m
+private theorem posSupWeightedSum_eq (w : Nat) {k : Nat} (x₁ r x₂ : Limbs k F) :
+    wSum (2 ^ (2 * w)) (mulAddPosSupNat w x₁ r x₂) k = limbsToNat w x₁ + limbsToNat w r * limbsToNat w x₂ := by
+  rw [show mulAddPosSupNat w x₁ r x₂ = fun j => mulAddPosColNat x₁ r x₂ (2 * j) + 2 ^ w * mulAddPosColNat x₁ r x₂ (2 * j + 1) from rfl,
+    wSum_pair, show mulAddPosColNat x₁ r x₂ = fun t => schoolbookColNat r x₂ t + if h : t < k then FieldModel.toNat x₁.limbs[t] else 0 from rfl,
+    wSum_add, wSum_schoolbook, schoolbookWeightedSum_eq_mul, wSum_limbs_ge w x₁ (2 * k) (by omega), Nat.add_comm]
 
-/-- Weighted sum of the first `m` base-`2^(2w)` negative super-columns. -/
-private def negSupWeightedSum (w : Nat) {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F)
-    (rem : Limbs k F) : Nat → Nat
-  | 0 => 0
-  | m + 1 =>
-    negSupWeightedSum w mLimbs qLo qHi rem m +
-      mulAddNegSupNat w mLimbs qLo qHi rem m * (2 ^ (2 * w)) ^ m
+private theorem negSupWeightedSum_eq (w : Nat) {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F) (rem : Limbs k F) :
+    wSum (2 ^ (2 * w)) (mulAddNegSupNat w mLimbs qLo qHi rem) k =
+      (limbsToNat w qLo + FieldModel.toNat qHi * (2 ^ w) ^ k) * limbsToNat w mLimbs + limbsToNat w rem := by
+  rw [show mulAddNegSupNat w mLimbs qLo qHi rem = fun j => mulAddNegColNat mLimbs qLo qHi rem (2 * j) + 2 ^ w * mulAddNegColNat mLimbs qLo qHi rem (2 * j + 1) from rfl,
+    wSum_pair, show mulAddNegColNat mLimbs qLo qHi rem = fun t => (schoolbookColNat qLo mLimbs t +
+      (if h : k ≤ t ∧ t - k < k then FieldModel.toNat qHi * FieldModel.toNat mLimbs.limbs[t - k] else 0)) +
+      (if h : t < k then FieldModel.toNat rem.limbs[t] else 0) from rfl,
+    wSum_add, wSum_add, wSum_schoolbook, schoolbookWeightedSum_eq_mul,
+    wSum_shifted_limbs w (FieldModel.toNat qHi) mLimbs (2 * k) (Nat.le_refl _),
+    wSum_limbs_ge w rem (2 * k) (by omega)]
+  have hsub : 2 * k - k = k := by omega
+  simp only [show k ≤ 2 * k by omega, ↓reduceDIte]
+  have hml : limbsToNatAux w mLimbs.limbs (2 * k - k) (by omega) = limbsToNat w mLimbs := by simp [limbsToNat, hsub]
+  rw [hml]; ring
 
 private theorem eval_schoolbookColConstLinAux {k : Nat} (env : Env F)
     (q : Limbs k (Lin F)) (mLimbs : Limbs k F) (t : Nat) :
@@ -4095,525 +2237,196 @@ private theorem eval_schoolbookColConstLinAux {k : Nat} (env : Env F)
     simp only [schoolbookColConstLinAux, schoolbookColNatAux]
     by_cases hcond : m ≤ t ∧ t - m < k
     · simp only [dite_eq_left hcond, Lin.eval_add, Lin.eval_scale, Nat.cast_add, Nat.cast_mul,
-        Vector.getElem_map, FieldModel.primeField_toNat, FieldModel.cast_toNat]
-      rw [eval_schoolbookColConstLinAux env q mLimbs t m (Nat.le_of_succ_le hm), mul_comm]
-    · simp only [dite_eq_right hcond]
-      exact eval_schoolbookColConstLinAux env q mLimbs t m (Nat.le_of_succ_le hm)
+        Vector.getElem_map, FieldModel.primeField_toNat, FieldModel.cast_toNat,
+        eval_schoolbookColConstLinAux env q mLimbs t m (Nat.le_of_succ_le hm), mul_comm]
+    · simp only [dite_eq_right hcond]; exact eval_schoolbookColConstLinAux env q mLimbs t m (Nat.le_of_succ_le hm)
 
-private theorem eval_schoolbookColConstLin {k : Nat} (env : Env F)
-    (q : Limbs k (Lin F)) (mLimbs : Limbs k F) (t : Nat) :
-    (schoolbookColConstLin q mLimbs t).eval env =
-      ((schoolbookColNat (evalShape (In := Limbs k) env q) mLimbs t : Nat) : F) :=
-  eval_schoolbookColConstLinAux env q mLimbs t k (Nat.le_refl k)
-
-private theorem mulAddPosColGadget_triple {k : Nat}
-    (x₁ r x₂ : Limbs k (Lin F)) (t : Nat)
+private theorem mulAddPosColGadget_triple {k : Nat} (x₁ r x₂ : Limbs k (Lin F)) (t : Nat)
     (post : Lin F → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
     Std.WP.Triple (mulAddPosColGadget (H := H) x₁ r x₂ t)
       (fun mode n =>
         (match mode with
           | .sound _ | .complete _ _ => True
-          | .causal noPub =>
-              AllWires.all (Lin.wfBelow noPub n) x₁ ∧
-              AllWires.all (Lin.wfBelow noPub n) r ∧
-              AllWires.all (Lin.wfBelow noPub n) x₂) ∧
+          | .causal noPub => AllWires.all (Lin.wfBelow noPub n) x₁ ∧ AllWires.all (Lin.wfBelow noPub n) r ∧ AllWires.all (Lin.wfBelow noPub n) x₂) ∧
         ∀ (res : Lin F) (m : Nat), n ≤ m →
           (match mode with
             | .sound env | .complete _ env =>
-                res.eval env =
-                  ((mulAddPosColNat (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
-                      (evalShape (In := Limbs k) env x₂) t : Nat) : F)
-            | .causal noPub => res.wfBelow noPub m) →
-          post res mode m)
-      post eposts := by
+                res.eval env = ((mulAddPosColNat (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) t : Nat) : F)
+            | .causal noPub => res.wfBelow noPub m) → post res mode m) post eposts := by
   have hsb := schoolbookColGadgetAux_triple (F := F) (H := H) r x₂ t k (Nat.le_refl k)
   unfold mulAddPosColGadget schoolbookColGadget
   by_cases hlt : t < k
   · simp only [dite_eq_left hlt]
     sym =>
       vcgen [hsb]
-      · tactic => clear hsb; split_cmode; all_goals grind
-      · tactic =>
-          clear hsb
-          split_cmode
-          case sound | complete =>
-            rename_i env hpre hcol
-            refine hpre.2 _ _ (by omega) ?_
-            simp only [Lin.eval_compact, Lin.eval_add, hcol, mulAddPosColNat, dite_eq_left hlt,
-              Vector.getElem_map, Nat.cast_add, FieldModel.cast_toNat, schoolbookColNat]
-          case causal.false | causal.true =>
-            rename_i hpre hcol
-            exact hpre.2 _ _ (by omega)
-              (Lin.wfBelow_compact (by rw [Lin.wfBelow_add]; exact ⟨hcol, (hpre.1.1 t hlt).mono (by omega)⟩))
+      all_goals tactic =>
+        clear hsb; split_cmode
+        all_goals first
+          | grind
+          | (rename_i hpre hcol; refine hpre.2 _ _ (by omega) ?_;
+             simp only [Lin.eval_compact, Lin.eval_add, hcol, mulAddPosColNat, dite_eq_left hlt,
+               Vector.getElem_map, Nat.cast_add, FieldModel.cast_toNat, schoolbookColNat])
   · simp only [dite_eq_right hlt]
     sym =>
       vcgen [hsb]
-      · tactic => clear hsb; split_cmode; all_goals grind
-      · tactic =>
-          clear hsb
-          split_cmode
-          case sound | complete =>
-            rename_i _ hpre hcol
-            refine hpre.2 _ _ (by omega) ?_
-            simp only [Lin.eval_compact, hcol, mulAddPosColNat, dite_eq_right hlt, Nat.add_zero,
-              schoolbookColNat]
-          case causal.false | causal.true =>
-            rename_i hpre hcol
-            exact hpre.2 _ _ (by omega) (Lin.wfBelow_compact hcol)
+      all_goals tactic =>
+        clear hsb; split_cmode
+        all_goals first
+          | grind
+          | (rename_i hpre hcol; exact hpre.2 _ _ (by omega) (by simp only [Lin.eval_compact, hcol, mulAddPosColNat, dite_eq_right hlt, Nat.add_zero, schoolbookColNat]))
 
 private theorem eval_mulAddNegColLin {k : Nat} (env : Env F)
     (mLimbs : Limbs k F) (qLo : Limbs k (Lin F)) (qHi : Lin F) (rem : Limbs k (Lin F)) (t : Nat) :
     (mulAddNegColLin mLimbs qLo qHi rem t).eval env =
       ((mulAddNegColNat mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
           (evalShape (In := Limbs k) env rem) t : Nat) : F) := by
-  simp only [mulAddNegColLin, mulAddNegColNat, Lin.eval_compact, Lin.eval_add,
-    eval_schoolbookColConstLin, Nat.cast_add]
+  simp only [mulAddNegColLin, mulAddNegColNat, Lin.eval_compact, Lin.eval_add, schoolbookColConstLin,
+    eval_schoolbookColConstLinAux, schoolbookColNat, Nat.cast_add]
   congr 1
-  · congr 1
-    by_cases hq : k ≤ t ∧ t - k < k
-    · simp only [dite_eq_left hq, Lin.eval_scale, Nat.cast_mul, FieldModel.cast_toNat, mul_comm]
-    · simp only [dite_eq_right hq, Lin.eval_zero, Nat.cast_zero]
-  · by_cases hr : t < k
-    · simp only [dite_eq_left hr, evalShape_limbs, Vector.getElem_map, FieldModel.cast_toNat]
-    · simp only [dite_eq_right hr, Lin.eval_zero, Nat.cast_zero]
+  · congr 1; split_ifs <;> simp [FieldModel.cast_toNat, mul_comm]
+  · split_ifs <;> simp [evalShape_limbs, FieldModel.cast_toNat]
 
-/-- Bound on `mulAddPosColNat`: strictly less than `k * (2^w)^2 - 2^w + 1` (in fact `≤ k*(B-1)^2 + (B-1)`). -/
 private theorem mulAddPosColNat_le {w k : Nat} {x₁ r x₂ : Limbs k F}
     (hx1 : limbsBounded w x₁) (hr : limbsBounded w r) (hx2 : limbsBounded w x₂) (t : Nat) :
     mulAddPosColNat x₁ r x₂ t ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1) := by
-  simp only [mulAddPosColNat]
-  have h1 := schoolbookColNat_le hr hx2 t
-  by_cases hlt : t < k
-  · simp only [dite_eq_left hlt]
-    have h2 : FieldModel.toNat x₁.limbs[t] ≤ 2 ^ w - 1 := by
-      have := hx1 t hlt; simp only [FieldModel.primeField_toNat] at this; omega
-    omega
-  · simp only [dite_eq_right hlt]; omega
+  simp only [mulAddPosColNat]; have := schoolbookColNat_le hr hx2 t
+  split_ifs with hlt
+  · have := hx1 t hlt; simp only [FieldModel.primeField_toNat] at this; omega
+  · omega
 
-/-- Bound on `mulAddNegColNat`: since `t < k` and `k ≤ t` are mutually exclusive, at most one
-extra `(2^w - 1)` term is added to `schoolbookColNat`. -/
 private theorem mulAddNegColNat_le {w k : Nat} {mLimbs qLo rem : Limbs k F} {qHi : F}
-    (hm : limbsBounded w mLimbs) (hq : limbsBounded w qLo) (hqHi : IsBool qHi)
-    (hrem : limbsBounded w rem) (t : Nat) :
+    (hm : limbsBounded w mLimbs) (hq : limbsBounded w qLo) (hqHi : IsBool qHi) (hrem : limbsBounded w rem) (t : Nat) :
     mulAddNegColNat mLimbs qLo qHi rem t ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1) := by
-  simp only [mulAddNegColNat]
-  have h1 := schoolbookColNat_le hq hm t
+  simp only [mulAddNegColNat]; have := schoolbookColNat_le hq hm t
   by_cases hlt : t < k
   · have hnot : ¬ (k ≤ t ∧ t - k < k) := by omega
     simp only [dite_eq_left hlt, dite_eq_right hnot, Nat.add_zero]
-    have h2 : FieldModel.toNat rem.limbs[t] ≤ 2 ^ w - 1 := by
-      have := hrem t hlt; simp only [FieldModel.primeField_toNat] at this; omega
-    omega
+    have := hrem t hlt; simp only [FieldModel.primeField_toNat] at this; omega
   · simp only [dite_eq_right hlt, Nat.add_zero]
     by_cases hqcond : k ≤ t ∧ t - k < k
     · simp only [dite_eq_left hqcond]
       have hm_le : FieldModel.toNat mLimbs.limbs[t - k] ≤ 2 ^ w - 1 := by
         have := hm (t - k) hqcond.2; simp only [FieldModel.primeField_toNat] at this; omega
-      have hqHi_le : FieldModel.toNat qHi ≤ 1 := by
-        rcases hqHi with hq0 | hq1
-        · simp [hq0]
-        · simp [hq1]
-      have hprod : FieldModel.toNat qHi * FieldModel.toNat mLimbs.limbs[t - k] ≤ 2 ^ w - 1 := by
-        calc FieldModel.toNat qHi * FieldModel.toNat mLimbs.limbs[t - k]
-            ≤ 1 * (2 ^ w - 1) := Nat.mul_le_mul hqHi_le hm_le
-          _ = 2 ^ w - 1 := Nat.one_mul _
+      have hqHi_le : FieldModel.toNat qHi ≤ 1 := by rcases hqHi with h | h <;> simp [h]
+      have : FieldModel.toNat qHi * FieldModel.toNat mLimbs.limbs[t - k] ≤ 2 ^ w - 1 := by nlinarith
       omega
     · simp only [dite_eq_right hqcond, Nat.add_zero]; omega
 
-/-- Super-column bound: under `1 ≤ k`, `1 ≤ w`, `k * 2^w ≤ 2^cw`, any super-column
-`col0 + 2^w * col1` with `col0, col1 ≤ k*(B-1)^2 + (B-1)` satisfies
-`col0 + B * col1 + O < O * B^2` where `O = 2^(cw + 1)` and `B = 2^w`. -/
 private theorem superCol_add_offset_lt {w cw k c0 c1 : Nat}
     (hk1 : 1 ≤ k) (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw)
-    (hc0 : c0 ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1))
-    (hc1 : c1 ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1)) :
+    (hc0 : c0 ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1)) (hc1 : c1 ≤ k * (2 ^ w - 1) ^ 2 + (2 ^ w - 1)) :
     c0 + 2 ^ w * c1 + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) := by
-  set B := 2 ^ w
-  have hB2 : 2 ≤ B := by
-    have : 2 ^ 1 ≤ 2 ^ w := Nat.pow_le_pow_right (by omega) hw1
-    simpa [B] using this
+  set B := 2 ^ w; set O := 2 ^ (cw + 1)
+  have hB2 : 2 ≤ B := by simpa [B] using Nat.pow_le_pow_right (by omega : 0 < 2) hw1
   have hB2eq : 2 ^ (2 * w) = B * B := by rw [Nat.two_mul, Nat.pow_add]
-  have hOeq : 2 ^ (cw + 1) = 2 * 2 ^ cw := by rw [Nat.pow_succ, Nat.mul_comm]
-  set Bm1 := B - 1
-  have hB_eq : B = Bm1 + 1 := by omega
-  have hcol_le : k * Bm1 ^ 2 + Bm1 + B ≤ k * B * B := by
-    have h1 : k * (Bm1 + 1) * (Bm1 + 1) = k * Bm1 ^ 2 + 2 * (k * Bm1) + k := by ring
-    rw [hB_eq, h1]
-    have h2 : Bm1 ≤ k * Bm1 := Nat.le_mul_of_pos_left Bm1 hk1
-    omega
-  have hc0' : c0 + B ≤ k * B * B := Nat.le_trans (Nat.add_le_add_right hc0 B) hcol_le
-  have hc1' : c1 + B ≤ k * B * B := Nat.le_trans (Nat.add_le_add_right hc1 B) hcol_le
-  have hsum_le : c0 + B * c1 + (B + B * B) ≤ k * B * B + B * (k * B * B) := by
-    have h1 : B * c1 + B * B ≤ B * (k * B * B) := by
-      rw [← Nat.mul_add]; exact Nat.mul_le_mul_left B hc1'
-    omega
-  have hOge : 2 * (k * B) ≤ 2 ^ (cw + 1) := by rw [hOeq]; omega
-  have hOge' : 2 * k * B ≤ 2 ^ (cw + 1) := by
-    have : 2 * k * B = 2 * (k * B) := by ring
-    omega
-  have hBB_ge2 : 2 ≤ B * B := by
-    calc 2 ≤ 2 * 2 := by omega
-      _ ≤ B * B := Nat.mul_le_mul hB2 hB2
-  have hO_mul : 2 * k * B * (B * B - 1) ≤ 2 ^ (cw + 1) * (B * B - 1) :=
-    Nat.mul_le_mul_right (B * B - 1) hOge'
-  have hBB_sub : B * B = (B * B - 1) + 1 := by omega
-  have h1 : 2 ^ (cw + 1) * (B * B - 1) + 2 ^ (cw + 1) = 2 ^ (cw + 1) * (B * B) := by
-    calc 2 ^ (cw + 1) * (B * B - 1) + 2 ^ (cw + 1)
-        = 2 ^ (cw + 1) * ((B * B - 1) + 1) := by ring
-      _ = 2 ^ (cw + 1) * (B * B) := by rw [← hBB_sub]
-  have h2 : 2 * k * B * (B * B - 1) + 2 * k * B = 2 * k * B * (B * B) := by
-    calc 2 * k * B * (B * B - 1) + 2 * k * B
-        = 2 * k * B * ((B * B - 1) + 1) := by ring
-      _ = 2 * k * B * (B * B) := by rw [← hBB_sub]
-  have h3 : k * B * B + B * (k * B * B) + 2 * k * B ≤ 2 * k * B * (B * B) + B * B := by
-    -- `k*B^2 + k*B^3 + 2*k*B ≤ 2*k*B^3 + B^2` ⟺ `k*B*(B + 2) ≤ k*B*(B^2) + B^2`
-    -- Since `B ≥ 2`, `B + 2 ≤ B * B`!
-    have hB_quad : B + 2 ≤ B * B := by
-      have : 2 * B ≤ B * B := Nat.mul_le_mul_right B hB2
+  have hOge : 2 * k * B ≤ O := by
+    have : O = 2 * 2 ^ cw := by dsimp only [O]; rw [Nat.pow_succ, Nat.mul_comm]
+    nlinarith
+  have hcol_le : k * (B - 1) ^ 2 + (B - 1) + B ≤ k * B * B := by
+    set Bm1 := B - 1; have hBe : B = Bm1 + 1 := by omega
+    rw [hBe]; have : Bm1 ≤ k * Bm1 := Nat.le_mul_of_pos_left Bm1 hk1; nlinarith
+  have hBB : B + 2 ≤ B * B := by nlinarith
+  rw [hB2eq]; nlinarith
+
+/-- Shared arithmetic step for super-column carry soundness and final check. -/
+private theorem superCol_field_to_nat_eq {w cw : Nat}
+    (hw1 : 1 ≤ w) (hmod : 2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F)
+    {P N cIn cOut : Nat}
+    (hP : P + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w))
+    (hN : N + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w))
+    (hcIn : cIn < 2 ^ (cw + 2)) (hcOut : cOut < 2 ^ (cw + 2))
+    (hF : ((P + cIn + 2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F) =
+          ((N + 2 ^ (cw + 1) + cOut * 2 ^ (2 * w) : Nat) : F)) :
+    P + cIn + 2 ^ (cw + 1) * 2 ^ (2 * w) = N + 2 ^ (cw + 1) + cOut * 2 ^ (2 * w) := by
+  have hbound4 : 4 * (2 ^ (cw + 1) * 2 ^ (2 * w)) = 2 ^ (2 * w + cw + 3) := by
+    rw [← Nat.pow_add, show (4 : Nat) = 2 ^ 2 by decide, ← Nat.pow_add]; congr 1; omega
+  have h2cw : 2 ^ (cw + 2) = 2 * 2 ^ (cw + 1) := by rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]; ring
+  have hB2 : 2 ≤ 2 ^ (2 * w) := by simpa using Nat.pow_le_pow_right (by omega : 0 < 2) (by omega : 1 ≤ 2 * w)
+  have hLhsLt : P + cIn + 2 ^ (cw + 1) * 2 ^ (2 * w) < FieldModel.modulus F := by nlinarith
+  have hRhsLt : N + 2 ^ (cw + 1) + cOut * 2 ^ (2 * w) < FieldModel.modulus F := by nlinarith
+  exact FieldModel.natCast_injective_of_lt (F := F) hLhsLt hRhsLt hF
+
+/-- Shared completeness arithmetic for super-column carry division. -/
+private theorem superCol_step_div_exact {w cw k m : Nat} (hm : m + 1 ≤ k)
+    (P N : Nat → Nat) {cIn : Nat}
+    (hcIn : cIn < 2 ^ (cw + 2))
+    (hP : P m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w))
+    (hN : N m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w))
+    (hih : wSum (2 ^ (2 * w)) P m + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ m =
+           wSum (2 ^ (2 * w)) N m + cIn * (2 ^ (2 * w)) ^ m)
+    (htot : wSum (2 ^ (2 * w)) P k = wSum (2 ^ (2 * w)) N k) :
+    let lhs := P m + cIn + 2 ^ (cw + 1) * 2 ^ (2 * w)
+    let rhs := N m + 2 ^ (cw + 1)
+    (lhs - rhs) / 2 ^ (2 * w) < 2 ^ (cw + 2) ∧
+    lhs = rhs + ((lhs - rhs) / 2 ^ (2 * w)) * 2 ^ (2 * w) := by
+  intro lhs rhs
+  have h2cw : 2 ^ (cw + 2) = 2 * 2 ^ (cw + 1) := by rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]; ring
+  have h2cwB : 2 ^ (2 * w) * 2 ^ (cw + 2) = 2 * (2 ^ (cw + 1) * 2 ^ (2 * w)) := by rw [h2cw]; ring
+  have hq_lt : (lhs - rhs) / 2 ^ (2 * w) < 2 ^ (cw + 2) :=
+    Nat.div_lt_of_lt_mul (by dsimp only [lhs, rhs]; rw [h2cwB]; omega)
+  obtain ⟨kp, hkp⟩ := wSum_sub_dvd (2 ^ (2 * w)) P (m + 1) k hm
+  obtain ⟨kn, hkn⟩ := wSum_sub_dvd (2 ^ (2 * w)) N (m + 1) k hm
+  have hPm := wSum_mono (2 ^ (2 * w)) P (m + 1) k hm
+  have hNm := wSum_mono (2 ^ (2 * w)) N (m + 1) k hm
+  have hB2pos : 0 < (2 ^ (2 * w)) ^ m := Nat.pow_pos (Nat.pow_pos (by omega))
+  have hB2spos : 0 < (2 ^ (2 * w)) ^ (m + 1) := Nat.pow_pos (Nat.pow_pos (by omega))
+  have hrhs_le : rhs ≤ lhs := by omega
+  have hdiff_eq : (lhs - rhs) * (2 ^ (2 * w)) ^ m + (2 ^ (2 * w)) ^ (m + 1) * kp =
+      (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn) := by
+    have hps : (2 ^ (2 * w)) ^ (m + 1) = (2 ^ (2 * w)) ^ m * 2 ^ (2 * w) := Nat.pow_succ _ _
+    have hsub : (lhs - rhs) * (2 ^ (2 * w)) ^ m + rhs * (2 ^ (2 * w)) ^ m = lhs * (2 ^ (2 * w)) ^ m := by
+      rw [← Nat.add_mul, Nat.sub_add_cancel hrhs_le]
+    have hstep : wSum (2 ^ (2 * w)) P (m + 1) + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ (m + 1) + rhs * (2 ^ (2 * w)) ^ m =
+        wSum (2 ^ (2 * w)) N (m + 1) + lhs * (2 ^ (2 * w)) ^ m := by simp only [wSum, lhs, rhs]; nlinarith
+    have hsum : wSum (2 ^ (2 * w)) P (m + 1) + (2 ^ (2 * w)) ^ (m + 1) * kp =
+        wSum (2 ^ (2 * w)) N (m + 1) + (2 ^ (2 * w)) ^ (m + 1) * kn := by omega
+    nlinarith
+  have hdvd : 2 ^ (2 * w) ∣ (lhs - rhs) := by
+    have hmul_dvd : (2 ^ (2 * w)) ^ (m + 1) ∣ (lhs - rhs) * (2 ^ (2 * w)) ^ m := by
+      have hle_k : kp ≤ 2 ^ (cw + 1) + kn := Nat.le_of_mul_le_mul_left (by omega) hB2spos
+      refine ⟨2 ^ (cw + 1) + kn - kp, ?_⟩
+      rw [Nat.mul_sub_left_distrib]
       omega
-    have hmul : k * B * (B + 2) ≤ k * B * (B * B) := Nat.mul_le_mul_left (k * B) hB_quad
-    have hL : k * B * B + B * (k * B * B) + 2 * k * B = k * B * (B + 2) + k * B * (B * B) := by ring
-    have hR : 2 * k * B * (B * B) = k * B * (B * B) + k * B * (B * B) := by ring
-    omega
-  rw [hB2eq]
-  omega
+    rw [Nat.pow_succ, Nat.mul_comm] at hmul_dvd
+    exact (Nat.mul_dvd_mul_iff_right hB2pos).mp hmul_dvd
+  exact ⟨hq_lt, by rw [Nat.div_mul_cancel hdvd, Nat.add_sub_of_le hrhs_le]⟩
 
-private theorem posSupWeightedSum_eq (w : Nat) {k : Nat} (x₁ r x₂ : Limbs k F) :
-    posSupWeightedSum w x₁ r x₂ k = limbsToNat w x₁ + limbsToNat w r * limbsToNat w x₂ := by
-  -- Express as sum of `2 * k` columns: `schoolbookWeightedSum + limbsToNat`.
-  suffices h : ∀ m (hm : m ≤ k),
-      posSupWeightedSum w x₁ r x₂ m =
-        schoolbookWeightedSum w r x₂ (2 * m) +
-          (if h2 : 2 * m ≤ k then limbsToNatAux w x₁.limbs (2 * m) h2
-           else limbsToNatAux w x₁.limbs k (Nat.le_refl k)) by
-    have hfull := h k (Nat.le_refl k)
-    rw [schoolbookWeightedSum_eq_mul] at hfull
-    by_cases hk0 : k = 0
-    · subst hk0; simp [posSupWeightedSum, limbsToNat, limbsToNatAux]
-    · have hnot : ¬ (2 * k ≤ k) := by omega
-      simp only [hnot, ↓reduceDIte] at hfull
-      simpa [limbsToNat, Nat.add_comm] using hfull
-  intro m hm
-  induction m with
-  | zero => simp [posSupWeightedSum, schoolbookWeightedSum, limbsToNatAux]
-  | succ m ih =>
-    have hm_le : m ≤ k := Nat.le_of_succ_le hm
-    have ih' := ih hm_le
-    simp only [posSupWeightedSum, mulAddPosSupNat, mulAddPosColNat, ih']
-    have h2s : 2 * (m + 1) = (2 * m + 1) + 1 := by omega
-    rw [h2s]
-    simp only [schoolbookWeightedSum]
-    have hpow1 : (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m) := by
-      rw [← Nat.pow_mul, ← Nat.pow_mul]; congr 1; ring
-    have hpow2 : 2 ^ w * (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m + 1) := by
-      rw [hpow1, Nat.pow_succ, Nat.mul_comm]
-    -- Split on how `2*m` and `2*m + 1` compare with `k`.
-    by_cases h2m2 : 2 * m + 1 + 1 ≤ k
-    · have h2m1 : 2 * m + 1 < k := by omega
-      have h2m0 : 2 * m < k := by omega
-      have h2mle : 2 * m ≤ k := by omega
-      simp only [h2m2, h2m1, h2m0, h2mle, ↓reduceDIte, limbsToNatAux, FieldModel.primeField_toNat]
-      have he1 : (schoolbookColNat r x₂ (2 * m) + FieldModel.toNat x₁.limbs[2 * m] +
-          2 ^ w * (schoolbookColNat r x₂ (2 * m + 1) + FieldModel.toNat x₁.limbs[2 * m + 1])) *
-          (2 ^ (2 * w)) ^ m =
-          (schoolbookColNat r x₂ (2 * m) + FieldModel.toNat x₁.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
-          (schoolbookColNat r x₂ (2 * m + 1) + FieldModel.toNat x₁.limbs[2 * m + 1]) *
-          (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
-      rw [he1, hpow2, hpow1]; ring
-    · by_cases h2m1 : 2 * m + 1 ≤ k
-      · have h2m0 : 2 * m < k := by omega
-        have h2mle : 2 * m ≤ k := by omega
-        have hnot1 : ¬ (2 * m + 1 < k) := by omega
-        have hkeq : k = 2 * m + 1 := by omega
-        simp only [h2m2, hnot1, h2m0, h2mle, ↓reduceDIte]
-        have haux_eq : limbsToNatAux w x₁.limbs k (Nat.le_refl k) =
-            limbsToNatAux w x₁.limbs (2 * m) h2mle +
-              FieldModel.toNat x₁.limbs[2 * m] * (2 ^ w) ^ (2 * m) := by
-          have : limbsToNatAux w x₁.limbs (2 * m + 1) h2m1 =
-              limbsToNatAux w x₁.limbs (2 * m) h2mle +
-                FieldModel.toNat x₁.limbs[2 * m] * (2 ^ w) ^ (2 * m) := by
-            simp [limbsToNatAux, FieldModel.primeField_toNat]
-          simpa [hkeq] using this
-        rw [haux_eq]
-        have he1 : (schoolbookColNat r x₂ (2 * m) + FieldModel.toNat x₁.limbs[2 * m] +
-            2 ^ w * (schoolbookColNat r x₂ (2 * m + 1) + 0)) * (2 ^ (2 * w)) ^ m =
-            (schoolbookColNat r x₂ (2 * m) + FieldModel.toNat x₁.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
-            schoolbookColNat r x₂ (2 * m + 1) * (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
-        rw [he1, hpow2, hpow1]; ring
-      · have hnot0 : ¬ (2 * m < k) := by omega
-        have hnot1 : ¬ (2 * m + 1 < k) := by omega
-        by_cases h2mle : 2 * m ≤ k
-        · have hkeq : k = 2 * m := by omega
-          simp only [h2m2, hnot1, hnot0, h2mle, ↓reduceDIte]
-          have haux_eq : limbsToNatAux w x₁.limbs k (Nat.le_refl k) =
-              limbsToNatAux w x₁.limbs (2 * m) h2mle := by
-            simp [hkeq]
-          rw [haux_eq]
-          have he1 : (schoolbookColNat r x₂ (2 * m) + 0 +
-              2 ^ w * (schoolbookColNat r x₂ (2 * m + 1) + 0)) * (2 ^ (2 * w)) ^ m =
-              schoolbookColNat r x₂ (2 * m) * (2 ^ (2 * w)) ^ m +
-              schoolbookColNat r x₂ (2 * m + 1) * (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
-          rw [he1, hpow2, hpow1]; ring
-        · simp only [h2m2, hnot1, hnot0, h2mle, ↓reduceDIte]
-          have he1 : (schoolbookColNat r x₂ (2 * m) + 0 +
-              2 ^ w * (schoolbookColNat r x₂ (2 * m + 1) + 0)) * (2 ^ (2 * w)) ^ m =
-              schoolbookColNat r x₂ (2 * m) * (2 ^ (2 * w)) ^ m +
-              schoolbookColNat r x₂ (2 * m + 1) * (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
-          rw [he1, hpow2, hpow1]; ring
+/-- Shared honest witness decomposition for `limbsMulAddModGrouped`. -/
+private theorem grouped_honest_decomp {w cw k : Nat} {mLimbs x₁ r x₂ : Limbs k F}
+    (hw : 2 ^ w ≤ FieldModel.modulus F) (hmod : 2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F)
+    (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs)
+    (hadv1 : (limbsToNat w r * limbsToNat w x₂) / limbsToNat w mLimbs < (2 ^ w) ^ k)
+    (hadv2 : limbsToNat w x₁ + (limbsToNat w r * limbsToNat w x₂) % limbsToNat w mLimbs < 2 * limbsToNat w mLimbs) :
+    let tot := limbsToNat w x₁ + limbsToNat w r * limbsToNat w x₂
+    let qVal := tot / limbsToNat w mLimbs
+    let qLo := natToLimbs (F := F) k w (qVal % (2 ^ w) ^ k)
+    let qHi : F := ((qVal / (2 ^ w) ^ k : Nat) : F)
+    let rem := natToLimbs (F := F) k w (tot % limbsToNat w mLimbs)
+    IsBool qHi ∧
+    wSum (2 ^ (2 * w)) (mulAddPosSupNat w x₁ r x₂) k =
+      wSum (2 ^ (2 * w)) (mulAddNegSupNat w mLimbs qLo qHi rem) k := by
+  intro tot qVal qLo qHi rem
+  have hbk_pos : 0 < (2 ^ w) ^ k := Nat.pow_pos (Nat.two_pow_pos w)
+  have hqVal_le : qVal ≤ (2 ^ w) ^ k := by
+    have hdm := Nat.div_add_mod (limbsToNat w r * limbsToNat w x₂) (limbsToNat w mLimbs)
+    have hlt_mul : tot < limbsToNat w mLimbs * ((limbsToNat w r * limbsToNat w x₂) / limbsToNat w mLimbs + 2) := by
+      dsimp only [tot]; nlinarith
+    have := Nat.div_lt_of_lt_mul hlt_mul; omega
+  have hqHi_le : qVal / (2 ^ w) ^ k ≤ 1 := Nat.le_of_lt_succ (Nat.div_lt_of_lt_mul (by omega : qVal < (2 ^ w) ^ k * 2))
+  have hbool : IsBool qHi := by
+    dsimp only [qHi]; generalize qVal / (2 ^ w) ^ k = d at hqHi_le ⊢
+    rcases (by omega : d = 0 ∨ d = 1) with rfl | rfl <;> simp [IsBool]
+  have h2mod : 2 ≤ FieldModel.modulus F := Nat.le_trans (Nat.pow_le_pow_right (by omega : 0 < 2) (by omega : 1 ≤ 2 * w + cw + 3)) hmod
+  have hqHiNat : FieldModel.toNat qHi = qVal / (2 ^ w) ^ k := FieldModel.toNat_natCast_of_lt (by omega)
+  have hqLoNat : limbsToNat w qLo = qVal % (2 ^ w) ^ k := limbsToNat_natToLimbs hw (Nat.mod_lt _ hbk_pos)
+  have hRemNat : limbsToNat w rem = tot % limbsToNat w mLimbs :=
+    limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))
+  refine ⟨hbool, ?_⟩
+  rw [posSupWeightedSum_eq, negSupWeightedSum_eq, hqLoNat, hqHiNat, hRemNat]
+  have h1 := Nat.div_add_mod qVal ((2 ^ w) ^ k)
+  have h2 := Nat.div_add_mod tot (limbsToNat w mLimbs)
+  rw [Nat.mul_comm (qVal / _), Nat.add_comm (qVal % _), h1, Nat.mul_comm qVal, h2]
 
-private theorem negSupWeightedSum_eq (w : Nat) {k : Nat} (mLimbs qLo : Limbs k F) (qHi : F)
-    (rem : Limbs k F) :
-    negSupWeightedSum w mLimbs qLo qHi rem k =
-      (limbsToNat w qLo + FieldModel.toNat qHi * (2 ^ w) ^ k) * limbsToNat w mLimbs +
-        limbsToNat w rem := by
-  suffices h : ∀ m (hm : m ≤ k),
-      negSupWeightedSum w mLimbs qLo qHi rem m =
-        schoolbookWeightedSum w qLo mLimbs (2 * m) +
-          (if hq : k ≤ 2 * m then
-            FieldModel.toNat qHi * (2 ^ w) ^ k * limbsToNatAux w mLimbs.limbs (2 * m - k) (by omega)
-           else 0) +
-          (if hr : 2 * m ≤ k then limbsToNatAux w rem.limbs (2 * m) hr
-           else limbsToNatAux w rem.limbs k (Nat.le_refl k)) by
-    have hfull := h k (Nat.le_refl k)
-    rw [schoolbookWeightedSum_eq_mul] at hfull
-    by_cases hk0 : k = 0
-    · subst hk0; simp [negSupWeightedSum, limbsToNat, limbsToNatAux]
-    · have hk_le : k ≤ 2 * k := by omega
-      have hnot : ¬ (2 * k ≤ k) := by omega
-      have hsub : 2 * k - k = k := by omega
-      simp only [hk_le, hnot, ↓reduceDIte] at hfull
-      have hml : limbsToNatAux w mLimbs.limbs (2 * k - k) (by omega) = limbsToNat w mLimbs := by
-        simp [limbsToNat, hsub]
-      rw [hml] at hfull
-      rw [hfull]
-      simp only [limbsToNat]
-      ring
-  intro m hm
-  induction m with
-  | zero =>
-    simp only [negSupWeightedSum, schoolbookWeightedSum, limbsToNatAux, Nat.mul_zero,
-      Nat.zero_le, ↓reduceDIte, Nat.add_zero]
-    by_cases hk0 : k ≤ 0
-    · simp [hk0, limbsToNatAux]
-    · simp [hk0]
-  | succ m ih =>
-    have hm_le : m ≤ k := Nat.le_of_succ_le hm
-    have ih' := ih hm_le
-    simp only [negSupWeightedSum, mulAddNegSupNat, mulAddNegColNat, ih']
-    have hsw : schoolbookWeightedSum w qLo mLimbs (2 * (m + 1)) =
-        schoolbookWeightedSum w qLo mLimbs (2 * m) +
-          schoolbookColNat qLo mLimbs (2 * m) * (2 ^ w) ^ (2 * m) +
-          schoolbookColNat qLo mLimbs (2 * m + 1) * (2 ^ w) ^ (2 * m + 1) := by
-      rw [show 2 * (m + 1) = (2 * m + 1) + 1 by omega]
-      simp [schoolbookWeightedSum]
-    rw [hsw]
-    have hpow1 : (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m) := by
-      rw [← Nat.pow_mul, ← Nat.pow_mul]; congr 1; ring
-    have hpow2 : 2 ^ w * (2 ^ (2 * w)) ^ m = (2 ^ w) ^ (2 * m + 1) := by
-      rw [hpow1, Nat.pow_succ, Nat.mul_comm]
-    have hstep_pow : ∀ t, k ≤ t → (2 ^ w) ^ t = (2 ^ w) ^ k * (2 ^ w) ^ (t - k) := by
-      intro t hkt
-      rw [← Nat.pow_add, Nat.add_sub_of_le hkt]
-    by_cases h2m2 : 2 * (m + 1) ≤ k
-    · have h2m1 : 2 * m + 1 < k := by omega
-      have h2m0 : 2 * m < k := by omega
-      have h2mle : 2 * m ≤ k := by omega
-      have hnq0 : ¬ (k ≤ 2 * m ∧ 2 * m - k < k) := by omega
-      have hnq1 : ¬ (k ≤ 2 * m + 1 ∧ 2 * m + 1 - k < k) := by omega
-      have hnqm : ¬ (k ≤ 2 * m) := by omega
-      have hrem_step : limbsToNatAux w rem.limbs (2 * (m + 1)) h2m2 =
-          limbsToNatAux w rem.limbs (2 * m) h2mle +
-            FieldModel.toNat rem.limbs[2 * m] * (2 ^ w) ^ (2 * m) +
-            FieldModel.toNat rem.limbs[2 * m + 1] * (2 ^ w) ^ (2 * m + 1) := by
-        have h1 : limbsToNatAux w rem.limbs (2 * m + 1 + 1) (by omega) =
-            limbsToNatAux w rem.limbs (2 * m) h2mle +
-              FieldModel.toNat rem.limbs[2 * m] * (2 ^ w) ^ (2 * m) +
-              FieldModel.toNat rem.limbs[2 * m + 1] * (2 ^ w) ^ (2 * m + 1) := by
-          simp [limbsToNatAux, FieldModel.primeField_toNat]
-        simpa only [show 2 * (m + 1) = 2 * m + 1 + 1 by omega] using h1
-      by_cases hq2 : k ≤ 2 * (m + 1)
-      · have hkeq : 2 * (m + 1) - k = 0 := by omega
-        simp only [h2m2, h2m1, h2m0, h2mle, hnq1, hnqm, hq2, false_and, ↓reduceDIte, hrem_step]
-        have hzero : limbsToNatAux w mLimbs.limbs (2 * (m + 1) - k) (by omega) = 0 := by
-          simp [hkeq, limbsToNatAux]
-        rw [hzero]
-        have he1 :
-            (schoolbookColNat qLo mLimbs (2 * m) + 0 + FieldModel.toNat rem.limbs[2 * m] +
-              2 ^ w * (schoolbookColNat qLo mLimbs (2 * m + 1) + 0 + FieldModel.toNat rem.limbs[2 * m + 1])) *
-              (2 ^ (2 * w)) ^ m =
-            (schoolbookColNat qLo mLimbs (2 * m) + FieldModel.toNat rem.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
-            (schoolbookColNat qLo mLimbs (2 * m + 1) + FieldModel.toNat rem.limbs[2 * m + 1]) *
-              (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
-        rw [he1, hpow2, hpow1]; ring
-      · simp only [h2m2, h2m1, h2m0, h2mle, hnq1, hnqm, hq2, false_and, ↓reduceDIte, hrem_step]
-        have he1 :
-            (schoolbookColNat qLo mLimbs (2 * m) + 0 + FieldModel.toNat rem.limbs[2 * m] +
-              2 ^ w * (schoolbookColNat qLo mLimbs (2 * m + 1) + 0 + FieldModel.toNat rem.limbs[2 * m + 1])) *
-              (2 ^ (2 * w)) ^ m =
-            (schoolbookColNat qLo mLimbs (2 * m) + FieldModel.toNat rem.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
-            (schoolbookColNat qLo mLimbs (2 * m + 1) + FieldModel.toNat rem.limbs[2 * m + 1]) *
-              (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
-        rw [he1, hpow2, hpow1]; ring
-    · by_cases h2m1 : 2 * m + 1 ≤ k
-      · have hkeq : k = 2 * m + 1 := by omega
-        have h2m0 : 2 * m < k := by omega
-        have h2mle : 2 * m ≤ k := by omega
-        have hnot1 : ¬ (2 * m + 1 < k) := by omega
-        have hnq0 : ¬ (k ≤ 2 * m ∧ 2 * m - k < k) := by omega
-        have hnqm : ¬ (k ≤ 2 * m) := by omega
-        have hq1 : k ≤ 2 * m + 1 ∧ 2 * m + 1 - k < k := by omega
-        have hq2 : k ≤ 2 * (m + 1) := by omega
-        simp only [h2m2, hnot1, h2m0, h2mle, hnqm, hq1, hq2, ↓reduceDIte]
-        have hrem_eq : limbsToNatAux w rem.limbs k (Nat.le_refl k) =
-            limbsToNatAux w rem.limbs (2 * m) h2mle +
-              FieldModel.toNat rem.limbs[2 * m] * (2 ^ w) ^ (2 * m) := by
-          have : limbsToNatAux w rem.limbs (2 * m + 1) h2m1 =
-              limbsToNatAux w rem.limbs (2 * m) h2mle +
-                FieldModel.toNat rem.limbs[2 * m] * (2 ^ w) ^ (2 * m) := by
-            simp [limbsToNatAux, FieldModel.primeField_toNat]
-          simpa [hkeq] using this
-        have hsub2 : 2 * (m + 1) - k = 1 := by omega
-        have hkpos : 0 < k := by omega
-        have hm_eq : limbsToNatAux w mLimbs.limbs (2 * (m + 1) - k) (by omega) =
-            FieldModel.toNat (mLimbs.limbs[0]'hkpos) := by
-          have : limbsToNatAux w mLimbs.limbs 1 (by omega) =
-              FieldModel.toNat (mLimbs.limbs[0]'hkpos) := by
-            simp [limbsToNatAux, FieldModel.primeField_toNat]
-          simpa [hsub2] using this
-        have hm_idx : ∀ hp, FieldModel.toNat (mLimbs.limbs[2 * m + 1 - k]'hp) =
-            FieldModel.toNat (mLimbs.limbs[0]'hkpos) := fun _ => by
-          congr 2; omega
-        have hp_k : (2 ^ w) ^ (2 * m + 1) = (2 ^ w) ^ k := by rw [hkeq]
-        simp only [hrem_eq, hm_eq, hm_idx, false_and, and_self, ↓reduceDIte]
-        have he1 :
-            (schoolbookColNat qLo mLimbs (2 * m) + 0 + FieldModel.toNat rem.limbs[2 * m] +
-              2 ^ w * (schoolbookColNat qLo mLimbs (2 * m + 1) +
-                FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos) + 0)) *
-              (2 ^ (2 * w)) ^ m =
-            (schoolbookColNat qLo mLimbs (2 * m) + FieldModel.toNat rem.limbs[2 * m]) * (2 ^ (2 * w)) ^ m +
-            (schoolbookColNat qLo mLimbs (2 * m + 1) +
-              FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos)) *
-              (2 ^ w * (2 ^ (2 * w)) ^ m) := by ring
-        rw [he1, hpow2, hpow1]
-        have he2 : FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos) * (2 ^ w) ^ (2 * m + 1) =
-            FieldModel.toNat qHi * (2 ^ w) ^ k * FieldModel.toNat (mLimbs.limbs[0]'hkpos) := by
-          rw [hp_k]; ring
-        have hstep :
-            (schoolbookColNat qLo mLimbs (2 * m + 1) +
-              FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos)) * (2 ^ w) ^ (2 * m + 1) =
-            schoolbookColNat qLo mLimbs (2 * m + 1) * (2 ^ w) ^ (2 * m + 1) +
-            FieldModel.toNat qHi * FieldModel.toNat (mLimbs.limbs[0]'hkpos) * (2 ^ w) ^ (2 * m + 1) := by ring
-        rw [hstep, he2]; ring
-      · have hnot0 : ¬ (2 * m < k) := by omega
-        have hnot1 : ¬ (2 * m + 1 < k) := by omega
-        have hqm : k ≤ 2 * m := by omega
-        have hq0 : k ≤ 2 * m ∧ 2 * m - k < k := by omega
-        have hq1 : k ≤ 2 * m + 1 ∧ 2 * m + 1 - k < k := by omega
-        have hq2 : k ≤ 2 * (m + 1) := by omega
-        have hrem_same : (if hr : 2 * m ≤ k then limbsToNatAux w rem.limbs (2 * m) hr
-            else limbsToNatAux w rem.limbs k (Nat.le_refl k)) =
-            limbsToNatAux w rem.limbs k (Nat.le_refl k) := by
-          by_cases h2mle : 2 * m ≤ k
-          · have hkeq : k = 2 * m := by omega
-            simp [hkeq]
-          · simp [h2mle]
-        rw [hrem_same]
-        simp only [h2m2, hnot1, hnot0, hqm, hq0, hq1, hq2, and_self, ↓reduceDIte]
-        have hsub_s1 : 2 * m + 1 - k = (2 * m - k) + 1 := by omega
-        have hsub_s2 : 2 * (m + 1) - k = (2 * m - k) + 2 := by omega
-        have hm_step : limbsToNatAux w mLimbs.limbs (2 * (m + 1) - k) (by omega) =
-            limbsToNatAux w mLimbs.limbs (2 * m - k) (by omega) +
-              FieldModel.toNat (mLimbs.limbs[2 * m - k]'(hq0.2)) * (2 ^ w) ^ (2 * m - k) +
-              FieldModel.toNat (mLimbs.limbs[2 * m + 1 - k]'(hq1.2)) * (2 ^ w) ^ (2 * m + 1 - k) := by
-          have h1 : limbsToNatAux w mLimbs.limbs ((2 * m - k) + 2) (by omega) =
-              limbsToNatAux w mLimbs.limbs (2 * m - k) (by omega) +
-                FieldModel.toNat (mLimbs.limbs[2 * m - k]'(by omega)) * (2 ^ w) ^ (2 * m - k) +
-                FieldModel.toNat (mLimbs.limbs[(2 * m - k) + 1]'(by omega)) * (2 ^ w) ^ ((2 * m - k) + 1) := by
-            simp [limbsToNatAux, FieldModel.primeField_toNat]
-          simpa only [hsub_s2, hsub_s1] using h1
-        have hp0 := hstep_pow (2 * m) hqm
-        have hp1 := hstep_pow (2 * m + 1) (by omega)
-        have hp1' : (2 ^ w) ^ (2 * m + 1 - k) = 2 ^ w * (2 ^ w) ^ (2 * m - k) := by
-          rw [hsub_s1, Nat.pow_succ]; ring
-        rw [hm_step]
-        simp only [Nat.add_zero, Nat.add_mul, Nat.mul_add, hpow1]
-        rw [hp0, hp1, hp1']; ring
-
-private theorem weightedSum_mono (B : Nat) (f g : Nat → Nat)
-    (hgS : ∀ i, g (i + 1) = g i + f i * B ^ i) :
-    ∀ a b, a ≤ b → g a ≤ g b := by
-  intro a b hab
-  induction b with
-  | zero =>
-    have ha : a = 0 := by omega
-    subst ha
-    exact Nat.le_refl _
-  | succ b ih =>
-    by_cases h1 : a ≤ b
-    · rw [hgS]; exact Nat.le_trans (ih h1) (Nat.le_add_right _ _)
-    · have ha : a = b + 1 := by omega
-      subst ha
-      exact Nat.le_refl _
-
-private theorem weightedSum_sub_dvd (B : Nat) (f g : Nat → Nat)
-    (hgS : ∀ i, g (i + 1) = g i + f i * B ^ i) :
-    ∀ a b, a ≤ b → B ^ a ∣ (g b - g a) := by
-  intro a b hab
-  induction b with
-  | zero =>
-    have ha : a = 0 := by omega
-    subst ha
-    simp
-  | succ b ih =>
-    by_cases h1 : a ≤ b
-    · have hge : g a ≤ g b := weightedSum_mono B f g hgS a b h1
-      rw [hgS b, Nat.add_comm (g b), Nat.add_sub_assoc hge]
-      exact Nat.dvd_add (dvd_mul_of_dvd_right (Nat.pow_dvd_pow B h1) _) (ih h1)
-    · have ha : a = b + 1 := by omega
-      subst ha
-      simp
-
-/-- Soundness invariant of `mulAddSuperColCarryAux`: after `m` super-columns (`m ≤ k`),
-the shifted carry `cOut < 2^(cw + 2)` satisfies the exact `Nat` telescoping identity
-`posSupWeightedSum m + O * (B2^m) = negSupWeightedSum m + O + cOut * B2^m`?
-Wait: check `m = 0`: `pos = 0, neg = 0, cOut = O` → `0 + O * 1 = 0 + cOut * 1`, i.e.:
-`posSupWeightedSum m + O + O * (B2^m - 1)?` Even simpler, with NO subtraction:
-`posSupWeightedSum m + O * (B2^m) = negSupWeightedSum m + ...`
-Check `m = 0`: `O = cOut`.
-Check step `m -> m+1`:
-Equation `m`: `P_m + cIn + O * B2 = N_m + O + cOut * B2`.
-Multiply by `B2^m`:
-`P_m * B2^m + cIn * B2^m + O * B2^(m+1) = N_m * B2^m + O * B2^m + cOut * B2^(m+1)`.
-If IH is `posSum m + O * B2^m = negSum m + cIn * B2^m + O`?
-Wait: at `m = 0`: `0 + O * 1 = 0 + O * 1 + O` — off by `O`!
-Check `posSum m + O = negSum m + cIn * B2^m`!
-- `m = 0`: `0 + O = 0 + O * 1` — EXACT!
-- Add `P_m * B2^m + O * B2^(m+1) = N_m * B2^m + O * B2^m + cOut * B2^(m+1) - cIn * B2^m`:
-  Wait: `posSum (m+1) + O * B2^(m+1) + O` vs `negSum (m+1) + O * B2^m + cOut * B2^(m+1)` — `O * B2^m` doesn't cancel `O * B2^(m+1)` unless we sum `O * B2^j`!
-Let `geomO m := ∑_{j < m} O * B2^j` (i.e. `geomO 0 = 0`, `geomO (m+1) = geomO m + O * B2^m`)!
-Then check:
-`posSum m + O + B2 * geomO m = negSum m + geomO m + cOut * B2^m`!
-- `m = 0`: `0 + O + 0 = 0 + 0 + O * 1` — EXACT!
-- Step `m → m + 1`:
-  LHS: `posSum m + P_m * B2^m + O + B2 * geomO m + O * B2^(m+1)`
-     = `(negSum m + geomO m + cIn * B2^m) + P_m * B2^m + O * B2^(m+1)`
-     = `negSum m + geomO m + (P_m + cIn + O * B2) * B2^m`
-     = `negSum m + geomO m + (N_m + O + cOut * B2) * B2^m`
-     = `negSum (m+1) + (geomO m + O * B2^m) + cOut * B2^(m+1)`
-     = `negSum (m+1) + geomO (m+1) + cOut * B2^(m+1)`!
-- AND notice `O + B2 * geomO m = geomO m + O * B2^m`!! (Trivial induction on `m`!)
-  SO `geomO m` CANCELS FROM BOTH SIDES IMMEDIATELY!!
-  THE INVARIANT IS SIMPLY:
-  `posSupWeightedSum m + O * B2^m = negSupWeightedSum m + cOut * B2^m`!!
-  CHECK `m = 0`: `0 + O * 1 = 0 + O * 1` — EXACT!
-  CHECK `m → m + 1`:
-  `posSum m + P_m * B2^m + O * B2^(m+1)`
-  `= posSum m + O * B2^m + (P_m + O * B2 - O) * B2^m` ... wait:
-  `(posSum m + O * B2^m) + (P_m + cIn + O * B2) * B2^m`
-  `= (negSum m + cIn * B2^m) + (N_m + O + cOut * B2) * B2^m`
-  Cancel `cIn * B2^m` and `O * B2^m` from both sides:
-  `posSum (m+1) + O * B2^(m+1) = negSum (m+1) + cOut * B2^(m+1)`!!
-  ZERO `geomO` NEEDED AT ALL!! -/
 private theorem mulAddSuperColCarryAux_triple {w cw k : Nat}
     (hk1 : 1 ≤ k) (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw)
     (hmod : 2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F)
@@ -4629,39 +2442,28 @@ private theorem mulAddSuperColCarryAux_triple {w cw k : Nat}
                 limbsBounded w (evalShape (In := Limbs k) env r) ∧
                 limbsBounded w (evalShape (In := Limbs k) env x₂) ∧
                 limbsBounded w (evalShape (In := Limbs k) env qLo) ∧
-                IsBool (qHi.eval env) ∧
-                limbsBounded w (evalShape (In := Limbs k) env rem)
+                IsBool (qHi.eval env) ∧ limbsBounded w (evalShape (In := Limbs k) env rem)
             | .complete _ env =>
                 limbsBounded w (evalShape (In := Limbs k) env x₁) ∧
                 limbsBounded w (evalShape (In := Limbs k) env r) ∧
                 limbsBounded w (evalShape (In := Limbs k) env x₂) ∧
                 limbsBounded w (evalShape (In := Limbs k) env qLo) ∧
-                IsBool (qHi.eval env) ∧
-                limbsBounded w (evalShape (In := Limbs k) env rem) ∧
-                posSupWeightedSum w (evalShape (In := Limbs k) env x₁)
-                  (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) k =
-                negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                  (evalShape (In := Limbs k) env rem) k
+                IsBool (qHi.eval env) ∧ limbsBounded w (evalShape (In := Limbs k) env rem) ∧
+                wSum (2 ^ (2 * w)) (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂)) k =
+                wSum (2 ^ (2 * w)) (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env) (evalShape (In := Limbs k) env rem)) k
             | .causal noPub =>
-                AllWires.all (Lin.wfBelow noPub n) x₁ ∧
-                AllWires.all (Lin.wfBelow noPub n) r ∧
-                AllWires.all (Lin.wfBelow noPub n) x₂ ∧
-                AllWires.all (Lin.wfBelow noPub n) qLo ∧
-                qHi.wfBelow noPub n ∧
-                AllWires.all (Lin.wfBelow noPub n) rem) ∧
+                AllWires.all (Lin.wfBelow noPub n) x₁ ∧ AllWires.all (Lin.wfBelow noPub n) r ∧
+                AllWires.all (Lin.wfBelow noPub n) x₂ ∧ AllWires.all (Lin.wfBelow noPub n) qLo ∧
+                qHi.wfBelow noPub n ∧ AllWires.all (Lin.wfBelow noPub n) rem) ∧
           ∀ (cOut : Lin F) (m' : Nat), n ≤ m' →
             (match mode with
               | .sound env | .complete _ env =>
                   FieldModel.toNat (cOut.eval env) < 2 ^ (cw + 2) ∧
-                  posSupWeightedSum w (evalShape (In := Limbs k) env x₁)
-                    (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m +
+                  wSum (2 ^ (2 * w)) (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂)) m +
                     2 ^ (cw + 1) * (2 ^ (2 * w)) ^ m =
-                  negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                    (evalShape (In := Limbs k) env rem) m +
+                  wSum (2 ^ (2 * w)) (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env) (evalShape (In := Limbs k) env rem)) m +
                     FieldModel.toNat (cOut.eval env) * (2 ^ (2 * w)) ^ m
-              | .causal noPub => cOut.wfBelow noPub m') →
-            post cOut mode m')
-        post eposts
+              | .causal noPub => cOut.wfBelow noPub m') → post cOut mode m') post eposts
   | 0, _, post, eposts => by
       unfold mulAddSuperColCarryAux
       sym =>
@@ -4669,22 +2471,16 @@ private theorem mulAddSuperColCarryAux_triple {w cw k : Nat}
         · tactic =>
             split_cmode
             case sound | complete =>
-              rename_i hpre
-              refine hpre.2 _ _ (Nat.le_refl _) ?_
-              simp only [Lin.eval_const, posSupWeightedSum, negSupWeightedSum, pow_zero, mul_one, Nat.zero_add]
-              have hO_lt : 2 ^ (cw + 1) < 2 ^ (cw + 2) := Nat.pow_lt_pow_right (by omega) (by omega)
-              have hO_mod : 2 ^ (cw + 1) < FieldModel.modulus F :=
-                Nat.lt_of_lt_of_le (Nat.pow_lt_pow_right (by omega) (by omega)) hmod
-              rw [FieldModel.toNat_natCast_of_lt hO_mod]
-              exact ⟨hO_lt, rfl⟩
-            case causal.false | causal.true =>
-              rename_i hpre
-              exact hpre.2 _ _ (Nat.le_refl _) (by simp)
+              rename_i hpre; refine hpre.2 _ _ (Nat.le_refl _) ?_
+              simp only [Lin.eval_const, wSum, pow_zero, mul_one, Nat.zero_add]
+              rw [FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le (Nat.pow_lt_pow_right (by omega) (by omega : cw + 1 < 2 * w + cw + 3)) hmod)]
+              exact ⟨Nat.pow_lt_pow_right (by omega) (by omega), rfl⟩
+            case causal.false | causal.true => rename_i hpre; exact hpre.2 _ _ (Nat.le_refl _) (by simp)
   | m + 1, hm, post, eposts => by
-      have hcw2_mod : 2 ^ (cw + 2) ≤ FieldModel.modulus F :=
-        Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
-      have hih := mulAddSuperColCarryAux_triple hk1 hw1 hcw hmod mLimbs hmBd x₁ r x₂ qLo qHi rem m
-        (Nat.le_of_succ_le hm)
+      have hcw2_mod : 2 ^ (cw + 2) ≤ FieldModel.modulus F := Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
+      have hO_mod : 2 ^ (cw + 1) * 2 ^ (2 * w) ≤ FieldModel.modulus F :=
+        Nat.le_trans (by rw [← Nat.pow_add]; exact Nat.pow_le_pow_right (by omega) (by omega)) hmod
+      have hih := mulAddSuperColCarryAux_triple hk1 hw1 hcw hmod mLimbs hmBd x₁ r x₂ qLo qHi rem m (Nat.le_of_succ_le hm)
       have hp0 := mulAddPosColGadget_triple (F := F) (H := H) x₁ r x₂ (2 * m)
       have hp1 := mulAddPosColGadget_triple (F := F) (H := H) x₁ r x₂ (2 * m + 1)
       have hrb := assertRangeBits_spec (F := F) (H := H) hcw2_mod
@@ -4692,300 +2488,97 @@ private theorem mulAddSuperColCarryAux_triple {w cw k : Nat}
       sym =>
         vcgen [hih, hp0, hp1, hrb]
         · tactic => clear hih hp0 hp1 hrb; split_cmode; all_goals (rename_i hpre; exact hpre.1)
+        · tactic => clear hih hp0 hp1 hrb; split_cmode; all_goals grind
+        · tactic => clear hih hp0 hp1 hrb; split_cmode; all_goals grind
         · tactic =>
-            clear hih hp0 hp1 hrb
-            split_cmode
-            case causal.false | causal.true =>
-              rename_i hpre _
-              exact ⟨limbs_wfBelow_mono hpre.1.1 (by omega),
-                limbs_wfBelow_mono hpre.1.2.1 (by omega),
-                limbs_wfBelow_mono hpre.1.2.2.1 (by omega)⟩
-        · tactic =>
-            clear hih hp0 hp1 hrb
-            split_cmode
-            case causal.false | causal.true =>
-              rename_i hpre _ _
-              exact ⟨limbs_wfBelow_mono hpre.1.1 (by omega),
-                limbs_wfBelow_mono hpre.1.2.1 (by omega),
-                limbs_wfBelow_mono hpre.1.2.2.1 (by omega)⟩
-        · tactic =>
-            clear hih hp0 hp1 hrb
-            split_cmode
+            clear hih hp0 hp1 hrb; split_cmode
             case causal.false | causal.true =>
               rename_i hpre hcIn hp0W hp1W
-              have hn0 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m)
-                (limbs_wfBelow_mono hpre.1.2.2.2.1 (by omega))
-                (hpre.1.2.2.2.2.1.mono (by omega))
-                (limbs_wfBelow_mono hpre.1.2.2.2.2.2 (by omega))
-              have hn1 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m + 1)
-                (limbs_wfBelow_mono hpre.1.2.2.2.1 (by omega))
-                (hpre.1.2.2.2.2.1.mono (by omega))
-                (limbs_wfBelow_mono hpre.1.2.2.2.2.2 (by omega))
-              exact GenWf.of_lin₃_map
-                (fun _ pSup nSup cInV =>
-                  (((PrimeField.toNat pSup + PrimeField.toNat cInV + 2 ^ (cw + 1) * 2 ^ (2 * w) -
-                      (PrimeField.toNat nSup + 2 ^ (cw + 1))) / 2 ^ (2 * w) : Nat) : F))
-                (by dsimp only [pSup]; apply Lin.wfBelow_compact; rw [Lin.wfBelow_add, Lin.wfBelow_scale]; exact ⟨hp0W.mono (by omega), hp1W⟩)
-                (by dsimp only [nSup]; apply Lin.wfBelow_compact; rw [Lin.wfBelow_add, Lin.wfBelow_scale]; exact ⟨hn0.mono (by omega), hn1.mono (by omega)⟩)
+              have hn0 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m) (limbs_wfBelow_mono hpre.1.2.2.2.1 (by omega)) (hpre.1.2.2.2.2.1.mono (by omega)) (limbs_wfBelow_mono hpre.1.2.2.2.2.2 (by omega))
+              have hn1 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m + 1) (limbs_wfBelow_mono hpre.1.2.2.2.1 (by omega)) (hpre.1.2.2.2.2.1.mono (by omega)) (limbs_wfBelow_mono hpre.1.2.2.2.2.2 (by omega))
+              exact GenWf.of_lin₃_map (fun _ pSup nSup cInV => (((PrimeField.toNat pSup + PrimeField.toNat cInV + 2 ^ (cw + 1) * 2 ^ (2 * w) - (PrimeField.toNat nSup + 2 ^ (cw + 1))) / 2 ^ (2 * w) : Nat) : F))
+                (Lin.wfBelow_compact (by rw [Lin.wfBelow_add, Lin.wfBelow_scale]; exact ⟨hp0W.mono (by omega), hp1W⟩))
+                (Lin.wfBelow_compact (by rw [Lin.wfBelow_add, Lin.wfBelow_scale]; exact ⟨hn0.mono (by omega), hn1.mono (by omega)⟩))
                 (hcIn.mono (by omega))
         · tactic =>
-            clear hih hp0 hp1 hrb
-            split_cmode
+            clear hih hp0 hp1 hrb; split_cmode
             case complete =>
               rename_i env hpre hPrevS hP0 hP1 hAlloc
               rcases hpre.1 with ⟨hx1, hr, hx2, hqLo, hqHi, hrem, htot⟩
-              set P_m := mulAddPosSupNat w (evalShape (In := Limbs k) env x₁)
-                (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m
-              set N_m := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                (evalShape (In := Limbs k) env rem) m
-              have hP_lt : P_m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
-                superCol_add_offset_lt hk1 hw1 hcw (mulAddPosColNat_le hx1 hr hx2 (2 * m))
-                  (mulAddPosColNat_le hx1 hr hx2 (2 * m + 1))
-              have hN_lt : N_m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
-                superCol_add_offset_lt hk1 hw1 hcw (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m))
-                  (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m + 1))
-              have hP_mod : P_m < FieldModel.modulus F := by
-                have : 2 ^ (cw + 1) * 2 ^ (2 * w) ≤ 2 ^ (2 * w + cw + 3) := by
-                  rw [← Nat.pow_add]; exact Nat.pow_le_pow_right (by omega) (by omega)
-                omega
-              have hN_mod : N_m < FieldModel.modulus F := by
-                have : 2 ^ (cw + 1) * 2 ^ (2 * w) ≤ 2 ^ (2 * w + cw + 3) := by
-                  rw [← Nat.pow_add]; exact Nat.pow_le_pow_right (by omega) (by omega)
-                omega
-              have hpSup_eval : Lin.eval env pos0 + ((2 ^ w : Nat) : F) * Lin.eval env pos1 = (P_m : F) := by
-                simp only [hP0, hP1, P_m, evalShape_limbs, mulAddPosSupNat, Nat.cast_add, Nat.cast_mul]
-              have hnSup_eval : (mulAddNegColLin mLimbs qLo qHi rem (2 * m)).eval env +
-                  ((2 ^ w : Nat) : F) * (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)).eval env =
-                  (N_m : F) := by
-                simp only [eval_mulAddNegColLin, N_m, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul]
-              set lhs := P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w)
-              set rhs := N_m + 2 ^ (cw + 1)
-              have hdiff_lt : lhs - rhs < 2 ^ (cw + 2) * 2 ^ (2 * w) := by
-                have h1 : FieldModel.toNat (cIn.eval env) < 2 ^ (cw + 2) := hPrevS.1
-                have h2 : 2 ^ (cw + 2) = 2 * 2 ^ (cw + 1) := by
-                  rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]; ring
-                have h3 : 2 ^ (cw + 2) * 2 ^ (2 * w) = 2 * (2 ^ (cw + 1) * 2 ^ (2 * w)) := by
-                  rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]; ring
-                omega
-              have hq_lt : (lhs - rhs) / 2 ^ (2 * w) < 2 ^ (cw + 2) :=
-                Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact hdiff_lt)
-              have hq_mod : (lhs - rhs) / 2 ^ (2 * w) < FieldModel.modulus F :=
-                Nat.lt_of_lt_of_le hq_lt hcw2_mod
-              rw [hAlloc]
-              dsimp only [pSup, nSup, oNat, b2Nat, baseF, baseNat]
-              simp only [Lin.eval_compact, Lin.eval_add, Lin.eval_scale, hpSup_eval, hnSup_eval,
-                FieldModel.primeField_toNat, FieldModel.toNat_natCast_of_lt hP_mod,
-                FieldModel.toNat_natCast_of_lt hN_mod]
-              rw [FieldModel.toNat_natCast_of_lt hq_mod]
-              exact hq_lt
+              have hP := superCol_add_offset_lt hk1 hw1 hcw (mulAddPosColNat_le hx1 hr hx2 (2 * m)) (mulAddPosColNat_le hx1 hr hx2 (2 * m + 1))
+              have hN := superCol_add_offset_lt hk1 hw1 hcw (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m)) (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m + 1))
+              have hstep := superCol_step_div_exact hm _ _ hPrevS.1 hP hN hPrevS.2 htot
+              have hpE : Lin.eval env pos0 + ((2 ^ w : Nat) : F) * Lin.eval env pos1 =
+                  (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m : F) := by
+                simp only [hP0, hP1, evalShape_limbs, mulAddPosSupNat, Nat.cast_add, Nat.cast_mul]
+              have hnE : (mulAddNegColLin mLimbs qLo qHi rem (2 * m)).eval env + ((2 ^ w : Nat) : F) * (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)).eval env =
+                  (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env) (evalShape (In := Limbs k) env rem) m : F) := by
+                simp only [eval_mulAddNegColLin, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul]
+              have hP_lt : mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m < FieldModel.modulus F :=
+                Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hP) hO_mod
+              have hN_lt : mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env) (evalShape (In := Limbs k) env rem) m < FieldModel.modulus F :=
+                Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hN) hO_mod
+              simp only [evalShape_limbs] at hP_lt hN_lt hpE hnE
+              rw [hAlloc]; dsimp only [pSup, nSup, oNat, b2Nat, baseF, baseNat]
+              simp only [Lin.eval_compact, Lin.eval_add, Lin.eval_scale, hpE, hnE, FieldModel.primeField_toNat,
+                FieldModel.toNat_natCast_of_lt hP_lt, FieldModel.toNat_natCast_of_lt hN_lt]
+              rw [FieldModel.toNat_natCast_of_lt (Nat.lt_of_lt_of_le hstep.1 hcw2_mod)]
+              exact hstep.1
             case causal.false | causal.true => solve_wfBelow
         · tactic =>
-            clear hih hp0 hp1 hrb
-            split_cmode
+            clear hih hp0 hp1 hrb; split_cmode
             case complete =>
               rename_i env hpre hPrevS hP0 hP1 hAlloc _
               rcases hpre.1 with ⟨hx1, hr, hx2, hqLo, hqHi, hrem, htot⟩
-              set P_m := mulAddPosSupNat w (evalShape (In := Limbs k) env x₁)
-                (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m
-              set N_m := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                (evalShape (In := Limbs k) env rem) m
-              have hP_lt : P_m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
-                superCol_add_offset_lt hk1 hw1 hcw (mulAddPosColNat_le hx1 hr hx2 (2 * m))
-                  (mulAddPosColNat_le hx1 hr hx2 (2 * m + 1))
-              have hN_lt : N_m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) :=
-                superCol_add_offset_lt hk1 hw1 hcw (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m))
-                  (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m + 1))
-              have hP_mod : P_m < FieldModel.modulus F := by
-                have : 2 ^ (cw + 1) * 2 ^ (2 * w) ≤ 2 ^ (2 * w + cw + 3) := by
-                  rw [← Nat.pow_add]; exact Nat.pow_le_pow_right (by omega) (by omega)
-                omega
-              have hN_mod : N_m < FieldModel.modulus F := by
-                have : 2 ^ (cw + 1) * 2 ^ (2 * w) ≤ 2 ^ (2 * w + cw + 3) := by
-                  rw [← Nat.pow_add]; exact Nat.pow_le_pow_right (by omega) (by omega)
-                omega
-              have hpSup_eval : Lin.eval env pos0 + ((2 ^ w : Nat) : F) * Lin.eval env pos1 = (P_m : F) := by
-                simp only [hP0, hP1, P_m, evalShape_limbs, mulAddPosSupNat, Nat.cast_add, Nat.cast_mul]
-              have hnSup_eval : (mulAddNegColLin mLimbs qLo qHi rem (2 * m)).eval env +
-                  ((2 ^ w : Nat) : F) * (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)).eval env =
-                  (N_m : F) := by
-                simp only [eval_mulAddNegColLin, N_m, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul]
-              obtain ⟨kp, hkp⟩ := weightedSum_sub_dvd (2 ^ (2 * w))
-                (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
-                  (evalShape (In := Limbs k) env x₂))
-                (posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
-                  (evalShape (In := Limbs k) env x₂)) (fun _ => rfl) (m + 1) k hm
-              obtain ⟨kn, hkn⟩ := weightedSum_sub_dvd (2 ^ (2 * w))
-                (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                  (evalShape (In := Limbs k) env rem))
-                (negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                  (evalShape (In := Limbs k) env rem)) (fun _ => rfl) (m + 1) k hm
-              have hP_mono := weightedSum_mono (2 ^ (2 * w))
-                (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
-                  (evalShape (In := Limbs k) env x₂))
-                (posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
-                  (evalShape (In := Limbs k) env x₂)) (fun _ => rfl) (m + 1) k hm
-              have hN_mono := weightedSum_mono (2 ^ (2 * w))
-                (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                  (evalShape (In := Limbs k) env rem))
-                (negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                  (evalShape (In := Limbs k) env rem)) (fun _ => rfl) (m + 1) k hm
-              set lhs := P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w)
-              set rhs := N_m + 2 ^ (cw + 1)
-              have hrhs_le : rhs ≤ lhs := by omega
-              have hdvd : 2 ^ (2 * w) ∣ (lhs - rhs) := by
-                have hB2pos : 0 < (2 ^ (2 * w)) ^ m := Nat.pow_pos (Nat.pow_pos (by omega))
-                have hmul_dvd : (2 ^ (2 * w)) ^ (m + 1) ∣ (lhs - rhs) * (2 ^ (2 * w)) ^ m := by
-                  have hstep_eq :
-                      posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
-                        (evalShape (In := Limbs k) env x₂) (m + 1) + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ (m + 1) +
-                      rhs * (2 ^ (2 * w)) ^ m =
-                      negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                        (evalShape (In := Limbs k) env rem) (m + 1) + lhs * (2 ^ (2 * w)) ^ m := by
-                    simp only [posSupWeightedSum, negSupWeightedSum, lhs, rhs, evalShape_limbs]
-                    have hps : (2 ^ (2 * w)) ^ (m + 1) = (2 ^ (2 * w)) ^ m * 2 ^ (2 * w) := Nat.pow_succ _ _
-                    have hih := hPrevS.2
-                    have hE1 : (P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w)) * (2 ^ (2 * w)) ^ m =
-                        P_m * (2 ^ (2 * w)) ^ m + FieldModel.toNat (cIn.eval env) * (2 ^ (2 * w)) ^ m +
-                        2 ^ (cw + 1) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)) := by ring
-                    have hE2 : (N_m + 2 ^ (cw + 1)) * (2 ^ (2 * w)) ^ m =
-                        N_m * (2 ^ (2 * w)) ^ m + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ m := by ring
-                    rw [hps, hE1, hE2]; dsimp only [P_m, N_m]; simp only [evalShape_limbs]; omega
-                  have hsum_eq :
-                      posSupWeightedSum w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r)
-                        (evalShape (In := Limbs k) env x₂) (m + 1) + (2 ^ (2 * w)) ^ (m + 1) * kp =
-                      negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                        (evalShape (In := Limbs k) env rem) (m + 1) + (2 ^ (2 * w)) ^ (m + 1) * kn := by
-                    simp only [evalShape_limbs] at hkp hkn hP_mono hN_mono htot ⊢
-                    omega
-                  have hdiff_eq : (lhs - rhs) * (2 ^ (2 * w)) ^ m + (2 ^ (2 * w)) ^ (m + 1) * kp =
-                      (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn) := by
-                    have hsub : (lhs - rhs) * (2 ^ (2 * w)) ^ m + rhs * (2 ^ (2 * w)) ^ m = lhs * (2 ^ (2 * w)) ^ m := by
-                      rw [← Nat.add_mul, Nat.sub_add_cancel hrhs_le]
-                    have hmulR : (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn) =
-                        2 ^ (cw + 1) * (2 ^ (2 * w)) ^ (m + 1) + (2 ^ (2 * w)) ^ (m + 1) * kn := by ring
-                    omega
-                  have hle_k : kp ≤ 2 ^ (cw + 1) + kn := by
-                    have hpos : 0 < (2 ^ (2 * w)) ^ (m + 1) := Nat.pow_pos (Nat.pow_pos (by omega))
-                    exact Nat.le_of_mul_le_mul_left (by omega :
-                      (2 ^ (2 * w)) ^ (m + 1) * kp ≤ (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn)) hpos
-                  refine ⟨2 ^ (cw + 1) + kn - kp, ?_⟩
-                  have : (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn - kp) + (2 ^ (2 * w)) ^ (m + 1) * kp =
-                      (2 ^ (2 * w)) ^ (m + 1) * (2 ^ (cw + 1) + kn) := by
-                    rw [← Nat.mul_add, Nat.sub_add_cancel hle_k]
-                  omega
-                rw [Nat.pow_succ, Nat.mul_comm] at hmul_dvd
-                exact (Nat.mul_dvd_mul_iff_right hB2pos).mp hmul_dvd
-              have hnat_eq : P_m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
-                  N_m + 2 ^ (cw + 1) + ((lhs - rhs) / 2 ^ (2 * w)) * 2 ^ (2 * w) := by
-                have h1 : lhs = rhs + ((lhs - rhs) / 2 ^ (2 * w)) * 2 ^ (2 * w) := by
-                  rw [Nat.div_mul_cancel hdvd, Nat.add_sub_of_le hrhs_le]
-                exact h1
-              have hcast_eq := congrArg (fun x : Nat => (x : F)) hnat_eq
-              simp only [P_m, N_m, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul,
-                FieldModel.cast_toNat] at hcast_eq
+              have hP := superCol_add_offset_lt hk1 hw1 hcw (mulAddPosColNat_le hx1 hr hx2 (2 * m)) (mulAddPosColNat_le hx1 hr hx2 (2 * m + 1))
+              have hN := superCol_add_offset_lt hk1 hw1 hcw (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m)) (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m + 1))
+              have hstep := superCol_step_div_exact hm _ _ hPrevS.1 hP hN hPrevS.2 htot
+              have hpE : Lin.eval env pos0 + ((2 ^ w : Nat) : F) * Lin.eval env pos1 =
+                  (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m : F) := by
+                simp only [hP0, hP1, evalShape_limbs, mulAddPosSupNat, Nat.cast_add, Nat.cast_mul]
+              have hnE : (mulAddNegColLin mLimbs qLo qHi rem (2 * m)).eval env + ((2 ^ w : Nat) : F) * (mulAddNegColLin mLimbs qLo qHi rem (2 * m + 1)).eval env =
+                  (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env) (evalShape (In := Limbs k) env rem) m : F) := by
+                simp only [eval_mulAddNegColLin, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul]
+              have hP_lt : mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m < FieldModel.modulus F :=
+                Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hP) hO_mod
+              have hN_lt : mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env) (evalShape (In := Limbs k) env rem) m < FieldModel.modulus F :=
+                Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hN) hO_mod
+              have hcast := congrArg (Nat.cast (R := F)) hstep.2
+              simp only [Lin.eval_add, Lin.eval_scale, Lin.eval_const, hAlloc]
               dsimp only [pSup, nSup, oNat, b2Nat, baseF, baseNat, oF, ob2F, b2F]
-              simp only [Lin.eval_compact, Lin.eval_add, Lin.eval_scale, Lin.eval_const]
-              rw [hAlloc]
-              dsimp only [pSup, nSup, oNat, b2Nat, baseF, baseNat]
-              simp only [Lin.eval_compact, Lin.eval_add, Lin.eval_scale,
-                hpSup_eval, hnSup_eval, FieldModel.primeField_toNat,
-                FieldModel.toNat_natCast_of_lt hP_mod, FieldModel.toNat_natCast_of_lt hN_mod]
-              simp only [P_m, N_m, lhs, rhs, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul] at hcast_eq ⊢
-              linear_combination hcast_eq
+              simp only [Lin.eval_compact, Lin.eval_add, Lin.eval_scale, hpE, hnE,
+                FieldModel.primeField_toNat, FieldModel.toNat_natCast_of_lt hP_lt, FieldModel.toNat_natCast_of_lt hN_lt]
+              simp only [Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat, evalShape_limbs] at hcast ⊢
+              linear_combination hcast
             case causal.true =>
               rename_i hpre hcIn hp0W hp1W hcOutW _
-              have hn0 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m)
-                (limbs_wfBelow_mono hpre.1.2.2.2.1 (by omega))
-                (hpre.1.2.2.2.2.1.mono (by omega))
-                (limbs_wfBelow_mono hpre.1.2.2.2.2.2 (by omega))
-              have hn1 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m + 1)
-                (limbs_wfBelow_mono hpre.1.2.2.2.1 (by omega))
-                (hpre.1.2.2.2.2.1.mono (by omega))
-                (limbs_wfBelow_mono hpre.1.2.2.2.2.2 (by omega))
-              dsimp only [pSup, nSup]
-              exact ⟨⟨⟨Lin.noPub_compact ⟨hp0W.1, hp1W.1⟩, hcIn.1⟩, trivial⟩,
-                ⟨Lin.noPub_compact ⟨hn0.1, hn1.1⟩, trivial⟩, hcOutW.1⟩
+              have hn0 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m) (limbs_wfBelow_mono hpre.1.2.2.2.1 (by omega)) (hpre.1.2.2.2.2.1.mono (by omega)) (limbs_wfBelow_mono hpre.1.2.2.2.2.2 (by omega))
+              have hn1 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m + 1) (limbs_wfBelow_mono hpre.1.2.2.2.1 (by omega)) (hpre.1.2.2.2.2.1.mono (by omega)) (limbs_wfBelow_mono hpre.1.2.2.2.2.2 (by omega))
+              exact ⟨⟨⟨Lin.noPub_compact ⟨hp0W.1, hp1W.1⟩, hcIn.1⟩, trivial⟩, ⟨Lin.noPub_compact ⟨hn0.1, hn1.1⟩, trivial⟩, hcOutW.1⟩
         · tactic =>
-            clear hih hp0 hp1 hrb
-            split_cmode
+            clear hih hp0 hp1 hrb; split_cmode
             case sound | complete =>
               rename_i env hpre ih hP0 hP1 _ hcOut_lt hEqF
               refine hpre.2 _ _ (by omega) ⟨hcOut_lt, ?_⟩
-              have hx1 := hpre.1.1
-              have hr := hpre.1.2.1
-              have hx2 := hpre.1.2.2.1
-              have hqLo := hpre.1.2.2.2.1
-              have hqHi := hpre.1.2.2.2.2.1
-              have hrem : limbsBounded w (evalShape (In := Limbs k) env rem) := by
-                first | exact hpre.1.2.2.2.2.2 | exact hpre.1.2.2.2.2.2.1
-              dsimp only [pSup, nSup] at hEqF
-              simp only [Lin.eval_add, Lin.eval_scale, Lin.eval_const, Lin.eval_compact, hP0, hP1,
-                eval_mulAddNegColLin] at hEqF
-              set P_m := mulAddPosSupNat w (evalShape (In := Limbs k) env x₁)
-                (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m
-              set N_m := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env)
-                (evalShape (In := Limbs k) env rem) m
-              have hLhsCast :
-                  ((P_m + FieldModel.toNat (Lin.eval env cIn) + 2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F) =
-                  ((N_m + 2 ^ (cw + 1) + FieldModel.toNat (Lin.eval env cOut) * 2 ^ (2 * w) : Nat) : F) := by
-                simp only [P_m, N_m, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul,
-                  FieldModel.cast_toNat, evalShape_limbs]
-                dsimp only [baseF, b2F, oF, ob2F, baseNat, b2Nat, oNat] at hEqF
-                simp only [evalShape_limbs, Nat.cast_mul] at hEqF
+              have hx1 := hpre.1.1; have hr := hpre.1.2.1; have hx2 := hpre.1.2.2.1
+              have hqLo := hpre.1.2.2.2.1; have hqHi := hpre.1.2.2.2.2.1
+              have hrem : limbsBounded w (evalShape (In := Limbs k) env rem) := by first | exact hpre.1.2.2.2.2.2 | exact hpre.1.2.2.2.2.2.1
+              have hP := superCol_add_offset_lt hk1 hw1 hcw (mulAddPosColNat_le hx1 hr hx2 (2 * m)) (mulAddPosColNat_le hx1 hr hx2 (2 * m + 1))
+              have hN := superCol_add_offset_lt hk1 hw1 hcw (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m)) (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m + 1))
+              have hF : ((mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) m + FieldModel.toNat (cIn.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F) =
+                  ((mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env qLo) (qHi.eval env) (evalShape (In := Limbs k) env rem) m + 2 ^ (cw + 1) + FieldModel.toNat (cOut.eval env) * 2 ^ (2 * w) : Nat) : F) := by
+                dsimp only [pSup, nSup, baseF, b2F, oF, ob2F, baseNat, b2Nat, oNat] at hEqF
+                simp only [Lin.eval_add, Lin.eval_scale, Lin.eval_const, Lin.eval_compact, hP0, hP1, eval_mulAddNegColLin,
+                  mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat, evalShape_limbs] at hEqF ⊢
                 linear_combination hEqF
-              have hP_lt : P_m < 2 ^ (cw + 1) * 2 ^ (2 * w) := by
-                have h := superCol_add_offset_lt hk1 hw1 hcw
-                  (mulAddPosColNat_le hx1 hr hx2 (2 * m)) (mulAddPosColNat_le hx1 hr hx2 (2 * m + 1))
-                dsimp only [P_m, mulAddPosSupNat]
-                simp only [evalShape_limbs] at h ⊢
-                omega
-              have hN_lt : N_m + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) := by
-                have h := superCol_add_offset_lt hk1 hw1 hcw
-                  (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m))
-                  (mulAddNegColNat_le hmBd hqLo hqHi hrem (2 * m + 1))
-                dsimp only [N_m, mulAddNegSupNat]
-                simp only [evalShape_limbs] at h ⊢
-                omega
-              have hpow_eq : 2 ^ (cw + 2) * 2 ^ (2 * w) = 2 * (2 ^ (cw + 1) * 2 ^ (2 * w)) := by
-                rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]; ring
-              have hbound4 : 4 * (2 ^ (cw + 1) * 2 ^ (2 * w)) = 2 ^ (2 * w + cw + 3) := by
-                rw [← Nat.pow_add]; have : 4 = 2 ^ 2 := by decide
-                rw [this, ← Nat.pow_add]; congr 1; omega
-              have hLhsLt : P_m + FieldModel.toNat (Lin.eval env cIn) + 2 ^ (cw + 1) * 2 ^ (2 * w) <
-                  FieldModel.modulus F := by
-                have h1 := ih.1
-                have h2 : 2 ^ (cw + 2) ≤ 2 ^ (cw + 1) * 2 ^ (2 * w) := by
-                  have hB2 : 2 ≤ 2 ^ (2 * w) := by
-                    have : 2 ^ 1 ≤ 2 ^ (2 * w) := Nat.pow_le_pow_right (by omega) (by omega)
-                    simpa using this
-                  rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]
-                  exact Nat.mul_le_mul_left _ hB2
-                omega
-              have hRhsLt : N_m + 2 ^ (cw + 1) + FieldModel.toNat (Lin.eval env cOut) * 2 ^ (2 * w) <
-                  FieldModel.modulus F := by
-                have h1 : FieldModel.toNat (Lin.eval env cOut) * 2 ^ (2 * w) < 2 ^ (cw + 2) * 2 ^ (2 * w) :=
-                  Nat.mul_lt_mul_of_pos_right hcOut_lt (Nat.pow_pos (by omega))
-                omega
-              have hEqNat : P_m + FieldModel.toNat (Lin.eval env cIn) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
-                  N_m + 2 ^ (cw + 1) + FieldModel.toNat (Lin.eval env cOut) * 2 ^ (2 * w) := by
-                have := congrArg FieldModel.toNat hLhsCast
-                rwa [FieldModel.toNat_natCast_of_lt hLhsLt, FieldModel.toNat_natCast_of_lt hRhsLt] at this
-              simp only [posSupWeightedSum, negSupWeightedSum]
-              have hpow_succ : (2 ^ (2 * w)) ^ (m + 1) = (2 ^ (2 * w)) ^ m * 2 ^ (2 * w) := Nat.pow_succ _ _
-              have hih := ih.2
-              have hmul_eq := congrArg (· * (2 ^ (2 * w)) ^ m) hEqNat
-              rw [hpow_succ]
-              have hE1 : (P_m + FieldModel.toNat (Lin.eval env cIn) + 2 ^ (cw + 1) * 2 ^ (2 * w)) * (2 ^ (2 * w)) ^ m =
-                  P_m * (2 ^ (2 * w)) ^ m + FieldModel.toNat (Lin.eval env cIn) * (2 ^ (2 * w)) ^ m +
-                  2 ^ (cw + 1) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)) := by ring
-              have hE2 : (N_m + 2 ^ (cw + 1) + FieldModel.toNat (Lin.eval env cOut) * 2 ^ (2 * w)) * (2 ^ (2 * w)) ^ m =
-                  N_m * (2 ^ (2 * w)) ^ m + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ m +
-                  FieldModel.toNat (Lin.eval env cOut) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)) := by ring
-              simp only [P_m, N_m, evalShape_limbs] at hE1 hE2 hmul_eq
-              omega
-            case causal.false | causal.true =>
-              rename_i hpre _ _ _ hcOutW _ _
-              exact hpre.2 _ _ (by omega) (hcOutW.mono (by omega))
+              have hEqNat := superCol_field_to_nat_eq hw1 hmod hP hN ih.1 hcOut_lt hF
+              rw [wSum, wSum, Nat.pow_succ (2 ^ (2 * w)) m]
+              have hmul := congrArg (· * (2 ^ (2 * w)) ^ m) hEqNat
+              have hih' := ih.2
+              have ha1 : 2 ^ (cw + 1) * 2 ^ (2 * w) * (2 ^ (2 * w)) ^ m = 2 ^ (cw + 1) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)) := by ring
+              have ha2 : FieldModel.toNat (cOut.eval env) * 2 ^ (2 * w) * (2 ^ (2 * w)) ^ m = FieldModel.toNat (cOut.eval env) * ((2 ^ (2 * w)) ^ m * 2 ^ (2 * w)) := by ring
+              simp only [evalShape_limbs, mulAddPosSupNat, mulAddNegSupNat, Nat.add_mul, ha1, ha2] at hmul hih' ⊢; omega
+            case causal.false | causal.true => rename_i hpre _ _ _ hcOutW _ _; exact hpre.2 _ _ (by omega) (hcOutW.mono (by omega))
 
 theorem limbsMulAddModGrouped_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
     (hk1 : 1 ≤ k) (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw)
@@ -4993,23 +2586,17 @@ theorem limbsMulAddModGrouped_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
     (hmBd : limbsBounded w mLimbs) (hmPos : 0 < limbsToNat w mLimbs) :
     (limbsMulAddModSpec (F := F) (H := H) w mLimbs).RelocVerified
       (fun inp => limbsMulAddModGrouped w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
-  apply cwp_to_relocVerified
-  intro ⟨x₁, r, x₂⟩
-  unfold limbsMulAddModGrouped limbsMulAddModSpec
-  dsimp only
-  have hw : 2 ^ w ≤ FieldModel.modulus F :=
-    Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
-  have hmBool : limbsBoundedBool w mLimbs = true := limbsBoundedBool_eq_true.mpr hmBd
-  have hmNe0 : (limbsToNat w mLimbs != 0) = true := by simp [Nat.ne_of_gt hmPos]
+  apply cwp_to_relocVerified; intro ⟨x₁, r, x₂⟩
+  unfold limbsMulAddModGrouped limbsMulAddModSpec; dsimp only
+  have hw : 2 ^ w ≤ FieldModel.modulus F := Nat.le_trans (Nat.pow_le_pow_right (by omega) (by omega)) hmod
   have hmNe : limbsToNat w mLimbs ≠ 0 := Nat.ne_of_gt hmPos
   have hguard : (decide (1 ≤ k) && decide (1 ≤ w) && decide (k * 2 ^ w ≤ 2 ^ cw) &&
       decide (2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F) &&
       limbsBoundedBool w mLimbs && (limbsToNat w mLimbs != 0)) = true := by
-    simp [hk1, hw1, hcw, hmod, hmBool, hmNe0]
+    simp [hk1, hw1, hcw, hmod, limbsBoundedBool_eq_true.mpr hmBd, hmNe]
   have hrb := assertLimbsRange_spec (F := F) (H := H) (k := k) hw
   have hcf := assertLimbsCanonicalFast_spec (F := F) (H := H) hw hmBd
-  have hcarry := mulAddSuperColCarryAux_triple (F := F) (H := H) hk1 hw1 hcw hmod mLimbs hmBd
-    x₁ r x₂
+  have hcarry := mulAddSuperColCarryAux_triple (F := F) (H := H) hk1 hw1 hcw hmod mLimbs hmBd x₁ r x₂
   have hp0 := mulAddPosColGadget_triple (F := F) (H := H) x₁ r x₂ (2 * (k - 1))
   have hp1 := mulAddPosColGadget_triple (F := F) (H := H) x₁ r x₂ (2 * (k - 1) + 1)
   sym =>
@@ -5019,511 +2606,101 @@ theorem limbsMulAddModGrouped_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
         clear hrb hcf hcarry hp0 hp1; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _
-          exact genWf_of_limbs₃_map
-            (fun _ av bv cv =>
-              let mNat := limbsToNat w mLimbs
-              let qVal := if mNat = 0 then 0 else (limbsToNat w av + limbsToNat w bv * limbsToNat w cv) / mNat
-              (natToLimbs k w (qVal % (2 ^ w) ^ k)).limbs)
-            (limbs_wfBelow_mono hpre.1 (by omega))
-            (limbs_wfBelow_mono hpre.2.1 (by omega))
-            (limbs_wfBelow_mono hpre.2.2 (by omega))
+          exact genWf_of_limbs₃_map (fun _ av bv cv => (natToLimbs k w ((if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av + limbsToNat w bv * limbsToNat w cv) / limbsToNat w mLimbs) % (2 ^ w) ^ k)).limbs)
+            (limbs_wfBelow_mono hpre.1 (by omega)) (limbs_wfBelow_mono hpre.2.1 (by omega)) (limbs_wfBelow_mono hpre.2.2 (by omega))
     · tactic =>
         clear hrb hcf hcarry hp0 hp1; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _ _
-          exact genWf_of_limbs₃_map
-            (fun _ av bv cv =>
-              let mNat := limbsToNat w mLimbs
-              let qVal := if mNat = 0 then 0 else (limbsToNat w av + limbsToNat w bv * limbsToNat w cv) / mNat
-              ((qVal / (2 ^ w) ^ k : Nat) : F))
-            (limbs_wfBelow_mono hpre.1 (by omega))
-            (limbs_wfBelow_mono hpre.2.1 (by omega))
-            (limbs_wfBelow_mono hpre.2.2 (by omega))
+          exact genWf_of_limbs₃_map (fun _ av bv cv => (((if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av + limbsToNat w bv * limbsToNat w cv) / limbsToNat w mLimbs) / (2 ^ w) ^ k : Nat) : F))
+            (limbs_wfBelow_mono hpre.1 (by omega)) (limbs_wfBelow_mono hpre.2.1 (by omega)) (limbs_wfBelow_mono hpre.2.2 (by omega))
     · tactic =>
         clear hrb hcf hcarry hp0 hp1; split_cmode
         case causal.false | causal.true =>
           rename_i hpre _ _ _
-          exact genWf_of_limbs₃_map
-            (fun _ av bv cv =>
-              let mNat := limbsToNat w mLimbs
-              let remVal := if mNat = 0 then 0 else (limbsToNat w av + limbsToNat w bv * limbsToNat w cv) % mNat
-              (natToLimbs k w remVal).limbs)
-            (limbs_wfBelow_mono hpre.1 (by omega))
-            (limbs_wfBelow_mono hpre.2.1 (by omega))
-            (limbs_wfBelow_mono hpre.2.2 (by omega))
+          exact genWf_of_limbs₃_map (fun _ av bv cv => (natToLimbs k w (if limbsToNat w mLimbs = 0 then 0 else (limbsToNat w av + limbsToNat w bv * limbsToNat w cv) % limbsToNat w mLimbs)).limbs)
+            (limbs_wfBelow_mono hpre.1 (by omega)) (limbs_wfBelow_mono hpre.2.1 (by omega)) (limbs_wfBelow_mono hpre.2.2 (by omega))
     · tactic =>
         clear hrb hcf hcarry hp0 hp1; split_cmode
-        case complete =>
-          rename_i hqLo _ _
-          simp only [hqLo.2, hmNe, ↓reduceIte]
-          exact limbsBounded_natToLimbs hw _
-        case causal.false | causal.true =>
-          rename_i hqLo _ _
-          exact limbs_wfBelow_mono hqLo (by omega)
+        case complete => rename_i hqLo _ _; simp [hqLo.2, limbsBounded_natToLimbs hw]
+        case causal.false | causal.true => grind
     · tactic =>
         clear hrb hcf hcarry hp0 hp1; split_cmode
         case complete =>
           rename_i hpre _ _ hqHi _ _
-          set x1Val := limbsToNat w (evalShape (In := Limbs k) _ x₁)
-          set rVal := limbsToNat w (evalShape (In := Limbs k) _ r)
-          set x2Val := limbsToNat w (evalShape (In := Limbs k) _ x₂)
-          set mNat := limbsToNat w mLimbs
-          set bkNat := (2 ^ w) ^ k
-          set qVal := (x1Val + rVal * x2Val) / mNat
-          have hqVal_le : qVal ≤ bkNat := by
-            have hdm := Nat.div_add_mod (rVal * x2Val) mNat
-            rw [Nat.mul_comm] at hdm
-            have h1 : x1Val + (rVal * x2Val) % mNat < 2 * mNat := hpre.2.2
-            have hlt_mul : x1Val + rVal * x2Val < mNat * ((rVal * x2Val) / mNat + 2) := by
-              have : ((rVal * x2Val) / mNat) * mNat + 2 * mNat = mNat * ((rVal * x2Val) / mNat + 2) := by ring
-              omega
-            have hq_lt := Nat.div_lt_of_lt_mul hlt_mul
-            have hqmul : (rVal * x2Val) / mNat < bkNat := hpre.2.1
-            omega
-          have hqHi_le : qVal / bkNat ≤ 1 := by
-            have hbk_pos : 0 < bkNat := Nat.pow_pos (Nat.pow_pos (by omega))
-            exact Nat.le_of_lt_succ (Nat.div_lt_of_lt_mul (by omega : qVal < bkNat * 2))
           rw [hqHi]; simp only [hmNe, ↓reduceIte]
-          change (((qVal / bkNat : Nat) : F) = 0 ∨ ((qVal / bkNat : Nat) : F) = 1)
-          cases hq : qVal / bkNat with
-          | zero => exact Or.inl Nat.cast_zero
-          | succ d =>
-              have hd0 : d = 0 := by omega
-              subst hd0; exact Or.inr Nat.cast_one
-        case causal.true =>
-          rename_i hqHi _ _
-          exact hqHi.1
+          exact (grouped_honest_decomp hw hmod hmBd hmPos hpre.2.1 hpre.2.2).1
+        case causal.true => rename_i hqHi _ _; exact hqHi.1
     · tactic =>
         clear hrb hcf hcarry hp0 hp1; split_cmode
         case complete =>
           rename_i hrem _ _
-          let env : Env F := ‹Env F›
-          have hRemValLt : (limbsToNat w (evalShape (In := Limbs k) env x₁) +
-              limbsToNat w (evalShape (In := Limbs k) env r) *
-              limbsToNat w (evalShape (In := Limbs k) env x₂)) % limbsToNat w mLimbs < (2 ^ w) ^ k :=
-            Nat.lt_of_lt_of_le (Nat.mod_lt _ hmPos) (Nat.le_of_lt (limbsToNat_lt hmBd))
-          simp only [env, evalShape_limbs] at hRemValLt
           simp only [hrem.2, hmNe, ↓reduceIte]
-          exact ⟨limbsBounded_natToLimbs hw _, by rw [limbsToNat_natToLimbs hw hRemValLt]; exact Nat.mod_lt _ hmPos⟩
-        case causal.false | causal.true =>
-          rename_i hrem _ _
-          exact limbs_wfBelow_mono hrem (by omega)
+          exact ⟨limbsBounded_natToLimbs hw _, by rw [limbsToNat_natToLimbs hw (Nat.lt_trans (Nat.mod_lt _ hmPos) (limbsToNat_lt hmBd))]; exact Nat.mod_lt _ hmPos⟩
+        case causal.false | causal.true => grind
     · tactic =>
         clear hrb hcf hcarry hp0 hp1; split_cmode
-        case sound =>
-          rename_i hpre _ _ _ _ hqLoBd hqHiBool hRemCanon
-          exact ⟨hpre.1, hpre.2.1, hpre.2.2, hqLoBd, hqHiBool, hRemCanon.1⟩
+        case sound => rename_i hpre _ _ _ _ hqLoBd hqHiBool hRemCanon; exact ⟨hpre.1, hpre.2.1, hpre.2.2, hqLoBd, hqHiBool, hRemCanon.1⟩
         case complete =>
           rename_i hpre _ hqLo hqHi hrem hqLoBd hqHiBool hRemCanon
-          let env : Env F := ‹Env F›
-          set x1Val := limbsToNat w (evalShape (In := Limbs k) env x₁)
-          set rVal := limbsToNat w (evalShape (In := Limbs k) env r)
-          set x2Val := limbsToNat w (evalShape (In := Limbs k) env x₂)
-          set mNat := limbsToNat w mLimbs
-          set bkNat := (2 ^ w) ^ k
-          set qVal := (x1Val + rVal * x2Val) / mNat
-          set remVal := (x1Val + rVal * x2Val) % mNat
-          have hqVal_le : qVal ≤ bkNat := by
-            have hdm := Nat.div_add_mod (rVal * x2Val) mNat
-            rw [Nat.mul_comm] at hdm
-            have h1 : x1Val + (rVal * x2Val) % mNat < 2 * mNat := hpre.2.2
-            have hlt_mul : x1Val + rVal * x2Val < mNat * ((rVal * x2Val) / mNat + 2) := by
-              have : ((rVal * x2Val) / mNat) * mNat + 2 * mNat = mNat * ((rVal * x2Val) / mNat + 2) := by ring
-              omega
-            have hq_lt := Nat.div_lt_of_lt_mul hlt_mul
-            have hqmul : (rVal * x2Val) / mNat < bkNat := hpre.2.1
-            omega
-          have hqHi_le : qVal / bkNat ≤ 1 := by
-            have hbk_pos : 0 < bkNat := Nat.pow_pos (Nat.pow_pos (by omega))
-            exact Nat.le_of_lt_succ (Nat.div_lt_of_lt_mul (by omega : qVal < bkNat * 2))
-          have hqLoNat : limbsToNat w (evalShape (In := Limbs k) env ⟨qLoVec⟩) = qVal % bkNat := by
-            have hqLoEq : evalShape (In := Limbs k) env ⟨qLoVec⟩ = natToLimbs k w (qVal % bkNat) := by
-              simp only [env, evalShape_limbs, hqLo.2, hmNe, ↓reduceIte, x1Val, rVal, x2Val, mNat, bkNat, qVal]
-            rw [hqLoEq, limbsToNat_natToLimbs hw (Nat.mod_lt _ (Nat.pow_pos (Nat.pow_pos (by omega))))]
-          have hqHiNat : FieldModel.toNat (qHi.eval env) = qVal / bkNat := by
-            dsimp only [env]; rw [hqHi]; simp only [hmNe, ↓reduceIte]
-            change FieldModel.toNat ((qVal / bkNat : Nat) : F) = qVal / bkNat
-            rw [FieldModel.toNat_natCast_of_lt]
-            have h2mod : 2 ≤ FieldModel.modulus F := by
-              have : 2 ^ 1 ≤ 2 ^ (2 * w + cw + 3) := Nat.pow_le_pow_right (by omega) (by omega); omega
-            omega
-          have hRemNat : limbsToNat w (evalShape (In := Limbs k) env ⟨remVec⟩) = remVal := by
-            have hRemEq : evalShape (In := Limbs k) env ⟨remVec⟩ = natToLimbs k w remVal := by
-              simp only [env, evalShape_limbs, hrem.2, hmNe, ↓reduceIte, x1Val, rVal, x2Val, mNat, remVal]
-            rw [hRemEq, limbsToNat_natToLimbs hw (Nat.lt_of_lt_of_le (Nat.mod_lt _ hmPos) (Nat.le_of_lt (limbsToNat_lt hmBd)))]
           refine ⟨hpre.1.1, hpre.1.2.1, hpre.1.2.2, hqLoBd, hqHiBool, hRemCanon.1, ?_⟩
-          dsimp only [env] at hqLoNat hqHiNat hRemNat
-          simp only [evalShape_limbs] at hqLoNat hqHiNat hRemNat
-          rw [posSupWeightedSum_eq, negSupWeightedSum_eq, hqLoNat, hqHiNat, hRemNat]
-          have hq_recomp : qVal % bkNat + qVal / bkNat * bkNat = qVal := by
-            rw [Nat.mul_comm, Nat.add_comm]; exact Nat.div_add_mod qVal bkNat
-          have hbk_eq : (2 ^ w) ^ k = bkNat := rfl
-          rw [hbk_eq, hq_recomp]
-          have hdivmod := Nat.div_add_mod (x1Val + rVal * x2Val) mNat
-          rw [Nat.mul_comm] at hdivmod; exact hdivmod.symm
-        case causal.false | causal.true =>
-          rename_i hpre _ hqLo hqHi hrem _ _ _
-          exact ⟨limbs_wfBelow_mono hpre.1 (by omega), limbs_wfBelow_mono hpre.2.1 (by omega),
-            limbs_wfBelow_mono hpre.2.2 (by omega), limbs_wfBelow_mono hqLo (by omega),
-            hqHi.mono (by omega), limbs_wfBelow_mono hrem (by omega)⟩
-    · tactic =>
-        clear hrb hcf hcarry hp0 hp1; split_cmode
-        case causal.false | causal.true =>
-          rename_i hpre _ _ _ _ _ _ _ _
-          exact ⟨limbs_wfBelow_mono hpre.1 (by omega), limbs_wfBelow_mono hpre.2.1 (by omega),
-            limbs_wfBelow_mono hpre.2.2 (by omega)⟩
-    · tactic =>
-        clear hrb hcf hcarry hp0 hp1; split_cmode
-        case causal.false | causal.true =>
-          rename_i hpre _ _ _ _ _ _ _ _ _
-          exact ⟨limbs_wfBelow_mono hpre.1 (by omega), limbs_wfBelow_mono hpre.2.1 (by omega),
-            limbs_wfBelow_mono hpre.2.2 (by omega)⟩
+          have hd := (grouped_honest_decomp hw hmod hmBd hmPos hpre.2.1 hpre.2.2).2
+          simpa only [evalShape_limbs, hqLo.2, hqHi, hrem.2, hmNe, ↓reduceIte] using hd
+        case causal.false | causal.true => grind
+    · tactic => clear hrb hcf hcarry hp0 hp1; split_cmode; all_goals grind
+    · tactic => clear hrb hcf hcarry hp0 hp1; split_cmode; all_goals grind
     · tactic =>
         clear hrb hcf hcarry hp0 hp1; split_cmode
         case complete =>
-          rename_i hpre _ hqLo hqHi hrem _ _ _ hCarryS hP0 hP1
-          let env : Env F := ‹Env F›
-          set x1Val := limbsToNat w (evalShape (In := Limbs k) env x₁)
-          set rVal := limbsToNat w (evalShape (In := Limbs k) env r)
-          set x2Val := limbsToNat w (evalShape (In := Limbs k) env x₂)
-          set mNat := limbsToNat w mLimbs
-          set bkNat := (2 ^ w) ^ k
-          set qVal := (x1Val + rVal * x2Val) / mNat
-          set remVal := (x1Val + rVal * x2Val) % mNat
-          have hqVal_le : qVal ≤ bkNat := by
-            have hdm := Nat.div_add_mod (rVal * x2Val) mNat
-            rw [Nat.mul_comm] at hdm
-            have h1 : x1Val + (rVal * x2Val) % mNat < 2 * mNat := hpre.2.2
-            have hlt_mul : x1Val + rVal * x2Val < mNat * ((rVal * x2Val) / mNat + 2) := by
-              have : ((rVal * x2Val) / mNat) * mNat + 2 * mNat = mNat * ((rVal * x2Val) / mNat + 2) := by ring
-              omega
-            have hq_lt := Nat.div_lt_of_lt_mul hlt_mul
-            have hqmul : (rVal * x2Val) / mNat < bkNat := hpre.2.1
-            omega
-          have hqHi_le : qVal / bkNat ≤ 1 := by
-            have hbk_pos : 0 < bkNat := Nat.pow_pos (Nat.pow_pos (by omega))
-            exact Nat.le_of_lt_succ (Nat.div_lt_of_lt_mul (by omega : qVal < bkNat * 2))
-          have hqLoNat : limbsToNat w (evalShape (In := Limbs k) env ⟨qLoVec⟩) = qVal % bkNat := by
-            have hqLoEq : evalShape (In := Limbs k) env ⟨qLoVec⟩ = natToLimbs k w (qVal % bkNat) := by
-              simp only [env, evalShape_limbs, hqLo.2, hmNe, ↓reduceIte, x1Val, rVal, x2Val, mNat, bkNat, qVal]
-            rw [hqLoEq, limbsToNat_natToLimbs hw (Nat.mod_lt _ (Nat.pow_pos (Nat.pow_pos (by omega))))]
-          have hqHiNat : FieldModel.toNat (qHi.eval env) = qVal / bkNat := by
-            dsimp only [env]; rw [hqHi]; simp only [hmNe, ↓reduceIte]
-            change FieldModel.toNat ((qVal / bkNat : Nat) : F) = qVal / bkNat
-            rw [FieldModel.toNat_natCast_of_lt]
-            have h2mod : 2 ≤ FieldModel.modulus F := by
-              have : 2 ^ 1 ≤ 2 ^ (2 * w + cw + 3) := Nat.pow_le_pow_right (by omega) (by omega); omega
-            omega
-          have hRemNat : limbsToNat w (evalShape (In := Limbs k) env ⟨remVec⟩) = remVal := by
-            have hRemEq : evalShape (In := Limbs k) env ⟨remVec⟩ = natToLimbs k w remVal := by
-              simp only [env, evalShape_limbs, hrem.2, hmNe, ↓reduceIte, x1Val, rVal, x2Val, mNat, remVal]
-            rw [hRemEq, limbsToNat_natToLimbs hw (Nat.lt_of_lt_of_le (Nat.mod_lt _ hmPos) (Nat.le_of_lt (limbsToNat_lt hmBd)))]
-          have htot :
-              posSupWeightedSum w (evalShape (In := Limbs k) env x₁)
-                (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) k =
-              negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env)
-                (evalShape (In := Limbs k) env ⟨remVec⟩) k := by
-            rw [posSupWeightedSum_eq, negSupWeightedSum_eq, hqLoNat, hqHiNat, hRemNat]
-            have hq_recomp : qVal % bkNat + qVal / bkNat * bkNat = qVal := by
-              rw [Nat.mul_comm, Nat.add_comm]; exact Nat.div_add_mod qVal bkNat
-            have hbk_eq : (2 ^ w) ^ k = bkNat := rfl
-            rw [hbk_eq, hq_recomp]
-            have hdivmod := Nat.div_add_mod (x1Val + rVal * x2Val) mNat
-            rw [Nat.mul_comm] at hdivmod; exact hdivmod.symm
-          have hk_eq : k - 1 + 1 = k := by omega
-          have htot' :
-              posSupWeightedSum w (evalShape (In := Limbs k) env x₁)
-                (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) (k - 1 + 1) =
-              negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env)
-                (evalShape (In := Limbs k) env ⟨remVec⟩) (k - 1 + 1) := by
-            simpa only [hk_eq] using htot
-          simp only [posSupWeightedSum, negSupWeightedSum] at htot'
-          have hB2pos : 0 < (2 ^ (2 * w)) ^ (k - 1) := Nat.pow_pos (Nat.pow_pos (by omega))
-          set P_last := mulAddPosSupNat w (evalShape (In := Limbs k) env x₁)
-            (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) (k - 1)
-          set N_last := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env)
-            (evalShape (In := Limbs k) env ⟨remVec⟩) (k - 1)
-          have hFinalNat : P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
-              N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) := by
-            have hih := hCarryS.2
-            simp only [env, evalShape_limbs] at htot' P_last N_last
-            have hmul : (P_last + FieldModel.toNat (cPrev.eval env)) * (2 ^ (2 * w)) ^ (k - 1) =
-                (N_last + 2 ^ (cw + 1)) * (2 ^ (2 * w)) ^ (k - 1) := by
-              have hE1 : (P_last + FieldModel.toNat (cPrev.eval env)) * (2 ^ (2 * w)) ^ (k - 1) =
-                  P_last * (2 ^ (2 * w)) ^ (k - 1) + FieldModel.toNat (cPrev.eval env) * (2 ^ (2 * w)) ^ (k - 1) := by ring
-              have hE2 : (N_last + 2 ^ (cw + 1)) * (2 ^ (2 * w)) ^ (k - 1) =
-                  N_last * (2 ^ (2 * w)) ^ (k - 1) + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ (k - 1) := by ring
-              dsimp only [env] at hE1 hE2 ⊢; omega
-            have hcancel := Nat.eq_of_mul_eq_mul_right hB2pos hmul
-            omega
-          have hcast := congrArg (fun x : Nat => (x : F)) hFinalNat
-          simp only [P_last, N_last, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul,
-            FieldModel.cast_toNat, env, evalShape_limbs] at hcast
-          simp only [Lin.eval_add, Lin.eval_scale, Lin.eval_const, Lin.eval_compact, hP0, hP1,
-            eval_mulAddNegColLin, evalShape_limbs, Nat.cast_add, Nat.cast_mul]
+          rename_i env hpre _ hqLo hqHi hrem _ _ _ hCarryS hP0 hP1
+          have htot := (grouped_honest_decomp hw hmod hmBd hmPos hpre.2.1 hpre.2.2).2
+          have htot' : wSum (2 ^ (2 * w)) (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂)) (k - 1 + 1) =
+              wSum (2 ^ (2 * w)) (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env) (evalShape (In := Limbs k) env ⟨remVec⟩)) (k - 1 + 1) := by
+            rw [show k - 1 + 1 = k by omega]; simpa only [evalShape_limbs, hqLo.2, hqHi, hrem.2, hmNe, ↓reduceIte] using htot
+          simp only [wSum] at htot'
+          have hih := hCarryS.2; simp only [evalShape_limbs] at htot' hih
+          have hmul : (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) (k - 1) + FieldModel.toNat (cPrev.eval env)) * (2 ^ (2 * w)) ^ (k - 1) =
+              (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env) (evalShape (In := Limbs k) env ⟨remVec⟩) (k - 1) + 2 ^ (cw + 1)) * (2 ^ (2 * w)) ^ (k - 1) := by
+            simp only [evalShape_limbs, Nat.add_mul]; omega
+          have hcancel := Nat.eq_of_mul_eq_mul_right (Nat.pow_pos (Nat.pow_pos (by omega))) hmul
+          have hcast := congrArg (Nat.cast (R := F)) (show mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) (k - 1) + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
+            mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env) (evalShape (In := Limbs k) env ⟨remVec⟩) (k - 1) + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) by omega)
+          simp only [Lin.eval_add, Lin.eval_scale, Lin.eval_const, Lin.eval_compact, hP0, hP1, eval_mulAddNegColLin,
+            mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat, evalShape_limbs] at hcast ⊢
           linear_combination hcast
         case causal.true =>
           rename_i hqLo hqHi hrem _ _ _ hcPrev hp0W hp1W
-          have hn0 := mulAddNegColLin_wfBelow mLimbs ⟨qLoVec⟩ qHi ⟨remVec⟩ (2 * (k - 1))
-            (limbs_wfBelow_mono hqLo (by omega)) (hqHi.mono (by omega)) hrem
-          have hn1 := mulAddNegColLin_wfBelow mLimbs ⟨qLoVec⟩ qHi ⟨remVec⟩ (2 * (k - 1) + 1)
-            (limbs_wfBelow_mono hqLo (by omega)) (hqHi.mono (by omega)) hrem
-          exact ⟨⟨⟨Lin.noPub_compact ⟨hp0W.1, hp1W.1⟩, hcPrev.1⟩, trivial⟩,
-            ⟨Lin.noPub_compact ⟨hn0.1, hn1.1⟩, trivial⟩⟩
+          have hn0 := mulAddNegColLin_wfBelow mLimbs ⟨qLoVec⟩ qHi ⟨remVec⟩ (2 * (k - 1)) (limbs_wfBelow_mono hqLo (by omega)) (hqHi.mono (by omega)) hrem
+          have hn1 := mulAddNegColLin_wfBelow mLimbs ⟨qLoVec⟩ qHi ⟨remVec⟩ (2 * (k - 1) + 1) (limbs_wfBelow_mono hqLo (by omega)) (hqHi.mono (by omega)) hrem
+          exact ⟨⟨⟨Lin.noPub_compact ⟨hp0W.1, hp1W.1⟩, hcPrev.1⟩, trivial⟩, ⟨Lin.noPub_compact ⟨hn0.1, hn1.1⟩, trivial⟩⟩
     · tactic =>
         clear hrb hcf hcarry hp0 hp1; split_cmode
         case sound | complete =>
-          rename_i hpre _ _ _ _ hqLoBd hqHiBool hRemCanon hCarry hP0 hP1 hcFinal
-          let env : Env F := ‹Env F›
+          rename_i env hpre _ _ _ _ hqLoBd hqHiBool hRemCanon hCarry hP0 hP1 hcFinal
           have hx1 : limbsBounded w (evalShape (In := Limbs k) env x₁) := by first | exact hpre.1 | exact hpre.1.1
           have hr : limbsBounded w (evalShape (In := Limbs k) env r) := by first | exact hpre.2.1 | exact hpre.1.2.1
           have hx2 : limbsBounded w (evalShape (In := Limbs k) env x₂) := by first | exact hpre.2.2 | exact hpre.1.2.2
-          set P_last := mulAddPosSupNat w (evalShape (In := Limbs k) env x₁)
-            (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) (k - 1)
-          set N_last := mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env)
-            (evalShape (In := Limbs k) env ⟨remVec⟩) (k - 1)
-          have hFinalF :
-              ((P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F) =
-              ((N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) : Nat) : F) := by
-            simp only [Lin.eval_add, Lin.eval_scale, Lin.eval_const, Lin.eval_compact, hP0, hP1,
-              eval_mulAddNegColLin, Nat.cast_add, Nat.cast_mul] at hcFinal
-            simp only [P_last, N_last, mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul,
-              FieldModel.cast_toNat, env, evalShape_limbs]
-            simp only [evalShape_limbs] at hcFinal
+          have hP := superCol_add_offset_lt hk1 hw1 hcw (mulAddPosColNat_le hx1 hr hx2 (2 * (k - 1))) (mulAddPosColNat_le hx1 hr hx2 (2 * (k - 1) + 1))
+          have hN := superCol_add_offset_lt hk1 hw1 hcw (mulAddNegColNat_le hmBd hqLoBd hqHiBool hRemCanon.1 (2 * (k - 1))) (mulAddNegColNat_le hmBd hqLoBd hqHiBool hRemCanon.1 (2 * (k - 1) + 1))
+          have hFinalF : ((mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) (k - 1) + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F) =
+              ((mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env) (evalShape (In := Limbs k) env ⟨remVec⟩) (k - 1) + 2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w) : Nat) : F) := by
+            simp only [Lin.eval_add, Lin.eval_scale, Lin.eval_const, Lin.eval_compact, hP0, hP1, eval_mulAddNegColLin,
+              mulAddPosSupNat, mulAddNegSupNat, Nat.cast_add, Nat.cast_mul, FieldModel.cast_toNat, evalShape_limbs] at hcFinal ⊢
             linear_combination hcFinal
-          have hP_lt : P_last < 2 ^ (cw + 1) * 2 ^ (2 * w) := by
-            have h := superCol_add_offset_lt hk1 hw1 hcw
-              (mulAddPosColNat_le hx1 hr hx2 (2 * (k - 1)))
-              (mulAddPosColNat_le hx1 hr hx2 (2 * (k - 1) + 1))
-            dsimp only [P_last, mulAddPosSupNat]
-            simp only [evalShape_limbs] at h ⊢
-            omega
-          have hN_lt : N_last + 2 ^ (cw + 1) < 2 ^ (cw + 1) * 2 ^ (2 * w) := by
-            have h := superCol_add_offset_lt hk1 hw1 hcw
-              (mulAddNegColNat_le hmBd hqLoBd hqHiBool hRemCanon.1 (2 * (k - 1)))
-              (mulAddNegColNat_le hmBd hqLoBd hqHiBool hRemCanon.1 (2 * (k - 1) + 1))
-            dsimp only [N_last, mulAddNegSupNat, env]
-            simp only [evalShape_limbs] at h ⊢
-            omega
-          have hbound4 : 4 * (2 ^ (cw + 1) * 2 ^ (2 * w)) = 2 ^ (2 * w + cw + 3) := by
-            rw [← Nat.pow_add]; have : 4 = 2 ^ 2 := by decide
-            rw [this, ← Nat.pow_add]; congr 1; omega
-          have hLhsLt : P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) <
-              FieldModel.modulus F := by
-            have h1 := hCarry.1
-            have h2 : 2 ^ (cw + 2) ≤ 2 ^ (cw + 1) * 2 ^ (2 * w) := by
-              have hB2 : 2 ≤ 2 ^ (2 * w) := by
-                have : 2 ^ 1 ≤ 2 ^ (2 * w) := Nat.pow_le_pow_right (by omega) (by omega)
-                simpa using this
-              rw [show cw + 2 = (cw + 1) + 1 from rfl, Nat.pow_succ]
-              exact Nat.mul_le_mul_left _ hB2
-            dsimp only [env] at h1 ⊢
-            omega
-          have hRhsLt : N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) < FieldModel.modulus F := by omega
-          have hFinalNat : P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w) =
-              N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w)) := by
-            have := congrArg FieldModel.toNat hFinalF
-            rwa [FieldModel.toNat_natCast_of_lt hLhsLt, FieldModel.toNat_natCast_of_lt hRhsLt] at this
-          have hk_eq : k - 1 + 1 = k := by omega
-          have hFullEq' :
-              posSupWeightedSum w (evalShape (In := Limbs k) env x₁)
-                (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) (k - 1 + 1) =
-              negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env)
-                (evalShape (In := Limbs k) env ⟨remVec⟩) (k - 1 + 1) := by
-            simp only [posSupWeightedSum, negSupWeightedSum]
-            have hih := hCarry.2
-            have hmul := congrArg (· * (2 ^ (2 * w)) ^ (k - 1)) hFinalNat
-            have hE1 : (P_last + FieldModel.toNat (cPrev.eval env) + 2 ^ (cw + 1) * 2 ^ (2 * w)) * (2 ^ (2 * w)) ^ (k - 1) =
-                P_last * (2 ^ (2 * w)) ^ (k - 1) + FieldModel.toNat (cPrev.eval env) * (2 ^ (2 * w)) ^ (k - 1) +
-                2 ^ (cw + 1) * 2 ^ (2 * w) * (2 ^ (2 * w)) ^ (k - 1) := by ring
-            have hE2 : (N_last + (2 ^ (cw + 1) + 2 ^ (cw + 1) * 2 ^ (2 * w))) * (2 ^ (2 * w)) ^ (k - 1) =
-                N_last * (2 ^ (2 * w)) ^ (k - 1) + 2 ^ (cw + 1) * (2 ^ (2 * w)) ^ (k - 1) +
-                2 ^ (cw + 1) * 2 ^ (2 * w) * (2 ^ (2 * w)) ^ (k - 1) := by ring
-            simp only [P_last, N_last, env, evalShape_limbs] at hih hE1 hE2 hmul ⊢
-            omega
-          have hFullEq :
-              posSupWeightedSum w (evalShape (In := Limbs k) env x₁)
-                (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂) k =
-              negSupWeightedSum w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env)
-                (evalShape (In := Limbs k) env ⟨remVec⟩) k := by
-            simpa only [hk_eq] using hFullEq'
+          have hFinalNat := superCol_field_to_nat_eq hw1 hmod hP hN hCarry.1 (Nat.pow_lt_pow_right (by omega) (by omega)) hFinalF
+          have hFullEq' : wSum (2 ^ (2 * w)) (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂)) (k - 1 + 1) =
+              wSum (2 ^ (2 * w)) (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env) (evalShape (In := Limbs k) env ⟨remVec⟩)) (k - 1 + 1) := by
+            simp only [wSum]
+            have hih := hCarry.2; have hmul := congrArg (· * (2 ^ (2 * w)) ^ (k - 1)) hFinalNat
+            simp only [evalShape_limbs, mulAddPosSupNat, mulAddNegSupNat, Nat.add_mul] at hih hmul ⊢; omega
+          have hFullEq : wSum (2 ^ (2 * w)) (mulAddPosSupNat w (evalShape (In := Limbs k) env x₁) (evalShape (In := Limbs k) env r) (evalShape (In := Limbs k) env x₂)) k =
+              wSum (2 ^ (2 * w)) (mulAddNegSupNat w mLimbs (evalShape (In := Limbs k) env ⟨qLoVec⟩) (qHi.eval env) (evalShape (In := Limbs k) env ⟨remVec⟩)) k := by
+            simpa only [show k - 1 + 1 = k by omega] using hFullEq'
           rw [posSupWeightedSum_eq, negSupWeightedSum_eq] at hFullEq
-          refine ⟨hRemCanon.1, ?_⟩
-          dsimp only [env] at hFullEq
           simp only [evalShape_limbs] at hFullEq
-          rw [hFullEq, Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hRemCanon.2]
-        case causal.false | causal.true =>
-          rename_i hrem _ _ _ _ _ _ _
-          exact limbs_wfBelow_mono hrem (by omega)
+          exact ⟨hRemCanon.1, by rw [hFullEq, Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hRemCanon.2]⟩
+        case causal.false | causal.true => grind
     · tactic => clear hrb hcf hcarry hp0 hp1; split_cmode; all_goals omega
-
-private theorem mulAddSuperColCarryAux_causal_triple (w cw : Nat) {k : Nat} (mLimbs : Limbs k F)
-    (x₁ r x₂ qLo : Limbs k (Lin F)) (qHi : Lin F) (rem : Limbs k (Lin F)) :
-    ∀ (m : Nat) (post : Lin F → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd),
-    Std.WP.Triple (mulAddSuperColCarryAux (F := F) (H := H) w cw mLimbs x₁ r x₂ qLo qHi rem m)
-      (fun mode n =>
-        (match mode with
-          | .sound _ | .complete _ _ => False
-          | .causal noPub =>
-              noPub = false ∧
-              AllWires.all (Lin.auxBelow n) x₁ ∧
-              AllWires.all (Lin.auxBelow n) r ∧
-              AllWires.all (Lin.auxBelow n) x₂ ∧
-              AllWires.all (Lin.auxBelow n) qLo ∧
-              qHi.auxBelow n ∧
-              AllWires.all (Lin.auxBelow n) rem) ∧
-        ∀ (cOut : Lin F) (m' : Nat), n ≤ m' →
-          (match mode with
-            | .sound _ | .complete _ _ => True
-            | .causal noPub => noPub = false ∧ cOut.auxBelow m') →
-          post cOut mode m')
-      post eposts
-  | 0, post, _ => by
-      constructor
-      intro mode n ⟨hpre, hcont⟩
-      rw [wp_circuit_eq]; dsimp only [mulAddSuperColCarryAux]; rw [cwp_pure_eq]
-      cases mode with
-      | sound _ | complete _ _ => exact hpre.elim
-      | causal b => exact hcont _ n (Nat.le_refl n) ⟨hpre.1, trivial⟩
-  | m + 1, post, eposts => by
-      have hih := mulAddSuperColCarryAux_causal_triple w cw mLimbs x₁ r x₂ qLo qHi rem m
-      have hp0 := mulAddPosColGadget_triple (F := F) (H := H) x₁ r x₂ (2 * m)
-      have hp1 := mulAddPosColGadget_triple (F := F) (H := H) x₁ r x₂ (2 * m + 1)
-      have hrb := (Verified.mk (S := { pre _ := False, post _ _ := True })
-        ⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩
-        (assertRangeBits_causal (F := F) (H := H) (cw + 2))).spec
-      unfold mulAddSuperColCarryAux
-      vcgen [hih, hp0, hp1, hrb]
-      all_goals (clear hih hp0 hp1 hrb; split_cmode)
-      all_goals first
-        | grind
-        | (rename_i hpre hcIn hp0W hp1W
-           have hn0 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m)
-             (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.1.2.2.2.2.1 i hi).mono (by omega)))
-             ((Lin.wfBelow_false _ _).mpr (hpre.1.2.2.2.2.2.1.mono (by omega)))
-             (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.1.2.2.2.2.2.2 i hi).mono (by omega)))
-           have hn1 := mulAddNegColLin_wfBelow mLimbs qLo qHi rem (2 * m + 1)
-             (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.1.2.2.2.2.1 i hi).mono (by omega)))
-             ((Lin.wfBelow_false _ _).mpr (hpre.1.2.2.2.2.2.1.mono (by omega)))
-             (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.1.2.2.2.2.2.2 i hi).mono (by omega)))
-           exact GenWf.of_lin₃_map
-             (fun _ pSup nSup cInV =>
-               (((PrimeField.toNat pSup + PrimeField.toNat cInV + 2 ^ (cw + 1) * 2 ^ (2 * w) -
-                   (PrimeField.toNat nSup + 2 ^ (cw + 1))) / 2 ^ (2 * w) : Nat) : F))
-             (by apply Lin.wfBelow_compact; rw [Lin.wfBelow_add, Lin.wfBelow_scale]; exact ⟨hp0W.mono (by omega), hp1W⟩)
-             (by apply Lin.wfBelow_compact; rw [Lin.wfBelow_add, Lin.wfBelow_scale]; exact ⟨hn0.mono (by omega), hn1.mono (by omega)⟩)
-             ((Lin.wfBelow_false _ _).mpr (hcIn.2.mono (by omega))))
-
-theorem limbsMulAddModGrouped_causal (w cw : Nat) {k : Nat} (mLimbs : Limbs k F) :
-    GadgetCausal (F := F) (H := H) (In := Triple (Limbs k) (Limbs k) (Limbs k)) (Out := Limbs k)
-      (fun inp => limbsMulAddModGrouped w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
-  let Sfalse : Spec F H (Triple (Limbs k) (Limbs k) (Limbs k)) (Limbs k) :=
-    { pre _ := False, post _ _ := True }
-  have hv : Sfalse.Verified (fun inp => limbsMulAddModGrouped w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
-    apply cwp_to_verified
-    intro ⟨x₁, r, x₂⟩
-    dsimp only
-    have hrb := (Verified.mk (S := { pre _ := False, post _ _ := True })
-      ⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩
-      (assertLimbsRange_causal (F := F) (H := H) w (k := k))).spec
-    have hcf := (Verified.mk (S := { pre _ := False, post _ _ := True })
-      ⟨fun _ _ _ h _ => h.elim, fun _ _ _ _ h _ _ => h.elim⟩
-      (assertLimbsCanonicalFast_causal (F := F) (H := H) w mLimbs)).spec
-    have hcarry := mulAddSuperColCarryAux_causal_triple (F := F) (H := H) w cw mLimbs x₁ r x₂
-    have hp0 := mulAddPosColGadget_triple (F := F) (H := H) x₁ r x₂ (2 * (k - 1))
-    have hp1 := mulAddPosColGadget_triple (F := F) (H := H) x₁ r x₂ (2 * (k - 1) + 1)
-    unfold limbsMulAddModGrouped Sfalse
-    sym =>
-      vcgen [hrb, hcf, hcarry, hp0, hp1]
-      · tactic => clear hrb hcf hcarry hp0 hp1; split_cmode; grind
-      · tactic =>
-          clear hrb hcf hcarry hp0 hp1; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hpre _
-            exact genWf_of_limbs₃_map
-              (fun _ av bv cv =>
-                let mNat := limbsToNat w mLimbs
-                let qVal := if mNat = 0 then 0 else (limbsToNat w av + limbsToNat w bv * limbsToNat w cv) / mNat
-                (natToLimbs k w (qVal % (2 ^ w) ^ k)).limbs)
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.2 i hi).mono (by omega)))
-      · tactic =>
-          clear hrb hcf hcarry hp0 hp1; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hpre _ _
-            exact genWf_of_limbs₃_map
-              (fun _ av bv cv =>
-                let mNat := limbsToNat w mLimbs
-                let qVal := if mNat = 0 then 0 else (limbsToNat w av + limbsToNat w bv * limbsToNat w cv) / mNat
-                ((qVal / (2 ^ w) ^ k : Nat) : F))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.2 i hi).mono (by omega)))
-      · tactic =>
-          clear hrb hcf hcarry hp0 hp1; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hpre _ _ _
-            exact genWf_of_limbs₃_map
-              (fun _ av bv cv =>
-                let mNat := limbsToNat w mLimbs
-                let remVal := if mNat = 0 then 0 else (limbsToNat w av + limbsToNat w bv * limbsToNat w cv) % mNat
-                (natToLimbs k w remVal).limbs)
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.1 i hi).mono (by omega)))
-              (fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.2 i hi).mono (by omega)))
-      · tactic =>
-          clear hrb hcf hcarry hp0 hp1; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hqLo _ _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hqLo i hi).mono (by omega))⟩
-      · tactic => clear hrb hcf hcarry hp0 hp1; split_cmode; all_goals grind
-      · tactic =>
-          clear hrb hcf hcarry hp0 hp1; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hrem _ _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hrem i hi).mono (by omega))⟩
-      · tactic =>
-          clear hrb hcf hcarry hp0 hp1; split_cmode
-          case complete | causal.true => grind
-          case causal.false =>
-            rename_i hpre _ hqLo hqHi hrem _ _ _
-            exact ⟨rfl,
-              fun i hi => (hpre.2.1 i hi).mono (by omega),
-              fun i hi => (hpre.2.2.1 i hi).mono (by omega),
-              fun i hi => (hpre.2.2.2 i hi).mono (by omega),
-              fun i hi => (Lin.wfBelow_false _ _).mp ((hqLo i hi).mono (by omega)),
-              (Lin.wfBelow_false _ _).mp (hqHi.mono (by omega)),
-              fun i hi => (Lin.wfBelow_false _ _).mp ((hrem i hi).mono (by omega))⟩
-      · tactic =>
-          clear hrb hcf hcarry hp0 hp1; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hpre _ _ _ _ _ _ _ _
-            exact ⟨fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.1 i hi).mono (by omega)),
-              fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.1 i hi).mono (by omega)),
-              fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.2 i hi).mono (by omega))⟩
-      · tactic =>
-          clear hrb hcf hcarry hp0 hp1; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hpre _ _ _ _ _ _ _ _ _
-            exact ⟨fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.1 i hi).mono (by omega)),
-              fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.1 i hi).mono (by omega)),
-              fun i hi => (Lin.wfBelow_false _ _).mpr ((hpre.2.2.2 i hi).mono (by omega))⟩
-      · tactic => clear hrb hcf hcarry hp0 hp1; split_cmode; all_goals grind
-      · tactic =>
-          clear hrb hcf hcarry hp0 hp1; split_cmode
-          case causal.true => grind
-          case causal.false =>
-            rename_i hrem _ _ _ _ _ _ _
-            exact ⟨rfl, fun i hi => (Lin.wfBelow_false _ _).mp ((hrem i hi).mono (by omega))⟩
-  exact hv.causal
 
 theorem limbsMulAddModFast_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
     (hw1 : 1 ≤ w) (hcw : k * 2 ^ w ≤ 2 ^ cw) (hmod : 2 ^ (w + cw) ≤ FieldModel.modulus F)
@@ -5531,42 +2708,15 @@ theorem limbsMulAddModFast_relocVerified {w cw k : Nat} {mLimbs : Limbs k F}
     (hAddMod : 2 ^ (w + 1) ≤ FieldModel.modulus F) :
     (limbsMulAddModSpec (F := F) (H := H) w mLimbs).RelocVerified
       (fun inp => limbsMulAddModFast w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
-  by_cases hfast : 1 ≤ k ∧ 1 ≤ w ∧ k * 2 ^ w ≤ 2 ^ cw ∧
-      2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F
-  · have hEq : (fun inp : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) =>
-        limbsMulAddModFast (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) =
-      (fun inp => limbsMulAddModGrouped (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
-      funext inp
-      rw [limbsMulAddModFast, FieldModel.primeField_modulus, ite_eq_left hfast]
-    rw [hEq]
-    exact limbsMulAddModGrouped_relocVerified hfast.1 hw1 hcw hfast.2.2.2 hmBd hmPos
-  · have hEq : (fun inp : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) =>
-        limbsMulAddModFast (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) =
-      (fun inp => limbsMulAddMod (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
-      funext inp
-      rw [limbsMulAddModFast, FieldModel.primeField_modulus, ite_eq_right hfast]
-    rw [hEq]
-    exact limbsMulAddMod_relocVerified hw1 hcw hmod hmBd hmPos hAddMod
-
-theorem limbsMulAddModFast_causal (w cw : Nat) {k : Nat} (mLimbs : Limbs k F) :
-    GadgetCausal (F := F) (H := H) (In := Triple (Limbs k) (Limbs k) (Limbs k)) (Out := Limbs k)
-      (fun inp => limbsMulAddModFast w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
-  by_cases hfast : 1 ≤ k ∧ 1 ≤ w ∧ k * 2 ^ w ≤ 2 ^ cw ∧
-      2 ^ (2 * w + cw + 3) ≤ PrimeField.modulus F
-  · have hEq : (fun inp : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) =>
-        limbsMulAddModFast (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) =
-      (fun inp => limbsMulAddModGrouped (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
-      funext inp
-      rw [limbsMulAddModFast, ite_eq_left hfast]
-    rw [hEq]
-    exact limbsMulAddModGrouped_causal w cw mLimbs
-  · have hEq : (fun inp : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) =>
-        limbsMulAddModFast (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) =
-      (fun inp => limbsMulAddMod (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
-      funext inp
-      rw [limbsMulAddModFast, ite_eq_right hfast]
-    rw [hEq]
-    exact limbsMulAddMod_causal w cw mLimbs
+  by_cases hfast : 1 ≤ k ∧ 1 ≤ w ∧ k * 2 ^ w ≤ 2 ^ cw ∧ 2 ^ (2 * w + cw + 3) ≤ FieldModel.modulus F
+  · have hEq : (fun inp : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) => limbsMulAddModFast (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) =
+        (fun inp => limbsMulAddModGrouped (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
+      funext inp; rw [limbsMulAddModFast, FieldModel.primeField_modulus, ite_eq_left hfast]
+    exact hEq ▸ limbsMulAddModGrouped_relocVerified hfast.1 hw1 hcw hfast.2.2.2 hmBd hmPos
+  · have hEq : (fun inp : Triple (Limbs k) (Limbs k) (Limbs k) (Lin F) => limbsMulAddModFast (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) =
+        (fun inp => limbsMulAddMod (H := H) w cw mLimbs inp.1 inp.2.1 inp.2.2) := by
+      funext inp; rw [limbsMulAddModFast, FieldModel.primeField_modulus, ite_eq_right hfast]
+    exact hEq ▸ limbsMulAddMod_relocVerified hw1 hcw hmod hmBd hmPos hAddMod
 
 end FastMulAddModProofs
 

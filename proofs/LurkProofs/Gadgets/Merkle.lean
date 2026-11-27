@@ -54,33 +54,12 @@ theorem merkleStepWith_triple {hash2 : F → F → F}
   have hsw (c a b : Lin F) (post' : Pair (Lin F) → CMode F H → Nat → Prop) (ep : Std.WP.EStackEnd) :
       Std.WP.Triple (condSwap (H := H) c a b) _ post' ep :=
     (condSwap_relocVerified (F := F) (H := H)).spec (c, (a, b)) post' ep
-  unfold condSwapSpec at hsw
-  unfold merkleStepWith
+  unfold condSwapSpec at hsw; unfold merkleStepWith
   sym =>
     vcgen [h2S, hsw]
-    · tactic => clear h2S hsw; split_cmode; all_goals grind
-    · tactic =>
-        clear h2S hsw
-        split_cmode
-        case sound => trivial
-        case complete => exact ⟨trivial, trivial⟩
-        case causal.false | causal.true => exact ‹_›
-    · tactic =>
-        clear h2S hsw
-        split_cmode
-        case sound | complete =>
-          rename_i env hpre hswap hhash
-          refine hpre.2 _ _ (by omega) ?_
-          simp only [hash2Spec] at hhash
-          have h1 := congrArg Prod.fst hswap
-          have h2 := congrArg Prod.snd hswap
-          dsimp only at h1 h2
-          rw [hhash, h1, h2]
-          simp only [merkleStep]
-          split_ifs <;> rfl
-        case causal.false | causal.true =>
-          rename_i hpre _ hhash
-          exact hpre.2 _ _ (by omega) hhash
+    all_goals tactic =>
+      clear h2S hsw; split_cmode
+      all_goals grind [hash2Spec, merkleStep]
 
 /-! ## `merkleRootWith` -/
 
@@ -93,9 +72,7 @@ theorem merkleRootWith_relocVerified {hash2 : F → F → F}
     {hash2' : Lin F × Lin F → Circuit F H (Lin F)}
     (hh2 : (hash2Spec (F := F) (H := H) hash2).RelocVerified hash2') (d : Nat) :
     (merkleRootSpec (F := F) (H := H) hash2 d).RelocVerified (merkleRootWith (d := d) hash2') := by
-  apply cwp_to_relocVerified
-  intro m
-  unfold merkleRootWith merkleRootSpec
+  apply cwp_to_relocVerified; intro m; unfold merkleRootWith merkleRootSpec
   let pairs : Vector (Lin F × Lin F) d := Vector.ofFn fun i : Fin d => (m.siblings[i], m.isRight[i])
   let Inv : Nat → Lin F → CMode F H → Nat → Prop := fun i acc mode cur =>
     match mode with
@@ -107,64 +84,27 @@ theorem merkleRootWith_relocVerified {hash2 : F → F → F}
         acc.wfBelow noPub cur ∧
         (∀ (j : Nat) (hj : j < d), m.siblings[j].wfBelow noPub cur) ∧
         (∀ (j : Nat) (hj : j < d), m.isRight[j].wfBelow noPub cur)
-  have hstep : ∀ (i : Nat) (hi : i < d) (acc : Lin F),
-      Std.WP.Triple (merkleStepWith hash2' acc pairs[i].1 pairs[i].2)
-        (Inv i acc) (fun acc' => Inv (i + 1) acc') Std.WP.EStackEnd.mk := by
-    intro i hi acc
-    have hms := merkleStepWith_triple hh2 acc pairs[i].1 pairs[i].2
-    sym =>
-      vcgen [hms]
-      · tactic =>
-          clear hms
-          split_cmode
-          case sound | complete =>
-            rename_i hinv
-            simpa [pairs] using hinv.1 ⟨i, hi⟩
-          case causal.false | causal.true =>
-            rename_i hinv
-            exact ⟨hinv.1, by simpa [pairs] using hinv.2.1 i hi, by simpa [pairs] using hinv.2.2 i hi⟩
-      · tactic =>
-          clear hms
-          split_cmode
-          case sound | complete =>
-            rename_i env hinv hr
-            refine ⟨hinv.1, ?_⟩
-            rw [hr, hinv.2]
-            simp [pairs, merkleRootPrefix, Vector.getD, hi]
-          case causal.false | causal.true =>
-            rename_i hinv hr
-            exact ⟨hr, fun j hj => (hinv.2.1 j hj).mono (by omega),
-              fun j hj => (hinv.2.2 j hj).mono (by omega)⟩
   have hfold := foldVec_spec m.leaf pairs (fun cur sibBit => merkleStepWith hash2' cur sibBit.1 sibBit.2)
     Inv
-    (fun out mode cur =>
-      match mode with
-      | .sound env | .complete _ env =>
-          out.eval env = merkleRoot hash2 (evalShape (In := MerkleInput d) env m)
+    (fun out mode cur => match mode with
+      | .sound env | .complete _ env => out.eval env = merkleRoot hash2 (evalShape (In := MerkleInput d) env m)
       | .causal noPub => out.wfBelow noPub cur)
-    Std.WP.EStackEnd.mk hstep
-    (fun out mode cur hinv => by
-      cases mode with
-      | sound env | complete _ env => exact hinv.2
-      | causal _ => exact hinv.1)
-  have hsc : Std.WP.Triple
-      (scope "merkleRoot" (Circuit.foldVec m.leaf pairs
-        (fun cur sibBit => merkleStepWith hash2' cur sibBit.1 sibBit.2)))
-      (Inv 0 m.leaf)
-      (fun out mode cur =>
-        match mode with
-        | .sound env | .complete _ env =>
-            out.eval env = merkleRoot hash2 (evalShape (In := MerkleInput d) env m)
-        | .causal noPub => out.wfBelow noPub cur)
-      Std.WP.EStackEnd.mk :=
-    Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
-      (scope_spec "merkleRoot" _ _ Std.WP.EStackEnd.mk)
-      (fun mode n hinv => hfold.le_wp mode n hinv))
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre hsc ?_)
-  intro mode n hpre
+    Std.WP.EStackEnd.mk
+    (fun i hi acc => by
+      have hms := merkleStepWith_triple hh2 acc pairs[i].1 pairs[i].2
+      sym =>
+        vcgen [hms]
+        all_goals tactic =>
+          clear hms; split_cmode
+          all_goals first
+            | grind
+            | (rename_i hinv hr; refine ⟨hinv.1, ?_⟩; rw [hr, hinv.2]; simp [pairs, merkleRootPrefix, Vector.getD, hi]))
+    (fun _ mode _ hinv => by cases mode with | sound _ | complete _ _ => exact hinv.2 | causal _ => exact hinv.1)
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    (scope_spec "merkleRoot" _ _ Std.WP.EStackEnd.mk) fun mode n hpre => hfold.le_wp mode n ?_)
   cases mode with
-  | sound env => exact ⟨by simpa using hpre, rfl⟩
-  | complete _ env => exact ⟨by simpa using hpre.1, rfl⟩
+  | sound _ => exact ⟨by simpa using hpre, rfl⟩
+  | complete _ _ => exact ⟨by simpa using hpre.1, rfl⟩
   | causal _ => exact ⟨hpre.1, hpre.2.1, hpre.2.2⟩
 
 /-! ## `assertMerkleVerifyWith` and `assertMerkleVerifyCheckedWith` -/
@@ -181,16 +121,9 @@ theorem assertMerkleVerifyWith_relocVerified {hash2 : F → F → F}
     (hh2 : (hash2Spec (F := F) (H := H) hash2).RelocVerified hash2') (d : Nat) :
     (assertMerkleVerifySpec (F := F) (H := H) hash2 d).RelocVerified
       (assertMerkleVerifyWith (d := d) hash2') := by
-  apply cwp_to_assert_relocVerified
-  intro m
-  unfold assertMerkleVerifyWith assertMerkleVerifySpec
+  apply cwp_to_assert_relocVerified; intro m; unfold assertMerkleVerifyWith assertMerkleVerifySpec
   have hroot := (merkleRootWith_relocVerified hh2 d).spec m.path
-  sym =>
-    vcgen [hroot]
-    all_goals tactic =>
-      clear hroot
-      split_cmode
-      all_goals grind [merkleRootSpec]
+  sym => vcgen [hroot]; all_goals tactic => clear hroot; split_cmode; all_goals grind [merkleRootSpec]
 
 /-- Unconditional spec of `assertMerkleVerifyCheckedWith`: assumes nothing on the inputs (`pre := True`)
 and enforces both booleanity of every `isRight` bit AND `merkleRoot hash2 m.path = m.root`. -/
@@ -203,36 +136,13 @@ theorem assertMerkleVerifyCheckedWith_relocVerified {hash2 : F → F → F}
     (hh2 : (hash2Spec (F := F) (H := H) hash2).RelocVerified hash2') (d : Nat) :
     (assertMerkleVerifyCheckedSpec (F := F) (H := H) hash2 d).RelocVerified
       (assertMerkleVerifyCheckedWith (d := d) hash2') := by
-  apply cwp_to_assert_relocVerified
-  intro m
-  unfold assertMerkleVerifyCheckedWith assertMerkleVerifyCheckedSpec
+  apply cwp_to_assert_relocVerified; intro m; unfold assertMerkleVerifyCheckedWith assertMerkleVerifyCheckedSpec
   have hver := (assertMerkleVerifyWith_relocVerified hh2 d).spec m
   sym =>
     vcgen [hver]
-    · tactic =>
-        clear hver
-        split_cmode
-        case complete => rename_i hpre; simpa [Vector.getElem_map] using hpre.2.1.1
-        case causal.false | causal.true => rename_i hpre; exact hpre.1.2.2
-    · tactic =>
-        clear hver
-        split_cmode
-        case sound => simpa [assertMerkleVerifySpec] using ‹_›
-        case complete =>
-          rename_i hpre hbool
-          exact ⟨by simpa [assertMerkleVerifySpec] using hbool,
-            by simpa [assertMerkleVerifySpec] using hpre.2.1.2, trivial⟩
-        case causal.false | causal.true =>
-          rename_i hpre _
-          exact ⟨⟨hpre.1.1.mono (by omega), fun i hi => (hpre.1.2.1 i hi).mono (by omega),
-            fun i hi => (hpre.1.2.2 i hi).mono (by omega)⟩, hpre.2.mono (by omega)⟩
-    · tactic =>
-        clear hver
-        split_cmode
-        case sound | complete =>
-          rename_i _ hbool hroot
-          exact ⟨by simpa [Vector.getElem_map] using hbool,
-            by simpa [assertMerkleVerifySpec] using hroot⟩
+    all_goals tactic =>
+      clear hver; split_cmode
+      all_goals ((try simp only [Fin.getElem_fin, Vector.getElem_map] at *); grind [assertMerkleVerifySpec])
 
 /-! ## Concrete Poseidon-backed corollaries (materialized & `Lin.compact`, D12 / R4) -/
 

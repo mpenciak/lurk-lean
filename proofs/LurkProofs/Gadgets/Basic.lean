@@ -136,23 +136,6 @@ theorem square_causal :
     GadgetCausal (F := F) (H := H) (In := Single) (Out := Single) square :=
   fun n x hx => mul_causal n (x, x) ⟨hx, hx⟩
 
-theorem select_causal :
-    GadgetCausal (F := F) (H := H) (In := Triple Single Single Single) (Out := Single)
-      (fun x => select x.1 x.2.1 x.2.2) := by
-  intro n x hx
-  simp only [select, allWires_both, allWires_single] at hx ⊢
-  exact ⟨by simp only [opsCausal_scope, opsCausal_bind, opsCausal_alloc_circuit,
-      opsCausal_enforce_circuit, opsCausal_pure, and_true]; exact GenCausal.of_lin₃_map (fun _ c a b => if c = 0 then b else a) hx.1 hx.2.1 hx.2.2,
-    by simp⟩
-
-theorem materialize_causal (label : String := "materialize") :
-    GadgetCausal (F := F) (H := H) (In := Single) (Out := Single)
-      (fun x => materialize (F := F) (H := H) x label) := by
-  intro n x hx
-  simp only [materialize, allWires_single] at hx ⊢
-  exact ⟨by simp only [opsCausal_bind, opsCausal_alloc_circuit, opsCausal_enforce_circuit,
-      opsCausal_pure, and_true]; exact GenCausal.of_lin hx, by simp⟩
-
 end PrimeFieldCausality
 
 section FieldModelGadgets
@@ -189,14 +172,6 @@ theorem assertBool_relocVerified (label : String := "") :
     (assertBoolSpec (F := F) (H := H)).RelocVerified (fun b => assertBool (H := H) b label) := by
   apply cwp_to_assert_relocVerified; intro b; unfold assertBoolSpec; circuit_verify
 
-theorem assertBool_sound (label : String := "") :
-    (assertBoolSpec (F := F) (H := H)).Sound (fun b => assertBool (H := H) b label) :=
-  (assertBool_relocVerified label).sound
-
-theorem assertBool_complete (label : String := "") :
-    (assertBoolSpec (F := F) (H := H)).Complete (fun b => assertBool (H := H) b label) :=
-  (assertBool_relocVerified label).complete
-
 /-! ## `mul` -/
 
 /-- The output is the product of the two inputs. -/
@@ -207,10 +182,6 @@ theorem mul_relocVerified :
     (mulSpec (F := F) (H := H)).RelocVerified (fun xy => mul (H := H) xy.1 xy.2) := by
   apply cwp_to_relocVerified; intro xy; unfold mulSpec; circuit_verify
 
-theorem mul_verified : (mulSpec (F := F) (H := H)).Verified (fun xy => mul (H := H) xy.1 xy.2) :=
-  mul_relocVerified.verified
-theorem mul_implements : (mulSpec (F := F) (H := H)).Implements (fun xy => mul (H := H) xy.1 xy.2) :=
-  mul_relocVerified.implements
 theorem mul_sound : (mulSpec (F := F) (H := H)).Sound (fun xy => mul (H := H) xy.1 xy.2) :=
   mul_relocVerified.sound
 theorem mul_complete : (mulSpec (F := F) (H := H)).Complete (fun xy => mul (H := H) xy.1 xy.2) :=
@@ -243,16 +214,6 @@ theorem select_relocVerified :
       (fun cab => select (H := H) cab.1 cab.2.1 cab.2.2) := by
   apply cwp_to_relocVerified; intro cab; unfold selectSpec; circuit_verify
 
-theorem select_implements :
-    (selectSpec (F := F) (H := H)).Implements (fun cab => select (H := H) cab.1 cab.2.1 cab.2.2) :=
-  select_relocVerified.implements
-theorem select_sound :
-    (selectSpec (F := F) (H := H)).Sound (fun cab => select (H := H) cab.1 cab.2.1 cab.2.2) :=
-  select_relocVerified.sound
-theorem select_complete :
-    (selectSpec (F := F) (H := H)).Complete (fun cab => select (H := H) cab.1 cab.2.1 cab.2.2) :=
-  select_relocVerified.complete
-
 /-! ## `materialize` and `materializeIfLarge` -/
 
 /-- Specification for `materialize`: output wire evaluates to the same field value as `x`. -/
@@ -263,13 +224,6 @@ theorem materialize_relocVerified (label : String := "materialize") :
     (materializeSpec (F := F) (H := H)).RelocVerified
       (fun x : Lin F => materialize (F := F) (H := H) x label) := by
   apply cwp_to_relocVerified; intro x; unfold materializeSpec; circuit_verify
-
-theorem materialize_implements (label : String := "materialize") :
-    Implements (fun x : Lin F => materialize (F := F) (H := H) x label) materializeSpec :=
-  (materialize_relocVerified label).implements
-theorem materialize_sound (label : String := "materialize") :
-    Sound (fun x : Lin F => materialize (F := F) (H := H) x label) materializeSpec :=
-  (materialize_relocVerified label).sound
 
 theorem materializeIfLarge_relocVerified (threshold : Nat) (label : String := "materialize") :
     (materializeSpec (F := F) (H := H)).RelocVerified

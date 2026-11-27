@@ -197,60 +197,31 @@ def assertListBoolSpec : AssertSpec F H (ListOf Single) where
 
 theorem assertListBool_relocVerified :
     (assertListBoolSpec (F := F) (H := H)).RelocVerified (assertListBool (H := H)) := by
-  apply cwp_to_assert_relocVerified
-  intro xs
-  unfold assertListBool assertListBoolSpec
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
-    (scope_spec "assertListBool" _ _ _) ?_)
+  apply cwp_to_assert_relocVerified; intro xs; unfold assertListBool assertListBoolSpec
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre (scope_spec "assertListBool" _ _ _) ?_)
   let Inv : Nat → CMode F H → Nat → Prop := fun i mode m =>
     match mode with
     | .sound env => ∀ j (hj : j < i) (hjl : j < xs.length), IsBool (xs[j].eval env)
     | .complete _ env => ∀ x ∈ xs, IsBool (x.eval env)
     | .causal b => ∀ x ∈ xs, x.wfBelow b m
   have hloop := forList_spec xs (fun x => assertBool (H := H) x "selector is boolean") Inv
-    (fun _ mode _ =>
-      match mode with
-      | .sound env | .complete _ env => ∀ x ∈ evalShape (In := ListOf Single) env xs, IsBool x
-      | .causal _ => True)
+    (fun _ mode _ => match mode with | .sound env | .complete _ env => ∀ x ∈ evalShape (In := ListOf Single) env xs, IsBool x | .causal _ => True)
     Std.WP.EStackEnd.mk
-    (fun i hi => by
-      refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
-        (assertBool_spec xs[i] "selector is boolean" _ _) ?_)
-      intro mode n hinv
-      cases mode with
-      | sound env =>
-          refine ⟨trivial, fun _ _ hbi j hj hjl => ?_⟩
-          by_cases hji : j < i
-          · exact hinv j hji hjl
-          · have heq : j = i := by omega
-            subst heq; exact hbi
-      | complete _ env =>
-          exact ⟨hinv xs[i] (List.getElem_mem hi), fun _ _ _ => hinv⟩
-      | causal b =>
-          cases b with
-          | false => exact ⟨trivial, fun m hnm _ x hx => (hinv x hx).mono hnm⟩
-          | true => exact ⟨(hinv xs[i] (List.getElem_mem hi)).1, fun m hnm _ x hx => (hinv x hx).mono hnm⟩)
+    (fun i hi => Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+      (assertBool_spec xs[i] "selector is boolean" _ _) fun mode n hinv => by
+        cases mode with
+        | sound env => exact ⟨trivial, fun _ _ hbi j hj hjl => if h : j < i then hinv j h hjl else (by omega : j = i) ▸ hbi⟩
+        | complete _ env => exact ⟨hinv xs[i] (List.getElem_mem hi), fun _ _ _ => hinv⟩
+        | causal b => cases b; exact ⟨trivial, fun _ hnm _ x hx => (hinv x hx).mono hnm⟩; exact ⟨(hinv xs[i] (List.getElem_mem hi)).1, fun _ hnm _ x hx => (hinv x hx).mono hnm⟩))
     (fun mode _ hinv => by
       cases mode with
-      | sound env =>
-          intro y hy
-          simp only [evalShape_listOf, evalShape_single, List.mem_map] at hy
-          obtain ⟨w, hw, rfl⟩ := hy
-          obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hw
-          exact hinv j hj hj
-      | complete _ env =>
-          intro y hy
-          simp only [evalShape_listOf, evalShape_single, List.mem_map] at hy
-          obtain ⟨w, hw, rfl⟩ := hy
-          exact hinv w hw
+      | sound env => intro y hy; obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hw; exact hinv j hj hj
+      | complete _ env => intro y hy; obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hinv w hw
       | causal _ => trivial)
-  intro mode n hpre
-  apply hloop.le_wp mode n
+  intro mode n hpre; apply hloop.le_wp mode n
   cases mode with
-  | sound env => intro j hj; omega
-  | complete _ env =>
-      intro x hx
-      exact hpre.2.1 (x.eval env) (by simp only [evalShape_listOf, evalShape_single, List.mem_map]; exact ⟨x, hx, rfl⟩)
+  | sound _ => intro j hj; omega
+  | complete _ env => exact fun x hx => hpre.2.1 (x.eval env) (List.mem_map_of_mem hx)
   | causal _ => exact hpre
 
 @[spec] theorem assertListBool_spec (xs : List (Lin F))
@@ -267,17 +238,12 @@ theorem assertListBool_relocVerified :
             | .causal _ => True) →
           post () mode m)
       post eposts := by
-  have ht := (assertListBool_relocVerified (F := F) (H := H)).spec xs post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    ((assertListBool_relocVerified (F := F) (H := H)).spec xs post eposts) ?_)
   intro mode n ⟨hpre, hcont⟩
   cases mode with
-  | sound env =>
-      refine ⟨trivial, fun m hnm h => hcont m hnm fun x hx =>
-        h (x.eval env) (List.mem_map_of_mem hx)⟩
-  | complete _ env =>
-      refine ⟨⟨trivial, fun y hy => ?_, trivial⟩, fun m hnm _ => hcont m hnm hpre⟩
-      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
-      exact hpre x hx
+  | sound env => exact ⟨trivial, fun m hnm h => hcont m hnm fun x hx => h (x.eval env) (List.mem_map_of_mem hx)⟩
+  | complete _ env => exact ⟨⟨trivial, fun _ hy => by obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy; exact hpre x hx, trivial⟩, fun m hnm _ => hcont m hnm hpre⟩
   | causal _ => exact ⟨hpre, hcont⟩
 
 /-- Spec of `assertOneHotStrict`: unconditionally enforces booleanity of every wire,
@@ -288,30 +254,14 @@ def assertOneHotStrictSpec : AssertSpec F H (ListOf Single) where
 theorem assertOneHotStrict_relocVerified :
     (assertOneHotStrictSpec (F := F) (H := H)).RelocVerified
       (assertOneHotStrict (F := F) (H := H)) := by
-  apply cwp_to_assert_relocVerified
-  intro conds
-  unfold assertOneHotStrict assertOneHotStrictSpec
-  sym =>
-    vcgen
-    all_goals tactic =>
-      split_cmode
-      all_goals grind [FieldModel.primeField_modulus, List.length_map,
-        allWires_listOf, allWires_single]
-
-theorem assertOneHotStrict_implements :
-    (assertOneHotStrictSpec (F := F) (H := H)).Implements (assertOneHotStrict (F := F) (H := H)) :=
-  assertOneHotStrict_relocVerified.implements
-theorem assertOneHotStrict_causal :
-    GadgetCausal (F := F) (H := H) (In := ListOf Single) (Out := UnitShape) assertOneHotStrict :=
-  assertOneHotStrict_relocVerified.causal
+  apply cwp_to_assert_relocVerified; intro conds; unfold assertOneHotStrict assertOneHotStrictSpec
+  sym => vcgen; all_goals tactic => split_cmode; all_goals grind [FieldModel.primeField_modulus, allWires_listOf, allWires_single]
 
 /-- Unconditional one-hot soundness corollary for `assertOneHotStrict`. -/
 theorem assertOneHotStrict_sound_oneHot (n : Nat) (env : Env F) (conds : List (Lin F))
     (hc : ConstraintsHold env ((assertOneHotStrict (H := H) conds).ops n)) :
     IsOneHot (conds.map (Lin.eval env)) := by
-  have hprop := assertOneHotStrict_implements.sound n env conds trivial hc
-  simp only [assertOneHotStrictSpec] at hprop
-  dsimp only [evalShape, Shape.map] at hprop
+  have hprop := assertOneHotStrict_relocVerified.sound n env conds trivial hc
   exact (isOneHot_iff_bool_sum_one _ hprop.2.2).mp ⟨hprop.1, hprop.2.1⟩
 
 /-! ## `caseSelect` and `caseSelectOneHot` -/
@@ -369,28 +319,14 @@ private theorem caseSelectAux_triple :
               | .causal noPub => out.wfBelow noPub m) →
             post out mode m)
         post eposts
-  | [], acc, post, eposts => by
-      unfold caseSelectAux
-      circuit_verify
+  | [], acc, post, eposts => by unfold caseSelectAux; circuit_verify
   | [(c, v)], acc, post, eposts => by
       unfold caseSelectAux
-      sym =>
-        vcgen
-        all_goals tactic =>
-          split_cmode
-          all_goals
-            (try simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq] at *)
-            grind
+      sym => vcgen; all_goals tactic => split_cmode; all_goals ((try simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq] at *); grind)
   | (c, v) :: p2 :: rest, acc, post, eposts => by
       have ih := fun acc' => caseSelectAux_triple (p2 :: rest) acc'
       unfold caseSelectAux
-      sym =>
-        vcgen [ih]
-        all_goals tactic =>
-          split_cmode
-          all_goals
-            simp only [List.mem_cons, forall_eq_or_imp] at *
-            grind
+      sym => vcgen [ih]; all_goals tactic => split_cmode; all_goals (simp only [List.mem_cons, forall_eq_or_imp] at *; grind)
 
 /-- Spec of `caseSelect`: unconditionally computes `weightedSum cases`. -/
 def caseSelectSpec : Spec F H (ListOf Pair) Single where
@@ -398,34 +334,15 @@ def caseSelectSpec : Spec F H (ListOf Pair) Single where
 
 theorem caseSelect_relocVerified :
     (caseSelectSpec (F := F) (H := H)).RelocVerified (caseSelect (F := F) (H := H)) := by
-  apply cwp_to_relocVerified
-  intro cases
-  unfold caseSelect caseSelectSpec
+  apply cwp_to_relocVerified; intro cases; unfold caseSelect caseSelectSpec
   circuit_verify [caseSelectAux_triple]
-
-theorem caseSelect_implements :
-    (caseSelectSpec (F := F) (H := H)).Implements (caseSelect (F := F) (H := H)) :=
-  caseSelect_relocVerified.implements
-theorem caseSelect_causal :
-    GadgetCausal (F := F) (H := H) (In := ListOf Pair) (Out := Single) caseSelect :=
-  caseSelect_relocVerified.causal
 
 private theorem weightedSum_sub_shift (v0 : F) :
     ∀ rest : List (F × F),
       weightedSum (rest.map fun p => (p.1, p.2 - v0)) =
         weightedSum rest - (rest.map Prod.fst).sum * v0
   | [] => by simp
-  | p :: rest => by
-    have ih := weightedSum_sub_shift v0 rest
-    simp only [List.map_cons, weightedSum_cons, List.sum_cons, ih]; ring
-
-private theorem weightedSum_sub_shift_eval (env : Env F) (v0 : Lin F)
-    (rest : List (Lin F × Lin F)) :
-    weightedSum ((rest.map fun p => (p.1, p.2 - v0)).map fun p => (p.1.eval env, p.2.eval env)) =
-      weightedSum (rest.map fun p => (p.1.eval env, p.2.eval env)) -
-        ((rest.map fun p => (p.1.eval env, p.2.eval env)).map Prod.fst).sum * v0.eval env := by
-  have h := weightedSum_sub_shift (v0.eval env) (rest.map fun p => (p.1.eval env, p.2.eval env))
-  simpa [List.map_map, Function.comp_def] using h
+  | p :: rest => by simp only [List.map_cons, weightedSum_cons, List.sum_cons, weightedSum_sub_shift v0 rest]; ring
 
 /-- Spec of `caseSelectOneHot`: when `cases` is empty returns `0`; when non-empty with
 selector sum equal to `1`, computes `weightedSum cases` with 1 fewer constraint. -/
@@ -436,36 +353,23 @@ def caseSelectOneHotSpec : Spec F H (ListOf Pair) Single where
 theorem caseSelectOneHot_relocVerified :
     (caseSelectOneHotSpec (F := F) (H := H)).RelocVerified
       (caseSelectOneHot (F := F) (H := H)) := by
-  apply cwp_to_relocVerified
-  intro cases
+  apply cwp_to_relocVerified; intro cases
   cases cases with
-  | nil =>
-      unfold caseSelectOneHot caseSelectOneHotSpec
-      circuit_verify
+  | nil => unfold caseSelectOneHot caseSelectOneHotSpec; circuit_verify
   | cons p0 rest =>
+      have hshift (env : Env F) :
+          weightedSum ((rest.map fun p => (p.1, p.2 - p0.2)).map fun p => (p.1.eval env, p.2.eval env)) =
+            weightedSum (rest.map fun p => (p.1.eval env, p.2.eval env)) -
+              ((rest.map fun p => (p.1.eval env, p.2.eval env)).map Prod.fst).sum * p0.2.eval env := by
+        simpa [List.map_map, Function.comp_def] using
+          weightedSum_sub_shift (p0.2.eval env) (rest.map fun p => (p.1.eval env, p.2.eval env))
       unfold caseSelectOneHot caseSelectOneHotSpec
       sym =>
         vcgen [caseSelectAux_triple]
         all_goals tactic =>
           split_cmode
           all_goals
-            first
-              | (try simp only [List.mem_cons, forall_eq_or_imp, List.mem_map, forall_exists_index,
-                   and_imp, forall_apply_eq_imp_iff₂] at *
-                 grind)
-              | (have hshift : ∀ env : Env F,
-                   weightedSum ((rest.map fun p => (p.1, p.2 - p0.2)).map fun p => (p.1.eval env, p.2.eval env)) =
-                     weightedSum (rest.map fun p => (p.1.eval env, p.2.eval env)) -
-                       ((rest.map fun p => (p.1.eval env, p.2.eval env)).map Prod.fst).sum * p0.2.eval env :=
-                   fun env => weightedSum_sub_shift_eval env p0.2 rest
-                 simp only [hshift, List.map_cons, List.sum_cons, weightedSum_cons, reduceCtorEq, false_or] at *
-                 grind)
-
-theorem caseSelectOneHot_implements :
-    (caseSelectOneHotSpec (F := F) (H := H)).Implements (caseSelectOneHot (F := F) (H := H)) :=
-  caseSelectOneHot_relocVerified.implements
-theorem caseSelectOneHot_causal :
-    GadgetCausal (F := F) (H := H) (In := ListOf Pair) (Out := Single) caseSelectOneHot :=
-  caseSelectOneHot_relocVerified.causal
+            ((try simp only [List.mem_cons, forall_eq_or_imp, List.mem_map, forall_exists_index,
+               and_imp, forall_apply_eq_imp_iff₂] at *); grind)
 
 end Lurk

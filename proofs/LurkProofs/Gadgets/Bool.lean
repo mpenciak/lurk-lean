@@ -42,10 +42,7 @@ def boolNotSpec : Spec F H Single Single where
 
 theorem boolNot_relocVerified :
     (boolNotSpec (F := F) (H := H)).RelocVerified (boolNot (F := F) (H := H)) := by
-  apply cwp_to_relocVerified
-  intro b
-  unfold boolNot boolNotSpec
-  circuit_verify
+  apply cwp_to_relocVerified; intro b; unfold boolNot boolNotSpec; circuit_verify
 
 /-! ## `boolAnd` -/
 
@@ -56,10 +53,7 @@ def boolAndSpec : Spec F H Pair Single where
 
 theorem boolAnd_relocVerified :
     (boolAndSpec (F := F) (H := H)).RelocVerified (fun ab => boolAnd (H := H) ab.1 ab.2) := by
-  apply cwp_to_relocVerified
-  intro ab
-  unfold boolAnd boolAndSpec
-  circuit_verify
+  apply cwp_to_relocVerified; intro ab; unfold boolAnd boolAndSpec; circuit_verify
 
 @[spec] theorem boolAnd_spec (a b : Lin F)
     (post : Lin F → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
@@ -70,25 +64,15 @@ theorem boolAnd_relocVerified :
           | .causal noPub => a.wfBelow noPub n ∧ b.wfBelow noPub n) ∧
         ∀ (r : Lin F) (m : Nat), n ≤ m →
           (match mode with
-            | .sound env | .complete _ env =>
-                r.eval env = if a.eval env = 1 ∧ b.eval env = 1 then 1 else 0
+            | .sound env | .complete _ env => r.eval env = if a.eval env = 1 ∧ b.eval env = 1 then 1 else 0
             | .causal noPub => r.wfBelow noPub m) →
           post r mode m)
       post eposts := by
-  have ht := (boolAnd_relocVerified (F := F) (H := H)).spec (a, b) post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
-  intro mode n ⟨hpre, hcont⟩
-  cases mode with
-  | sound _ => exact ⟨hpre, hcont⟩
-  | complete _ _ => exact ⟨⟨hpre, trivial⟩, hcont⟩
-  | causal _ => exact ⟨hpre, hcont⟩
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    ((boolAnd_relocVerified (F := F) (H := H)).spec (a, b) post eposts) ?_)
+  intro mode n ⟨hpre, hcont⟩; cases mode with
+  | sound _ | causal _ => exact ⟨hpre, hcont⟩ | complete _ _ => exact ⟨⟨hpre, trivial⟩, hcont⟩
 
-theorem boolAnd_implements :
-    (boolAndSpec (F := F) (H := H)).Implements (fun ab => boolAnd (H := H) ab.1 ab.2) :=
-  boolAnd_relocVerified.implements
-theorem boolAnd_sound :
-    (boolAndSpec (F := F) (H := H)).Sound (fun ab => boolAnd (H := H) ab.1 ab.2) :=
-  boolAnd_relocVerified.sound
 /-! ## `boolOr` -/
 
 /-- Logical disjunction of two boolean wires. -/
@@ -98,10 +82,7 @@ def boolOrSpec : Spec F H Pair Single where
 
 theorem boolOr_relocVerified :
     (boolOrSpec (F := F) (H := H)).RelocVerified (fun ab => boolOr (H := H) ab.1 ab.2) := by
-  apply cwp_to_relocVerified
-  intro ab
-  unfold boolOr boolOrSpec
-  circuit_verify
+  apply cwp_to_relocVerified; intro ab; unfold boolOr boolOrSpec; circuit_verify
 
 @[spec] theorem boolOr_spec (a b : Lin F)
     (post : Lin F → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
@@ -112,22 +93,14 @@ theorem boolOr_relocVerified :
           | .causal noPub => a.wfBelow noPub n ∧ b.wfBelow noPub n) ∧
         ∀ (r : Lin F) (m : Nat), n ≤ m →
           (match mode with
-            | .sound env | .complete _ env =>
-                r.eval env = if a.eval env = 1 ∨ b.eval env = 1 then 1 else 0
+            | .sound env | .complete _ env => r.eval env = if a.eval env = 1 ∨ b.eval env = 1 then 1 else 0
             | .causal noPub => r.wfBelow noPub m) →
           post r mode m)
       post eposts := by
-  have ht := (boolOr_relocVerified (F := F) (H := H)).spec (a, b) post eposts
-  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
-  intro mode n ⟨hpre, hcont⟩
-  cases mode with
-  | sound _ => exact ⟨hpre, hcont⟩
-  | complete _ _ => exact ⟨⟨hpre, trivial⟩, hcont⟩
-  | causal _ => exact ⟨hpre, hcont⟩
-
-theorem boolOr_causal :
-    GadgetCausal (F := F) (H := H) (In := Pair) (Out := Single) (fun ab => boolOr ab.1 ab.2) :=
-  boolOr_relocVerified.causal
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre
+    ((boolOr_relocVerified (F := F) (H := H)).spec (a, b) post eposts) ?_)
+  intro mode n ⟨hpre, hcont⟩; cases mode with
+  | sound _ | causal _ => exact ⟨hpre, hcont⟩ | complete _ _ => exact ⟨⟨hpre, trivial⟩, hcont⟩
 
 /-! ## `boolXor` -/
 
@@ -138,10 +111,7 @@ def boolXorSpec : Spec F H Pair Single where
 
 theorem boolXor_relocVerified :
     (boolXorSpec (F := F) (H := H)).RelocVerified (fun ab => boolXor (H := H) ab.1 ab.2) := by
-  apply cwp_to_relocVerified
-  intro ab
-  unfold boolXor boolXorSpec
-  circuit_verify
+  apply cwp_to_relocVerified; intro ab; unfold boolXor boolXorSpec; circuit_verify
 
 /-! ## `assertNotZero` and `assertNotEqual` -/
 
@@ -153,10 +123,7 @@ def assertNotZeroSpec : AssertSpec F H Single where
 theorem assertNotZero_relocVerified (label : String := "x * inv = 1") :
     (assertNotZeroSpec (F := F) (H := H)).RelocVerified
       (fun x => assertNotZero (H := H) x label) := by
-  apply cwp_to_assert_relocVerified
-  intro x
-  unfold assertNotZero assertNotZeroSpec
-  circuit_verify
+  apply cwp_to_assert_relocVerified; intro x; unfold assertNotZero assertNotZeroSpec; circuit_verify
 
 /-- Enforces that two wires are unequal (`x ≠ y`). Soundness assumes nothing; completeness assumes
 `x ≠ y`. -/
@@ -167,11 +134,8 @@ theorem assertNotEqual_relocVerified (label : String := "(x - y) * inv = 1") :
     (assertNotEqualSpec (F := F) (H := H)).RelocVerified
       (fun xy => assertNotEqual (H := H) xy.1 xy.2 label) := by
   have hnz := (assertNotZero_relocVerified (F := F) (H := H) label).spec
-  apply cwp_to_assert_relocVerified
-  intro xy
-  unfold assertNotZeroSpec at hnz
-  unfold assertNotEqual assertNotEqualSpec
-  circuit_verify [hnz]
+  apply cwp_to_assert_relocVerified; intro xy
+  unfold assertNotZeroSpec at hnz; unfold assertNotEqual assertNotEqualSpec; circuit_verify [hnz]
 
 /-! ## `divUnchecked` and `divChecked` -/
 
@@ -183,21 +147,7 @@ def divUncheckedSpec : Spec F H Pair Single where
 theorem divUnchecked_relocVerified :
     (divUncheckedSpec (F := F) (H := H)).RelocVerified
       (fun xy => divUnchecked (H := H) xy.1 xy.2) := by
-  apply cwp_to_relocVerified
-  intro xy
-  unfold divUnchecked divUncheckedSpec
-  circuit_verify
-
-theorem divUnchecked_implements :
-    (divUncheckedSpec (F := F) (H := H)).Implements (fun xy => divUnchecked (H := H) xy.1 xy.2) :=
-  divUnchecked_relocVerified.implements
-theorem divUnchecked_sound :
-    (divUncheckedSpec (F := F) (H := H)).Sound (fun xy => divUnchecked (H := H) xy.1 xy.2) :=
-  divUnchecked_relocVerified.sound
-theorem divUnchecked_causal :
-    GadgetCausal (F := F) (H := H) (In := Pair) (Out := Single)
-      (fun xy => divUnchecked xy.1 xy.2) :=
-  divUnchecked_relocVerified.causal
+  apply cwp_to_relocVerified; intro xy; unfold divUnchecked divUncheckedSpec; circuit_verify
 
 /-- Checked field division: unconditionally enforces `y ≠ 0` and outputs `x / y`.
 Completeness assumes `y ≠ 0` in `advice` (excluded from `Sound`). -/
@@ -210,12 +160,9 @@ theorem divChecked_relocVerified :
       (fun xy => divChecked (H := H) xy.1 xy.2) := by
   have hnz := (assertNotZero_relocVerified (F := F) (H := H) "divisor is non-zero").spec
   have hdiv := (divUnchecked_relocVerified (F := F) (H := H)).spec
-  apply cwp_to_relocVerified
-  intro xy
-  unfold assertNotZeroSpec at hnz
-  unfold divUncheckedSpec at hdiv
-  unfold divChecked divCheckedSpec
-  circuit_verify [hnz, hdiv]
+  apply cwp_to_relocVerified; intro xy
+  unfold assertNotZeroSpec at hnz; unfold divUncheckedSpec at hdiv
+  unfold divChecked divCheckedSpec; circuit_verify [hnz, hdiv]
 
 /-! ## `isNonZeroWith` and `isNonZero` -/
 
@@ -227,11 +174,8 @@ theorem isNonZeroWith_relocVerified {isZero' : Lin F → Circuit F H (Lin F)}
     (hz : (isZeroSpec (F := F) (H := H)).RelocVerified isZero') :
     (isNonZeroSpec (F := F) (H := H)).RelocVerified (isNonZeroWith isZero') := by
   have hspec := hz.spec
-  apply cwp_to_relocVerified
-  intro x
-  unfold isZeroSpec at hspec
-  unfold isNonZeroWith isNonZeroSpec
-  circuit_verify [hspec]
+  apply cwp_to_relocVerified; intro x
+  unfold isZeroSpec at hspec; unfold isNonZeroWith isNonZeroSpec; circuit_verify [hspec]
 
 theorem isNonZero_relocVerified :
     (isNonZeroSpec (F := F) (H := H)).RelocVerified (isNonZero (F := F) (H := H)) :=
@@ -248,22 +192,6 @@ def condSwapSpec : Spec F H (Triple Single Single Single) Pair where
 theorem condSwap_relocVerified :
     (condSwapSpec (F := F) (H := H)).RelocVerified
       (fun cab => condSwap (H := H) cab.1 cab.2.1 cab.2.2) := by
-  apply cwp_to_relocVerified
-  intro cab
-  unfold condSwap condSwapSpec
-  circuit_verify
-
-theorem condSwap_implements :
-    (condSwapSpec (F := F) (H := H)).Implements
-      (fun cab => condSwap (H := H) cab.1 cab.2.1 cab.2.2) :=
-  condSwap_relocVerified.implements
-theorem condSwap_sound :
-    (condSwapSpec (F := F) (H := H)).Sound
-      (fun cab => condSwap (H := H) cab.1 cab.2.1 cab.2.2) :=
-  condSwap_relocVerified.sound
-theorem condSwap_causal :
-    GadgetCausal (F := F) (H := H) (In := Triple Single Single Single) (Out := Pair)
-      (fun x => condSwap x.1 x.2.1 x.2.2) :=
-  condSwap_relocVerified.causal
+  apply cwp_to_relocVerified; intro cab; unfold condSwap condSwapSpec; circuit_verify
 
 end Lurk
