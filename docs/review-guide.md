@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-164] Factor Pasta field, sqrt, curve, and MSM proofs via shared proof-side models (2026-11-26)
+
+Proofs only (zero runtime `Lurk/` changes; concrete `Limbs4`/`PallasFp`/`VestaFp`/`Jacobian`/`FlatXYZZ` layouts untouched per `D87`).
+
+- **Shared CIOS Montgomery model (`proofs/LurkProofs/PastaField.lean`)**:
+  Verify `MontLimbs4Model` preserves opaque-`n` `ZMod n` bridge lemmas (never unfolding 255-bit moduli in `whnf`) and that `PallasFp.instFieldModel` / `VestaFp.instFieldModel` retain direct runtime data-field projections (`primeField_from_fieldModel_eq_runtime := rfl`) while delegating ring/field laws to `MontLimbs4Model.toFieldModel`.
+- **Shared Tonelli-Shanks `sqrt` model (`proofs/LurkProofs/Field/Sqrt.lean`)**:
+  Verify `TonelliSqrtModel` factors `rootTable`, `mulRootPow` (including early `ForInStep.done` exit via `Std.WP` `vcgen`), `sqrt`, `sqrtCanonical`, and `isSquare` for both `PallasFp` and `VestaFp` with zero `__do_jp` references.
+- **Proof-side flat curve & XYZZ model (`proofs/LurkProofs/Curve/Model.lean`, `proofs/LurkProofs.lean`)**:
+  Verify `FpBridgeModel`, `GenericJacobian` (`dbl-2009-l`, `madd-2007-bl`, `add-2007-bl`), `GenericXYZZ` (using `sym_lift_lets`, zero `maxRecDepth` / `zeta := false`), `GenericLoops` (`scalarMul`, `batchToAffine` via `Std.WP` `vcgen`), `FlatCurveModel`, and `FlatXYZZModel`.
+- **Unified Pallas/Vesta curve & MSM specializations (`proofs/LurkProofs/Curve/{Pasta,MSM}.lean`)**:
+  Verify `Pallas`/`Vesta` `curveModel`/`xyzzModel`/`msmModel` instances, unified `FlatMSMModel` (`accumBytesLoop` unifying `accumChunk`/`accumPrepackedChunk`, `msmWindowLoop`, `parOrSplitWindows`), `Std.WP` `vcgen` loop specs, kernel-only `bv_normalize` + `grind` in `uint64_reconstruct_le` (strictly zero `bv_decide` / `Lean.ofReduceBool`), and preservation of all public Pallas/Vesta curve, MSM, and Pedersen theorem signatures.
+
 ## [RG-163] Modernize Nova runtime helpers and proofs via LawfulCommitmentCurve and Std.WP vcgen (G2c) (2026-11-26)
 
 - **Unified curve-cycle & padded/unpadded commitment model (`proofs/LurkProofs/Nova/CommitmentModel.lean`, `proofs/LurkProofs.lean`)**:

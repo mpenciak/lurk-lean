@@ -675,6 +675,274 @@ private theorem montReduce_toZMod_of_eq {m : Limbs4} {negInv : UInt64} {a : Limb
 
 end Limbs4
 
+/-! ## Shared 4-limb CIOS Montgomery proof model (`MontLimbs4Model`) -/
+
+/-- Proof-side abstraction of a 4-limb CIOS Montgomery prime field (`PallasFp`, `VestaFp`) over its
+existing runtime `[PrimeField F]` operations, factoring all `toZMod`, `FieldModel`, and Fermat
+inversion proofs once over an opaque modulus `PrimeField.modulus F` while keeping the concrete
+runtime structs and operations in `Lurk/Field/Pasta.lean` untouched (`D4`, `D40`, `D75`, `D87`). -/
+structure MontLimbs4Model (F : Type) [PrimeField F] where
+  primeP : Fact (Nat.Prime (PrimeField.modulus F))
+  two_lt_p : 2 < PrimeField.modulus F
+  mLimbs : Limbs4
+  rMod : Limbs4
+  r2Mod : Limbs4
+  negInv : UInt64
+  mLimbs_toNat : mLimbs.toNat = PrimeField.modulus F
+  mLimbs_lt : mLimbs.toNat < 2 ^ 255
+  rMod_toNat : rMod.toNat = 2 ^ 256 % PrimeField.modulus F
+  r2Mod_toNat : r2Mod.toNat = (2 ^ 256 * 2 ^ 256) % PrimeField.modulus F
+  r2Mod_lt : r2Mod.toNat < mLimbs.toNat
+  negInv_spec : (mLimbs.l0.toNat * negInv.toNat + 1) % 2 ^ 64 = 0
+  val : F → Limbs4
+  isLt : ∀ x : F, (val x).toNat < PrimeField.modulus F
+  ext : ∀ {a b : F}, val a = val b → a = b
+  sqr : F → F
+  sqrN : F → ℕ → F
+  pow : F → ℕ → F
+  val_zero : val 0 = Limbs4.zero
+  val_one : val 1 = rMod
+  val_natCast : ∀ n : ℕ, val (n : F) =
+    Limbs4.montMul mLimbs negInv (Limbs4.ofNat (n % PrimeField.modulus F)) r2Mod
+  toNat_eq : ∀ x : F, PrimeField.toNat x = (Limbs4.montReduce mLimbs negInv (val x)).toNat
+  toNat_lt : ∀ x : F, PrimeField.toNat x < PrimeField.modulus F
+  val_add : ∀ a b : F, val (a + b) = Limbs4.addMod mLimbs (val a) (val b)
+  val_sub : ∀ a b : F, val (a - b) = Limbs4.subMod mLimbs (val a) (val b)
+  val_neg : ∀ a : F, val (-a) = Limbs4.negMod mLimbs (val a)
+  val_mul : ∀ a b : F, val (a * b) = Limbs4.montMul mLimbs negInv (val a) (val b)
+  val_sqr : ∀ a : F, val (sqr a) = Limbs4.montSqr mLimbs negInv (val a)
+  sqrN_zero : ∀ a : F, sqrN a 0 = a
+  sqrN_succ : ∀ a k, sqrN a (k + 1) = sqrN (sqr a) k
+  val_pow : ∀ a e, val (pow a e) = Limbs4.montPow mLimbs negInv rMod (val a) e
+
+namespace MontLimbs4Model
+
+variable {F : Type} [pf : PrimeField F]
+
+/-- Embed `F` into `ZMod (PrimeField.modulus F)` via its canonical representative `PrimeField.toNat`. -/
+def toZMod (_M : MontLimbs4Model F) (x : F) : ZMod (PrimeField.modulus F) :=
+  (PrimeField.toNat x : ZMod (PrimeField.modulus F))
+
+private theorem negInv_mod (M : MontLimbs4Model F) :
+    (M.negInv.toNat * M.mLimbs.l0.toNat) % 2 ^ 64 = 2 ^ 64 - 1 := by
+  have h := M.negInv_spec
+  rw [Nat.mul_comm] at h
+  omega
+
+private theorem r_ne_zero (M : MontLimbs4Model F) : (2 ^ 256 : ZMod (PrimeField.modulus F)) ≠ 0 := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  apply pow_ne_zero
+  intro h2
+  have hdvd : PrimeField.modulus F ∣ 2 :=
+    (ZMod.natCast_eq_zero_iff 2 (PrimeField.modulus F)).mp (by simpa using h2)
+  have hle : PrimeField.modulus F ≤ 2 := Nat.le_of_dvd (by decide) hdvd
+  have hgt : 2 < PrimeField.modulus F := M.two_lt_p
+  omega
+
+theorem toZMod_eq (M : MontLimbs4Model F) (x : F) :
+    M.toZMod x = ((M.val x).toNat : ZMod (PrimeField.modulus F)) *
+      (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹ := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  unfold toZMod
+  rw [M.toNat_eq]
+  have hred := Limbs4.montReduce_toZMod_of_eq M.mLimbs_toNat (M.isLt x) M.negInv_mod
+  have hR := M.r_ne_zero
+  calc
+    ((Limbs4.montReduce M.mLimbs M.negInv (M.val x)).toNat : ZMod (PrimeField.modulus F))
+        = (((Limbs4.montReduce M.mLimbs M.negInv (M.val x)).toNat : ZMod (PrimeField.modulus F)) *
+            (2 ^ 256 : ZMod (PrimeField.modulus F))) *
+            (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹ := by
+          rw [mul_assoc, mul_inv_cancel₀ hR, mul_one]
+    _ = ((M.val x).toNat : ZMod (PrimeField.modulus F)) *
+          (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹ := by rw [hred]
+
+theorem toZMod_injective (M : MontLimbs4Model F) : Function.Injective M.toZMod := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  intro a b h
+  rw [M.toZMod_eq, M.toZMod_eq] at h
+  have hRinv : (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹ ≠ 0 := inv_ne_zero M.r_ne_zero
+  have hcast : ((M.val a).toNat : ZMod (PrimeField.modulus F)) =
+      ((M.val b).toNat : ZMod (PrimeField.modulus F)) :=
+    mul_right_cancel₀ hRinv h
+  have hval := congrArg ZMod.val hcast
+  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt (M.isLt a),
+    Nat.mod_eq_of_lt (M.isLt b)] at hval
+  exact M.ext (Limbs4.toNat_injective hval)
+
+theorem toZMod_zero (M : MontLimbs4Model F) : M.toZMod 0 = 0 := by
+  rw [M.toZMod_eq, M.val_zero, Limbs4.toNat_zero, Nat.cast_zero, zero_mul]
+
+theorem toZMod_one (M : MontLimbs4Model F) : M.toZMod 1 = 1 := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  rw [M.toZMod_eq, M.val_one, M.rMod_toNat, ZMod.natCast_mod, Nat.cast_pow, Nat.cast_ofNat]
+  exact mul_inv_cancel₀ M.r_ne_zero
+
+theorem toZMod_natCast (M : MontLimbs4Model F) (n : ℕ) :
+    M.toZMod (n : F) = (n : ZMod (PrimeField.modulus F)) := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  rw [M.toZMod_eq, M.val_natCast]
+  have hmul := Limbs4.montMul_toZMod_of_eq M.mLimbs_toNat M.mLimbs_lt
+    (M.mLimbs_toNat ▸ M.r2Mod_lt) M.negInv_mod (a := Limbs4.ofNat (n % PrimeField.modulus F))
+  have hR := M.r_ne_zero
+  have hp_pos : 0 < PrimeField.modulus F := by have := M.two_lt_p; omega
+  have hp_lt : PrimeField.modulus F < 2 ^ 256 := by
+    have h1 := M.mLimbs_toNat
+    have h2 := M.mLimbs_lt
+    omega
+  have hmod_lt : n % PrimeField.modulus F < 2 ^ 256 := lt_trans (Nat.mod_lt n hp_pos) hp_lt
+  have ha_nat : (Limbs4.ofNat (n % PrimeField.modulus F)).toNat = n % PrimeField.modulus F :=
+    Limbs4.toNat_ofNat_of_lt hmod_lt
+  have hr2_cast : (M.r2Mod.toNat : ZMod (PrimeField.modulus F)) =
+      (2 ^ 256 : ZMod (PrimeField.modulus F)) * (2 ^ 256 : ZMod (PrimeField.modulus F)) := by
+    rw [M.r2Mod_toNat, ZMod.natCast_mod, Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat]
+  calc
+    ((Limbs4.montMul M.mLimbs M.negInv (Limbs4.ofNat (n % PrimeField.modulus F)) M.r2Mod).toNat :
+      ZMod (PrimeField.modulus F)) * (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹
+        = (((Limbs4.montMul M.mLimbs M.negInv (Limbs4.ofNat (n % PrimeField.modulus F)) M.r2Mod).toNat :
+            ZMod (PrimeField.modulus F)) * (2 ^ 256 : ZMod (PrimeField.modulus F))) *
+            ((2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹ * (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹) := by
+          rw [mul_assoc, ← mul_assoc (2 ^ 256 : ZMod (PrimeField.modulus F)), mul_inv_cancel₀ hR, one_mul]
+    _ = ((Limbs4.ofNat (n % PrimeField.modulus F)).toNat : ZMod (PrimeField.modulus F)) *
+          (M.r2Mod.toNat : ZMod (PrimeField.modulus F)) *
+          ((2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹ * (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹) := by
+          rw [hmul]
+    _ = (n : ZMod (PrimeField.modulus F)) *
+          ((2 ^ 256 : ZMod (PrimeField.modulus F)) * (2 ^ 256 : ZMod (PrimeField.modulus F))) *
+          ((2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹ * (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹) := by
+          rw [ha_nat, ZMod.natCast_mod, hr2_cast]
+    _ = (n : ZMod (PrimeField.modulus F)) *
+          (((2 ^ 256 : ZMod (PrimeField.modulus F)) * (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹) *
+            ((2 ^ 256 : ZMod (PrimeField.modulus F)) * (2 ^ 256 : ZMod (PrimeField.modulus F))⁻¹)) := by
+          ring
+    _ = (n : ZMod (PrimeField.modulus F)) := by rw [mul_inv_cancel₀ hR, one_mul, mul_one]
+
+theorem toZMod_add (M : MontLimbs4Model F) (a b : F) :
+    M.toZMod (a + b) = M.toZMod a + M.toZMod b := by
+  rw [M.toZMod_eq, M.toZMod_eq, M.toZMod_eq, M.val_add,
+    Limbs4.addMod_toZMod_of_eq M.mLimbs_toNat M.mLimbs_lt (M.isLt a) (M.isLt b), add_mul]
+
+theorem toZMod_sub (M : MontLimbs4Model F) (a b : F) :
+    M.toZMod (a - b) = M.toZMod a - M.toZMod b := by
+  rw [M.toZMod_eq, M.toZMod_eq, M.toZMod_eq, M.val_sub,
+    Limbs4.subMod_toZMod_of_eq M.mLimbs_toNat (M.isLt a) (M.isLt b), sub_mul]
+
+theorem toZMod_neg (M : MontLimbs4Model F) (a : F) : M.toZMod (-a) = -M.toZMod a := by
+  rw [M.toZMod_eq, M.toZMod_eq, M.val_neg,
+    Limbs4.negMod_toZMod_of_eq M.mLimbs_toNat (M.isLt a), neg_mul]
+
+theorem toZMod_mul (M : MontLimbs4Model F) (a b : F) :
+    M.toZMod (a * b) = M.toZMod a * M.toZMod b := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  rw [M.toZMod_eq, M.toZMod_eq, M.toZMod_eq, M.val_mul]
+  have h := Limbs4.montMul_toZMod_of_eq M.mLimbs_toNat M.mLimbs_lt (M.isLt b) M.negInv_mod
+    (a := M.val a)
+  exact Limbs4.zmod_montMul_inv M.two_lt_p h
+
+theorem toZMod_sqr (M : MontLimbs4Model F) (a : F) : M.toZMod (M.sqr a) = M.toZMod a ^ 2 := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  rw [M.toZMod_eq, M.toZMod_eq, sq, M.val_sqr]
+  have h := Limbs4.montSqr_toZMod_of_eq M.mLimbs_toNat M.mLimbs_lt (M.isLt a) M.negInv_mod
+  exact Limbs4.zmod_montMul_inv M.two_lt_p h
+
+theorem toZMod_sqrN (M : MontLimbs4Model F) (a : F) (n : ℕ) :
+    M.toZMod (M.sqrN a n) = M.toZMod a ^ (2 ^ n) := by
+  induction n generalizing a with
+  | zero => rw [M.sqrN_zero, pow_zero, pow_one]
+  | succ k ih => rw [M.sqrN_succ, ih, M.toZMod_sqr, ← pow_mul, ← pow_succ']
+
+theorem toZMod_pow (M : MontLimbs4Model F) (a : F) (e : ℕ) :
+    M.toZMod (M.pow a e) = M.toZMod a ^ e := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  rw [M.toZMod_eq, M.toZMod_eq, M.val_pow]
+  exact Limbs4.montPow_toZMod_of_eq M.mLimbs_toNat M.mLimbs_lt M.two_lt_p
+    M.negInv_mod M.rMod_toNat (M.isLt a)
+
+theorem toZMod_inv (M : MontLimbs4Model F) (hinv0 : (0 : F)⁻¹ = 0)
+    (hinvPow : ∀ a : F, a ≠ 0 → M.toZMod a⁻¹ = M.toZMod a ^ (PrimeField.modulus F - 2)) (a : F) :
+    M.toZMod a⁻¹ = (M.toZMod a)⁻¹ := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  let : DecidableEq F := pf.decEq
+  by_cases ha : a = 0
+  · subst ha
+    rw [hinv0, M.toZMod_zero, _root_.inv_zero]
+  · rw [hinvPow a ha]
+    have ha_ne : M.toZMod a ≠ 0 := fun hz =>
+      ha (M.toZMod_injective (by rw [hz, M.toZMod_zero]))
+    have hfermat : M.toZMod a ^ (PrimeField.modulus F - 1) = 1 :=
+      ZMod.pow_card_sub_one_eq_one ha_ne
+    have hp2 : 2 < PrimeField.modulus F := M.two_lt_p
+    have hexp : PrimeField.modulus F - 1 = (PrimeField.modulus F - 2) + 1 := by omega
+    rw [hexp, pow_succ] at hfermat
+    exact mul_right_cancel₀ ha_ne (by rw [hfermat, inv_mul_cancel₀ ha_ne])
+
+theorem cast_toNat (M : MontLimbs4Model F) (x : F) : ((PrimeField.toNat x : ℕ) : F) = x := by
+  apply M.toZMod_injective
+  rw [M.toZMod_natCast]
+  rfl
+
+theorem toNat_natCast (M : MontLimbs4Model F) (n : ℕ) :
+    PrimeField.toNat (n : F) = n % PrimeField.modulus F := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  have h := congrArg ZMod.val (M.toZMod_natCast n)
+  unfold toZMod at h
+  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt (M.toNat_lt _)] at h
+  exact h
+
+theorem mul_inv_cancel_aux (M : MontLimbs4Model F) (hinv : ∀ a : F, M.toZMod a⁻¹ = (M.toZMod a)⁻¹)
+    (a : F) (ha : a ≠ 0) :
+    a * a⁻¹ = 1 := by
+  have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+  exact M.toZMod_injective (by
+    rw [M.toZMod_mul, hinv, M.toZMod_one]
+    exact mul_inv_cancel₀ fun hz => ha (M.toZMod_injective (by rw [hz, M.toZMod_zero])))
+
+/-- Build a `FieldModel F` instance using `pf`'s exact concrete runtime operations so that the
+induced `PrimeField F` is definitionally equal (`rfl`) to `pf`. -/
+@[instance_reducible] def toFieldModel (M : MontLimbs4Model F) (hinv0 : (0 : F)⁻¹ = 0)
+    (hinv : ∀ a : F, M.toZMod a⁻¹ = (M.toZMod a)⁻¹) : FieldModel F where
+  zero := 0
+  one := 1
+  add := (· + ·)
+  sub := (· - ·)
+  neg := (- ·)
+  mul := (· * ·)
+  inv := (·⁻¹)
+  natCast := Nat.cast
+  toNat := PrimeField.toNat
+  modulus := PrimeField.modulus F
+  decEq := pf.decEq
+  add_assoc a b c := M.toZMod_injective (by simp [M.toZMod_add, add_assoc])
+  zero_add a := M.toZMod_injective (by simp [M.toZMod_add, M.toZMod_zero])
+  add_zero a := M.toZMod_injective (by simp [M.toZMod_add, M.toZMod_zero])
+  add_comm a b := M.toZMod_injective (by simp [M.toZMod_add, add_comm])
+  neg_add_cancel a := M.toZMod_injective (by simp [M.toZMod_add, M.toZMod_neg, M.toZMod_zero])
+  sub_eq_add_neg a b := M.toZMod_injective (by simp [M.toZMod_sub, M.toZMod_add, M.toZMod_neg, sub_eq_add_neg])
+  nsmul := nsmulRec
+  zsmul := zsmulRec
+  mul_assoc a b c := M.toZMod_injective (by simp [M.toZMod_mul, mul_assoc])
+  one_mul a := M.toZMod_injective (by simp [M.toZMod_mul, M.toZMod_one])
+  mul_one a := M.toZMod_injective (by simp [M.toZMod_mul, M.toZMod_one])
+  mul_comm a b := M.toZMod_injective (by simp [M.toZMod_mul, mul_comm])
+  left_distrib a b c := M.toZMod_injective (by simp [M.toZMod_mul, M.toZMod_add, left_distrib])
+  right_distrib a b c := M.toZMod_injective (by simp [M.toZMod_mul, M.toZMod_add, right_distrib])
+  zero_mul a := M.toZMod_injective (by simp [M.toZMod_mul, M.toZMod_zero])
+  mul_zero a := M.toZMod_injective (by simp [M.toZMod_mul, M.toZMod_zero])
+  natCast_zero := M.toZMod_injective (by simp [M.toZMod_natCast, M.toZMod_zero])
+  natCast_succ n := M.toZMod_injective (by simp [M.toZMod_add, M.toZMod_natCast, M.toZMod_one])
+  exists_pair_ne := ⟨0, 1, fun h => by
+    have : Fact (Nat.Prime (PrimeField.modulus F)) := M.primeP
+    have h' := congrArg M.toZMod h
+    simp [M.toZMod_zero, M.toZMod_one] at h'⟩
+  mul_inv_cancel := M.mul_inv_cancel_aux hinv
+  inv_zero := hinv0
+  nnqsmul := _
+  qsmul := _
+  toNat_lt := M.toNat_lt
+  cast_toNat := M.cast_toNat
+  toNat_natCast := M.toNat_natCast
+
+end MontLimbs4Model
+
 /-! ## `FieldModel PallasFp` (modulus `Pasta.p`) -/
 
 namespace PallasFp
@@ -682,221 +950,108 @@ namespace PallasFp
 theorem ext {a b : PallasFp} (h : a.val = b.val) : a = b := by
   cases a; cases b; cases h; rfl
 
+/-- `MontLimbs4Model` instance for `PallasFp` (modulus `Pasta.p`). -/
+def montModel : MontLimbs4Model PallasFp where
+  primeP := Pasta.p_prime_fact
+  two_lt_p := Pasta.two_lt_p_fact.out
+  mLimbs := Pasta.pLimbs
+  rMod := Pasta.pRMod
+  r2Mod := Pasta.pR2Mod
+  negInv := Pasta.pNegInv
+  mLimbs_toNat := Pasta.pLimbs_toNat
+  mLimbs_lt := Pasta.pLimbs_lt
+  rMod_toNat := Pasta.pRMod_toNat
+  r2Mod_toNat := Pasta.pR2Mod_toNat
+  r2Mod_lt := Pasta.pR2Mod_lt
+  negInv_spec := Pasta.pNegInv_spec
+  val := PallasFp.val
+  isLt := PallasFp.isLt
+  ext := PallasFp.ext
+  sqr := PallasFp.sqr
+  sqrN := PallasFp.sqrN
+  pow := PallasFp.pow
+  val_zero := rfl
+  val_one := rfl
+  val_natCast _ := by change (PallasFp.ofNat _).val = _; unfold PallasFp.ofNat; dsimp only; congr 2
+  toNat_eq _ := rfl
+  toNat_lt := PallasFp.toNat_lt
+  val_add _ _ := rfl
+  val_sub _ _ := rfl
+  val_neg _ := rfl
+  val_mul _ _ := by change (PallasFp.mul _ _).val = _; unfold PallasFp.mul; dsimp only
+  val_sqr _ := by unfold PallasFp.sqr; dsimp only
+  sqrN_zero _ := rfl
+  sqrN_succ _ _ := rfl
+  val_pow _ _ := by unfold PallasFp.pow; dsimp only
+
 /-- Embed `PallasFp` into `ZMod Pasta.p` via its canonical representative `toNat`. -/
 def toZMod (x : PallasFp) : ZMod Pasta.p := (x.toNat : ZMod Pasta.p)
 
-private theorem pNegInv_mod :
-    (Pasta.pNegInv.toNat * Pasta.pLimbs.l0.toNat) % 2 ^ 64 = 2 ^ 64 - 1 := by
-  have h := Pasta.pNegInv_spec
-  rw [Nat.mul_comm] at h
-  omega
-
-private theorem p_r_ne_zero : (2 ^ 256 : ZMod Pasta.p) ≠ 0 := by
-  apply pow_ne_zero
-  intro h2
-  have hdvd : Pasta.p ∣ 2 := (ZMod.natCast_eq_zero_iff 2 Pasta.p).mp (by simpa using h2)
-  have hle : Pasta.p ≤ 2 := Nat.le_of_dvd (by decide) hdvd
-  have hgt : 2 < Pasta.p := Pasta.two_lt_p_fact.out
-  omega
-
 theorem toZMod_eq (x : PallasFp) :
-    x.toZMod = (x.val.toNat : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹ := by
-  unfold toZMod PallasFp.toNat
-  have hred := Limbs4.montReduce_toZMod_of_eq Pasta.pLimbs_toNat x.isLt pNegInv_mod
-  have hR := p_r_ne_zero
-  calc
-    ((Limbs4.montReduce Pasta.pLimbs Pasta.pNegInv x.val).toNat : ZMod Pasta.p)
-        = (((Limbs4.montReduce Pasta.pLimbs Pasta.pNegInv x.val).toNat : ZMod Pasta.p) *
-            (2 ^ 256 : ZMod Pasta.p)) * (2 ^ 256 : ZMod Pasta.p)⁻¹ := by
-          rw [mul_assoc, mul_inv_cancel₀ hR, mul_one]
-    _ = (x.val.toNat : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹ := by rw [hred]
+    x.toZMod = (x.val.toNat : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹ :=
+  montModel.toZMod_eq x
 
-theorem toZMod_injective : Function.Injective PallasFp.toZMod := by
-  intro a b h
-  rw [toZMod_eq, toZMod_eq] at h
-  have hRinv : (2 ^ 256 : ZMod Pasta.p)⁻¹ ≠ 0 := inv_ne_zero p_r_ne_zero
-  have hcast : (a.val.toNat : ZMod Pasta.p) = (b.val.toNat : ZMod Pasta.p) :=
-    mul_right_cancel₀ hRinv h
-  have hval := congrArg ZMod.val hcast
-  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt a.isLt, Nat.mod_eq_of_lt b.isLt] at hval
-  exact PallasFp.ext (Limbs4.toNat_injective hval)
+theorem toZMod_injective : Function.Injective PallasFp.toZMod :=
+  montModel.toZMod_injective
 
-theorem toZMod_zero : ((0 : PallasFp)).toZMod = 0 := by
-  rw [toZMod_eq]
-  change (Limbs4.zero.toNat : ZMod Pasta.p) * _ = 0
-  rw [Limbs4.toNat_zero, Nat.cast_zero, zero_mul]
+theorem toZMod_zero : ((0 : PallasFp)).toZMod = 0 :=
+  montModel.toZMod_zero
 
-theorem toZMod_one : ((1 : PallasFp)).toZMod = 1 := by
-  rw [toZMod_eq]
-  change (Pasta.pRMod.toNat : ZMod Pasta.p) * _ = 1
-  rw [Pasta.pRMod_toNat, ZMod.natCast_mod, Nat.cast_pow, Nat.cast_ofNat]
-  exact mul_inv_cancel₀ p_r_ne_zero
+theorem toZMod_one : ((1 : PallasFp)).toZMod = 1 :=
+  montModel.toZMod_one
 
-theorem toZMod_ofNat (n : ℕ) : (PallasFp.ofNat n).toZMod = (n : ZMod Pasta.p) := by
-  rw [toZMod_eq]
-  have hval : (PallasFp.ofNat n).val =
-      Limbs4.montMul Pasta.pLimbs Pasta.pNegInv (Limbs4.ofNat (n % Pasta.p)) Pasta.pR2Mod := by
-    unfold PallasFp.ofNat; dsimp only
-  rw [hval]
-  have hmul := Limbs4.montMul_toZMod_of_eq Pasta.pLimbs_toNat Pasta.pLimbs_lt
-    (Pasta.pLimbs_toNat ▸ Pasta.pR2Mod_lt) pNegInv_mod (a := Limbs4.ofNat (n % Pasta.p))
-  have hR := p_r_ne_zero
-  have hmod_lt : n % Pasta.p < 2 ^ 256 := by
-    have h1 : n % Pasta.p < Pasta.p := Nat.mod_lt n (by decide)
-    have h2 : Pasta.p < 2 ^ 256 := by decide
-    omega
-  have ha_nat : (Limbs4.ofNat (n % Pasta.p)).toNat = n % Pasta.p :=
-    Limbs4.toNat_ofNat_of_lt hmod_lt
-  have hr2_cast : (Pasta.pR2Mod.toNat : ZMod Pasta.p) =
-      (2 ^ 256 : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p) := by
-    rw [Pasta.pR2Mod_toNat, ZMod.natCast_mod, Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat]
-  calc
-    ((Limbs4.montMul Pasta.pLimbs Pasta.pNegInv (Limbs4.ofNat (n % Pasta.p)) Pasta.pR2Mod).toNat :
-      ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹
-        = (((Limbs4.montMul Pasta.pLimbs Pasta.pNegInv (Limbs4.ofNat (n % Pasta.p)) Pasta.pR2Mod).toNat :
-            ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)) *
-            ((2 ^ 256 : ZMod Pasta.p)⁻¹ * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by
-          rw [mul_assoc, ← mul_assoc (2 ^ 256 : ZMod Pasta.p), mul_inv_cancel₀ hR, one_mul]
-    _ = ((Limbs4.ofNat (n % Pasta.p)).toNat : ZMod Pasta.p) *
-          (Pasta.pR2Mod.toNat : ZMod Pasta.p) *
-          ((2 ^ 256 : ZMod Pasta.p)⁻¹ * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by rw [hmul]
-    _ = (n : ZMod Pasta.p) * ((2 ^ 256 : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)) *
-          ((2 ^ 256 : ZMod Pasta.p)⁻¹ * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by
-          rw [ha_nat, ZMod.natCast_mod, hr2_cast]
-    _ = (n : ZMod Pasta.p) *
-          (((2 ^ 256 : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹) *
-            ((2 ^ 256 : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹)) := by ring
-    _ = (n : ZMod Pasta.p) := by rw [mul_inv_cancel₀ hR, one_mul, mul_one]
+theorem toZMod_ofNat (n : ℕ) : (PallasFp.ofNat n).toZMod = (n : ZMod Pasta.p) :=
+  montModel.toZMod_natCast n
 
-theorem toZMod_add (a b : PallasFp) : (a + b).toZMod = a.toZMod + b.toZMod := by
-  rw [toZMod_eq, toZMod_eq, toZMod_eq]
-  have hval : (a + b).val = Limbs4.addMod Pasta.pLimbs a.val b.val := by
-    change (PallasFp.add a b).val = _
-    unfold PallasFp.add
-    rfl
-  rw [hval, Limbs4.addMod_toZMod_of_eq Pasta.pLimbs_toNat Pasta.pLimbs_lt a.isLt b.isLt, add_mul]
+theorem toZMod_add (a b : PallasFp) : (a + b).toZMod = a.toZMod + b.toZMod :=
+  montModel.toZMod_add a b
 
-theorem toZMod_sub (a b : PallasFp) : (a - b).toZMod = a.toZMod - b.toZMod := by
-  rw [toZMod_eq, toZMod_eq, toZMod_eq]
-  have hval : (a - b).val = Limbs4.subMod Pasta.pLimbs a.val b.val := by
-    change (PallasFp.sub a b).val = _
-    unfold PallasFp.sub
-    rfl
-  rw [hval, Limbs4.subMod_toZMod_of_eq Pasta.pLimbs_toNat a.isLt b.isLt, sub_mul]
+theorem toZMod_sub (a b : PallasFp) : (a - b).toZMod = a.toZMod - b.toZMod :=
+  montModel.toZMod_sub a b
 
-theorem toZMod_neg (a : PallasFp) : (PallasFp.neg a).toZMod = -a.toZMod := by
-  rw [toZMod_eq, toZMod_eq]
-  have hval : (PallasFp.neg a).val = Limbs4.negMod Pasta.pLimbs a.val := by
-    unfold PallasFp.neg
-    rfl
-  rw [hval, Limbs4.negMod_toZMod_of_eq Pasta.pLimbs_toNat a.isLt, neg_mul]
+theorem toZMod_neg (a : PallasFp) : (PallasFp.neg a).toZMod = -a.toZMod :=
+  montModel.toZMod_neg a
 
-theorem toZMod_mul (a b : PallasFp) : (a * b).toZMod = a.toZMod * b.toZMod := by
-  rw [toZMod_eq, toZMod_eq, toZMod_eq]
-  have hval : (a * b).val = Limbs4.montMul Pasta.pLimbs Pasta.pNegInv a.val b.val := by
-    change (PallasFp.mul a b).val = _
-    unfold PallasFp.mul
-    dsimp only
-  rw [hval]
-  have h := Limbs4.montMul_toZMod_of_eq Pasta.pLimbs_toNat Pasta.pLimbs_lt b.isLt pNegInv_mod
-    (a := a.val)
-  have hR := p_r_ne_zero
-  calc
-    ((Limbs4.montMul Pasta.pLimbs Pasta.pNegInv a.val b.val).toNat : ZMod Pasta.p) *
-      (2 ^ 256 : ZMod Pasta.p)⁻¹
-        = (((Limbs4.montMul Pasta.pLimbs Pasta.pNegInv a.val b.val).toNat : ZMod Pasta.p) *
-            (2 ^ 256 : ZMod Pasta.p)) *
-            ((2 ^ 256 : ZMod Pasta.p)⁻¹ * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by
-          rw [mul_assoc, ← mul_assoc (2 ^ 256 : ZMod Pasta.p), mul_inv_cancel₀ hR, one_mul]
-    _ = ((a.val.toNat : ZMod Pasta.p) * (b.val.toNat : ZMod Pasta.p)) *
-          ((2 ^ 256 : ZMod Pasta.p)⁻¹ * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by rw [h]
-    _ = ((a.val.toNat : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹) *
-          ((b.val.toNat : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by ring
+theorem toZMod_mul (a b : PallasFp) : (a * b).toZMod = a.toZMod * b.toZMod :=
+  montModel.toZMod_mul a b
 
-theorem toZMod_sqr (a : PallasFp) : (PallasFp.sqr a).toZMod = a.toZMod ^ 2 := by
-  rw [toZMod_eq, toZMod_eq, sq]
-  have hval : (PallasFp.sqr a).val = Limbs4.montSqr Pasta.pLimbs Pasta.pNegInv a.val := by
-    unfold PallasFp.sqr; dsimp only
-  rw [hval]
-  have h := Limbs4.montSqr_toZMod_of_eq Pasta.pLimbs_toNat Pasta.pLimbs_lt a.isLt pNegInv_mod
-  have hR := p_r_ne_zero
-  calc
-    ((Limbs4.montSqr Pasta.pLimbs Pasta.pNegInv a.val).toNat : ZMod Pasta.p) *
-      (2 ^ 256 : ZMod Pasta.p)⁻¹
-        = (((Limbs4.montSqr Pasta.pLimbs Pasta.pNegInv a.val).toNat : ZMod Pasta.p) *
-            (2 ^ 256 : ZMod Pasta.p)) *
-            ((2 ^ 256 : ZMod Pasta.p)⁻¹ * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by
-          rw [mul_assoc, ← mul_assoc (2 ^ 256 : ZMod Pasta.p), mul_inv_cancel₀ hR, one_mul]
-    _ = ((a.val.toNat : ZMod Pasta.p) * (a.val.toNat : ZMod Pasta.p)) *
-          ((2 ^ 256 : ZMod Pasta.p)⁻¹ * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by rw [h]
-    _ = ((a.val.toNat : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹) *
-          ((a.val.toNat : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by ring
+theorem toZMod_sqr (a : PallasFp) : (PallasFp.sqr a).toZMod = a.toZMod ^ 2 :=
+  montModel.toZMod_sqr a
 
-theorem toZMod_sqrN (a : PallasFp) (n : ℕ) : (PallasFp.sqrN a n).toZMod = a.toZMod ^ (2 ^ n) := by
-  induction n generalizing a with
-  | zero =>
-    unfold PallasFp.sqrN
-    rw [pow_zero, pow_one]
-  | succ k ih =>
-    conv_lhs => unfold PallasFp.sqrN
-    rw [ih, toZMod_sqr, ← pow_mul, ← pow_succ']
+theorem toZMod_sqrN (a : PallasFp) (n : ℕ) : (PallasFp.sqrN a n).toZMod = a.toZMod ^ (2 ^ n) :=
+  montModel.toZMod_sqrN a n
 
-theorem toZMod_pow (a : PallasFp) (e : ℕ) : (PallasFp.pow a e).toZMod = a.toZMod ^ e := by
-  rw [toZMod_eq, toZMod_eq]
-  exact Limbs4.montPow_toZMod_of_eq Pasta.pLimbs_toNat Pasta.pLimbs_lt Pasta.two_lt_p_fact.out
-    pNegInv_mod Pasta.pRMod_toNat a.isLt
+theorem toZMod_pow (a : PallasFp) (e : ℕ) : (PallasFp.pow a e).toZMod = a.toZMod ^ e :=
+  montModel.toZMod_pow a e
 
-theorem toZMod_inv (a : PallasFp) : (PallasFp.inv a).toZMod = a.toZMod⁻¹ := by
-  have hp2 : 2 < Pasta.p := Pasta.two_lt_p_fact.out
-  by_cases ha : a == PallasFp.zero
-  · have ha0 : a = PallasFp.zero := beq_iff_eq.mp ha
-    subst ha0
-    rw [PallasFp.inv_zero]
-    change ((0 : PallasFp)).toZMod = ((0 : PallasFp)).toZMod⁻¹
-    rw [toZMod_zero, _root_.inv_zero]
-  · have haf : (a == PallasFp.zero) = false := Bool.eq_false_iff.mpr ha
-    have hpow : (PallasFp.inv a).toZMod = a.toZMod ^ (Pasta.p - 2) := by
-      rw [PallasFp.inv_of_ne_zero haf]
-      have hmul : ∀ x y : PallasFp, (PallasFp.mulChain x y).toZMod = x.toZMod * y.toZMod := toZMod_mul
-      simp only [hmul, toZMod_sqrN]
-      have h1 : ∀ (z : ZMod Pasta.p) (k : ℕ), z ^ k * z = z ^ (k + 1) := fun z k => (pow_succ z k).symm
-      simp only [← pow_mul, ← pow_add, h1]
-      rfl
-    rw [hpow]
-    have ha_ne : a.toZMod ≠ 0 := by
-      intro hz
-      apply ha
-      exact beq_iff_eq.mpr (toZMod_injective (by rw [hz]; exact toZMod_zero.symm))
-    have hfermat : a.toZMod ^ (Pasta.p - 1) = 1 := ZMod.pow_card_sub_one_eq_one ha_ne
-    have hexp : Pasta.p - 1 = (Pasta.p - 2) + 1 := by omega
-    rw [hexp, pow_succ] at hfermat
-    exact mul_right_cancel₀ ha_ne (by rw [hfermat, inv_mul_cancel₀ ha_ne])
+theorem toZMod_inv (a : PallasFp) : (PallasFp.inv a).toZMod = a.toZMod⁻¹ :=
+  montModel.toZMod_inv PallasFp.inv_zero (fun x hx => by
+    change (PallasFp.inv x).toZMod = x.toZMod ^ (Pasta.p - 2)
+    have hxf : (x == PallasFp.zero) = false := beq_false_of_ne hx
+    rw [PallasFp.inv_of_ne_zero hxf]
+    have hmul : ∀ u v : PallasFp, (PallasFp.mulChain u v).toZMod = u.toZMod * v.toZMod := toZMod_mul
+    simp only [hmul, toZMod_sqrN]
+    have h1 : ∀ (z : ZMod Pasta.p) (k : ℕ), z ^ k * z = z ^ (k + 1) := fun z k => (pow_succ z k).symm
+    simp only [← pow_mul, ← pow_add, h1]
+    rfl) a
 
-theorem cast_toNat (x : PallasFp) : PallasFp.ofNat x.toNat = x := by
-  apply toZMod_injective
-  rw [toZMod_ofNat]
-  rfl
+theorem cast_toNat (x : PallasFp) : PallasFp.ofNat x.toNat = x :=
+  montModel.cast_toNat x
 
-theorem toNat_natCast (n : ℕ) : (PallasFp.ofNat n).toNat = n % Pasta.p := by
-  have h := congrArg ZMod.val (toZMod_ofNat n)
-  unfold toZMod at h
-  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt (PallasFp.toNat_lt _)] at h
-  exact h
+theorem toNat_natCast (n : ℕ) : (PallasFp.ofNat n).toNat = n % Pasta.p :=
+  montModel.toNat_natCast n
 
 theorem mul_inv_cancel_aux (a : PallasFp) (ha : a ≠ PallasFp.zero) :
     PallasFp.mul a (PallasFp.inv a) = PallasFp.one :=
-  toZMod_injective (by
-    change (a * PallasFp.inv a).toZMod = ((1 : PallasFp)).toZMod
-    rw [toZMod_mul, toZMod_inv, toZMod_one]
-    apply mul_inv_cancel₀
-    intro hz
-    apply ha
-    exact toZMod_injective (by rw [hz]; exact toZMod_zero.symm))
+  montModel.mul_inv_cancel_aux toZMod_inv a ha
 
 theorem inv_zero_aux : PallasFp.inv PallasFp.zero = PallasFp.zero :=
   PallasFp.inv_zero
 
-/-- `FieldModel` instance for `PallasFp` using the exact runtime 4-limb Montgomery operations. -/
+/-- `FieldModel` instance for `PallasFp` using the exact runtime 4-limb Montgomery operations.
+The data fields are listed directly at the constructor head so `whnf` reduces every projection
+in one step without unfolding `montModel`; all ring/field axiom proofs are delegated to
+`MontLimbs4Model.toFieldModel`. -/
 instance instFieldModel : FieldModel PallasFp where
   zero := PallasFp.zero
   one := PallasFp.one
@@ -909,32 +1064,29 @@ instance instFieldModel : FieldModel PallasFp where
   toNat := PallasFp.toNat
   modulus := Pasta.p
   decEq := inferInstance
-  add_assoc a b c := toZMod_injective (by simp [toZMod_add, add_assoc])
-  zero_add a := toZMod_injective (by simp [toZMod_add, toZMod_zero])
-  add_zero a := toZMod_injective (by simp [toZMod_add, toZMod_zero])
-  add_comm a b := toZMod_injective (by simp [toZMod_add, add_comm])
-  neg_add_cancel a := toZMod_injective (by simp [toZMod_add, toZMod_neg, toZMod_zero])
-  sub_eq_add_neg a b := toZMod_injective (by simp [toZMod_sub, toZMod_add, toZMod_neg, sub_eq_add_neg])
   nsmul := nsmulRec
   zsmul := zsmulRec
-  mul_assoc a b c := toZMod_injective (by simp [toZMod_mul, mul_assoc])
-  one_mul a := toZMod_injective (by simp [toZMod_mul, toZMod_one])
-  mul_one a := toZMod_injective (by simp [toZMod_mul, toZMod_one])
-  mul_comm a b := toZMod_injective (by simp [toZMod_mul, mul_comm])
-  left_distrib a b c := toZMod_injective (by simp [toZMod_mul, toZMod_add, left_distrib])
-  right_distrib a b c := toZMod_injective (by simp [toZMod_mul, toZMod_add, right_distrib])
-  zero_mul a := toZMod_injective (by simp [toZMod_mul, toZMod_zero])
-  mul_zero a := toZMod_injective (by simp [toZMod_mul, toZMod_zero])
-  natCast_zero := toZMod_injective (by simp [toZMod_ofNat, toZMod_zero])
-  natCast_succ n := toZMod_injective (by simp [toZMod_add, toZMod_ofNat, toZMod_one])
-  exists_pair_ne := ⟨PallasFp.zero, PallasFp.one, fun h => by
-    have h' := congrArg toZMod h
-    change ((0 : PallasFp)).toZMod = ((1 : PallasFp)).toZMod at h'
-    simp [toZMod_zero, toZMod_one] at h'⟩
-  mul_inv_cancel := mul_inv_cancel_aux
-  inv_zero := inv_zero_aux
   nnqsmul := _
   qsmul := _
+  add_assoc := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).add_assoc
+  zero_add := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).zero_add
+  add_zero := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).add_zero
+  add_comm := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).add_comm
+  neg_add_cancel := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).neg_add_cancel
+  sub_eq_add_neg := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).sub_eq_add_neg
+  mul_assoc := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).mul_assoc
+  one_mul := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).one_mul
+  mul_one := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).mul_one
+  mul_comm := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).mul_comm
+  left_distrib := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).left_distrib
+  right_distrib := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).right_distrib
+  zero_mul := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).zero_mul
+  mul_zero := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).mul_zero
+  natCast_zero := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).natCast_zero
+  natCast_succ := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).natCast_succ
+  exists_pair_ne := (montModel.toFieldModel PallasFp.inv_zero toZMod_inv).exists_pair_ne
+  mul_inv_cancel := mul_inv_cancel_aux
+  inv_zero := inv_zero_aux
   toNat_lt := PallasFp.toNat_lt
   cast_toNat := PallasFp.cast_toNat
   toNat_natCast := PallasFp.toNat_natCast
@@ -953,221 +1105,108 @@ namespace VestaFp
 theorem ext {a b : VestaFp} (h : a.val = b.val) : a = b := by
   cases a; cases b; cases h; rfl
 
+/-- `MontLimbs4Model` instance for `VestaFp` (modulus `Pasta.q`). -/
+def montModel : MontLimbs4Model VestaFp where
+  primeP := Pasta.q_prime_fact
+  two_lt_p := Pasta.two_lt_q_fact.out
+  mLimbs := Pasta.qLimbs
+  rMod := Pasta.qRMod
+  r2Mod := Pasta.qR2Mod
+  negInv := Pasta.qNegInv
+  mLimbs_toNat := Pasta.qLimbs_toNat
+  mLimbs_lt := Pasta.qLimbs_lt
+  rMod_toNat := Pasta.qRMod_toNat
+  r2Mod_toNat := Pasta.qR2Mod_toNat
+  r2Mod_lt := Pasta.qR2Mod_lt
+  negInv_spec := Pasta.qNegInv_spec
+  val := VestaFp.val
+  isLt := VestaFp.isLt
+  ext := VestaFp.ext
+  sqr := VestaFp.sqr
+  sqrN := VestaFp.sqrN
+  pow := VestaFp.pow
+  val_zero := rfl
+  val_one := rfl
+  val_natCast _ := by change (VestaFp.ofNat _).val = _; unfold VestaFp.ofNat; dsimp only; congr 2
+  toNat_eq _ := rfl
+  toNat_lt := VestaFp.toNat_lt
+  val_add _ _ := rfl
+  val_sub _ _ := rfl
+  val_neg _ := rfl
+  val_mul _ _ := by change (VestaFp.mul _ _).val = _; unfold VestaFp.mul; dsimp only
+  val_sqr _ := by unfold VestaFp.sqr; dsimp only
+  sqrN_zero _ := rfl
+  sqrN_succ _ _ := rfl
+  val_pow _ _ := by unfold VestaFp.pow; dsimp only
+
 /-- Embed `VestaFp` into `ZMod Pasta.q` via its canonical representative `toNat`. -/
 def toZMod (x : VestaFp) : ZMod Pasta.q := (x.toNat : ZMod Pasta.q)
 
-private theorem qNegInv_mod :
-    (Pasta.qNegInv.toNat * Pasta.qLimbs.l0.toNat) % 2 ^ 64 = 2 ^ 64 - 1 := by
-  have h := Pasta.qNegInv_spec
-  rw [Nat.mul_comm] at h
-  omega
-
-private theorem q_r_ne_zero : (2 ^ 256 : ZMod Pasta.q) ≠ 0 := by
-  apply pow_ne_zero
-  intro h2
-  have hdvd : Pasta.q ∣ 2 := (ZMod.natCast_eq_zero_iff 2 Pasta.q).mp (by simpa using h2)
-  have hle : Pasta.q ≤ 2 := Nat.le_of_dvd (by decide) hdvd
-  have hgt : 2 < Pasta.q := Pasta.two_lt_q_fact.out
-  omega
-
 theorem toZMod_eq (x : VestaFp) :
-    x.toZMod = (x.val.toNat : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹ := by
-  unfold toZMod VestaFp.toNat
-  have hred := Limbs4.montReduce_toZMod_of_eq Pasta.qLimbs_toNat x.isLt qNegInv_mod
-  have hR := q_r_ne_zero
-  calc
-    ((Limbs4.montReduce Pasta.qLimbs Pasta.qNegInv x.val).toNat : ZMod Pasta.q)
-        = (((Limbs4.montReduce Pasta.qLimbs Pasta.qNegInv x.val).toNat : ZMod Pasta.q) *
-            (2 ^ 256 : ZMod Pasta.q)) * (2 ^ 256 : ZMod Pasta.q)⁻¹ := by
-          rw [mul_assoc, mul_inv_cancel₀ hR, mul_one]
-    _ = (x.val.toNat : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹ := by rw [hred]
+    x.toZMod = (x.val.toNat : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹ :=
+  montModel.toZMod_eq x
 
-theorem toZMod_injective : Function.Injective VestaFp.toZMod := by
-  intro a b h
-  rw [toZMod_eq, toZMod_eq] at h
-  have hRinv : (2 ^ 256 : ZMod Pasta.q)⁻¹ ≠ 0 := inv_ne_zero q_r_ne_zero
-  have hcast : (a.val.toNat : ZMod Pasta.q) = (b.val.toNat : ZMod Pasta.q) :=
-    mul_right_cancel₀ hRinv h
-  have hval := congrArg ZMod.val hcast
-  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt a.isLt, Nat.mod_eq_of_lt b.isLt] at hval
-  exact VestaFp.ext (Limbs4.toNat_injective hval)
+theorem toZMod_injective : Function.Injective VestaFp.toZMod :=
+  montModel.toZMod_injective
 
-theorem toZMod_zero : ((0 : VestaFp)).toZMod = 0 := by
-  rw [toZMod_eq]
-  change (Limbs4.zero.toNat : ZMod Pasta.q) * _ = 0
-  rw [Limbs4.toNat_zero, Nat.cast_zero, zero_mul]
+theorem toZMod_zero : ((0 : VestaFp)).toZMod = 0 :=
+  montModel.toZMod_zero
 
-theorem toZMod_one : ((1 : VestaFp)).toZMod = 1 := by
-  rw [toZMod_eq]
-  change (Pasta.qRMod.toNat : ZMod Pasta.q) * _ = 1
-  rw [Pasta.qRMod_toNat, ZMod.natCast_mod, Nat.cast_pow, Nat.cast_ofNat]
-  exact mul_inv_cancel₀ q_r_ne_zero
+theorem toZMod_one : ((1 : VestaFp)).toZMod = 1 :=
+  montModel.toZMod_one
 
-theorem toZMod_ofNat (n : ℕ) : (VestaFp.ofNat n).toZMod = (n : ZMod Pasta.q) := by
-  rw [toZMod_eq]
-  have hval : (VestaFp.ofNat n).val =
-      Limbs4.montMul Pasta.qLimbs Pasta.qNegInv (Limbs4.ofNat (n % Pasta.q)) Pasta.qR2Mod := by
-    unfold VestaFp.ofNat; dsimp only
-  rw [hval]
-  have hmul := Limbs4.montMul_toZMod_of_eq Pasta.qLimbs_toNat Pasta.qLimbs_lt
-    (Pasta.qLimbs_toNat ▸ Pasta.qR2Mod_lt) qNegInv_mod (a := Limbs4.ofNat (n % Pasta.q))
-  have hR := q_r_ne_zero
-  have hmod_lt : n % Pasta.q < 2 ^ 256 := by
-    have h1 : n % Pasta.q < Pasta.q := Nat.mod_lt n (by decide)
-    have h2 : Pasta.q < 2 ^ 256 := by decide
-    omega
-  have ha_nat : (Limbs4.ofNat (n % Pasta.q)).toNat = n % Pasta.q :=
-    Limbs4.toNat_ofNat_of_lt hmod_lt
-  have hr2_cast : (Pasta.qR2Mod.toNat : ZMod Pasta.q) =
-      (2 ^ 256 : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q) := by
-    rw [Pasta.qR2Mod_toNat, ZMod.natCast_mod, Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat]
-  calc
-    ((Limbs4.montMul Pasta.qLimbs Pasta.qNegInv (Limbs4.ofNat (n % Pasta.q)) Pasta.qR2Mod).toNat :
-      ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹
-        = (((Limbs4.montMul Pasta.qLimbs Pasta.qNegInv (Limbs4.ofNat (n % Pasta.q)) Pasta.qR2Mod).toNat :
-            ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)) *
-            ((2 ^ 256 : ZMod Pasta.q)⁻¹ * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by
-          rw [mul_assoc, ← mul_assoc (2 ^ 256 : ZMod Pasta.q), mul_inv_cancel₀ hR, one_mul]
-    _ = ((Limbs4.ofNat (n % Pasta.q)).toNat : ZMod Pasta.q) *
-          (Pasta.qR2Mod.toNat : ZMod Pasta.q) *
-          ((2 ^ 256 : ZMod Pasta.q)⁻¹ * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by rw [hmul]
-    _ = (n : ZMod Pasta.q) * ((2 ^ 256 : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)) *
-          ((2 ^ 256 : ZMod Pasta.q)⁻¹ * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by
-          rw [ha_nat, ZMod.natCast_mod, hr2_cast]
-    _ = (n : ZMod Pasta.q) *
-          (((2 ^ 256 : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹) *
-            ((2 ^ 256 : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹)) := by ring
-    _ = (n : ZMod Pasta.q) := by rw [mul_inv_cancel₀ hR, one_mul, mul_one]
+theorem toZMod_ofNat (n : ℕ) : (VestaFp.ofNat n).toZMod = (n : ZMod Pasta.q) :=
+  montModel.toZMod_natCast n
 
-theorem toZMod_add (a b : VestaFp) : (a + b).toZMod = a.toZMod + b.toZMod := by
-  rw [toZMod_eq, toZMod_eq, toZMod_eq]
-  have hval : (a + b).val = Limbs4.addMod Pasta.qLimbs a.val b.val := by
-    change (VestaFp.add a b).val = _
-    unfold VestaFp.add
-    rfl
-  rw [hval, Limbs4.addMod_toZMod_of_eq Pasta.qLimbs_toNat Pasta.qLimbs_lt a.isLt b.isLt, add_mul]
+theorem toZMod_add (a b : VestaFp) : (a + b).toZMod = a.toZMod + b.toZMod :=
+  montModel.toZMod_add a b
 
-theorem toZMod_sub (a b : VestaFp) : (a - b).toZMod = a.toZMod - b.toZMod := by
-  rw [toZMod_eq, toZMod_eq, toZMod_eq]
-  have hval : (a - b).val = Limbs4.subMod Pasta.qLimbs a.val b.val := by
-    change (VestaFp.sub a b).val = _
-    unfold VestaFp.sub
-    rfl
-  rw [hval, Limbs4.subMod_toZMod_of_eq Pasta.qLimbs_toNat a.isLt b.isLt, sub_mul]
+theorem toZMod_sub (a b : VestaFp) : (a - b).toZMod = a.toZMod - b.toZMod :=
+  montModel.toZMod_sub a b
 
-theorem toZMod_neg (a : VestaFp) : (VestaFp.neg a).toZMod = -a.toZMod := by
-  rw [toZMod_eq, toZMod_eq]
-  have hval : (VestaFp.neg a).val = Limbs4.negMod Pasta.qLimbs a.val := by
-    unfold VestaFp.neg
-    rfl
-  rw [hval, Limbs4.negMod_toZMod_of_eq Pasta.qLimbs_toNat a.isLt, neg_mul]
+theorem toZMod_neg (a : VestaFp) : (VestaFp.neg a).toZMod = -a.toZMod :=
+  montModel.toZMod_neg a
 
-theorem toZMod_mul (a b : VestaFp) : (a * b).toZMod = a.toZMod * b.toZMod := by
-  rw [toZMod_eq, toZMod_eq, toZMod_eq]
-  have hval : (a * b).val = Limbs4.montMul Pasta.qLimbs Pasta.qNegInv a.val b.val := by
-    change (VestaFp.mul a b).val = _
-    unfold VestaFp.mul
-    dsimp only
-  rw [hval]
-  have h := Limbs4.montMul_toZMod_of_eq Pasta.qLimbs_toNat Pasta.qLimbs_lt b.isLt qNegInv_mod
-    (a := a.val)
-  have hR := q_r_ne_zero
-  calc
-    ((Limbs4.montMul Pasta.qLimbs Pasta.qNegInv a.val b.val).toNat : ZMod Pasta.q) *
-      (2 ^ 256 : ZMod Pasta.q)⁻¹
-        = (((Limbs4.montMul Pasta.qLimbs Pasta.qNegInv a.val b.val).toNat : ZMod Pasta.q) *
-            (2 ^ 256 : ZMod Pasta.q)) *
-            ((2 ^ 256 : ZMod Pasta.q)⁻¹ * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by
-          rw [mul_assoc, ← mul_assoc (2 ^ 256 : ZMod Pasta.q), mul_inv_cancel₀ hR, one_mul]
-    _ = ((a.val.toNat : ZMod Pasta.q) * (b.val.toNat : ZMod Pasta.q)) *
-          ((2 ^ 256 : ZMod Pasta.q)⁻¹ * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by rw [h]
-    _ = ((a.val.toNat : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹) *
-          ((b.val.toNat : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by ring
+theorem toZMod_mul (a b : VestaFp) : (a * b).toZMod = a.toZMod * b.toZMod :=
+  montModel.toZMod_mul a b
 
-theorem toZMod_sqr (a : VestaFp) : (VestaFp.sqr a).toZMod = a.toZMod ^ 2 := by
-  rw [toZMod_eq, toZMod_eq, sq]
-  have hval : (VestaFp.sqr a).val = Limbs4.montSqr Pasta.qLimbs Pasta.qNegInv a.val := by
-    unfold VestaFp.sqr; dsimp only
-  rw [hval]
-  have h := Limbs4.montSqr_toZMod_of_eq Pasta.qLimbs_toNat Pasta.qLimbs_lt a.isLt qNegInv_mod
-  have hR := q_r_ne_zero
-  calc
-    ((Limbs4.montSqr Pasta.qLimbs Pasta.qNegInv a.val).toNat : ZMod Pasta.q) *
-      (2 ^ 256 : ZMod Pasta.q)⁻¹
-        = (((Limbs4.montSqr Pasta.qLimbs Pasta.qNegInv a.val).toNat : ZMod Pasta.q) *
-            (2 ^ 256 : ZMod Pasta.q)) *
-            ((2 ^ 256 : ZMod Pasta.q)⁻¹ * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by
-          rw [mul_assoc, ← mul_assoc (2 ^ 256 : ZMod Pasta.q), mul_inv_cancel₀ hR, one_mul]
-    _ = ((a.val.toNat : ZMod Pasta.q) * (a.val.toNat : ZMod Pasta.q)) *
-          ((2 ^ 256 : ZMod Pasta.q)⁻¹ * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by rw [h]
-    _ = ((a.val.toNat : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹) *
-          ((a.val.toNat : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by ring
+theorem toZMod_sqr (a : VestaFp) : (VestaFp.sqr a).toZMod = a.toZMod ^ 2 :=
+  montModel.toZMod_sqr a
 
-theorem toZMod_sqrN (a : VestaFp) (n : ℕ) : (VestaFp.sqrN a n).toZMod = a.toZMod ^ (2 ^ n) := by
-  induction n generalizing a with
-  | zero =>
-    unfold VestaFp.sqrN
-    rw [pow_zero, pow_one]
-  | succ k ih =>
-    conv_lhs => unfold VestaFp.sqrN
-    rw [ih, toZMod_sqr, ← pow_mul, ← pow_succ']
+theorem toZMod_sqrN (a : VestaFp) (n : ℕ) : (VestaFp.sqrN a n).toZMod = a.toZMod ^ (2 ^ n) :=
+  montModel.toZMod_sqrN a n
 
-theorem toZMod_pow (a : VestaFp) (e : ℕ) : (VestaFp.pow a e).toZMod = a.toZMod ^ e := by
-  rw [toZMod_eq, toZMod_eq]
-  exact Limbs4.montPow_toZMod_of_eq Pasta.qLimbs_toNat Pasta.qLimbs_lt Pasta.two_lt_q_fact.out
-    qNegInv_mod Pasta.qRMod_toNat a.isLt
+theorem toZMod_pow (a : VestaFp) (e : ℕ) : (VestaFp.pow a e).toZMod = a.toZMod ^ e :=
+  montModel.toZMod_pow a e
 
-theorem toZMod_inv (a : VestaFp) : (VestaFp.inv a).toZMod = a.toZMod⁻¹ := by
-  have hq2 : 2 < Pasta.q := Pasta.two_lt_q_fact.out
-  by_cases ha : a == VestaFp.zero
-  · have ha0 : a = VestaFp.zero := beq_iff_eq.mp ha
-    subst ha0
-    rw [VestaFp.inv_zero]
-    change ((0 : VestaFp)).toZMod = ((0 : VestaFp)).toZMod⁻¹
-    rw [toZMod_zero, _root_.inv_zero]
-  · have haf : (a == VestaFp.zero) = false := Bool.eq_false_iff.mpr ha
-    have hpow : (VestaFp.inv a).toZMod = a.toZMod ^ (Pasta.q - 2) := by
-      rw [VestaFp.inv_of_ne_zero haf]
-      have hmul : ∀ x y : VestaFp, (VestaFp.mulChain x y).toZMod = x.toZMod * y.toZMod := toZMod_mul
-      simp only [hmul, toZMod_sqrN]
-      have h1 : ∀ (z : ZMod Pasta.q) (k : ℕ), z ^ k * z = z ^ (k + 1) := fun z k => (pow_succ z k).symm
-      simp only [← pow_mul, ← pow_add, h1]
-      rfl
-    rw [hpow]
-    have ha_ne : a.toZMod ≠ 0 := by
-      intro hz
-      apply ha
-      exact beq_iff_eq.mpr (toZMod_injective (by rw [hz]; exact toZMod_zero.symm))
-    have hfermat : a.toZMod ^ (Pasta.q - 1) = 1 := ZMod.pow_card_sub_one_eq_one ha_ne
-    have hexp : Pasta.q - 1 = (Pasta.q - 2) + 1 := by omega
-    rw [hexp, pow_succ] at hfermat
-    exact mul_right_cancel₀ ha_ne (by rw [hfermat, inv_mul_cancel₀ ha_ne])
+theorem toZMod_inv (a : VestaFp) : (VestaFp.inv a).toZMod = a.toZMod⁻¹ :=
+  montModel.toZMod_inv VestaFp.inv_zero (fun x hx => by
+    change (VestaFp.inv x).toZMod = x.toZMod ^ (Pasta.q - 2)
+    have hxf : (x == VestaFp.zero) = false := beq_false_of_ne hx
+    rw [VestaFp.inv_of_ne_zero hxf]
+    have hmul : ∀ u v : VestaFp, (VestaFp.mulChain u v).toZMod = u.toZMod * v.toZMod := toZMod_mul
+    simp only [hmul, toZMod_sqrN]
+    have h1 : ∀ (z : ZMod Pasta.q) (k : ℕ), z ^ k * z = z ^ (k + 1) := fun z k => (pow_succ z k).symm
+    simp only [← pow_mul, ← pow_add, h1]
+    rfl) a
 
-theorem cast_toNat (x : VestaFp) : VestaFp.ofNat x.toNat = x := by
-  apply toZMod_injective
-  rw [toZMod_ofNat]
-  rfl
+theorem cast_toNat (x : VestaFp) : VestaFp.ofNat x.toNat = x :=
+  montModel.cast_toNat x
 
-theorem toNat_natCast (n : ℕ) : (VestaFp.ofNat n).toNat = n % Pasta.q := by
-  have h := congrArg ZMod.val (toZMod_ofNat n)
-  unfold toZMod at h
-  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt (VestaFp.toNat_lt _)] at h
-  exact h
+theorem toNat_natCast (n : ℕ) : (VestaFp.ofNat n).toNat = n % Pasta.q :=
+  montModel.toNat_natCast n
 
 theorem mul_inv_cancel_aux (a : VestaFp) (ha : a ≠ VestaFp.zero) :
     VestaFp.mul a (VestaFp.inv a) = VestaFp.one :=
-  toZMod_injective (by
-    change (a * VestaFp.inv a).toZMod = ((1 : VestaFp)).toZMod
-    rw [toZMod_mul, toZMod_inv, toZMod_one]
-    apply mul_inv_cancel₀
-    intro hz
-    apply ha
-    exact toZMod_injective (by rw [hz]; exact toZMod_zero.symm))
+  montModel.mul_inv_cancel_aux toZMod_inv a ha
 
 theorem inv_zero_aux : VestaFp.inv VestaFp.zero = VestaFp.zero :=
   VestaFp.inv_zero
 
-/-- `FieldModel` instance for `VestaFp` using the exact runtime 4-limb Montgomery operations. -/
+/-- `FieldModel` instance for `VestaFp` using the exact runtime 4-limb Montgomery operations.
+The data fields are listed directly at the constructor head so `whnf` reduces every projection
+in one step without unfolding `montModel`; all ring/field axiom proofs are delegated to
+`MontLimbs4Model.toFieldModel`. -/
 instance instFieldModel : FieldModel VestaFp where
   zero := VestaFp.zero
   one := VestaFp.one
@@ -1180,32 +1219,29 @@ instance instFieldModel : FieldModel VestaFp where
   toNat := VestaFp.toNat
   modulus := Pasta.q
   decEq := inferInstance
-  add_assoc a b c := toZMod_injective (by simp [toZMod_add, add_assoc])
-  zero_add a := toZMod_injective (by simp [toZMod_add, toZMod_zero])
-  add_zero a := toZMod_injective (by simp [toZMod_add, toZMod_zero])
-  add_comm a b := toZMod_injective (by simp [toZMod_add, add_comm])
-  neg_add_cancel a := toZMod_injective (by simp [toZMod_add, toZMod_neg, toZMod_zero])
-  sub_eq_add_neg a b := toZMod_injective (by simp [toZMod_sub, toZMod_add, toZMod_neg, sub_eq_add_neg])
   nsmul := nsmulRec
   zsmul := zsmulRec
-  mul_assoc a b c := toZMod_injective (by simp [toZMod_mul, mul_assoc])
-  one_mul a := toZMod_injective (by simp [toZMod_mul, toZMod_one])
-  mul_one a := toZMod_injective (by simp [toZMod_mul, toZMod_one])
-  mul_comm a b := toZMod_injective (by simp [toZMod_mul, mul_comm])
-  left_distrib a b c := toZMod_injective (by simp [toZMod_mul, toZMod_add, left_distrib])
-  right_distrib a b c := toZMod_injective (by simp [toZMod_mul, toZMod_add, right_distrib])
-  zero_mul a := toZMod_injective (by simp [toZMod_mul, toZMod_zero])
-  mul_zero a := toZMod_injective (by simp [toZMod_mul, toZMod_zero])
-  natCast_zero := toZMod_injective (by simp [toZMod_ofNat, toZMod_zero])
-  natCast_succ n := toZMod_injective (by simp [toZMod_add, toZMod_ofNat, toZMod_one])
-  exists_pair_ne := ⟨VestaFp.zero, VestaFp.one, fun h => by
-    have h' := congrArg toZMod h
-    change ((0 : VestaFp)).toZMod = ((1 : VestaFp)).toZMod at h'
-    simp [toZMod_zero, toZMod_one] at h'⟩
-  mul_inv_cancel := mul_inv_cancel_aux
-  inv_zero := inv_zero_aux
   nnqsmul := _
   qsmul := _
+  add_assoc := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).add_assoc
+  zero_add := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).zero_add
+  add_zero := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).add_zero
+  add_comm := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).add_comm
+  neg_add_cancel := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).neg_add_cancel
+  sub_eq_add_neg := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).sub_eq_add_neg
+  mul_assoc := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).mul_assoc
+  one_mul := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).one_mul
+  mul_one := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).mul_one
+  mul_comm := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).mul_comm
+  left_distrib := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).left_distrib
+  right_distrib := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).right_distrib
+  zero_mul := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).zero_mul
+  mul_zero := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).mul_zero
+  natCast_zero := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).natCast_zero
+  natCast_succ := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).natCast_succ
+  exists_pair_ne := (montModel.toFieldModel VestaFp.inv_zero toZMod_inv).exists_pair_ne
+  mul_inv_cancel := mul_inv_cancel_aux
+  inv_zero := inv_zero_aux
   toNat_lt := VestaFp.toNat_lt
   cast_toNat := VestaFp.cast_toNat
   toNat_natCast := VestaFp.toNat_natCast

@@ -29,6 +29,10 @@ Proves end-to-end correctness of `Lurk/Curve/MSM.lean` and `Lurk/Curve/Pedersen.
 
 @[expose] public section
 
+set_option experimental.vcgen true
+
+open scoped Std.WP
+
 namespace Lurk
 
 /-! ## Section 1: Little-endian `ByteArray` packing & `USize` reading -/
@@ -109,34 +113,8 @@ private theorem uint64_toNat_ofNat_lt64 {k : Nat} (hk : k < 64) :
     rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
   rw [h1, Nat.mod_eq_of_lt hk]
 
-private theorem uint64_byte_shift_testBit (v : UInt64) (k j : Nat) (hk : k < 8) :
-    (((v >>> (8 * k).toUInt64).toUInt8.toUInt64 <<< (8 * k).toUInt64).toNat.testBit j) =
-      if 8 * k ≤ j ∧ j < 8 * k + 8 then v.toNat.testBit j else false := by
-  have hk64 : (8 * k).toUInt64.toNat % 64 = 8 * k := uint64_toNat_ofNat_lt64 (by omega)
-  have hsh : ((v >>> (8 * k).toUInt64).toUInt8.toUInt64 <<< (8 * k).toUInt64).toNat =
-      (((v.toNat / 2 ^ (8 * k)) % 256) * 2 ^ (8 * k)) % 2 ^ 64 := by
-    rw [UInt64.toNat_shiftLeft, hk64, UInt8.toNat_toUInt64, UInt64.toNat_toUInt8,
-      UInt64.toNat_shiftRight, hk64, Nat.shiftRight_eq_div_pow, Nat.shiftLeft_eq]
-  have hlt64 : ((v.toNat / 2 ^ (8 * k)) % 256) * 2 ^ (8 * k) < 2 ^ 64 := by
-    have h1 : (v.toNat / 2 ^ (8 * k)) % 256 < 2 ^ 8 := Nat.mod_lt _ (by decide)
-    have h2 : ((v.toNat / 2 ^ (8 * k)) % 256) * 2 ^ (8 * k) < 2 ^ 8 * 2 ^ (8 * k) :=
-      Nat.mul_lt_mul_of_pos_right h1 (by positivity)
-    have h3 : 2 ^ 8 * 2 ^ (8 * k) = 2 ^ (8 + 8 * k) := (Nat.pow_add 2 8 (8 * k)).symm
-    have h4 : 2 ^ (8 + 8 * k) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by omega) (by omega)
-    omega
-  rw [hsh, Nat.mod_eq_of_lt hlt64, Nat.mul_comm, Nat.testBit_two_pow_mul]
-  by_cases hj1 : 8 * k ≤ j
-  · simp only [hj1, decide_true, Bool.true_and, true_and]
-    rw [show (256 : Nat) = 2 ^ 8 from rfl, Nat.testBit_mod_two_pow]
-    by_cases hj2 : j < 8 * k + 8
-    · have hsub : j - 8 * k < 8 := by omega
-      simp only [hj2, hsub, decide_true, Bool.true_and, ↓reduceIte]
-      rw [Nat.testBit_div_two_pow]
-      congr 1; omega
-    · have hsub : ¬(j - 8 * k < 8) := by omega
-      simp [hj2, hsub]
-  · simp [hj1]
-
+/-- Little-endian 8-byte reconstruction of a `UInt64`, proved via kernel-only `bv_normalize`
+and `grind` (zero `Lean.ofReduceBool`, `D41`). -/
 private theorem uint64_reconstruct_le (v : UInt64) :
     let b0 := v.toUInt8.toUInt64
     let b1 := (v >>> 8).toUInt8.toUInt64
@@ -149,66 +127,14 @@ private theorem uint64_reconstruct_le (v : UInt64) :
     b0 ||| (b1 <<< 8) ||| (b2 <<< 16) ||| (b3 <<< 24) |||
       (b4 <<< 32) ||| (b5 <<< 40) ||| (b6 <<< 48) ||| (b7 <<< 56) = v := by
   dsimp only
-  apply UInt64.toNat_inj.mp
-  apply Nat.eq_of_testBit_eq
-  intro j
-  simp only [UInt64.toNat_or, Nat.testBit_or]
-  have h0 : v.toUInt8.toUInt64.toNat.testBit j =
-      if 0 ≤ j ∧ j < 8 then v.toNat.testBit j else false := by
-    simpa using uint64_byte_shift_testBit v 0 j (by omega)
-  have h1 : ((v >>> 8).toUInt8.toUInt64 <<< 8).toNat.testBit j =
-      if 8 ≤ j ∧ j < 16 then v.toNat.testBit j else false :=
-    uint64_byte_shift_testBit v 1 j (by omega)
-  have h2 : ((v >>> 16).toUInt8.toUInt64 <<< 16).toNat.testBit j =
-      if 16 ≤ j ∧ j < 24 then v.toNat.testBit j else false :=
-    uint64_byte_shift_testBit v 2 j (by omega)
-  have h3 : ((v >>> 24).toUInt8.toUInt64 <<< 24).toNat.testBit j =
-      if 24 ≤ j ∧ j < 32 then v.toNat.testBit j else false :=
-    uint64_byte_shift_testBit v 3 j (by omega)
-  have h4 : ((v >>> 32).toUInt8.toUInt64 <<< 32).toNat.testBit j =
-      if 32 ≤ j ∧ j < 40 then v.toNat.testBit j else false :=
-    uint64_byte_shift_testBit v 4 j (by omega)
-  have h5 : ((v >>> 40).toUInt8.toUInt64 <<< 40).toNat.testBit j =
-      if 40 ≤ j ∧ j < 48 then v.toNat.testBit j else false :=
-    uint64_byte_shift_testBit v 5 j (by omega)
-  have h6 : ((v >>> 48).toUInt8.toUInt64 <<< 48).toNat.testBit j =
-      if 48 ≤ j ∧ j < 56 then v.toNat.testBit j else false :=
-    uint64_byte_shift_testBit v 6 j (by omega)
-  have h7 : ((v >>> 56).toUInt8.toUInt64 <<< 56).toNat.testBit j =
-      if 56 ≤ j ∧ j < 64 then v.toNat.testBit j else false :=
-    uint64_byte_shift_testBit v 7 j (by omega)
-  rw [h0, h1, h2, h3, h4, h5, h6, h7]
-  by_cases hj0 : j < 8
-  · simp [hj0, show ¬(8 ≤ j) by omega, show ¬(16 ≤ j) by omega, show ¬(24 ≤ j) by omega,
-      show ¬(32 ≤ j) by omega, show ¬(40 ≤ j) by omega, show ¬(48 ≤ j) by omega,
-      show ¬(56 ≤ j) by omega]
-  · by_cases hj1 : j < 16
-    · simp [hj0, hj1, show 8 ≤ j by omega, show ¬(16 ≤ j) by omega, show ¬(24 ≤ j) by omega,
-        show ¬(32 ≤ j) by omega, show ¬(40 ≤ j) by omega, show ¬(48 ≤ j) by omega,
-        show ¬(56 ≤ j) by omega]
-    · by_cases hj2 : j < 24
-      · simp [hj0, hj1, hj2, show 16 ≤ j by omega, show ¬(24 ≤ j) by omega,
-          show ¬(32 ≤ j) by omega, show ¬(40 ≤ j) by omega, show ¬(48 ≤ j) by omega,
-          show ¬(56 ≤ j) by omega]
-      · by_cases hj3 : j < 32
-        · simp [hj0, hj1, hj2, hj3, show 24 ≤ j by omega, show ¬(32 ≤ j) by omega,
-            show ¬(40 ≤ j) by omega, show ¬(48 ≤ j) by omega, show ¬(56 ≤ j) by omega]
-        · by_cases hj4 : j < 40
-          · simp [hj0, hj1, hj2, hj3, hj4, show 32 ≤ j by omega, show ¬(40 ≤ j) by omega,
-              show ¬(48 ≤ j) by omega, show ¬(56 ≤ j) by omega]
-          · by_cases hj5 : j < 48
-            · simp [hj0, hj1, hj2, hj3, hj4, hj5, show 40 ≤ j by omega, show ¬(48 ≤ j) by omega,
-                show ¬(56 ≤ j) by omega]
-            · by_cases hj6 : j < 56
-              · simp [hj0, hj1, hj2, hj3, hj4, hj5, hj6, show 48 ≤ j by omega,
-                  show ¬(56 ≤ j) by omega]
-              · by_cases hj7 : j < 64
-                · simp [hj0, hj1, hj2, hj3, hj4, hj5, hj6, hj7, show 56 ≤ j by omega]
-                · have hv : v.toNat.testBit j = false :=
-                    Nat.testBit_lt_two_pow
-                      (lt_of_lt_of_le v.toNat_lt_size
-                        (Nat.pow_le_pow_right (by omega : 0 < 2) (by omega : 64 ≤ j)))
-                  simp [hj0, hj1, hj2, hj3, hj4, hj5, hj6, hj7, hv]
+  apply UInt64.eq_of_toBitVec_eq
+  bv_normalize
+  rename_i h1 h2; clear h1
+  simp only [Bool.not_eq_true', beq_eq_false_iff_ne] at h2
+  exfalso; apply h2; clear h2
+  ext i hi
+  simp only [BitVec.getElem_not, BitVec.getElem_and]
+  grind (splits := 16)
 
 /-- Predicate asserting that `ba` stores little-endian `v : UInt64` at byte offset `off`. -/
 def ByteArrayHasU64LE (ba : ByteArray) (off : Nat) (v : UInt64) : Prop :=
@@ -776,429 +702,50 @@ theorem clampWindowBits_le_18 (c : Nat) : clampWindowBits c ≤ 18 := by
 
 end MSM
 
-/-! ## Section 3: Generic XYZZ projective algebra over any `[FieldModel F]` -/
 
-section GenericXYZZ
-
-variable {F : Type} [FieldModel F]
-
-/-- Map an XYZZ projective quadruple `(X, Y, ZZ, ZZZ)` (`ZZ = Z²`, `ZZZ = Z³`) to an affine
-`CurvePoint F` (`𝒪` when `ZZ = 0`, else `(X / ZZ, Y / ZZZ)`). -/
-def xyzzToCurvePoint (X Y ZZ ZZZ : F) : CurvePoint F :=
-  if ZZ = 0 then CurvePoint.inf
-  else ⟨X * ZZ⁻¹, Y * ZZZ⁻¹, 0⟩
-
-/-- Valid XYZZ projective invariant: `ZZ = Z²`, `ZZZ = Z³` for some `Z : F`, and the represented
-affine point lies on `y² = x³ + b`. -/
-def xyzzValid (b : F) (X Y ZZ ZZZ : F) : Prop :=
-  (∃ Z : F, ZZ = Z * Z ∧ ZZZ = Z * Z * Z) ∧ onCurve b (xyzzToCurvePoint X Y ZZ ZZZ)
-
-theorem xyzzToCurvePoint_inf : xyzzToCurvePoint (0 : F) 0 0 0 = CurvePoint.inf := by
-  simp [xyzzToCurvePoint]
-
-theorem xyzzValid_inf (b : F) : xyzzValid b (0 : F) 0 0 0 :=
-  ⟨⟨0, by simp, by simp⟩, by rw [xyzzToCurvePoint_inf]; exact onCurve_inf b⟩
-
-/-- Pure algebraic `dbl-2008-s-1` XYZZ doubling over any `[FieldModel F]`. -/
-def xyzzDouble (X Y ZZ ZZZ : F) : F × F × F × F :=
-  if ZZ = 0 ∨ Y = 0 then (0, 0, 0, 0)
-  else
-    let u := Y + Y
-    let v := u * u
-    let w := u * v
-    let s := X * v
-    let xSq := X * X
-    let m := (xSq + xSq) + xSq
-    let x3 := m * m - (s + s)
-    let y3 := m * (s - x3) - w * Y
-    let zz3 := v * ZZ
-    let zzz3 := w * ZZZ
-    (x3, y3, zz3, zzz3)
-
-/-- `dbl-2008-s-1` preserves the `ZZ = Z²`, `ZZZ = Z³` invariant and agrees with `pointDouble`. -/
-theorem xyzzDouble_spec (h3 : 3 < FieldModel.modulus F) {b : F} (X Y ZZ ZZZ : F)
-    (hval : xyzzValid b X Y ZZ ZZZ) :
-    let r := xyzzDouble X Y ZZ ZZZ
-    xyzzValid b r.1 r.2.1 r.2.2.1 r.2.2.2 ∧
-    xyzzToCurvePoint r.1 r.2.1 r.2.2.1 r.2.2.2 = pointDouble (xyzzToCurvePoint X Y ZZ ZZZ) := by
-  have h2ne : (2 : F) ≠ 0 := FieldModel.two_ne_zero (by omega)
-  rcases hval with ⟨⟨Z, hZZ, hZZZ⟩, hon⟩
-  by_cases hZZ0 : ZZ = 0
-  · dsimp only [xyzzDouble]
-    simp only [hZZ0, true_or, ↓reduceIte]
-    exact ⟨xyzzValid_inf b, by simp [xyzzToCurvePoint, pointDouble, CurvePoint.inf]⟩
-  · have hZ : Z ≠ 0 := by intro hz; apply hZZ0; rw [hZZ, hz, mul_zero]
-    have hZZZ_ne : ZZZ ≠ 0 := by rw [hZZZ]; exact mul_ne_zero (mul_ne_zero hZ hZ) hZ
-    by_cases hY0 : Y = 0
-    · dsimp only [xyzzDouble]
-      simp only [hZZ0, hY0, or_true, ↓reduceIte]
-      exact ⟨xyzzValid_inf b, by simp [xyzzToCurvePoint, hZZ0, pointDouble, CurvePoint.inf]⟩
-    · have h2Y : Y + Y ≠ 0 := by
-        rw [← two_mul]; exact mul_ne_zero h2ne hY0
-      have hv : (Y + Y) * (Y + Y) ≠ 0 := mul_ne_zero h2Y h2Y
-      have hzz3_ne : ((Y + Y) * (Y + Y)) * ZZ ≠ 0 := mul_ne_zero hv hZZ0
-      have hZ3_rel : ((Y + Y) * (Y + Y)) * ZZ = ((Y + Y) * Z) * ((Y + Y) * Z) ∧
-          ((Y + Y) * ((Y + Y) * (Y + Y))) * ZZZ =
-            ((Y + Y) * Z) * ((Y + Y) * Z) * ((Y + Y) * Z) := by
-        rw [hZZ, hZZZ]; constructor <;> ring
-      have hySum : Y * ZZZ⁻¹ + Y * ZZZ⁻¹ ≠ 0 := by
-        have h : Y * ZZZ⁻¹ + Y * ZZZ⁻¹ = (Y + Y) * ZZZ⁻¹ := by ring
-        rw [h]; exact mul_ne_zero h2Y (inv_ne_zero hZZZ_ne)
-      have hpt : xyzzToCurvePoint (xyzzDouble X Y ZZ ZZZ).1 (xyzzDouble X Y ZZ ZZZ).2.1
-          (xyzzDouble X Y ZZ ZZZ).2.2.1 (xyzzDouble X Y ZZ ZZZ).2.2.2 =
-          pointDouble (xyzzToCurvePoint X Y ZZ ZZZ) := by
-        simp only [xyzzDouble, hZZ0, hY0, or_self, ↓reduceIte, xyzzToCurvePoint, hzz3_ne,
-          pointDouble, ne_eq, not_true_eq_false, hySum, CurvePoint.mk.injEq, and_true]
-        simp only [Nat.cast_ofNat]
-        rw [hZZ, hZZZ]
-        have h2Y_eq : Y + Y = 2 * Y := by ring
-        have hys2 : Y * (Z * Z * Z)⁻¹ + Y * (Z * Z * Z)⁻¹ = 2 * Y * (Z * Z * Z)⁻¹ := by ring
-        rw [h2Y_eq, hys2]
-        constructor
-        · field_simp [h2ne, hY0, hZ]; ring
-        · field_simp [h2ne, hY0, hZ]; ring
-      refine ⟨⟨⟨(Y + Y) * Z, ?_⟩, ?_⟩, hpt⟩
-      · simpa only [xyzzDouble, hZZ0, hY0, or_self, ↓reduceIte] using hZ3_rel
-      · rw [hpt]; exact onCurve_pointDouble hon
-
-/-- Pure algebraic `madd-2008-s` mixed XYZZ + finite Affine addition over any `[FieldModel F]`. -/
-def xyzzAddMixed (X1 Y1 ZZ1 ZZZ1 qx qy : F) (isNeg : Bool) : F × F × F × F :=
-  let qy' := if isNeg then -qy else qy
-  if ZZ1 = 0 then (qx, qy', 1, 1)
-  else
-    let u2 := qx * ZZ1
-    let s2 := qy' * ZZZ1
-    let pL := u2 - X1
-    let rL := s2 - Y1
-    if pL = 0 then
-      if rL = 0 then xyzzDouble X1 Y1 ZZ1 ZZZ1
-      else (0, 0, 0, 0)
-    else
-      let pp := pL * pL
-      let ppp := pL * pp
-      let qL := X1 * pp
-      let x3 := (rL * rL - ppp) - (qL + qL)
-      let y3 := rL * (qL - x3) - Y1 * ppp
-      let zz3 := ZZ1 * pp
-      let zzz3 := ZZZ1 * ppp
-      (x3, y3, zz3, zzz3)
-
-/-- `madd-2008-s` preserves `xyzzValid` and agrees with `pointAdd` (with optional negation `isNeg`). -/
-theorem xyzzAddMixed_spec (h3 : 3 < FieldModel.modulus F) {b : F}
-    (X1 Y1 ZZ1 ZZZ1 qx qy : F) (isNeg : Bool)
-    (hp : xyzzValid b X1 Y1 ZZ1 ZZZ1) (hq : qy * qy = qx * qx * qx + b) :
-    let r := xyzzAddMixed X1 Y1 ZZ1 ZZZ1 qx qy isNeg
-    let qPt : CurvePoint F := if isNeg then pointNeg ⟨qx, qy, 0⟩ else ⟨qx, qy, 0⟩
-    xyzzValid b r.1 r.2.1 r.2.2.1 r.2.2.2 ∧
-    xyzzToCurvePoint r.1 r.2.1 r.2.2.1 r.2.2.2 =
-      pointAdd (xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1) qPt := by
-  set qy' : F := if isNeg then -qy else qy
-  have hqPt_eq : (if isNeg then pointNeg (⟨qx, qy, 0⟩ : CurvePoint F) else ⟨qx, qy, 0⟩) =
-      ⟨qx, qy', 0⟩ := by
-    cases isNeg <;> simp [qy', pointNeg]
-  have hqAff : qy' * qy' = qx * qx * qx + b := by
-    cases isNeg
-    · simpa [qy'] using hq
-    · simp only [qy', ↓reduceIte, neg_mul_neg]; exact hq
-  have hqOn : onCurve b (⟨qx, qy', 0⟩ : CurvePoint F) :=
-    ⟨Or.inl rfl, fun _ => hqAff, fun h => absurd h zero_ne_one⟩
-  rcases hp with ⟨⟨Z1, hZZ1, hZZZ1⟩, hpOn⟩
-  dsimp only
-  rw [hqPt_eq]
-  by_cases hZZ1_0 : ZZ1 = 0
-  · dsimp only [xyzzAddMixed]
-    have hpt : xyzzToCurvePoint qx qy' 1 1 =
-        pointAdd (xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1) ⟨qx, qy', 0⟩ := by
-      simp [xyzzToCurvePoint, hZZ1_0, pointAdd, CurvePoint.inf]
-    simp only [hZZ1_0, ↓reduceIte]
-    refine ⟨⟨⟨1, by simp, by simp⟩, ?_⟩, ?_⟩
-    · change onCurve b (xyzzToCurvePoint qx qy' 1 1)
-      rw [hpt]; exact onCurve_pointAdd hpOn hqOn
-    · simpa [qy', hZZ1_0] using hpt
-  · have hZ1 : Z1 ≠ 0 := by intro hz; apply hZZ1_0; rw [hZZ1, hz, mul_zero]
-    have hZZZ1_ne : ZZZ1 ≠ 0 := by rw [hZZZ1]; exact mul_ne_zero (mul_ne_zero hZ1 hZ1) hZ1
-    set x1 : F := X1 * ZZ1⁻¹
-    set y1 : F := Y1 * ZZZ1⁻¹
-    have hpAff : y1 * y1 = x1 * x1 * x1 + b := by
-      have h := hpOn.2.1
-      simp only [xyzzToCurvePoint, hZZ1_0, ↓reduceIte] at h
-      exact h trivial
-    set u2 := qx * ZZ1
-    set s2 := qy' * ZZZ1
-    set pL := u2 - X1
-    set rL := s2 - Y1
-    have hpL_eq : pL = (qx - x1) * ZZ1 := by
-      simp only [pL, u2, x1]; field_simp [hZZ1_0]
-    have hrL_eq : rL = (qy' - y1) * ZZZ1 := by
-      simp only [rL, s2, y1]; field_simp [hZZZ1_ne]
-    by_cases hp0 : pL = 0
-    · have hxEq : X1 * ZZ1⁻¹ = qx := by
-        have hmul : (qx - x1) * ZZ1 = 0 := by rw [← hpL_eq]; exact hp0
-        have hsub : qx - x1 = 0 := (mul_eq_zero.mp hmul).resolve_right hZZ1_0
-        exact (sub_eq_zero.mp hsub).symm
-      by_cases hr0 : rL = 0
-      · have hyEq : Y1 * ZZZ1⁻¹ = qy' := by
-          have hmul : (qy' - y1) * ZZZ1 = 0 := by rw [← hrL_eq]; exact hr0
-          have hsub : qy' - y1 = 0 := (mul_eq_zero.mp hmul).resolve_right hZZZ1_ne
-          exact (sub_eq_zero.mp hsub).symm
-        have hstep : xyzzAddMixed X1 Y1 ZZ1 ZZZ1 qx qy isNeg = xyzzDouble X1 Y1 ZZ1 ZZZ1 := by
-          simp (config := { zeta := false }) only [xyzzAddMixed, hZZ1_0, ↓reduceIte]
-          change (if pL = 0 then if rL = 0 then xyzzDouble X1 Y1 ZZ1 ZZZ1 else (0, 0, 0, 0) else _) = _
-          simp only [hp0, hr0, ↓reduceIte]
-        rw [hstep]
-        have hdbl := xyzzDouble_spec h3 X1 Y1 ZZ1 ZZZ1 ⟨⟨Z1, hZZ1, hZZZ1⟩, hpOn⟩
-        refine ⟨hdbl.1, ?_⟩
-        rw [hdbl.2]
-        have hqEq : (⟨qx, qy', 0⟩ : CurvePoint F) = xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1 := by
-          simp only [xyzzToCurvePoint, hZZ1_0, ↓reduceIte]
-          exact CurvePoint.ext hxEq.symm hyEq.symm rfl
-        rw [hqEq, pointAdd_self (by simp [xyzzToCurvePoint, hZZ1_0])]
-      · have hstep : xyzzAddMixed X1 Y1 ZZ1 ZZZ1 qx qy isNeg = (0, 0, 0, 0) := by
-          simp (config := { zeta := false }) only [xyzzAddMixed, hZZ1_0, ↓reduceIte]
-          change (if pL = 0 then if rL = 0 then xyzzDouble X1 Y1 ZZ1 ZZZ1 else (0, 0, 0, 0) else _) = _
-          simp only [hp0, hr0, ↓reduceIte]
-        rw [hstep]
-        refine ⟨xyzzValid_inf b, ?_⟩
-        rw [xyzzToCurvePoint_inf]
-        have hyNe : qy' - y1 ≠ 0 := by
-          intro hsub; apply hr0; rw [hrL_eq, hsub, zero_mul]
-        have hysq : (qy' - y1) * (y1 + qy') = 0 := by
-          have hxEq' : x1 = qx := hxEq
-          rw [← hxEq'] at hqAff
-          linear_combination hqAff - hpAff
-        have hySum : Y1 * ZZZ1⁻¹ + qy' = 0 := (mul_eq_zero.mp hysq).resolve_left hyNe
-        simp only [xyzzToCurvePoint, hZZ1_0, ↓reduceIte, pointAdd, ne_eq, not_true_eq_false,
-          hxEq, hySum]
-    · have hxNe : X1 * ZZ1⁻¹ ≠ qx := by
-        intro hEq; apply hp0
-        have hEq' : x1 = qx := hEq
-        rw [hpL_eq, hEq', sub_self, zero_mul]
-      have hpp_ne : pL * pL ≠ 0 := mul_ne_zero hp0 hp0
-      have hzz3_ne : ZZ1 * (pL * pL) ≠ 0 := mul_ne_zero hZZ1_0 hpp_ne
-      have hZ3_rel : ZZ1 * (pL * pL) = (Z1 * pL) * (Z1 * pL) ∧
-          ZZZ1 * (pL * (pL * pL)) = (Z1 * pL) * (Z1 * pL) * (Z1 * pL) := by
-        rw [hZZ1, hZZZ1]; constructor <;> ring
-      have hdx_eq : qx - X1 * ZZ1⁻¹ = pL * ZZ1⁻¹ := by
-        simp only [pL, u2]; field_simp [hZZ1_0]
-      have hdy_eq : qy' - Y1 * ZZZ1⁻¹ = rL * ZZZ1⁻¹ := by
-        simp only [rL, s2]; field_simp [hZZZ1_ne]
-      have hres_eq : xyzzAddMixed X1 Y1 ZZ1 ZZZ1 qx qy isNeg =
-          ((rL * rL - pL * (pL * pL)) - (X1 * (pL * pL) + X1 * (pL * pL)),
-           rL * (X1 * (pL * pL) - ((rL * rL - pL * (pL * pL)) - (X1 * (pL * pL) + X1 * (pL * pL)))) -
-             Y1 * (pL * (pL * pL)),
-           ZZ1 * (pL * pL),
-           ZZZ1 * (pL * (pL * pL))) := by
-        simp (config := { zeta := false }) only [xyzzAddMixed, hZZ1_0, ↓reduceIte]
-        change (if pL = 0 then _ else _) = _
-        simp only [hp0, ↓reduceIte]
-        rfl
-      rw [hres_eq]
-      have hpt : xyzzToCurvePoint
-          ((rL * rL - pL * (pL * pL)) - (X1 * (pL * pL) + X1 * (pL * pL)))
-          (rL * (X1 * (pL * pL) - ((rL * rL - pL * (pL * pL)) - (X1 * (pL * pL) + X1 * (pL * pL)))) -
-            Y1 * (pL * (pL * pL)))
-          (ZZ1 * (pL * pL))
-          (ZZZ1 * (pL * (pL * pL))) =
-          pointAdd (xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1) ⟨qx, qy', 0⟩ := by
-        simp only [xyzzToCurvePoint, hZZ1_0, hzz3_ne, ↓reduceIte, pointAdd, ne_eq,
-          not_true_eq_false, hxNe, CurvePoint.mk.injEq, and_true]
-        rw [hdx_eq, hdy_eq, hZZ1, hZZZ1]
-        have hpL_sub : qx = (pL + X1) * (Z1 * Z1)⁻¹ := by
-          simp only [pL, u2, hZZ1]; field_simp [hZ1]; ring
-        constructor
-        · rw [hpL_sub]; field_simp [hZ1, hp0]; ring
-        · rw [hpL_sub]; field_simp [hZ1, hp0]; ring
-      refine ⟨⟨⟨Z1 * pL, hZ3_rel⟩, ?_⟩, hpt⟩
-      rw [hpt]; exact onCurve_pointAdd hpOn hqOn
-
-/-- Pure algebraic `add-2008-s` XYZZ + XYZZ addition over any `[FieldModel F]`. -/
-def xyzzAdd (X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 : F) : F × F × F × F :=
-  if ZZ2 = 0 then (X1, Y1, ZZ1, ZZZ1)
-  else if ZZ1 = 0 then (X2, Y2, ZZ2, ZZZ2)
-  else
-    let u1 := X1 * ZZ2
-    let u2 := X2 * ZZ1
-    let s1 := Y1 * ZZZ2
-    let s2 := Y2 * ZZZ1
-    let pL := u2 - u1
-    let rL := s2 - s1
-    if pL = 0 then
-      if rL = 0 then xyzzDouble X1 Y1 ZZ1 ZZZ1
-      else (0, 0, 0, 0)
-    else
-      let pp := pL * pL
-      let ppp := pL * pp
-      let qL := u1 * pp
-      let x3 := (rL * rL - ppp) - (qL + qL)
-      let y3 := rL * (qL - x3) - s1 * ppp
-      let zz3 := (ZZ1 * ZZ2) * pp
-      let zzz3 := (ZZZ1 * ZZZ2) * ppp
-      (x3, y3, zz3, zzz3)
-
-/-- `add-2008-s` preserves `xyzzValid` and agrees with `pointAdd`. -/
-theorem xyzzAdd_spec (h3 : 3 < FieldModel.modulus F) {b : F}
-    (X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 : F)
-    (hp : xyzzValid b X1 Y1 ZZ1 ZZZ1) (hq : xyzzValid b X2 Y2 ZZ2 ZZZ2) :
-    let r := xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2
-    xyzzValid b r.1 r.2.1 r.2.2.1 r.2.2.2 ∧
-    xyzzToCurvePoint r.1 r.2.1 r.2.2.1 r.2.2.2 =
-      pointAdd (xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1) (xyzzToCurvePoint X2 Y2 ZZ2 ZZZ2) := by
-  rcases hp with ⟨⟨Z1, hZZ1, hZZZ1⟩, hpOn⟩
-  rcases hq with ⟨⟨Z2, hZZ2, hZZZ2⟩, hqOn⟩
-  dsimp only
-  by_cases hZZ2_0 : ZZ2 = 0
-  · simp only [xyzzAdd, hZZ2_0, ↓reduceIte]
-    refine ⟨⟨⟨Z1, hZZ1, hZZZ1⟩, hpOn⟩, ?_⟩
-    by_cases hZZ1_0 : ZZ1 = 0
-    · simp [xyzzToCurvePoint, hZZ1_0, pointAdd, CurvePoint.inf]
-    · simp only [xyzzToCurvePoint, ↓reduceIte]
-      rw [pointAdd_inf_right (by simp [hZZ1_0])]
-  · by_cases hZZ1_0 : ZZ1 = 0
-    · simp only [xyzzAdd, hZZ1_0, hZZ2_0, ↓reduceIte]
-      refine ⟨⟨⟨Z2, hZZ2, hZZZ2⟩, hqOn⟩, ?_⟩
-      simp [xyzzToCurvePoint, hZZ2_0, pointAdd, CurvePoint.inf]
-    · have hZ1 : Z1 ≠ 0 := by intro hz; apply hZZ1_0; rw [hZZ1, hz, mul_zero]
-      have hZ2 : Z2 ≠ 0 := by intro hz; apply hZZ2_0; rw [hZZ2, hz, mul_zero]
-      have hZZZ1_ne : ZZZ1 ≠ 0 := by rw [hZZZ1]; exact mul_ne_zero (mul_ne_zero hZ1 hZ1) hZ1
-      have hZZZ2_ne : ZZZ2 ≠ 0 := by rw [hZZZ2]; exact mul_ne_zero (mul_ne_zero hZ2 hZ2) hZ2
-      set x1 : F := X1 * ZZ1⁻¹
-      set y1 : F := Y1 * ZZZ1⁻¹
-      set x2 : F := X2 * ZZ2⁻¹
-      set y2 : F := Y2 * ZZZ2⁻¹
-      have hpAff : y1 * y1 = x1 * x1 * x1 + b := by
-        have h := hpOn.2.1; simp only [xyzzToCurvePoint, hZZ1_0, ↓reduceIte] at h; exact h trivial
-      have hqAff : y2 * y2 = x2 * x2 * x2 + b := by
-        have h := hqOn.2.1; simp only [xyzzToCurvePoint, hZZ2_0, ↓reduceIte] at h; exact h trivial
-      set u1 := X1 * ZZ2
-      set u2 := X2 * ZZ1
-      set s1 := Y1 * ZZZ2
-      set s2 := Y2 * ZZZ1
-      set pL := u2 - u1
-      set rL := s2 - s1
-      have hpL_eq : pL = (x2 - x1) * (ZZ1 * ZZ2) := by
-        simp only [pL, u1, u2, x1, x2]; field_simp [hZZ1_0, hZZ2_0]
-      have hrL_eq : rL = (y2 - y1) * (ZZZ1 * ZZZ2) := by
-        simp only [rL, s1, s2, y1, y2]; field_simp [hZZZ1_ne, hZZZ2_ne]
-      have hZZ12 : ZZ1 * ZZ2 ≠ 0 := mul_ne_zero hZZ1_0 hZZ2_0
-      have hZZZ12 : ZZZ1 * ZZZ2 ≠ 0 := mul_ne_zero hZZZ1_ne hZZZ2_ne
-      by_cases hp0 : pL = 0
-      · have hxEq : X1 * ZZ1⁻¹ = X2 * ZZ2⁻¹ := by
-          have hmul : (x2 - x1) * (ZZ1 * ZZ2) = 0 := by rw [← hpL_eq]; exact hp0
-          have hsub : x2 - x1 = 0 := (mul_eq_zero.mp hmul).resolve_right hZZ12
-          exact (sub_eq_zero.mp hsub).symm
-        by_cases hr0 : rL = 0
-        · have hyEq : Y1 * ZZZ1⁻¹ = Y2 * ZZZ2⁻¹ := by
-            have hmul : (y2 - y1) * (ZZZ1 * ZZZ2) = 0 := by rw [← hrL_eq]; exact hr0
-            have hsub : y2 - y1 = 0 := (mul_eq_zero.mp hmul).resolve_right hZZZ12
-            exact (sub_eq_zero.mp hsub).symm
-          have hstep : xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 = xyzzDouble X1 Y1 ZZ1 ZZZ1 := by
-            simp (config := { zeta := false }) only [xyzzAdd, hZZ1_0, hZZ2_0, ↓reduceIte]
-            change (if pL = 0 then if rL = 0 then xyzzDouble X1 Y1 ZZ1 ZZZ1 else (0, 0, 0, 0) else _) = _
-            simp only [hp0, hr0, ↓reduceIte]
-          rw [hstep]
-          have hdbl := xyzzDouble_spec h3 X1 Y1 ZZ1 ZZZ1 ⟨⟨Z1, hZZ1, hZZZ1⟩, hpOn⟩
-          refine ⟨hdbl.1, ?_⟩
-          rw [hdbl.2]
-          have hqEq : xyzzToCurvePoint X2 Y2 ZZ2 ZZZ2 = xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1 := by
-            simp only [xyzzToCurvePoint, hZZ1_0, hZZ2_0, ↓reduceIte]
-            exact CurvePoint.ext hxEq.symm hyEq.symm rfl
-          rw [hqEq, pointAdd_self (by simp [xyzzToCurvePoint, hZZ1_0])]
-        · have hstep : xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 = (0, 0, 0, 0) := by
-            simp (config := { zeta := false }) only [xyzzAdd, hZZ1_0, hZZ2_0, ↓reduceIte]
-            change (if pL = 0 then if rL = 0 then xyzzDouble X1 Y1 ZZ1 ZZZ1 else (0, 0, 0, 0) else _) = _
-            simp only [hp0, hr0, ↓reduceIte]
-          rw [hstep]
-          refine ⟨xyzzValid_inf b, ?_⟩
-          rw [xyzzToCurvePoint_inf]
-          have hyNe : y2 - y1 ≠ 0 := by
-            intro hsub; apply hr0; rw [hrL_eq, hsub, zero_mul]
-          have hysq : (y2 - y1) * (y1 + y2) = 0 := by
-            have hxEq' : x1 = x2 := hxEq
-            rw [← hxEq'] at hqAff
-            linear_combination hqAff - hpAff
-          have hySum : Y1 * ZZZ1⁻¹ + Y2 * ZZZ2⁻¹ = 0 := (mul_eq_zero.mp hysq).resolve_left hyNe
-          simp only [xyzzToCurvePoint, hZZ1_0, hZZ2_0, ↓reduceIte, pointAdd, ne_eq,
-            not_true_eq_false, hxEq, hySum]
-      · have hxNe : X1 * ZZ1⁻¹ ≠ X2 * ZZ2⁻¹ := by
-          intro hEq; apply hp0
-          have hEq' : x1 = x2 := hEq
-          rw [hpL_eq, hEq', sub_self, zero_mul]
-        have hpp_ne : pL * pL ≠ 0 := mul_ne_zero hp0 hp0
-        have hzz3_ne : (ZZ1 * ZZ2) * (pL * pL) ≠ 0 := mul_ne_zero hZZ12 hpp_ne
-        have hZ3_rel : (ZZ1 * ZZ2) * (pL * pL) = (Z1 * Z2 * pL) * (Z1 * Z2 * pL) ∧
-            (ZZZ1 * ZZZ2) * (pL * (pL * pL)) =
-              (Z1 * Z2 * pL) * (Z1 * Z2 * pL) * (Z1 * Z2 * pL) := by
-          rw [hZZ1, hZZZ1, hZZ2, hZZZ2]; constructor <;> ring
-        have hdx_eq : X2 * ZZ2⁻¹ - X1 * ZZ1⁻¹ = pL * (ZZ1⁻¹ * ZZ2⁻¹) := by
-          simp only [pL, u1, u2]; field_simp [hZZ1_0, hZZ2_0]
-        have hdy_eq : Y2 * ZZZ2⁻¹ - Y1 * ZZZ1⁻¹ = rL * (ZZZ1⁻¹ * ZZZ2⁻¹) := by
-          simp only [rL, s1, s2]; field_simp [hZZZ1_ne, hZZZ2_ne]
-        have hres_eq : xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 =
-            ((rL * rL - pL * (pL * pL)) - (u1 * (pL * pL) + u1 * (pL * pL)),
-             rL * (u1 * (pL * pL) - ((rL * rL - pL * (pL * pL)) - (u1 * (pL * pL) + u1 * (pL * pL)))) -
-               s1 * (pL * (pL * pL)),
-             (ZZ1 * ZZ2) * (pL * pL),
-             (ZZZ1 * ZZZ2) * (pL * (pL * pL))) := by
-          simp (config := { zeta := false }) only [xyzzAdd, hZZ1_0, hZZ2_0, ↓reduceIte]
-          change (if pL = 0 then _ else _) = _
-          simp only [hp0, ↓reduceIte]
-          rfl
-        rw [hres_eq]
-        have hpt : xyzzToCurvePoint
-            ((rL * rL - pL * (pL * pL)) - (u1 * (pL * pL) + u1 * (pL * pL)))
-            (rL * (u1 * (pL * pL) - ((rL * rL - pL * (pL * pL)) - (u1 * (pL * pL) + u1 * (pL * pL)))) -
-              s1 * (pL * (pL * pL)))
-            ((ZZ1 * ZZ2) * (pL * pL))
-            ((ZZZ1 * ZZZ2) * (pL * (pL * pL))) =
-            pointAdd (xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1) (xyzzToCurvePoint X2 Y2 ZZ2 ZZZ2) := by
-          simp only [xyzzToCurvePoint, hZZ1_0, hZZ2_0, hzz3_ne, ↓reduceIte, pointAdd, ne_eq,
-            not_true_eq_false, hxNe, CurvePoint.mk.injEq, and_true]
-          rw [hdx_eq, hdy_eq, hZZ1, hZZZ1, hZZ2, hZZZ2]
-          have hx2_sub : X2 * (Z2 * Z2)⁻¹ = (pL + u1) * (Z1 * Z1)⁻¹ * (Z2 * Z2)⁻¹ := by
-            simp only [pL, u1, u2, hZZ1, hZZ2]; field_simp [hZ1, hZ2]; ring
-          constructor
-          · rw [hx2_sub]; simp only [u1, hZZ2]; field_simp [hZ1, hZ2, hp0]; ring
-          · rw [hx2_sub]; simp only [u1, s1, hZZ2, hZZZ2]; field_simp [hZ1, hZ2, hp0]; ring
-        refine ⟨⟨⟨Z1 * Z2 * pL, hZ3_rel⟩, ?_⟩, hpt⟩
-        rw [hpt]; exact onCurve_pointAdd hpOn hqOn
-
-/-- Pure algebraic XYZZ → Jacobian conversion `(X·ZZ², Y·ZZZ², ZZZ)` (infinity when `ZZ = 0`). -/
-def xyzzToJac (X Y ZZ ZZZ : F) : F × F × F :=
-  if ZZ = 0 then (1, 1, 0)
-  else (X * (ZZ * ZZ), Y * (ZZZ * ZZZ), ZZZ)
-
-/-- `xyzzToJac` preserves the represented affine point and curve membership under `xyzzValid`. -/
-theorem xyzzToJac_spec {b : F} (X Y ZZ ZZZ : F) (hval : xyzzValid b X Y ZZ ZZZ) :
-    let r := xyzzToJac X Y ZZ ZZZ
-    jacToCurvePoint r.1 r.2.1 r.2.2 = xyzzToCurvePoint X Y ZZ ZZZ ∧
-    jacOnCurve b r.1 r.2.1 r.2.2 := by
-  rcases hval with ⟨⟨Z, hZZ, hZZZ⟩, hon⟩
-  dsimp only [xyzzToJac]
-  by_cases hZZ0 : ZZ = 0
-  · simp only [hZZ0, ↓reduceIte, jacToCurvePoint_inf, xyzzToCurvePoint]
-    exact ⟨trivial, by simp [jacOnCurve]⟩
-  · have hZ : Z ≠ 0 := by intro hz; apply hZZ0; rw [hZZ, hz, mul_zero]
-    have hZZZ_ne : ZZZ ≠ 0 := by rw [hZZZ]; exact mul_ne_zero (mul_ne_zero hZ hZ) hZ
-    have hpt : jacToCurvePoint (X * (ZZ * ZZ)) (Y * (ZZZ * ZZZ)) ZZZ =
-        xyzzToCurvePoint X Y ZZ ZZZ := by
-      simp only [jacToCurvePoint, xyzzToCurvePoint, hZZ0, hZZZ_ne, ↓reduceIte,
-        CurvePoint.mk.injEq, and_true]
-      rw [hZZ, hZZZ]
-      constructor
-      · field_simp [hZ]
-      · field_simp [hZ]
-    simp only [hZZ0, ↓reduceIte]
-    exact ⟨hpt, jacOnCurve_iff_onCurve_toCurvePoint.mpr (by rw [hpt]; exact hon)⟩
-
-end GenericXYZZ
-
-/-! ## Section 4: Generic imperative loop, bucket-reduction, Horner, and parallel-split theorems -/
+/-! ## Section 3: Generic imperative loop, bucket-reduction, Horner, and parallel-split theorems -/
 
 section GenericMSMLoops
 
 open Lurk.MSM
 
 private theorem task_get_spawn {α : Type} (f : Unit → α) : (Task.spawn f).get = f () := rfl
+
+private theorem of_triple {α : Type} {x : Id α} {Q : α → Prop}
+    (h : Std.WP.Triple x True Q Std.WP.EStackEnd.mk) : Q (Id.run x) :=
+  h.le_wp trivial
+
+private theorem range_lo_hi_toList_eq (lo hi : Nat) :
+    ForIn.toList [lo:hi] = List.range' lo (hi - lo) := by
+  simp
+
+private theorem range_lo_hi_toList_length (lo hi : Nat) :
+    (ForIn.toList [lo:hi]).length = hi - lo := by
+  simp
+
+private theorem range_lo_hi_split_elem {lo hi k : Nat} {pref suff : List Nat}
+    (h : ForIn.toList [lo:hi] = pref ++ k :: suff) :
+    k = lo + pref.length ∧ pref.length < hi - lo := by
+  rw [range_lo_hi_toList_eq] at h
+  have hlen : pref.length + 1 + suff.length = hi - lo := by
+    have := congrArg List.length h; simp at this; omega
+  have hlt : pref.length < hi - lo := by omega
+  have hget := congrArg (fun l => l[pref.length]?) h
+  rw [List.getElem?_range' hlt, List.getElem?_append_right (Nat.le_refl _)] at hget
+  simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hget
+  exact ⟨by omega, hlt⟩
+
+private theorem array_split_elem {α : Type} {arr : Array α} {x : α} {pref suff : List α}
+    (h : arr.toList = pref ++ x :: suff) :
+    ∃ (hlt : pref.length < arr.size), x = arr[pref.length]'hlt := by
+  have hlen : pref.length + 1 + suff.length = arr.size := by
+    have := congrArg List.length h; simp at this; omega
+  have hlt : pref.length < arr.size := by omega
+  have hget := congrArg (fun l => l[pref.length]?) h
+  rw [List.getElem?_eq_getElem (by simpa using hlt),
+    List.getElem?_append_right (Nat.le_refl _)] at hget
+  simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hget
+  exact ⟨hlt, hget.symm⟩
 
 private theorem forIn_list_yield {α β : Type} (xs : List β) (init : α) (f : β → α → α) :
     (forIn (m := Id) xs init fun x acc => pure (ForInStep.yield (f x acc))) =
@@ -1209,24 +756,12 @@ private theorem forIn_list_yield {α β : Type} (xs : List β) (init : α) (f : 
     rw [List.forIn_cons]
     exact ih (f x init)
 
-private theorem forIn_array_yield {α β : Type} (arr : Array β) (init : α) (f : β → α → α) :
-    (forIn (m := Id) arr init fun x acc => pure (ForInStep.yield (f x acc))) =
-      arr.toList.foldl (fun acc x => f x acc) init := by
-  rw [← Array.forIn_toList, forIn_list_yield]
-
 private theorem forIn_range_yield {α : Type} (n : Nat) (init : α) (f : Nat → α → α) :
     (forIn (m := Id) [:n] init fun i acc => pure (ForInStep.yield (f i acc))) =
       (List.range n).foldl (fun acc i => f i acc) init := by
   rw [Std.Legacy.Range.forIn_eq_forIn_range', forIn_list_yield]
   have hr : List.range' 0 [:n].size = List.range n := by
     simp [Std.Legacy.Range.size, List.range_eq_range']
-  rw [hr]
-
-private theorem forIn_range_lo_hi_yield {α : Type} (lo hi : Nat) (init : α) (f : Nat → α → α) :
-    (forIn (m := Id) [lo:hi] init fun i acc => pure (ForInStep.yield (f i acc))) =
-      (List.range' lo (hi - lo)).foldl (fun acc i => f i acc) init := by
-  rw [Std.Legacy.Range.forIn_eq_forIn_range', forIn_list_yield]
-  have hr : [lo:hi].size = hi - lo := by simp [Std.Legacy.Range.size]
   rw [hr]
 
 private theorem foldl_range_inv {α : Type} (n : Nat) (init : α) (f : Nat → α → α)
@@ -1243,30 +778,62 @@ private theorem foldl_range_inv {α : Type} (n : Nat) (init : α) (f : Nat → �
       exact hstep k _ hk (ih (Nat.le_of_succ_le hk))
   exact hgen n (Nat.le_refl n)
 
-private theorem range'_succ_append (lo k : Nat) :
-    List.range' lo (k + 1) = List.range' lo k ++ [lo + k] := by
-  induction k generalizing lo with
-  | zero => simp [List.range']
-  | succ k ih =>
-    conv_lhs => unfold List.range'
-    conv_rhs => unfold List.range'
-    simp only [List.cons_append, List.cons.injEq, true_and]
-    rw [ih (lo + 1)]
-    congr 2; omega
+private theorem forIn'_range_yield {α : Type} (n : Nat) (init : α)
+    (f : (i : Nat) → i ∈ [:n] → α → α) (g : Nat → α → α)
+    (hfg : ∀ i (hi : i ∈ [:n]) acc, f i hi acc = g i acc) :
+    (forIn' (m := Id) [:n] init fun i hi acc => pure (ForInStep.yield (f i hi acc))) =
+      (List.range n).foldl (fun acc i => g i acc) init := by
+  have hmem : (forIn' (m := Id) [:n] init fun i hi acc => pure (ForInStep.yield (f i hi acc))) =
+      (forIn' (m := Id) [:n] init fun i _ acc => pure (ForInStep.yield (g i acc))) := by
+    congr 1; funext i hi acc; rw [hfg i hi acc]
+  rw [hmem]
+  have hEq : (forIn' (m := Id) [:n] init fun i _ acc => pure (ForInStep.yield (g i acc))) =
+      (forIn (m := Id) [:n] init fun i acc => pure (ForInStep.yield (g i acc))) := by
+    simp [Std.Legacy.Range.forIn_eq_forIn_range']
+  rw [hEq, forIn_range_yield]
 
-private theorem foldl_range'_inv {α : Type} (lo len : Nat) (init : α) (f : Nat → α → α)
-    (P : Nat → α → Prop) (h0 : P 0 init)
-    (hstep : ∀ i acc, i < len → P i acc → P (i + 1) (f (lo + i) acc)) :
-    P len ((List.range' lo len).foldl (fun acc i => f i acc) init) := by
-  have hgen : ∀ k (hk : k ≤ len), P k ((List.range' lo k).foldl (fun acc i => f i acc) init) := by
-    intro k
-    induction k with
-    | zero => intro _; simpa using h0
-    | succ k ih =>
-      intro hk
-      rw [range'_succ_append, List.foldl_append, List.foldl_cons, List.foldl_nil]
-      exact hstep k _ hk (ih (Nat.le_of_succ_le hk))
-  exact hgen len (Nat.le_refl len)
+private theorem forIn'_range_yield_eq {α : Type} (n : Nat) (init : α)
+    (f : (i : Nat) → i ∈ [:n] → α → Id (ForInStep α))
+    (g : Nat → α → α)
+    (hfg : ∀ (i : Nat) (hi : i ∈ [:n]) (acc : α), f i hi acc = pure (ForInStep.yield (g i acc))) :
+    forIn' (m := Id) [:n] init f = (List.range n).foldl (fun acc i => g i acc) init := by
+  have heq : f = fun i _ acc => pure (ForInStep.yield (g i acc)) := by
+    funext i hi acc; exact hfg i hi acc
+  rw [heq]
+  exact forIn'_range_yield n init (fun i _ acc => g i acc) g (fun _ _ _ => rfl)
+
+private theorem pure_yield_ite {α : Type} (c : Bool) (a b : α) :
+    (if c = true then (pure (ForInStep.yield a) : Id (ForInStep α)) else pure (ForInStep.yield b)) =
+    pure (ForInStep.yield (if c = true then a else b)) := by
+  cases c <;> rfl
+
+private theorem nsmul_mod_eq_of_order_zero {G : Type*} [AddCommGroup G] {q : Nat} {P : G}
+    (hq : q • P = 0) (k : Nat) : (k % q) • P = k • P := by
+  conv_rhs => rw [← Nat.div_add_mod k q]
+  rw [add_nsmul, Nat.mul_comm, mul_nsmul', hq, smul_zero, zero_add]
+
+private theorem sum_Ico_chunk_telescope {G : Type*} [AddCommGroup G]
+    (bounds : Nat → Nat) (f : Nat → G) (lo hi : Nat)
+    (hmono : ∀ t, lo ≤ t → t < hi → bounds t ≤ bounds (t + 1)) (hlo_hi : lo ≤ hi) :
+    ∑ t ∈ Finset.Ico lo hi, ∑ i ∈ Finset.Ico (bounds t) (bounds (t + 1)), f i =
+      ∑ i ∈ Finset.Ico (bounds lo) (bounds hi), f i := by
+  have hle_of_mono : ∀ m, lo ≤ m → m ≤ hi → bounds lo ≤ bounds m := by
+    intro m hlm hmh
+    induction hlm with
+    | refl => exact Nat.le_refl _
+    | @step k hk ih => exact le_trans (ih (by omega)) (hmono k hk (by omega))
+  induction hlo_hi with
+  | refl => simp
+  | @step k hk ih =>
+    have hlk : lo ≤ k := hk
+    have hIco : Finset.Ico lo (k + 1) = insert k (Finset.Ico lo k) := by
+      ext t; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
+    have hnotmem : k ∉ Finset.Ico lo k := by simp
+    have hbl_k : bounds lo ≤ bounds k := hle_of_mono k hk (Nat.le_succ k)
+    rw [hIco, Finset.sum_insert hnotmem,
+      ih (fun t ht1 ht2 => hmono t ht1 (Nat.lt_succ_of_lt ht2))
+        (fun m h1 h2 => hle_of_mono m h1 (le_trans h2 (Nat.le_succ k))),
+      add_comm, Finset.sum_Ico_consecutive f hbl_k (hmono k hk (Nat.lt_succ_self k))]
 
 /-- Generic correctness of Pippenger's running-sum bucket reduction loop over any `[AddCommGroup G]`. -/
 theorem bucketReduceLoop_spec {X G : Type} [AddCommGroup G] [Inhabited X]
@@ -1296,122 +863,103 @@ theorem bucketReduceLoop_spec {X G : Type} [AddCommGroup G] [Inhabited X]
         if hj : j < numBuckets then (j + 1) • toG (buckets[j]'(hsz ▸ hj)) (hb_inv j hj) else 0 := by
   let bVal : Nat → G := fun j =>
     if hj : j < numBuckets then toG (buckets[j]'(hsz ▸ hj)) (hb_inv j hj) else 0
-  let step : Nat → X × X → X × X := fun k st =>
-    let idx := numBuckets - 1 - k
-    let bkt := buckets[idx]!
-    let running := if !isInfX bkt then addX st.1 bkt else st.1
-    let windowSum := if !isInfX running then addX st.2 running else st.2
-    (running, windowSum)
-  have hloop :
-      (Id.run do
-        let mut running := infX
-        let mut windowSum := infX
-        for k in [:numBuckets] do
-          let idx := numBuckets - 1 - k
-          let bkt := buckets[idx]!
-          if !isInfX bkt then
-            running := addX running bkt
-          if !isInfX running then
-            windowSum := addX windowSum running
-        return windowSum) =
-      ((List.range numBuckets).foldl (fun st k => step k st) (infX, infX)).2 := by
-    rw [← forIn_range_yield]
-    refine congrArg Prod.snd ?_
-    change forIn (m := Id) [:numBuckets] (infX, infX) _ = _
-    congr 1
-    funext k st
-    dsimp only [step]
-    split_ifs <;> rfl
+  have hstep_run : ∀ (k : Nat) (hk : k < numBuckets) (r1 : X) (hr : inv r1)
+      (hrVal : toG r1 hr = ∑ j ∈ Finset.Ico (numBuckets - k) numBuckets, bVal j),
+      let m := numBuckets - 1 - k
+      let run' := if !isInfX buckets[m]! then addX r1 buckets[m]! else r1
+      ∃ hr' : inv run', toG run' hr' = ∑ j ∈ Finset.Ico m numBuckets, bVal j := by
+    intro k hk r1 hr hrVal
+    set m := numBuckets - 1 - k
+    have hm_lt : m < numBuckets := by omega
+    have hnk : numBuckets - k = m + 1 := by omega
+    have hbkt_eq : buckets[m]! = buckets[m]'(hsz ▸ hm_lt) := getElem!_pos buckets m (hsz ▸ hm_lt)
+    have hbkt_inv : inv buckets[m]! := by rw [hbkt_eq]; exact hb_inv m hm_lt
+    have hbkt_val : toG buckets[m]! hbkt_inv = bVal m := by
+      simp only [bVal, hm_lt, ↓reduceDIte]; congr 1
+    have hIco : Finset.Ico m numBuckets = insert m (Finset.Ico (m + 1) numBuckets) := by
+      ext j; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
+    have hnotmem : m ∉ Finset.Ico (m + 1) numBuckets := by simp
+    dsimp only
+    by_cases hbi : isInfX buckets[m]! = true
+    · simp only [hbi, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨hr, ?_⟩
+      have hb0 : bVal m = 0 := by rw [← hbkt_val]; exact hisInf _ hbkt_inv hbi
+      rw [hIco, Finset.sum_insert hnotmem, hb0, zero_add, ← hnk, ← hrVal]
+    · have hbiF : isInfX buckets[m]! = false := Bool.eq_false_iff.mpr hbi
+      simp only [hbiF, Bool.not_false, ↓reduceIte]
+      refine ⟨hadd_inv r1 _ hr hbkt_inv, ?_⟩
+      rw [hadd_val r1 _ hr hbkt_inv, hbkt_val, hIco, Finset.sum_insert hnotmem, ← hnk, ← hrVal,
+        add_comm]
+  have hstep_ws : ∀ (k : Nat) (hk : k < numBuckets) (run' w1 : X)
+      (hr' : inv run') (hw : inv w1)
+      (hr'_val : toG run' hr' = ∑ j ∈ Finset.Ico (numBuckets - 1 - k) numBuckets, bVal j)
+      (hwVal : toG w1 hw = ∑ j ∈ Finset.Ico (numBuckets - k) numBuckets,
+        (j + 1 - (numBuckets - k)) • bVal j),
+      let ws' := if !isInfX run' then addX w1 run' else w1
+      ∃ hw' : inv ws', toG ws' hw' =
+        ∑ j ∈ Finset.Ico (numBuckets - 1 - k) numBuckets,
+          (j + 1 - (numBuckets - 1 - k)) • bVal j := by
+    intro k hk run' w1 hr' hw hr'_val hwVal
+    set m := numBuckets - 1 - k
+    have hnk : numBuckets - k = m + 1 := by omega
+    have hsum_step : toG w1 hw + toG run' hr' =
+        ∑ j ∈ Finset.Ico m numBuckets, (j + 1 - m) • bVal j := by
+      rw [hwVal, hr'_val, hnk]
+      have hIco : Finset.Ico m numBuckets = insert m (Finset.Ico (m + 1) numBuckets) := by
+        ext j; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
+      have hnotmem : m ∉ Finset.Ico (m + 1) numBuckets := by simp
+      rw [hIco, Finset.sum_insert hnotmem, Finset.sum_insert hnotmem,
+        show m + 1 - m = 1 by omega, one_nsmul, add_left_comm, ← Finset.sum_add_distrib]
+      congr 1
+      apply Finset.sum_congr rfl
+      intro j hj
+      simp only [Finset.mem_Ico] at hj
+      rw [← succ_nsmul]; congr 1; omega
+    dsimp only
+    by_cases hri : isInfX run' = true
+    · simp only [hri, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨hw, ?_⟩
+      rw [← hsum_step, hisInf run' hr' hri, add_zero]
+    · have hriF : isInfX run' = false := Bool.eq_false_iff.mpr hri
+      simp only [hriF, Bool.not_false, ↓reduceIte]
+      refine ⟨hadd_inv w1 run' hw hr', ?_⟩
+      rw [hadd_val w1 run' hw hr', hsum_step]
   dsimp only
-  rw [hloop]
-  have hinv := foldl_range_inv numBuckets (infX, infX) step
-    (fun k st =>
-      ∃ (hr : inv st.1) (hw : inv st.2),
-        toG st.1 hr = ∑ j ∈ Finset.Ico (numBuckets - k) numBuckets, bVal j ∧
-        toG st.2 hw = ∑ j ∈ Finset.Ico (numBuckets - k) numBuckets,
-          (j + 1 - (numBuckets - k)) • bVal j)
-    (by
-      refine ⟨hinf_inv, hinf_inv, ?_, ?_⟩
-      · simp [hinf_val]
-      · simp [hinf_val])
-    (by
-      intro k st hk ⟨hr, hw, hrVal, hwVal⟩
-      set m := numBuckets - 1 - k
-      have hm_lt : m < numBuckets := by omega
-      have hnk : numBuckets - k = m + 1 := by omega
-      have hnk1 : numBuckets - (k + 1) = m := by omega
-      have hbkt_eq : buckets[m]! = buckets[m]'(hsz ▸ hm_lt) :=
-        getElem!_pos buckets m (hsz ▸ hm_lt)
-      have hbkt_inv : inv buckets[m]! := by rw [hbkt_eq]; exact hb_inv m hm_lt
-      have hbkt_val : toG buckets[m]! hbkt_inv = bVal m := by
-        simp only [bVal, hm_lt, ↓reduceDIte]
-        congr 1
-      dsimp only [step]
-      set run' := if !isInfX buckets[m]! then addX st.1 buckets[m]! else st.1
-      have hrun' : ∃ hr' : inv run', toG run' hr' =
-          ∑ j ∈ Finset.Ico m numBuckets, bVal j := by
-        have hIco : Finset.Ico m numBuckets = insert m (Finset.Ico (m + 1) numBuckets) := by
-          ext j; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
-        have hnotmem : m ∉ Finset.Ico (m + 1) numBuckets := by simp
-        by_cases hbi : isInfX buckets[m]! = true
-        · have hrun_eq : run' = st.1 := by simp [run', hbi]
-          refine ⟨by rw [hrun_eq]; exact hr, ?_⟩
-          have hb0 : bVal m = 0 := by rw [← hbkt_val]; exact hisInf _ hbkt_inv hbi
-          rw [hIco, Finset.sum_insert hnotmem, hb0, zero_add, ← hnk, ← hrVal]
-          simp only [hrun_eq]
-        · have hbiF : isInfX buckets[m]! = false := Bool.eq_false_iff.mpr hbi
-          have hrun_eq : run' = addX st.1 buckets[m]! := by simp [run', hbiF]
-          refine ⟨by rw [hrun_eq]; exact hadd_inv st.1 _ hr hbkt_inv, ?_⟩
-          have hadd_eq : toG (addX st.1 buckets[m]!) (hadd_inv st.1 _ hr hbkt_inv) =
-              toG st.1 hr + bVal m := by rw [hadd_val st.1 _ hr hbkt_inv, hbkt_val]
-          have hsum_eq : ∑ j ∈ Finset.Ico m numBuckets, bVal j = toG st.1 hr + bVal m := by
-            rw [hIco, Finset.sum_insert hnotmem, ← hnk, ← hrVal, add_comm]
-          rw [hsum_eq]
-          simp only [hrun_eq, hadd_eq]
-      obtain ⟨hr', hrun'_val⟩ := hrun'
-      set ws' := if !isInfX run' then addX st.2 run' else st.2
-      have hws' : ∃ hw' : inv ws', toG ws' hw' =
-          ∑ j ∈ Finset.Ico m numBuckets, (j + 1 - m) • bVal j := by
-        have hsum_step :
-            toG st.2 hw + toG run' hr' =
-              ∑ j ∈ Finset.Ico m numBuckets, (j + 1 - m) • bVal j := by
-          rw [hwVal, hrun'_val, hnk]
-          have hIco : Finset.Ico m numBuckets = insert m (Finset.Ico (m + 1) numBuckets) := by
-            ext j; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
-          have hnotmem : m ∉ Finset.Ico (m + 1) numBuckets := by simp
-          rw [hIco, Finset.sum_insert hnotmem, Finset.sum_insert hnotmem]
-          rw [show m + 1 - m = 1 by omega, one_nsmul]
-          rw [add_left_comm, ← Finset.sum_add_distrib]
-          congr 1
-          apply Finset.sum_congr rfl
-          intro j hj
-          simp only [Finset.mem_Ico] at hj
-          rw [← succ_nsmul]
-          congr 1; omega
-        by_cases hri : isInfX run' = true
-        · have hws_eq : ws' = st.2 := by simp [ws', hri]
-          refine ⟨by rw [hws_eq]; exact hw, ?_⟩
-          have hr0 : toG run' hr' = 0 := hisInf run' hr' hri
-          rw [← hsum_step, hr0, add_zero]
-          simp only [hws_eq]
-        · have hriF : isInfX run' = false := Bool.eq_false_iff.mpr hri
-          have hws_eq : ws' = addX st.2 run' := by simp [ws', hriF]
-          refine ⟨by rw [hws_eq]; exact hadd_inv st.2 run' hw hr', ?_⟩
-          rw [← hsum_step]
-          have hadd_eq : toG (addX st.2 run') (hadd_inv st.2 run' hw hr') =
-              toG st.2 hw + toG run' hr' := hadd_val st.2 run' hw hr'
-          simp only [hws_eq, hadd_eq]
-      obtain ⟨hw', hws'_val⟩ := hws'
-      refine ⟨hr', hw', ?_, ?_⟩
-      · rw [hnk1]; exact hrun'_val
-      · rw [hnk1]; exact hws'_val)
-  obtain ⟨_, hw, _, hwVal⟩ := hinv
-  refine ⟨hw, ?_⟩
-  rw [hwVal, Nat.sub_self, Nat.Ico_zero_eq_range]
-  apply Finset.sum_congr rfl
-  intro j hj
-  simp only [Finset.mem_range] at hj
-  simp only [Nat.sub_zero, bVal, hj, ↓reduceDIte]
+  refine of_triple (Q := fun res =>
+    ∃ (hres : inv res),
+      toG res hres = ∑ j ∈ Finset.range numBuckets,
+        if hj : j < numBuckets then (j + 1) • toG (buckets[j]'(hsz ▸ hj)) (hb_inv j hj) else 0) ?_
+  vcgen invariants
+    · fun pref _suff st =>
+        ∃ (hr : inv st.1) (hw : inv st.2),
+          toG st.1 hr = ∑ j ∈ Finset.Ico (numBuckets - pref.length) numBuckets, bVal j ∧
+          toG st.2 hw = ∑ j ∈ Finset.Ico (numBuckets - pref.length) numBuckets,
+            (j + 1 - (numBuckets - pref.length)) • bVal j
+  · exact hinf_inv
+  · exact hinf_inv
+  · simp [hinf_val]
+  · simp [hinf_val]
+  · rename_i r w hinv
+    exact hinv.2.1
+  · rename_i r w hinv _
+    obtain ⟨_, _, _, hwVal⟩ := hinv
+    rw [hwVal, range_toList_length, Nat.sub_self, Nat.Ico_zero_eq_range]
+    apply Finset.sum_congr rfl
+    intro j hj
+    have hj' : j < numBuckets := Finset.mem_range.mp hj
+    simp only [Nat.sub_zero, bVal, hj', ↓reduceDIte]
+  all_goals
+    rename_i pref k suff hsplit r w hinv hcond1 hcond2
+    obtain ⟨hr, hw, hrVal, hwVal⟩ := hinv
+    obtain ⟨hk_eq, hk_lt⟩ := range_split_elem hsplit
+    have hnk1 : numBuckets - (pref.length + 1) = numBuckets - 1 - pref.length := by omega
+    have hrun := hstep_run pref.length hk_lt r hr hrVal
+    dsimp only at hrun hcond1 hcond2 ⊢
+    have hws := hstep_ws pref.length hk_lt _ w hrun.1 hw hrun.2 hwVal
+    dsimp only at hws
+    simp only [List.length_append, List.length_singleton, hnk1, hk_eq] at hcond1 hcond2 ⊢
+    simp only [hcond1, hcond2, Bool.false_eq_true, ↓reduceIte] at hrun hws
+    exact ⟨hrun.1, hws.1, hrun.2, hws.2⟩
 
 /-- Generic correctness of Horner window folding (`combineWindows`) over any `[AddCommGroup G]`. -/
 theorem combineWindowsLoop_spec {J G : Type} [AddCommGroup G] [Inhabited J]
@@ -1438,128 +986,103 @@ theorem combineWindowsLoop_spec {J G : Type} [AddCommGroup G] [Inhabited J]
     ∃ (hres : inv res),
       toG res hres = ∑ w ∈ Finset.range windowSums.size,
         if hw : w < windowSums.size then (2 ^ (w * c)) • toG windowSums[w] (hws_inv w hw) else 0 := by
-  set nw := windowSums.size
   let wVal : Nat → G := fun w =>
-    if hw : w < nw then toG windowSums[w] (hws_inv w hw) else 0
-  let dblN : J → J := fun acc0 =>
-    Id.run do
-      let mut acc := acc0
-      for _ in [:c] do
-        acc := dbl acc
-      return acc
-  have hdblN : ∀ x (hx : inv x), ∃ h : inv (dblN x), toG (dblN x) h = (2 ^ c) • toG x hx := by
-    intro x hx
-    have hloop : dblN x = (List.range c).foldl (fun acc _ => dbl acc) x :=
-      forIn_range_yield c x (fun _ acc => dbl acc)
-    rw [hloop]
-    exact foldl_range_inv c x (fun _ acc => dbl acc)
-      (fun k acc => ∃ h : inv acc, toG acc h = (2 ^ k) • toG x hx)
-      ⟨hx, by simp⟩
-      (fun i acc _ ⟨hacc, hval⟩ => ⟨hdbl_inv acc hacc, by
-        rw [hdbl_val acc hacc, hval, ← two_nsmul, ← mul_nsmul', ← Nat.pow_succ']⟩)
+    if hw : w < windowSums.size then toG windowSums[w] (hws_inv w hw) else 0
+  have hdblN : ∀ (acc0 : J) (hacc0 : inv acc0),
+      Std.WP.Triple
+        (forIn (m := Id) [:c] acc0 (fun _ acc => pure (ForInStep.yield (dbl acc))))
+        True
+        (fun acc' => ∃ h : inv acc', toG acc' h = (2 ^ c) • toG acc0 hacc0)
+        Std.WP.EStackEnd.mk := by
+    intro acc0 hacc0
+    vcgen invariants
+      · fun pref _suff acc =>
+          ∃ h : inv acc, toG acc h = (2 ^ pref.length) • toG acc0 hacc0
+    · exact hacc0
+    · simp
+    · rename_i acc hinv; exact hinv.1
+    · rename_i acc hinv _; obtain ⟨_, hval⟩ := hinv; rw [hval, range_toList_length]
+    · rename_i pref k suff hsplit acc hinv
+      obtain ⟨h, hval⟩ := hinv
+      refine ⟨hdbl_inv acc h, ?_⟩
+      simp only [List.length_append, List.length_singleton]
+      rw [hdbl_val acc h, hval, ← two_nsmul, ← mul_nsmul', ← Nat.pow_succ']
   dsimp only
-  by_cases hnw : nw = 0
-  · have hret :
-        (Id.run do
-          let nw := windowSums.size
-          if nw == 0 then return infJ
-          let mut acc := windowSums[nw - 1]!
-          for k in [1:nw] do
-            let w := nw - 1 - k
-            for _ in [:c] do
-              acc := dbl acc
-            acc := addJ acc windowSums[w]!
-          return acc) = infJ := by
-      have hnw' : windowSums.size = 0 := hnw
-      simp [hnw']
-    rw [hret]
-    refine ⟨hinf_inv, ?_⟩
-    have hnw' : windowSums.size = 0 := hnw
-    simp [hinf_val, hnw']
-  · have hnwB : (windowSums.size == 0) = false := beq_false_of_ne hnw
-    let step : Nat → J → J := fun k acc =>
-      addJ (dblN acc) windowSums[nw - 1 - k]!
-    have hloop :
-        (Id.run do
-          let nw := windowSums.size
-          if nw == 0 then return infJ
-          let mut acc := windowSums[nw - 1]!
-          for k in [1:nw] do
-            let w := nw - 1 - k
-            for _ in [:c] do
-              acc := dbl acc
-            acc := addJ acc windowSums[w]!
-          return acc) =
-        (List.range' 1 (nw - 1)).foldl (fun acc k => step k acc) windowSums[nw - 1]! := by
-      have hite :
-          (Id.run do
-            let nw := windowSums.size
-            if nw == 0 then return infJ
-            let mut acc := windowSums[nw - 1]!
-            for k in [1:nw] do
-              let w := nw - 1 - k
-              for _ in [:c] do
-                acc := dbl acc
-              acc := addJ acc windowSums[w]!
-            return acc) =
-          forIn (m := Id) [1:nw] windowSums[nw - 1]! fun k acc =>
-            pure (ForInStep.yield (step k acc)) := by
-        simp only [Id.run, hnwB, Bool.false_eq_true, ↓reduceIte]
-        rfl
-      rw [hite, forIn_range_lo_hi_yield]
-    rw [hloop]
-    have hlast_lt : nw - 1 < nw := by omega
-    have hlast_eq : windowSums[nw - 1]! = windowSums[nw - 1] := getElem!_pos windowSums (nw - 1) hlast_lt
-    have hinit_inv : inv windowSums[nw - 1]! := by rw [hlast_eq]; exact hws_inv (nw - 1) hlast_lt
-    have hinv := foldl_range'_inv 1 (nw - 1) windowSums[nw - 1]! step
-      (fun t acc => ∃ h : inv acc,
-        toG acc h = ∑ w ∈ Finset.Ico (nw - 1 - t) nw,
-          (2 ^ ((w - (nw - 1 - t)) * c)) • wVal w)
-      (by
-        refine ⟨hinit_inv, ?_⟩
-        have hIco : Finset.Ico (nw - 1 - 0) nw = {nw - 1} := by
-          ext w; simp only [Finset.mem_Ico, Finset.mem_singleton]; omega
-        rw [hIco, Finset.sum_singleton]
-        simp only [Nat.sub_zero, Nat.sub_self, Nat.zero_mul, pow_zero, one_nsmul,
-          wVal, hlast_lt, ↓reduceDIte]
-        congr 1)
-      (by
-        intro i acc hi ⟨hacc, hval⟩
-        dsimp only [step]
-        set wNew := nw - 1 - (1 + i)
-        have hwNew_lt : wNew < nw := by omega
-        have hprev : nw - 1 - i = wNew + 1 := by omega
-        have hnext : nw - 1 - (i + 1) = wNew := by omega
-        obtain ⟨hd_inv, hd_val⟩ := hdblN acc hacc
-        have hw_eq : windowSums[wNew]! = windowSums[wNew] := getElem!_pos windowSums wNew hwNew_lt
-        have hw_inv : inv windowSums[wNew]! := by rw [hw_eq]; exact hws_inv wNew hwNew_lt
-        refine ⟨hadd_inv _ _ hd_inv hw_inv, ?_⟩
-        rw [hadd_val _ _ hd_inv hw_inv, hd_val, hval, hprev, hnext, Finset.smul_sum]
-        have hIco : Finset.Ico wNew nw = insert wNew (Finset.Ico (wNew + 1) nw) := by
-          ext w; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
-        have hnotmem : wNew ∉ Finset.Ico (wNew + 1) nw := by simp
-        rw [hIco, Finset.sum_insert hnotmem, Nat.sub_self, Nat.zero_mul, pow_zero, one_nsmul,
-          add_comm]
-        congr 1
-        · simp only [wVal, hwNew_lt, ↓reduceDIte]
-          congr 1
-        · apply Finset.sum_congr rfl
-          intro w hw
-          simp only [Finset.mem_Ico] at hw
-          rw [← mul_nsmul', ← Nat.pow_add]
-          congr 2
-          have : c + (w - (wNew + 1)) * c = (w - wNew) * c := by
-            have h1 : w - wNew = (w - (wNew + 1)) + 1 := by omega
-            rw [h1, Nat.succ_mul, Nat.add_comm]
-          exact this)
-    obtain ⟨hres, hres_val⟩ := hinv
-    refine ⟨hres, ?_⟩
-    rw [hres_val, Nat.sub_self, Nat.Ico_zero_eq_range]
+  refine of_triple (Q := fun res =>
+    ∃ (hres : inv res),
+      toG res hres = ∑ w ∈ Finset.range windowSums.size,
+        if hw : w < windowSums.size then (2 ^ (w * c)) • toG windowSums[w] (hws_inv w hw) else 0) ?_
+  vcgen [hdblN] invariants
+    · fun pref _suff acc =>
+        ∃ h : inv acc,
+          toG acc h = ∑ w ∈ Finset.Ico (windowSums.size - 1 - pref.length) windowSums.size,
+            (2 ^ ((w - (windowSums.size - 1 - pref.length)) * c)) • wVal w
+  · exact hinf_inv
+  · rename_i hnw _
+    have hnw0 : windowSums.size = 0 := by simpa using hnw
+    simp [hinf_val, hnw0]
+  · rename_i hnw
+    have hnw_pos : 0 < windowSums.size := by
+      have : windowSums.size ≠ 0 := by simpa using hnw
+      omega
+    have hlast_lt : windowSums.size - 1 < windowSums.size := by omega
+    rw [getElem!_pos windowSums (windowSums.size - 1) hlast_lt]
+    exact hws_inv (windowSums.size - 1) hlast_lt
+  · rename_i hnw _
+    have hnw_pos : 0 < windowSums.size := by
+      have : windowSums.size ≠ 0 := by simpa using hnw
+      omega
+    have hlast_lt : windowSums.size - 1 < windowSums.size := by omega
+    have hIco : Finset.Ico (windowSums.size - 1) windowSums.size = {windowSums.size - 1} := by
+      ext w; simp only [Finset.mem_Ico, Finset.mem_singleton]; omega
+    simp only [List.length_nil, Nat.sub_zero]
+    rw [hIco, Finset.sum_singleton]
+    simp only [Nat.sub_self, Nat.zero_mul, pow_zero, one_nsmul, wVal, hlast_lt, ↓reduceDIte]
+    have hlast_eq : windowSums[windowSums.size - 1]! = windowSums[windowSums.size - 1] :=
+      getElem!_pos windowSums (windowSums.size - 1) hlast_lt
+    simp only [hlast_eq]
+  · rename_i _ acc hinv; exact hinv.1
+  · rename_i hnw acc hinv _
+    obtain ⟨_, hval⟩ := hinv
+    have hnw_pos : 0 < windowSums.size := by
+      have : windowSums.size ≠ 0 := by simpa using hnw
+      omega
+    rw [hval, range_lo_hi_toList_length]
+    have hzero : windowSums.size - 1 - (windowSums.size - 1) = 0 := Nat.sub_self _
+    rw [hzero, Nat.Ico_zero_eq_range]
     apply Finset.sum_congr rfl
     intro w hw
-    have hw_nw : w < nw := Finset.mem_range.mp hw
-    have hw_lt : w < windowSums.size := hw_nw
-    simp only [Nat.sub_zero, wVal, hw_nw, hw_lt, ↓reduceDIte]
+    have hw_lt : w < windowSums.size := Finset.mem_range.mp hw
+    simp only [Nat.sub_zero, wVal, hw_lt, ↓reduceDIte]
+  · rename_i hnw pref k suff hsplit acc hinv accD haccD
+    obtain ⟨_, hval⟩ := hinv
+    obtain ⟨hd, hdv⟩ := haccD
+    obtain ⟨hk_eq, hk_lt⟩ := range_lo_hi_split_elem hsplit
+    set wNew := windowSums.size - 1 - k
+    have hwNew_lt : wNew < windowSums.size := by dsimp only [wNew]; omega
+    have hprev : windowSums.size - 1 - pref.length = wNew + 1 := by dsimp only [wNew]; omega
+    have hnext : windowSums.size - 1 - (pref.length + 1) = wNew := by dsimp only [wNew]; omega
+    have hw_eq : windowSums[wNew]! = windowSums[wNew] := getElem!_pos windowSums wNew hwNew_lt
+    have hw_inv : inv windowSums[wNew]! := by rw [hw_eq]; exact hws_inv wNew hwNew_lt
+    refine ⟨hadd_inv _ _ hd hw_inv, ?_⟩
+    simp only [List.length_append, List.length_singleton, hnext]
+    rw [hadd_val _ _ hd hw_inv, hdv, hval, hprev, Finset.smul_sum]
+    have hIco : Finset.Ico wNew windowSums.size = insert wNew (Finset.Ico (wNew + 1) windowSums.size) := by
+      ext j; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
+    have hnotmem : wNew ∉ Finset.Ico (wNew + 1) windowSums.size := by simp
+    rw [hIco, Finset.sum_insert hnotmem, Nat.sub_self, Nat.zero_mul, pow_zero, one_nsmul,
+      add_comm]
+    congr 1
+    · simp only [wVal, hwNew_lt, ↓reduceDIte]; congr 1
+    · apply Finset.sum_congr rfl
+      intro j hj
+      simp only [Finset.mem_Ico] at hj
+      rw [← mul_nsmul', ← Nat.pow_add]
+      congr 2
+      have h1 : j - wNew = (j - (wNew + 1)) + 1 := by omega
+      rw [h1, Nat.succ_mul, Nat.add_comm]
+  · rename_i hnw pref k suff hsplit acc hinv
+    exact hinv.1
 
 /-- Signed-digit bucket sum equals the direct window signed-digit linear combination. -/
 theorem bucket_sum_eq_window_sum {G : Type} [AddCommGroup G]
@@ -1667,107 +1190,79 @@ theorem packPar_partition_spec {C : Type}
     set kMax := min numChunks n
     have hkMax_pos : 0 < kMax := by omega
     set step := (n + kMax - 1) / kMax
-    have hstep_pos : 0 < step := by
-      have hge : kMax ≤ n + kMax - 1 := by omega
-      exact Nat.div_pos hge hkMax_pos
+    have hstep_pos : 0 < step := Nat.div_pos (by omega) hkMax_pos
     have hcover : n ≤ kMax * step := by
       have hdiv : kMax * step + (n + kMax - 1) % kMax = n + kMax - 1 :=
         Nat.div_add_mod (n + kMax - 1) kMax
       have hmod : (n + kMax - 1) % kMax < kMax := Nat.mod_lt _ hkMax_pos
       omega
-    let pushStep : Nat → Array (Task C) → Array (Task C) := fun k tasks =>
-      let lo := k * step
-      if lo < n then
-        let hi := min (lo + step) n
-        tasks.push (Task.spawn fun _ => mkChunk lo hi)
-      else tasks
-    have hloop :
-        (Id.run do
-          let mut tasks : Array (Task C) := Array.mkEmpty kMax
-          for k in [:kMax] do
-            let lo := k * step
-            if lo < n then
-              let hi := min (lo + step) n
-              tasks := tasks.push (Task.spawn fun _ => mkChunk lo hi)
-          return tasks.map Task.get) =
-        ((List.range kMax).foldl (fun tasks k => pushStep k tasks) (Array.mkEmpty kMax)).map Task.get := by
-      have hfun :
-          (fun k (tasks : Array (Task C)) =>
-            let lo := k * step
-            if lo < n then
-              let hi := min (lo + step) n
-              (pure (ForInStep.yield (tasks.push (Task.spawn fun _ => mkChunk lo hi))) :
-                Id (ForInStep (Array (Task C))))
-            else pure (ForInStep.yield tasks)) =
-          (fun k tasks => (pure (ForInStep.yield (pushStep k tasks)) : Id (ForInStep (Array (Task C))))) := by
-        funext k tasks; dsimp only [pushStep]; split_ifs <;> rfl
-      change (forIn (m := Id) [:kMax] (Array.mkEmpty kMax) fun k tasks =>
-        let lo := k * step
-        if lo < n then
-          let hi := min (lo + step) n
-          pure (ForInStep.yield (tasks.push (Task.spawn fun _ => mkChunk lo hi)))
-        else pure (ForInStep.yield tasks)).map Task.get = _
-      rw [hfun, forIn_range_yield]
-    rw [hloop]
-    have hinv := foldl_range_inv kMax (Array.mkEmpty kMax) pushStep
-      (fun k tasks =>
-        min (k * step) n = min (tasks.size * step) n ∧
-        (tasks.size * step ≤ n ∨ (tasks.size - 1) * step < n) ∧
-        ∀ t (ht : t < tasks.size),
-          t * step < n ∧
-          P (t * step) (min ((t + 1) * step) n) tasks[t].get)
-      ⟨by simp, Or.inl (by simp), fun t ht => by simp at ht⟩
-      (by
-        intro k tasks hk ⟨hmin, hszB, hget⟩
-        dsimp only [pushStep]
-        by_cases hlt : k * step < n
-        · simp only [hlt, ↓reduceIte]
-          have hsz_eq : tasks.size = k := by
-            have h1 : min (k * step) n = k * step := Nat.min_eq_left (Nat.le_of_lt hlt)
-            rw [h1] at hmin
-            have hts : tasks.size * step = k * step := by
-              by_cases hle : tasks.size * step ≤ n
-              · rw [Nat.min_eq_left hle] at hmin; exact hmin.symm
-              · rw [Nat.min_eq_right (Nat.le_of_not_ge hle)] at hmin; omega
-            exact Nat.eq_of_mul_eq_mul_right hstep_pos hts
-          refine ⟨by simp [hsz_eq], ?_, ?_⟩
-          · right; simp [hsz_eq, hlt]
-          · intro t ht
-            simp only [Array.size_push] at ht
-            by_cases htk : t < tasks.size
-            · rw [Array.getElem_push_lt htk]
-              exact hget t htk
-            · have ht_eq : t = tasks.size := by omega
-              subst ht_eq
-              rw [Array.getElem_push_eq, task_get_spawn, hsz_eq]
-              have hsucc : k * step + step = (k + 1) * step := by ring
-              rw [hsucc]
-              refine ⟨hlt, hmk (k * step) (min ((k + 1) * step) n) ?_ (Nat.min_le_right _ _)⟩
-              have : k * step < (k + 1) * step := by nlinarith
-              exact lt_min this hlt
-        · simp only [hlt, ↓reduceIte]
-          have hmin' : min ((k + 1) * step) n = n := by
-            apply Nat.min_eq_right
-            have : k * step ≤ (k + 1) * step := by nlinarith
-            omega
-          have hmink : min (k * step) n = n := Nat.min_eq_right (Nat.le_of_not_lt hlt)
-          rw [hmink] at hmin
-          exact ⟨by rw [hmin', ← hmin], hszB, hget⟩)
-    obtain ⟨hmin_end, _, hget_end⟩ := hinv
-    set tasks := (List.range kMax).foldl (fun tasks k => pushStep k tasks) (Array.mkEmpty kMax)
-    have hcov_end : min (tasks.size * step) n = n := by
-      rw [← hmin_end, Nat.min_eq_right hcover]
-    refine ⟨fun t => min (t * step) n, by simp, by simp [hcov_end], ?_⟩
-    intro t ht
-    rw [Array.size_map] at ht
-    obtain ⟨htlt, hP⟩ := hget_end t ht
-    rw [Array.getElem_map]
-    dsimp only
-    have hlo : min (t * step) n = t * step := Nat.min_eq_left (Nat.le_of_lt htlt)
-    rw [hlo]
-    refine ⟨?_, hP⟩
-    have : t * step < (t + 1) * step := by nlinarith
-    exact lt_min this htlt
+    refine of_triple (Q := fun (chunks : Array C) =>
+      ∃ bounds : Nat → Nat,
+        bounds 0 = 0 ∧
+        bounds chunks.size = n ∧
+        ∀ t (ht : t < chunks.size),
+          bounds t < bounds (t + 1) ∧ P (bounds t) (bounds (t + 1)) chunks[t]) ?_
+    vcgen invariants
+      · fun pref _suff tasks =>
+          min (pref.length * step) n = min (tasks.size * step) n ∧
+          (tasks.size * step ≤ n ∨ (tasks.size - 1) * step < n) ∧
+          ∀ t (ht : t < tasks.size),
+            t * step < n ∧
+            P (t * step) (min ((t + 1) * step) n) tasks[t].get
+    · simp
+    · left; simp
+    · rename_i hlt; simp at hlt
+    · rename_i hlt; simp at hlt
+    · rename_i tasks hinv
+      obtain ⟨hmin, _, hget⟩ := hinv
+      rw [range_toList_length] at hmin
+      have hcov_end : min (tasks.size * step) n = n := by
+        rw [← hmin, Nat.min_eq_right hcover]
+      refine ⟨fun t => min (t * step) n, by simp, by simp [hcov_end], ?_⟩
+      intro t ht
+      rw [Array.size_map] at ht
+      obtain ⟨htlt, hP⟩ := hget t ht
+      rw [Array.getElem_map]
+      dsimp only
+      rw [Nat.min_eq_left (Nat.le_of_lt htlt)]
+      exact ⟨lt_min (by nlinarith) htlt, hP⟩
+    · rename_i pref k suff hsplit tasks hinv hlt
+      obtain ⟨hmin, hszB, hget⟩ := hinv
+      obtain ⟨hk_eq, _⟩ := range_split_elem hsplit
+      have hlt' : pref.length * step < n := by simpa [hk_eq] using hlt
+      have hsz_eq : tasks.size = pref.length := by
+        have h1 : min (pref.length * step) n = pref.length * step :=
+          Nat.min_eq_left (Nat.le_of_lt hlt')
+        rw [h1] at hmin
+        have hts : tasks.size * step = pref.length * step := by
+          by_cases hle : tasks.size * step ≤ n
+          · rw [Nat.min_eq_left hle] at hmin; exact hmin.symm
+          · rw [Nat.min_eq_right (Nat.le_of_not_ge hle)] at hmin; omega
+        exact Nat.eq_of_mul_eq_mul_right hstep_pos hts
+      simp only [List.length_append, List.length_singleton]
+      refine ⟨by simp [hsz_eq], Or.inr (by simp [hsz_eq, hlt']), ?_⟩
+      intro t ht
+      simp only [Array.size_push] at ht
+      by_cases htk : t < tasks.size
+      · rw [Array.getElem_push_lt htk]; exact hget t htk
+      · have ht_eq : t = tasks.size := by omega
+        subst ht_eq
+        rw [Array.getElem_push_eq, task_get_spawn, hsz_eq, hk_eq,
+          show pref.length * step + step = (pref.length + 1) * step by ring]
+        exact ⟨hlt', hmk _ _ (lt_min (by nlinarith) hlt') (Nat.min_le_right _ _)⟩
+    · rename_i pref k suff hsplit tasks hinv hge
+      obtain ⟨hmin, hszB, hget⟩ := hinv
+      obtain ⟨hk_eq, _⟩ := range_split_elem hsplit
+      have hge' : ¬(pref.length * step < n) := by simpa [hk_eq] using hge
+      have hmin' : min ((pref.length + 1) * step) n = n :=
+        Nat.min_eq_right (by
+          have : pref.length * step ≤ (pref.length + 1) * step :=
+            Nat.mul_le_mul_right step (Nat.le_succ _)
+          omega)
+      have hmink : min (pref.length * step) n = n := Nat.min_eq_right (Nat.le_of_not_lt hge')
+      rw [hmink] at hmin
+      simp only [List.length_append, List.length_singleton]
+      exact ⟨by rw [hmin', ← hmin], hszB, hget⟩
 
 private def splitCount (nc s : Nat) : Nat → Nat
   | 0 => 0
@@ -1839,206 +1334,1718 @@ theorem splitSubWindow_spec {C J G : Type} [AddCommGroup G] [Inhabited J]
     intro j hj
     calc j * nc / s ≤ s * nc / s := Nat.div_le_div_right (Nat.mul_le_mul_right nc hj)
       _ = nc := Nat.mul_div_cancel_left nc (by omega)
-  let taskStep : Nat → Nat → Array (Task J) → Array (Task J) := fun w j tasks =>
-    let lo := j * nc / s
-    let hi := (j + 1) * nc / s
-    if lo < hi then tasks.push (Task.spawn fun _ => runWindow (chunks.extract lo hi) w)
-    else tasks
-  let innerTasks : Nat → Array (Task J) → Array (Task J) := fun w tasks0 =>
-    (List.range s).foldl (fun tasks j => taskStep w j tasks) tasks0
-  have hinner_tasks_spec : ∀ w (tasks0 : Array (Task J)),
-      let t1 := innerTasks w tasks0
-      ∃ (hsz : t1.size = tasks0.size + splitCount nc s s),
-        (∀ i (hi : i < tasks0.size), t1[i]'(by omega) = tasks0[i]) ∧
-        ∀ j (hj : j < s) (hact : j * nc / s < (j + 1) * nc / s),
-          have hlt : tasks0.size + splitCount nc s j < t1.size := by
-            have := splitCount_lt_of_act nc s j s hj hact; omega
-          (t1[tasks0.size + splitCount nc s j]'hlt).get =
-            runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w := by
+  have hinner_tasks : ∀ (w : Nat) (tasks0 : Array (Task J)),
+      Std.WP.Triple
+        (forIn (m := Id) [:s] tasks0 fun j t =>
+          if j * nc / s < (j + 1) * nc / s then
+            pure (ForInStep.yield (t.push (Task.spawn fun _ => runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w)))
+          else pure (ForInStep.yield t))
+        True
+        (fun (t1 : Array (Task J)) =>
+          ∃ (hsz : t1.size = tasks0.size + splitCount nc s s),
+            (∀ i (hi : i < tasks0.size), t1[i]'(by omega) = tasks0[i]) ∧
+            ∀ j (hj : j < s) (hact : j * nc / s < (j + 1) * nc / s),
+              (t1[tasks0.size + splitCount nc s j]'(by
+                have := splitCount_lt_of_act nc s j s hj hact; omega)).get =
+                runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w)
+        Std.WP.EStackEnd.mk := by
     intro w tasks0
-    exact foldl_range_inv s tasks0 (taskStep w)
-      (fun k t =>
-        ∃ (hsz : t.size = tasks0.size + splitCount nc s k),
-          (∀ i (hi : i < tasks0.size), t[i]'(by omega) = tasks0[i]) ∧
-          ∀ j (hj : j < k) (hact : j * nc / s < (j + 1) * nc / s),
-            have hlt : tasks0.size + splitCount nc s j < t.size := by
-              have := splitCount_lt_of_act nc s j k hj hact; omega
-            (t[tasks0.size + splitCount nc s j]'hlt).get =
-              runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w)
-      ⟨by simp [splitCount], fun i hi => rfl, fun j hj => by omega⟩
-      (by
-        intro j t hj ⟨htsz, htold, htnew⟩
-        dsimp only [taskStep]
-        by_cases hact : j * nc / s < (j + 1) * nc / s
-        · simp only [hact, ↓reduceIte]
-          have hcnt_succ : splitCount nc s (j + 1) = splitCount nc s j + 1 := by
-            simp [splitCount, hact]
-          refine ⟨by rw [Array.size_push, htsz, hcnt_succ]; omega, ?_, ?_⟩
-          · intro i hi
-            rw [Array.getElem_push_lt (by omega)]
-            exact htold i hi
-          · intro j' hj' hact'
-            by_cases hlt' : j' < j
-            · have hlt_prev : tasks0.size + splitCount nc s j' < t.size := by
-                have := splitCount_lt_of_act nc s j' j hlt' hact'; omega
-              rw [Array.getElem_push_lt hlt_prev]
-              exact htnew j' hlt' hact'
-            · have hj_eq : j' = j := by omega
-              subst hj_eq
-              have heq_idx : tasks0.size + splitCount nc s j' = t.size := htsz.symm
-              simp only [heq_idx, Array.getElem_push_eq, task_get_spawn]
-        · simp only [hact, ↓reduceIte]
-          have hcnt_succ : splitCount nc s (j + 1) = splitCount nc s j := by
-            simp [splitCount, hact]
-          refine ⟨by rw [htsz, hcnt_succ], htold, ?_⟩
-          intro j' hj' hact'
-          by_cases hlt' : j' < j
-          · exact htnew j' hlt' hact'
-          · have hj_eq : j' = j := by omega
-            subst hj_eq; exact absurd hact' hact)
-  let tasksArr : Array (Task J) :=
-    (List.range nw).foldl (fun tasks w => innerTasks w tasks) (Array.mkEmpty (nw * s))
-  have htasks_spec :
-      ∃ (hsz : tasksArr.size = nw * splitCount nc s s),
-        ∀ w (hw : w < nw) j (hj : j < s) (hact : j * nc / s < (j + 1) * nc / s),
-          have hlt : w * splitCount nc s s + splitCount nc s j < tasksArr.size := by
-            have := splitCount_lt_of_act nc s j s hj hact
-            have h1 : (w + 1) * splitCount nc s s ≤ nw * splitCount nc s s :=
-              Nat.mul_le_mul_right _ hw
-            rw [Nat.succ_mul] at h1
-            omega
-          (tasksArr[w * splitCount nc s s + splitCount nc s j]'hlt).get =
-            runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w :=
-    foldl_range_inv nw (Array.mkEmpty (nw * s)) innerTasks
-      (fun k t =>
-        ∃ (hsz : t.size = k * splitCount nc s s),
-          ∀ w (hw : w < k) j (hj : j < s) (hact : j * nc / s < (j + 1) * nc / s),
-            have hlt : w * splitCount nc s s + splitCount nc s j < t.size := by
+    vcgen invariants
+      · fun pref _suff (t : Array (Task J)) =>
+          ∃ (hsz : t.size = tasks0.size + splitCount nc s pref.length),
+            (∀ i (hi : i < tasks0.size), t[i]'(by omega) = tasks0[i]) ∧
+            ∀ j (hj : j < pref.length) (hact : j * nc / s < (j + 1) * nc / s),
+              (t[tasks0.size + splitCount nc s j]'(by
+                have := splitCount_lt_of_act nc s j pref.length hj hact; omega)).get =
+                runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w
+    · simp [splitCount]
+    · rename_i _ hlt _; simp at hlt
+    · rename_i t hinv; obtain ⟨hsz, _, _⟩ := hinv; rw [range_toList_length] at hsz; exact hsz
+    · rename_i t hinv _ _ _; exact hinv.2.1 _ _
+    · rename_i t hinv _ j hj hact
+      obtain ⟨_, _, hnew⟩ := hinv
+      exact hnew j (by simpa [range_toList_length] using hj) hact
+    · rename_i pref j suff hsplit t hinv hact
+      obtain ⟨hsz, hold, hnew⟩ := hinv
+      obtain ⟨hj_eq, _⟩ := range_split_elem hsplit
+      rw [hj_eq] at hact
+      have hcnt_succ : splitCount nc s (pref.length + 1) = splitCount nc s pref.length + 1 := by
+        simp [splitCount, hact]
+      simp only [List.length_append, List.length_singleton]
+      refine ⟨by rw [Array.size_push, hsz, hcnt_succ]; omega, ?_, ?_⟩
+      · intro i hi; rw [Array.getElem_push_lt (by omega)]; exact hold i hi
+      · intro j' hj' hact'
+        by_cases hlt' : j' < pref.length
+        · have hlt_prev : tasks0.size + splitCount nc s j' < t.size := by
+            have := splitCount_lt_of_act nc s j' pref.length hlt' hact'; omega
+          rw [Array.getElem_push_lt hlt_prev]; exact hnew j' hlt' hact'
+        · have hj'_eq : j' = pref.length := by omega
+          subst hj'_eq
+          have heq_idx : tasks0.size + splitCount nc s pref.length = t.size := hsz.symm
+          simp only [heq_idx, Array.getElem_push_eq, task_get_spawn, hj_eq]
+    · rename_i pref j suff hsplit t hinv hact
+      obtain ⟨hsz, hold, hnew⟩ := hinv
+      obtain ⟨hj_eq, _⟩ := range_split_elem hsplit
+      rw [hj_eq] at hact
+      have hcnt_succ : splitCount nc s (pref.length + 1) = splitCount nc s pref.length := by
+        simp [splitCount, hact]
+      simp only [List.length_append, List.length_singleton]
+      refine ⟨by rw [hsz, hcnt_succ], hold, ?_⟩
+      intro j' hj' hact'
+      by_cases hlt' : j' < pref.length
+      · exact hnew j' hlt' hact'
+      · have hj'_eq : j' = pref.length := by omega
+        subst hj'_eq; exact absurd hact' hact
+  have hinner_sum : ∀ (partials : Array J) (idx0 : Nat),
+      Std.WP.Triple
+        (forIn (m := Id) [:s] (idx0, infJ) fun j st =>
+          if j * nc / s < (j + 1) * nc / s then
+            pure (ForInStep.yield (st.1 + 1, addJ st.2 partials[st.1]!))
+          else pure (ForInStep.yield (st.1, st.2)))
+        True
+        (fun r =>
+          r.1 = idx0 + splitCount nc s s ∧
+          ∀ w, w < nw →
+            (∀ j (hj : j < s) (hact : j * nc / s < (j + 1) * nc / s),
+              partials[idx0 + splitCount nc s j]! =
+                runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w) →
+            ∃ h : inv r.2, toG r.2 h = ∑ t ∈ Finset.range chunks.size, chunkSum t w)
+        Std.WP.EStackEnd.mk := by
+    intro partials idx0
+    vcgen invariants
+      · fun pref _suff st =>
+          st.1 = idx0 + splitCount nc s pref.length ∧
+          ∀ w, w < nw →
+            (∀ j (hj : j < s) (hact : j * nc / s < (j + 1) * nc / s),
+              partials[idx0 + splitCount nc s j]! =
+                runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w) →
+            ∃ h : inv st.2, toG st.2 h = ∑ t ∈ Finset.range (pref.length * nc / s), chunkSum t w
+    · simp [splitCount]
+    · exact hinf_inv
+    · simp [hinf_val]
+    · rename_i r1 r2 hinv
+      obtain ⟨hidx, _⟩ := hinv
+      dsimp only at hidx
+      rw [range_toList_length] at hidx; exact hidx
+    · rename_i r1 r2 hinv w hw hpart; exact (hinv.2 w hw hpart).1
+    · rename_i r1 r2 hinv w hw hpart _
+      obtain ⟨_, hval⟩ := hinv.2 w hw hpart
+      dsimp only at hval
+      rw [range_toList_length] at hval
+      have hsnc : s * nc / s = chunks.size := Nat.mul_div_cancel_left nc (by omega)
+      rwa [hsnc] at hval
+    · rename_i pref j suff hsplit r1 r2 hinv hact
+      obtain ⟨hidx, hfn⟩ := hinv
+      dsimp only at hidx hfn
+      obtain ⟨hj_eq, hj_lt⟩ := range_split_elem hsplit
+      rw [hj_eq] at hact
+      have hcnt_succ : splitCount nc s (pref.length + 1) = splitCount nc s pref.length + 1 := by
+        simp [splitCount, hact]
+      simp only [List.length_append, List.length_singleton]
+      refine ⟨by rw [hidx, hcnt_succ]; omega, fun w hw hpart => ?_⟩
+      obtain ⟨hacc, hval⟩ := hfn w hw hpart
+      have hp_eq : partials[r1]! =
+          runWindow (chunks.extract (pref.length * nc / s) ((pref.length + 1) * nc / s)) w := by
+        rw [hidx]; exact hpart pref.length hj_lt hact
+      have hhi_le : (pref.length + 1) * nc / s ≤ chunks.size := hdiv_le_nc (pref.length + 1) hj_lt
+      obtain ⟨hr_inv, hr_val⟩ := hrun w (pref.length * nc / s) ((pref.length + 1) * nc / s) hw hact hhi_le
+      have hp_inv : inv partials[r1]! := by rw [hp_eq]; exact hr_inv
+      refine ⟨hadd_inv r2 _ hacc hp_inv, ?_⟩
+      rw [hadd_val r2 _ hacc hp_inv, hval]
+      have hp_val : toG partials[r1]! hp_inv =
+          ∑ t ∈ Finset.Ico (pref.length * nc / s) ((pref.length + 1) * nc / s), chunkSum t w := by
+        have h1 : toG partials[r1]! hp_inv =
+            toG (runWindow (chunks.extract (pref.length * nc / s) ((pref.length + 1) * nc / s)) w) hr_inv := by
+          congr 1
+        rw [h1, hr_val]
+      rw [hp_val, Finset.sum_range_add_sum_Ico _ (Nat.le_of_lt hact)]
+    · rename_i pref j suff hsplit r1 r2 hinv hact
+      obtain ⟨hidx, hfn⟩ := hinv
+      dsimp only at hidx hfn
+      obtain ⟨hj_eq, _⟩ := range_split_elem hsplit
+      rw [hj_eq] at hact
+      have hcnt_succ : splitCount nc s (pref.length + 1) = splitCount nc s pref.length := by
+        simp [splitCount, hact]
+      have hdiv_eq : (pref.length + 1) * nc / s = pref.length * nc / s := by
+        have hle := hdiv_le pref.length; omega
+      simp only [List.length_append, List.length_singleton]
+      refine ⟨by rw [hidx, hcnt_succ], fun w hw hpart => ?_⟩
+      obtain ⟨hacc, hval⟩ := hfn w hw hpart
+      exact ⟨hacc, hval.trans (by rw [hdiv_eq])⟩
+  dsimp only
+  refine of_triple (Q := fun (res : Array J) =>
+    ∃ (hsz : res.size = nw),
+      ∀ w (hw : w < nw),
+        ∃ (h : inv (res[w]'(hsz ▸ hw))),
+          toG (res[w]'(hsz ▸ hw)) h = ∑ t ∈ Finset.range chunks.size, chunkSum t w) ?_
+  vcgen [hinner_tasks, hinner_sum] invariants
+    · fun pref _suff (t : Array (Task J)) =>
+        ∃ (hsz : t.size = pref.length * splitCount nc s s),
+          ∀ w (hw : w < pref.length) j (hj : j < s) (hact : j * nc / s < (j + 1) * nc / s),
+            (t[w * splitCount nc s s + splitCount nc s j]'(by
               have := splitCount_lt_of_act nc s j s hj hact
-              have h1 : (w + 1) * splitCount nc s s ≤ k * splitCount nc s s :=
+              have h1 : (w + 1) * splitCount nc s s ≤ pref.length * splitCount nc s s :=
                 Nat.mul_le_mul_right _ hw
-              rw [Nat.succ_mul] at h1
-              omega
-            (t[w * splitCount nc s s + splitCount nc s j]'hlt).get =
-              runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w)
-      ⟨by simp, fun w hw => by omega⟩
-      (by
-        intro w t hw ⟨htsz, htget⟩
-        obtain ⟨hsz1, hold1, hnew1⟩ := hinner_tasks_spec w t
-        refine ⟨by rw [hsz1, htsz, Nat.succ_mul], ?_⟩
-        intro w' hw' j hj hact
-        by_cases hlt' : w' < w
-        · dsimp only
-          have hlt_prev : w' * splitCount nc s s + splitCount nc s j < t.size := by
-            have := splitCount_lt_of_act nc s j s hj hact
-            have h1 : (w' + 1) * splitCount nc s s ≤ w * splitCount nc s s :=
-              Nat.mul_le_mul_right _ hlt'
-            rw [Nat.succ_mul] at h1
-            omega
-          rw [hold1 (w' * splitCount nc s s + splitCount nc s j) hlt_prev]
-          exact htget w' hlt' j hj hact
-        · have hw_eq : w' = w := by omega
-          subst hw_eq
-          have heq := hnew1 j hj hact
-          simp only [htsz] at heq
-          exact heq)
-  obtain ⟨htasks_sz, htasks_get⟩ := htasks_spec
-  let partials : Array J := tasksArr.map Task.get
-  have hpartials_get : ∀ w (hw : w < nw) j (hj : j < s) (hact : j * nc / s < (j + 1) * nc / s),
-      partials[w * splitCount nc s s + splitCount nc s j]! =
-        runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w := by
-    intro w hw j hj hact
-    have hlt : w * splitCount nc s s + splitCount nc s j < partials.size := by
-      rw [Array.size_map, htasks_sz]
-      have := splitCount_lt_of_act nc s j s hj hact
-      have h1 : (w + 1) * splitCount nc s s ≤ nw * splitCount nc s s :=
-        Nat.mul_le_mul_right _ hw
-      rw [Nat.succ_mul] at h1
-      omega
-    rw [getElem!_pos partials _ hlt, Array.getElem_map]
-    exact htasks_get w hw j hj hact
-  let sumStep : Nat → Nat × J → Nat × J := fun j st =>
-    let lo := j * nc / s
-    let hi := (j + 1) * nc / s
-    if lo < hi then (st.1 + 1, addJ st.2 partials[st.1]!)
-    else st
-  let innerSum : Nat → Nat × J := fun idx0 =>
-    (List.range s).foldl (fun st j => sumStep j st) (idx0, infJ)
-  have hinner_sum_spec : ∀ w (hw : w < nw),
-      let r := innerSum (w * splitCount nc s s)
-      r.1 = (w + 1) * splitCount nc s s ∧
-      ∃ h : inv r.2, toG r.2 h = ∑ t ∈ Finset.range chunks.size, chunkSum t w := by
+              rw [Nat.succ_mul] at h1; omega)).get =
+              runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w
+    · fun pref _suff st =>
+        ∃ (hsz : st.1.size = pref.length),
+          st.2 = pref.length * splitCount nc s s ∧
+          ∀ w (hw : w < pref.length),
+            ∃ h : inv (st.1[w]'(by omega)),
+              toG (st.1[w]'(by omega)) h = ∑ t ∈ Finset.range chunks.size, chunkSum t w
+  · simp
+  · rename_i _ hlt _ _ _; simp at hlt
+  · simp
+  · simp
+  · rename_i _ _ _ _ _ hlt; simp at hlt
+  · rename_i _ _ _ _ _ hlt _; simp at hlt
+  · rename_i _ _ sums _ hinv; obtain ⟨hsz, _, _⟩ := hinv; rw [range_toList_length] at hsz; exact hsz
+  · rename_i _ _ sums _ hinv _ w hw
+    obtain ⟨_, _, hget⟩ := hinv
+    exact (hget w (by simpa [range_toList_length] using hw)).1
+  · rename_i _ _ sums _ hinv _ w hw _
+    obtain ⟨_, _, hget⟩ := hinv
+    exact (hget w (by simpa [range_toList_length] using hw)).2
+  · rename_i tasks htinv pref k suff hsplit sums idx hinv r1 r2 hr
+    obtain ⟨htsz, htget⟩ := htinv
+    obtain ⟨hsz, hidx, hget⟩ := hinv
+    obtain ⟨hidx', hfn⟩ := hr
+    dsimp only at hsz hidx hget hidx' hfn
+    obtain ⟨_, hk_lt⟩ := range_split_elem hsplit
+    rw [range_toList_length] at htsz
+    have hpart : ∀ j (hj : j < s) (hact : j * nc / s < (j + 1) * nc / s),
+        (tasks.map Task.get)[idx + splitCount nc s j]! =
+          runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) pref.length := by
+      intro j hj hact
+      rw [hidx]
+      have hlt : pref.length * splitCount nc s s + splitCount nc s j < (tasks.map Task.get).size := by
+        rw [Array.size_map, htsz]
+        have := splitCount_lt_of_act nc s j s hj hact
+        have h1 : (pref.length + 1) * splitCount nc s s ≤ nw * splitCount nc s s :=
+          Nat.mul_le_mul_right _ hk_lt
+        rw [Nat.succ_mul] at h1; omega
+      rw [getElem!_pos (tasks.map Task.get) _ hlt, Array.getElem_map]
+      exact htget pref.length (by simpa [range_toList_length] using hk_lt) j hj hact
+    obtain ⟨hr_inv, hr_val⟩ := hfn pref.length hk_lt hpart
+    simp only [List.length_append, List.length_singleton]
+    refine ⟨by rw [Array.size_push, hsz], by rw [hidx', hidx, Nat.succ_mul], ?_⟩
     intro w hw
-    have hinv := foldl_range_inv s (w * splitCount nc s s, infJ) sumStep
-      (fun k st =>
-        st.1 = w * splitCount nc s s + splitCount nc s k ∧
-        ∃ h : inv st.2, toG st.2 h = ∑ t ∈ Finset.range (k * nc / s), chunkSum t w)
-      ⟨by simp [splitCount], ⟨hinf_inv, by simp [hinf_val]⟩⟩
-      (by
-        intro j st hj ⟨hidx, hacc, hacc_val⟩
-        dsimp only [sumStep]
-        by_cases hact : j * nc / s < (j + 1) * nc / s
-        · simp only [hact, ↓reduceIte]
-          have hcnt_succ : splitCount nc s (j + 1) = splitCount nc s j + 1 := by
-            conv_lhs => unfold splitCount
-            simp only [hact, ↓reduceIte]
-          have hp_eq : partials[st.1]! =
-              runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w := by
-            rw [hidx]; exact hpartials_get w hw j hj hact
-          have hhi_le : (j + 1) * nc / s ≤ chunks.size := hdiv_le_nc (j + 1) hj
-          obtain ⟨hr_inv, hr_val⟩ := hrun w (j * nc / s) ((j + 1) * nc / s) hw hact hhi_le
-          have hp_inv : inv partials[st.1]! := by rw [hp_eq]; exact hr_inv
-          refine ⟨by rw [hidx, hcnt_succ]; omega, hadd_inv st.2 _ hacc hp_inv, ?_⟩
-          rw [hadd_val st.2 _ hacc hp_inv, hacc_val]
-          have hp_val : toG partials[st.1]! hp_inv =
-              ∑ t ∈ Finset.Ico (j * nc / s) ((j + 1) * nc / s), chunkSum t w := by
-            have h1 : toG partials[st.1]! hp_inv =
-                toG (runWindow (chunks.extract (j * nc / s) ((j + 1) * nc / s)) w) hr_inv := by
-              congr 1
-            rw [h1, hr_val]
-          rw [hp_val, Finset.sum_range_add_sum_Ico _ (Nat.le_of_lt hact)]
-        · simp only [hact, ↓reduceIte]
-          have hcnt_succ : splitCount nc s (j + 1) = splitCount nc s j := by
-            conv_lhs => unfold splitCount
-            simp only [hact, ↓reduceIte]
-          have hdiv_eq : (j + 1) * nc / s = j * nc / s := by
-            have hle := hdiv_le j; omega
-          refine ⟨by rw [hidx, hcnt_succ], hacc, ?_⟩
-          exact hacc_val.trans (by rw [hdiv_eq]))
-    obtain ⟨hidx, hres_inv, hres_val⟩ := hinv
-    have hsnc : s * nc / s = chunks.size := Nat.mul_div_cancel_left nc (by omega)
-    refine ⟨by rw [hidx, Nat.succ_mul], hres_inv, ?_⟩
-    rwa [hsnc] at hres_val
-  let outerSumStep : Nat → Array J × Nat → Array J × Nat := fun _ st =>
-    let r := innerSum st.2
-    (st.1.push r.2, r.1)
-  have houter_tasks_eq :
-      (Id.run do
-        let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+    by_cases hlt : w < pref.length
+    · obtain ⟨hw_inv, hw_val⟩ := hget w hlt
+      have heq : (sums.push r2)[w]'(by rw [Array.size_push, hsz]; omega) =
+          sums[w]'(by omega) := Array.getElem_push_lt (by omega)
+      refine ⟨by rw [heq]; exact hw_inv, ?_⟩
+      simpa only [heq] using hw_val
+    · have hwk : w = pref.length := by omega
+      subst hwk
+      have heq : (sums.push r2)[pref.length]'(by rw [Array.size_push, hsz]; omega) = r2 := by
+        simp only [← hsz, Array.getElem_push_eq]
+      refine ⟨by rw [heq]; exact hr_inv, ?_⟩
+      simpa only [heq] using hr_val
+  · rename_i pref w suff hsplit t htinv t1 ht1
+    obtain ⟨htsz, htget⟩ := htinv
+    obtain ⟨hsz1, hold1, hnew1⟩ := ht1
+    obtain ⟨hw_eq, _⟩ := range_split_elem hsplit
+    simp only [List.length_append, List.length_singleton]
+    refine ⟨by rw [hsz1, htsz, Nat.succ_mul], ?_⟩
+    intro w' hw' j hj hact
+    by_cases hlt' : w' < pref.length
+    · have hlt_prev : w' * splitCount nc s s + splitCount nc s j < t.size := by
+        have := splitCount_lt_of_act nc s j s hj hact
+        have h1 : (w' + 1) * splitCount nc s s ≤ pref.length * splitCount nc s s :=
+          Nat.mul_le_mul_right _ hlt'
+        rw [Nat.succ_mul] at h1; omega
+      rw [hold1 (w' * splitCount nc s s + splitCount nc s j) hlt_prev]
+      exact htget w' hlt' j hj hact
+    · have hw'_eq : w' = pref.length := by omega
+      subst hw'_eq
+      have heq := hnew1 j hj hact
+      simp only [htsz, hw_eq] at heq
+      exact heq
+
+private theorem seqWindowArray_spec {J : Type} (nw : Nat) (mkWin : Nat → J) :
+    let sums : Array J := Id.run do
+      let mut sums : Array J := Array.mkEmpty nw
+      for w in [:nw] do
+        sums := sums.push (mkWin w)
+      return sums
+    ∃ (hsz : sums.size = nw), ∀ w (hw : w < nw), sums[w]'(hsz ▸ hw) = mkWin w := by
+  dsimp only
+  refine of_triple (Q := fun (sums : Array J) =>
+    ∃ (hsz : sums.size = nw), ∀ w (hw : w < nw), sums[w]'(hsz ▸ hw) = mkWin w) ?_
+  vcgen invariants
+    · fun pref _suff sums =>
+        ∃ hsz : sums.size = pref.length, ∀ w (hw : w < pref.length), sums[w]'(hsz ▸ hw) = mkWin w
+  · simp
+  · rename_i hlt; simp at hlt
+  · rename_i sums hinv; obtain ⟨hsz, _⟩ := hinv; rw [range_toList_length] at hsz; exact hsz
+  · rename_i sums hinv _ w hw; obtain ⟨_, hget⟩ := hinv; exact hget w (by simpa [range_toList_length] using hw)
+  · rename_i pref w suff hsplit sums hinv
+    obtain ⟨hsz, hget⟩ := hinv
+    obtain ⟨hw_eq, _⟩ := range_split_elem hsplit
+    simp only [List.length_append, List.length_singleton]
+    refine ⟨by simp [hsz], ?_⟩
+    intro j hj
+    by_cases hlt : j < pref.length
+    · rw [Array.getElem_push_lt (hsz ▸ hlt)]; exact hget j hlt
+    · have hjeq : j = pref.length := by omega
+      subst hjeq
+      simp [Array.getElem_push, hsz, hw_eq]
+
+private theorem parWindowArray_spec {J : Type} (nw : Nat) (mkWin : Nat → J) :
+    let sums : Array J := Id.run do
+      let mut tasks : Array (Task J) := Array.mkEmpty nw
+      for w in [:nw] do
+        tasks := tasks.push (Task.spawn fun _ => mkWin w)
+      return tasks.map Task.get
+    ∃ (hsz : sums.size = nw), ∀ w (hw : w < nw), sums[w]'(hsz ▸ hw) = mkWin w := by
+  dsimp only
+  refine of_triple (Q := fun (sums : Array J) =>
+    ∃ (hsz : sums.size = nw), ∀ w (hw : w < nw), sums[w]'(hsz ▸ hw) = mkWin w) ?_
+  vcgen invariants
+    · fun pref _suff tasks =>
+        ∃ hsz : tasks.size = pref.length,
+          ∀ w (hw : w < pref.length), (tasks[w]'(hsz ▸ hw)).get = mkWin w
+  · simp
+  · rename_i hlt; simp at hlt
+  · rename_i tasks hinv; obtain ⟨hsz, _⟩ := hinv; rw [Array.size_map, hsz, range_toList_length]
+  · rename_i tasks hinv _ w hw
+    obtain ⟨_, hget⟩ := hinv
+    rw [Array.getElem_map]
+    exact hget w (by simpa [range_toList_length] using hw)
+  · rename_i pref w suff hsplit tasks hinv
+    obtain ⟨hsz, hget⟩ := hinv
+    obtain ⟨hw_eq, _⟩ := range_split_elem hsplit
+    simp only [List.length_append, List.length_singleton]
+    refine ⟨by simp [hsz], ?_⟩
+    intro j hj
+    by_cases hlt : j < pref.length
+    · rw [Array.getElem_push_lt (hsz ▸ hlt)]; exact hget j hlt
+    · have hjeq : j = pref.length := by omega
+      subst hjeq
+      simp [Array.getElem_push, hsz, hw_eq, task_get_spawn]
+
+end GenericMSMLoops
+
+
+/-! ## Section 4: Proof-side `FlatMSMModel` (unified Pippenger MSM & Pedersen verification) -/
+
+section FlatMSMModelSection
+
+open Lurk.MSM
+
+private theorem ugetU64LE_ofNat_zero_add (ba : ByteArray) (i : Nat) (h1 h2) :
+    ugetU64LE ba (USize.ofNat ((0 + i) * 64)) h1 h2 =
+    ugetU64LE ba (USize.ofNat (i * 64))
+      (by simpa only [Nat.zero_add] using h1) (by simpa only [Nat.zero_add] using h2) := by
+  have h : ∀ (m : Nat) (hm : m = i) (h1' h2'),
+      ugetU64LE ba (USize.ofNat (m * 64)) h1' h2' =
+      ugetU64LE ba (USize.ofNat (i * 64)) (hm ▸ h1') (hm ▸ h2') := by
+    rintro m rfl _ _; rfl
+  exact h (0 + i) (Nat.zero_add i) h1 h2
+
+private theorem ugetU64LE_ofNat_zero_add_off (ba : ByteArray) (i : Nat) (k : USize) (h1 h2) :
+    ugetU64LE ba (USize.ofNat ((0 + i) * 64) + k) h1 h2 =
+    ugetU64LE ba (USize.ofNat (i * 64) + k)
+      (by simpa only [Nat.zero_add] using h1) (by simpa only [Nat.zero_add] using h2) := by
+  have h : ∀ (m : Nat) (hm : m = i) (h1' h2'),
+      ugetU64LE ba (USize.ofNat (m * 64) + k) h1' h2' =
+      ugetU64LE ba (USize.ofNat (i * 64) + k) (hm ▸ h1') (hm ▸ h2') := by
+    rintro m rfl _ _; rfl
+  exact h (0 + i) (Nat.zero_add i) h1 h2
+
+/-- Unified inner byte-buffer bucket-accumulation loop shared between `accumChunk*` (`baseStart = 0`)
+and `accumPrepackedChunk*` (`baseStart = chunk.baseStart`). -/
+def accumBytesLoop {X : Type}
+    (addMixed : X → UInt64 → UInt64 → UInt64 → UInt64 →
+      UInt64 → UInt64 → UInt64 → UInt64 → Bool → X)
+    (buckets : Array X) (baseBytes scalarBytes : ByteArray)
+    (baseStart len c w limbIdx : Nat) (bitOff : UInt64) (spans : Bool)
+    (hiShift mask half full : UInt64) : Array X := Id.run do
+  let mut bkts := buckets
+  if hBound : (baseStart + len) * 64 ≤ baseBytes.size ∧ len * 32 ≤ scalarBytes.size ∧
+      (baseStart + len) * 64 < USize.size then
+    for hi : i in [:len] do
+      let hiLt : i < len := hi.2.1
+      let sOffN := i * 32
+      let bOffN := (baseStart + i) * 64
+      have hsUS : sOffN + 32 < USize.size := by omega
+      have hbUS : bOffN + 64 < USize.size := by omega
+      let sOff : USize := USize.ofNat sOffN
+      have hsOff : sOff.toNat = sOffN := USize.toNat_ofNat_of_lt (by omega)
+      have hsOff8 : (sOff + 8).toNat = sOffN + 8 := by simpa [hsOff] using usize_add_toNat (off := sOff) (k := 8) (by omega)
+      have hsOff16 : (sOff + 16).toNat = sOffN + 16 := by simpa [hsOff] using usize_add_toNat (off := sOff) (k := 16) (by omega)
+      have hsOff24 : (sOff + 24).toNat = sOffN + 24 := by simpa [hsOff] using usize_add_toNat (off := sOff) (k := 24) (by omega)
+      let s0 := ugetU64LE scalarBytes sOff (by omega) (by omega)
+      let s1 := ugetU64LE scalarBytes (sOff + 8) (by omega) (by omega)
+      let s2 := ugetU64LE scalarBytes (sOff + 16) (by omega) (by omega)
+      let s3 := ugetU64LE scalarBytes (sOff + 24) (by omega) (by omega)
+      let raw := extractWindowPre s0 s1 s2 s3 limbIdx bitOff spans hiShift mask
+      let carry := carryIntoWindow4 s0 s1 s2 s3 c half w
+      let val := raw + carry
+      let isNeg := val > half
+      let mag := if isNeg then full - val else val
+      if mag != 0 then
+        let bOff : USize := USize.ofNat bOffN
+        have hbOff : bOff.toNat = bOffN := USize.toNat_ofNat_of_lt (by omega)
+        have hbOff8 : (bOff + 8).toNat = bOffN + 8 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 8) (by omega)
+        have hbOff16 : (bOff + 16).toNat = bOffN + 16 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 16) (by omega)
+        have hbOff24 : (bOff + 24).toNat = bOffN + 24 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 24) (by omega)
+        have hbOff32 : (bOff + 32).toNat = bOffN + 32 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 32) (by omega)
+        have hbOff40 : (bOff + 40).toNat = bOffN + 40 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 40) (by omega)
+        have hbOff48 : (bOff + 48).toNat = bOffN + 48 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 48) (by omega)
+        have hbOff56 : (bOff + 56).toNat = bOffN + 56 := by simpa [hbOff] using usize_add_toNat (off := bOff) (k := 56) (by omega)
+        let qx0 := ugetU64LE baseBytes bOff (by omega) (by omega)
+        let qx1 := ugetU64LE baseBytes (bOff + 8) (by omega) (by omega)
+        let qx2 := ugetU64LE baseBytes (bOff + 16) (by omega) (by omega)
+        let qx3 := ugetU64LE baseBytes (bOff + 24) (by omega) (by omega)
+        let qy0 := ugetU64LE baseBytes (bOff + 32) (by omega) (by omega)
+        let qy1 := ugetU64LE baseBytes (bOff + 40) (by omega) (by omega)
+        let qy2 := ugetU64LE baseBytes (bOff + 48) (by omega) (by omega)
+        let qy3 := ugetU64LE baseBytes (bOff + 56) (by omega) (by omega)
+        if (qx0 ||| qx1 ||| qx2 ||| qx3 ||| qy0 ||| qy1 ||| qy2 ||| qy3) != 0 then
+          let idx := (mag - 1).toNat
+          bkts := bkts.modify idx fun cur =>
+            addMixed cur qx0 qx1 qx2 qx3 qy0 qy1 qy2 qy3 isNeg
+  return bkts
+
+/-- Proof-side abstraction of Pippenger MSM and Pedersen commitment operations extending
+`FlatXYZZModel`, proving all MSM and Pedersen theorems once for both `Pallas` and `Vesta`. -/
+structure FlatMSMModel (F S A J X G : Type)
+    [FieldModel F] [BEq F] [LawfulBEq F]
+    [FieldModel S] [BEq S] [LawfulBEq S] [Inhabited S]
+    [Inhabited A] [Inhabited J] [Inhabited X]
+    extends FlatXYZZModel F S A J X where
+  s_modulus_lt : FieldModel.modulus S < 2 ^ 255
+  packChunk : Array A → Array S → Nat → Nat → PackedChunk
+  packChunk_eq : ∀ bases scalars lo hi, packChunk bases scalars lo hi = Id.run do
+    let len := hi - lo
+    let mut bBa := ByteArray.emptyWithCapacity (len * 64)
+    let mut sBa := ByteArray.emptyWithCapacity (len * 32)
+    for idx in [lo:hi] do
+      let p := bases[idx]!
+      if affIsInf p then
+        bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
+      else
+        bBa := pushLimbs4LE (pushLimbs4LE bBa (bridge.val (affX p))) (bridge.val (affY p))
+      sBa := pushLimbs4LE sBa (sToLimbs4 scalars[idx]!)
+    return ⟨bBa, sBa, len⟩
+  packChunksPar : Array A → Array S → Nat → Nat → Array PackedChunk
+  packChunksPar_eq : ∀ bases scalars n numChunks, packChunksPar bases scalars n numChunks =
+    if n < 2048 then #[packChunk bases scalars 0 n]
+    else Id.run do
+      let kMax := min numChunks n
+      let step := (n + kMax - 1) / kMax
+      let mut tasks : Array (Task PackedChunk) := Array.mkEmpty kMax
+      for k in [:kMax] do
+        let lo := k * step
+        if lo < n then
+          let hi := min (lo + step) n
+          tasks := tasks.push (Task.spawn fun _ => packChunk bases scalars lo hi)
+      return tasks.map Task.get
+  packBases : Array A → ByteArray
+  packBases_eq : ∀ bases, packBases bases = Id.run do
+    let n := bases.size
+    let mut bBa := ByteArray.emptyWithCapacity (n * 64)
+    for p in bases do
+      if affIsInf p then
+        bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
+      else
+        bBa := pushLimbs4LE (pushLimbs4LE bBa (bridge.val (affX p))) (bridge.val (affY p))
+    return bBa
+  packScalarsChunk : Array S → Nat → Nat → ScalarChunk
+  packScalarsChunk_eq : ∀ scalars lo hi, packScalarsChunk scalars lo hi = Id.run do
+    let len := hi - lo
+    let mut sBa := ByteArray.emptyWithCapacity (len * 32)
+    for idx in [lo:hi] do
+      sBa := pushLimbs4LE sBa (sToLimbs4 scalars[idx]!)
+    return ⟨sBa, lo, len⟩
+  packScalarsPar : Array S → Nat → Nat → Array ScalarChunk
+  packScalarsPar_eq : ∀ scalars n numChunks, packScalarsPar scalars n numChunks =
+    if n < 2048 then #[packScalarsChunk scalars 0 n]
+    else Id.run do
+      let kMax := min numChunks n
+      let step := (n + kMax - 1) / kMax
+      let mut tasks : Array (Task ScalarChunk) := Array.mkEmpty kMax
+      for k in [:kMax] do
+        let lo := k * step
+        if lo < n then
+          let hi := min (lo + step) n
+          tasks := tasks.push (Task.spawn fun _ => packScalarsChunk scalars lo hi)
+      return tasks.map Task.get
+  accumChunk : Array X → PackedChunk → Nat → Nat → Nat → UInt64 → Bool →
+    UInt64 → UInt64 → UInt64 → UInt64 → Array X
+  accumChunk_eq : ∀ b ch c w li bo sp hs m ha fu,
+    accumChunk b ch c w li bo sp hs m ha fu =
+    accumBytesLoop xyzzAddMixedRaw b ch.baseBytes ch.scalarBytes 0 ch.len c w li bo sp hs m ha fu
+  accumPrepackedChunk : Array X → ByteArray → ScalarChunk → Nat → Nat → Nat → UInt64 → Bool →
+    UInt64 → UInt64 → UInt64 → UInt64 → Array X
+  accumPrepackedChunk_eq : ∀ b bb ch c w li bo sp hs m ha fu,
+    accumPrepackedChunk b bb ch c w li bo sp hs m ha fu =
+    accumBytesLoop xyzzAddMixedRaw b bb ch.scalarBytes ch.baseStart ch.len c w li bo sp hs m ha fu
+  msmWindowChunks : Array PackedChunk → Nat → Nat → J
+  msmWindowChunks_eq : ∀ chunks c w, msmWindowChunks chunks c w = Id.run do
+    let numBuckets := 1 <<< (c - 1)
+    let bitPos := w * c
+    let limbIdx := bitPos / 64
+    let bitOffNat := bitPos % 64
+    let bitOff : UInt64 := bitOffNat.toUInt64
+    let spans : Bool := bitOffNat + c > 64
+    let hiShift : UInt64 := (64 - bitOffNat).toUInt64
+    let mask : UInt64 := (1 <<< c.toUInt64) - 1
+    let half : UInt64 := 1 <<< (c - 1).toUInt64
+    let full : UInt64 := 1 <<< c.toUInt64
+    let mut buckets : Array X := Array.replicate numBuckets xyzzInf
+    for chunk in chunks do
+      buckets := accumChunk buckets chunk c w limbIdx bitOff spans hiShift mask half full
+    let mut running := xyzzInf
+    let mut windowSum := xyzzInf
+    for k in [:numBuckets] do
+      let idx := numBuckets - 1 - k
+      let bkt := buckets[idx]!
+      if !xyzzIsInf bkt then
+        running := xyzzAdd running bkt
+      if !xyzzIsInf running then
+        windowSum := xyzzAdd windowSum running
+    return xyzzToJacobian windowSum
+  msmWindowPrepacked : ByteArray → Array ScalarChunk → Nat → Nat → J
+  msmWindowPrepacked_eq : ∀ baseBytes chunks c w, msmWindowPrepacked baseBytes chunks c w = Id.run do
+    let numBuckets := 1 <<< (c - 1)
+    let bitPos := w * c
+    let limbIdx := bitPos / 64
+    let bitOffNat := bitPos % 64
+    let bitOff : UInt64 := bitOffNat.toUInt64
+    let spans : Bool := bitOffNat + c > 64
+    let hiShift : UInt64 := (64 - bitOffNat).toUInt64
+    let mask : UInt64 := (1 <<< c.toUInt64) - 1
+    let half : UInt64 := 1 <<< (c - 1).toUInt64
+    let full : UInt64 := 1 <<< c.toUInt64
+    let mut buckets : Array X := Array.replicate numBuckets xyzzInf
+    for chunk in chunks do
+      buckets := accumPrepackedChunk buckets baseBytes chunk c w limbIdx bitOff spans hiShift mask half full
+    let mut running := xyzzInf
+    let mut windowSum := xyzzInf
+    for k in [:numBuckets] do
+      let idx := numBuckets - 1 - k
+      let bkt := buckets[idx]!
+      if !xyzzIsInf bkt then
+        running := xyzzAdd running bkt
+      if !xyzzIsInf running then
+        windowSum := xyzzAdd windowSum running
+    return xyzzToJacobian windowSum
+  combineWindows : Array J → Nat → J
+  combineWindows_eq : ∀ windowSums c, combineWindows windowSums c = Id.run do
+    let nw := windowSums.size
+    if nw == 0 then return jacInf
+    let mut acc := windowSums[nw - 1]!
+    for k in [1:nw] do
+      let w := nw - 1 - k
+      for _ in [:c] do
+        acc := jacDouble acc
+      acc := jacAdd acc windowSums[w]!
+    return acc
+  msmNaive : Array A → Array S → J
+  msmNaive_eq : ∀ bases scalars, msmNaive bases scalars = Id.run do
+    let n := min bases.size scalars.size
+    let mut acc := jacInf
+    for i in [:n] do
+      acc := jacAdd acc (affScalarMul bases[i]! scalars[i]!)
+    return acc
+  msmSeqWithWindow : Nat → Array A → Array S → J
+  msmSeqWithWindow_eq : ∀ c bases scalars, msmSeqWithWindow c bases scalars = Id.run do
+    let n := min bases.size scalars.size
+    if n == 0 then return jacInf
+    if n == 1 then return affScalarMul bases[0]! scalars[0]!
+    let c := clampWindowBits c
+    let nw := numWindows c
+    let chunks := #[packChunk bases scalars 0 n]
+    let mut sums : Array J := Array.mkEmpty nw
+    for w in [:nw] do
+      sums := sums.push (msmWindowChunks chunks c w)
+    return combineWindows sums c
+  msmWithWindowSplits : Nat → Nat → Array A → Array S → J
+  msmWithWindowSplits_eq : ∀ c splits bases scalars, msmWithWindowSplits c splits bases scalars = Id.run do
+    let n := min bases.size scalars.size
+    if n == 0 then return jacInf
+    if n == 1 then return affScalarMul bases[0]! scalars[0]!
+    let c := clampWindowBits c
+    let nw := numWindows c
+    let s := if splits ≤ 1 || n < 2048 then 1 else splits
+    let numChunks := max 16 s
+    let chunks := packChunksPar bases scalars n numChunks
+    if s == 1 then
+      let mut tasks : Array (Task J) := Array.mkEmpty nw
+      for w in [:nw] do
+        tasks := tasks.push (Task.spawn fun _ => msmWindowChunks chunks c w)
+      let sums := tasks.map Task.get
+      return combineWindows sums c
+    else
+      let nc := chunks.size
+      let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+      for w in [:nw] do
+        for j in [:s] do
+          let lo := j * nc / s
+          let hi := (j + 1) * nc / s
+          if lo < hi then
+            let sub := chunks.extract lo hi
+            tasks := tasks.push (Task.spawn fun _ => msmWindowChunks sub c w)
+      let partials := tasks.map Task.get
+      let mut sums : Array J := Array.mkEmpty nw
+      let mut idx := 0
+      for _ in [:nw] do
+        let mut acc := jacInf
+        for j in [:s] do
+          let lo := j * nc / s
+          let hi := (j + 1) * nc / s
+          if lo < hi then
+            acc := jacAdd acc partials[idx]!
+            idx := idx + 1
+        sums := sums.push acc
+      return combineWindows sums c
+  msmWithWindow : Nat → Array A → Array S → J
+  msmWithWindow_eq : ∀ c bases scalars, msmWithWindow c bases scalars =
+    let n := min bases.size scalars.size
+    let splits := if n >= 32768 then 3 else 1
+    msmWithWindowSplits c splits bases scalars
+  msm : Array A → Array S → J
+  msm_eq : ∀ bases scalars, msm bases scalars =
+    let n := min bases.size scalars.size
+    let c := optimalWindowBits n
+    if n < 64 then msmSeqWithWindow c bases scalars else msmWithWindow c bases scalars
+  msmPrepacked : ByteArray → Array S → J
+  msmPrepacked_eq : ∀ baseBytes scalars, msmPrepacked baseBytes scalars = Id.run do
+    let n := min (baseBytes.size / 64) scalars.size
+    if n == 0 then return jacInf
+    let c := clampWindowBits (optimalWindowBits n)
+    let nw := numWindows c
+    if n < 64 then
+      let chunks := #[packScalarsChunk scalars 0 n]
+      let mut sums : Array J := Array.mkEmpty nw
+      for w in [:nw] do
+        sums := sums.push (msmWindowPrepacked baseBytes chunks c w)
+      return combineWindows sums c
+    let s := if n >= 32768 then 3 else 1
+    let numChunks := max 16 s
+    let chunks := packScalarsPar scalars n numChunks
+    if s == 1 then
+      let mut tasks : Array (Task J) := Array.mkEmpty nw
+      for w in [:nw] do
+        tasks := tasks.push (Task.spawn fun _ => msmWindowPrepacked baseBytes chunks c w)
+      let sums := tasks.map Task.get
+      return combineWindows sums c
+    else
+      let nc := chunks.size
+      let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+      for w in [:nw] do
+        for j in [:s] do
+          let lo := j * nc / s
+          let hi := (j + 1) * nc / s
+          if lo < hi then
+            let sub := chunks.extract lo hi
+            tasks := tasks.push (Task.spawn fun _ => msmWindowPrepacked baseBytes sub c w)
+      let partials := tasks.map Task.get
+      let mut sums : Array J := Array.mkEmpty nw
+      let mut idx := 0
+      for _ in [:nw] do
+        let mut acc := jacInf
+        for j in [:s] do
+          let lo := j * nc / s
+          let hi := (j + 1) * nc / s
+          if lo < hi then
+            acc := jacAdd acc partials[idx]!
+            idx := idx + 1
+        sums := sums.push acc
+      return combineWindows sums c
+  msmSeqWithWindowChecked : Nat → Array A → Array S → Except String J
+  msmSeqWithWindowChecked_ok : ∀ c bases scalars, scalars.size ≤ bases.size →
+    msmSeqWithWindowChecked c bases scalars = .ok (msmSeqWithWindow c bases scalars)
+  msmWithWindowChecked : Nat → Array A → Array S → Except String J
+  msmWithWindowChecked_ok : ∀ c bases scalars, scalars.size ≤ bases.size →
+    msmWithWindowChecked c bases scalars = .ok (msmWithWindow c bases scalars)
+  msmChecked : Array A → Array S → Except String J
+  msmChecked_ok : ∀ bases scalars, scalars.size ≤ bases.size →
+    msmChecked bases scalars = .ok (msm bases scalars)
+  msmPrepackedChecked : ByteArray → Array S → Except String J
+  msmPrepackedChecked_ok : ∀ baseBytes scalars,
+    baseBytes.size % 64 = 0 → scalars.size ≤ baseBytes.size / 64 →
+    msmPrepackedChecked baseBytes scalars = .ok (msmPrepacked baseBytes scalars)
+  -- Pedersen GeneratorParams & commitments
+  gpGens : G → Array A
+  gpH : G → A
+  gpPackedBases : G → ByteArray
+  commit : G → Array S → J
+  commit_eq : ∀ params vals, commit params vals =
+    if (gpPackedBases params).size == (gpGens params).size * 64 then
+      msmPrepacked (gpPackedBases params) vals
+    else msm (gpGens params) vals
+  commitBlinded : G → Array S → S → J
+  commitBlinded_eq : ∀ params vals r, commitBlinded params vals r =
+    jacAdd (commit params vals) (affScalarMul (gpH params) r)
+  commitAffine : G → Array S → A
+  commitAffine_eq : ∀ params vals, commitAffine params vals = jacToAffine (commit params vals)
+  commitBlindedAffine : G → Array S → S → A
+  commitBlindedAffine_eq : ∀ params vals r, commitBlindedAffine params vals r =
+    jacToAffine (commitBlinded params vals r)
+  commitChecked : G → Array S → Except String J
+  commitChecked_eq_branch : ∀ params vals, vals.size ≤ (gpGens params).size →
+    commitChecked params vals =
+      if (gpPackedBases params).size == (gpGens params).size * 64 then
+        msmPrepackedChecked (gpPackedBases params) vals
+      else msmChecked (gpGens params) vals
+  commitBlindedChecked : G → Array S → S → Except String J
+  commitBlindedChecked_def : ∀ params vals r, commitBlindedChecked params vals r =
+    (commitChecked params vals).map (fun c => jacAdd c (affScalarMul (gpH params) r))
+  commitAffineChecked : G → Array S → Except String A
+  commitAffineChecked_def : ∀ params vals, commitAffineChecked params vals =
+    (commitChecked params vals).map jacToAffine
+  commitBlindedAffineChecked : G → Array S → S → Except String A
+  commitBlindedAffineChecked_def : ∀ params vals r, commitBlindedAffineChecked params vals r =
+    (commitBlindedChecked params vals r).map jacToAffine
+
+namespace FlatMSMModel
+
+variable {F S A J X G : Type}
+  [FieldModel F] [BEq F] [LawfulBEq F]
+  [FieldModel S] [BEq S] [LawfulBEq S] [Inhabited S]
+  [Inhabited A] [Inhabited J] [Inhabited X]
+  (M : FlatMSMModel F S A J X G)
+
+private theorem sToLimbs4_toNat_lt (s : S) : (M.sToLimbs4 s).toNat < 2 ^ 255 := by
+  rw [M.sToLimbs4_toNat]
+  exact lt_trans (FieldModel.toNat_lt s) M.s_modulus_lt
+
+theorem aff_or_limbs_ne_zero_of_isOnCurve {p : A}
+    (hp : M.affIsOnCurve p = true) (hf : M.affIsInf p = false) :
+    (((M.bridge.val (M.affX p)).l0 ||| (M.bridge.val (M.affX p)).l1 |||
+      (M.bridge.val (M.affX p)).l2 ||| (M.bridge.val (M.affX p)).l3 |||
+      (M.bridge.val (M.affY p)).l0 ||| (M.bridge.val (M.affY p)).l1 |||
+      (M.bridge.val (M.affY p)).l2 ||| (M.bridge.val (M.affY p)).l3) != 0) = true := by
+  rw [bne_iff_ne]
+  intro h0
+  have h1 : ∀ a b : UInt64, (a ||| b) = 0 → a = 0 ∧ b = 0 := fun a b h => by
+    have hn : (a ||| b).toNat = 0 := by rw [h]; rfl
+    rw [UInt64.toNat_or] at hn
+    have hb := Nat.or_eq_zero_iff.mp hn
+    exact ⟨UInt64.toNat_inj.mp hb.1, UInt64.toNat_inj.mp hb.2⟩
+  have ⟨h06, hy3⟩ := h1 _ _ h0
+  have ⟨h05, hy2⟩ := h1 _ _ h06
+  have ⟨h04, hy1⟩ := h1 _ _ h05
+  have ⟨h03, hy0⟩ := h1 _ _ h04
+  have ⟨h02, hx3⟩ := h1 _ _ h03
+  have ⟨h01, hx2⟩ := h1 _ _ h02
+  have ⟨hx0, hx1⟩ := h1 _ _ h01
+  have hx : M.affX p = 0 := (M.bridge.limbs4IsZero_val_iff _).mp (by
+    change (((M.bridge.val (M.affX p)).l0 ||| (M.bridge.val (M.affX p)).l1 |||
+      (M.bridge.val (M.affX p)).l2 ||| (M.bridge.val (M.affX p)).l3) == 0) = true
+    simp [hx0, hx1, hx2, hx3])
+  have hy : M.affY p = 0 := (M.bridge.limbs4IsZero_val_iff _).mp (by
+    change (((M.bridge.val (M.affY p)).l0 ||| (M.bridge.val (M.affY p)).l1 |||
+      (M.bridge.val (M.affY p)).l2 ||| (M.bridge.val (M.affY p)).l3) == 0) = true
+    simp [hy0, hy1, hy2, hy3])
+  have heq := ((M.affIsOnCurve_iff p).mp hp).2 hf
+  rw [hx, hy] at heq
+  simp only [mul_zero, zero_add] at heq
+  exact M.b_ne_zero heq.symm
+
+def baseEncodedAt (ba : ByteArray) (off : Nat) (p : A) : Prop :=
+  if M.affIsInf p then
+    ByteArrayHasLimbs4LE ba off Limbs4.zero ∧ ByteArrayHasLimbs4LE ba (off + 32) Limbs4.zero
+  else
+    ByteArrayHasLimbs4LE ba off (M.bridge.val (M.affX p)) ∧
+    ByteArrayHasLimbs4LE ba (off + 32) (M.bridge.val (M.affY p))
+
+def baseBytesMatch (bases : Array A) (lo hi : Nat) (baseBytes : ByteArray) : Prop :=
+  baseBytes.size = (hi - lo) * 64 ∧
+  ∀ i, i < hi - lo → M.baseEncodedAt baseBytes (i * 64) bases[lo + i]!
+
+def scalarBytesMatch (scalars : Array S) (lo hi : Nat) (scalarBytes : ByteArray) : Prop :=
+  scalarBytes.size = (hi - lo) * 32 ∧
+  ∀ i, i < hi - lo → ByteArrayHasLimbs4LE scalarBytes (i * 32) (M.sToLimbs4 scalars[lo + i]!)
+
+def packedChunkMatches (bases : Array A) (scalars : Array S) (lo hi : Nat)
+    (ch : PackedChunk) : Prop :=
+  ch.len = hi - lo ∧ M.baseBytesMatch bases lo hi ch.baseBytes ∧ M.scalarBytesMatch scalars lo hi ch.scalarBytes
+
+def scalarChunkMatches (scalars : Array S) (lo hi : Nat) (ch : ScalarChunk) : Prop :=
+  ch.baseStart = lo ∧ ch.len = hi - lo ∧ M.scalarBytesMatch scalars lo hi ch.scalarBytes
+
+private theorem baseEncodedAt_pushLimbs4LE_old {ba : ByteArray} {off : Nat} {p : A}
+    (h : M.baseEncodedAt ba off p) (v : Limbs4) :
+    M.baseEncodedAt (pushLimbs4LE ba v) off p := by
+  unfold baseEncodedAt at h ⊢
+  cases hp : M.affIsInf p <;> simp only [hp, ↓reduceIte, Bool.false_eq_true] at h ⊢
+  · exact ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old h.1 v,
+      byteArrayHasLimbs4LE_pushLimbs4LE_old h.2 v⟩
+  · exact ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old h.1 v,
+      byteArrayHasLimbs4LE_pushLimbs4LE_old h.2 v⟩
+
+private theorem baseEncodedAt_push_pair (ba : ByteArray) (p : A) :
+    M.baseEncodedAt
+      (if M.affIsInf p then pushLimbs4LE (pushLimbs4LE ba Limbs4.zero) Limbs4.zero
+       else pushLimbs4LE (pushLimbs4LE ba (M.bridge.val (M.affX p))) (M.bridge.val (M.affY p)))
+      ba.size p := by
+  unfold baseEncodedAt
+  cases hinf : M.affIsInf p
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    refine ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old
+      (byteArrayHasLimbs4LE_pushLimbs4LE_self ba _) _, ?_⟩
+    simpa [pushLimbs4LE_size] using byteArrayHasLimbs4LE_pushLimbs4LE_self (pushLimbs4LE ba _) _
+  · simp only [↓reduceIte]
+    refine ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old
+      (byteArrayHasLimbs4LE_pushLimbs4LE_self ba Limbs4.zero) Limbs4.zero, ?_⟩
+    simpa [pushLimbs4LE_size] using
+      byteArrayHasLimbs4LE_pushLimbs4LE_self (pushLimbs4LE ba Limbs4.zero) Limbs4.zero
+
+theorem packChunk_spec (bases : Array A) (scalars : Array S) (lo hi : Nat) :
+    M.packedChunkMatches bases scalars lo hi (M.packChunk bases scalars lo hi) := by
+  rw [M.packChunk_eq]
+  generalize hpush : pushLimbs4LE = pushL
+  refine of_triple (Q := fun ch => M.packedChunkMatches bases scalars lo hi ch) ?_
+  vcgen invariants
+    · fun pref _suff st =>
+        st.1.size = pref.length * 64 ∧
+        (∀ i, i < pref.length → M.baseEncodedAt st.1 (i * 64) bases[lo + i]!) ∧
+        st.2.size = pref.length * 32 ∧
+        (∀ i, i < pref.length → ByteArrayHasLimbs4LE st.2 (i * 32) (M.sToLimbs4 scalars[lo + i]!))
+  · rfl
+  · rename_i hlt; simp at hlt
+  · rfl
+  · rename_i hlt; simp at hlt
+  · rename_i bBa0 sBa0 hinv
+    obtain ⟨hbsz, hbget, hssz, hsget⟩ := hinv
+    dsimp only at hbsz hbget hssz hsget
+    rw [range_lo_hi_toList_length] at hbsz hbget hssz hsget
+    exact ⟨rfl, ⟨hbsz, hbget⟩, ⟨hssz, hsget⟩⟩
+  all_goals
+    rename_i pref idx suff hsplit bBa0 sBa0 hinv hcond
+    obtain ⟨hbsz, hbget, hssz, hsget⟩ := hinv
+    dsimp only [p, bBa, sBa] at hbsz hbget hssz hsget hcond ⊢
+    obtain ⟨hidx_eq, _⟩ := range_lo_hi_split_elem hsplit
+    subst hpush
+    rw [List.length_append, List.length_singleton]
+    refine ⟨by simp only [pushLimbs4LE_size, hbsz]; omega, ?_,
+      by rw [pushLimbs4LE_size, hssz]; omega, ?_⟩
+    · intro i hi'
+      by_cases hlt : i < pref.length
+      · exact M.baseEncodedAt_pushLimbs4LE_old (M.baseEncodedAt_pushLimbs4LE_old (hbget i hlt) _) _
+      · have hik : i = pref.length := by omega
+        subst i
+        have hp := M.baseEncodedAt_push_pair bBa0 bases[lo + pref.length]!
+        rw [hbsz] at hp
+        rw [hidx_eq] at hcond
+        simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hp
+        try rw [hidx_eq]
+        exact hp
+    · intro i hi'
+      by_cases hlt : i < pref.length
+      · exact byteArrayHasLimbs4LE_pushLimbs4LE_old (hsget i hlt) _
+      · have hik : i = pref.length := by omega
+        subst i
+        have hs := byteArrayHasLimbs4LE_pushLimbs4LE_self sBa0 (M.sToLimbs4 scalars[lo + pref.length]!)
+        rw [hssz] at hs
+        rw [hidx_eq]; exact hs
+
+theorem packBases_spec (bases : Array A) :
+    M.baseBytesMatch bases 0 bases.size (M.packBases bases) := by
+  rw [M.packBases_eq]
+  generalize hpush : pushLimbs4LE = pushL
+  refine of_triple (Q := fun bBa => M.baseBytesMatch bases 0 bases.size bBa) ?_
+  vcgen invariants
+    · fun pref _suff bBa =>
+        bBa.size = pref.length * 64 ∧
+        ∀ i, i < pref.length → M.baseEncodedAt bBa (i * 64) bases[i]!
+  · rfl
+  · rename_i hlt; simp at hlt
+  · rename_i bBa0 hinv
+    obtain ⟨hsz, hget⟩ := hinv
+    have hlen : (ForIn.toList bases).length = bases.size := by simp
+    rw [hlen] at hsz hget
+    exact ⟨by simpa using hsz, fun i hi => by simpa using hget i (by simpa using hi)⟩
+  all_goals
+    rename_i pref p suff hsplit bBa0 hinv hcond
+    obtain ⟨hsz, hget⟩ := hinv
+    dsimp only [bBa] at hsz hget hcond ⊢
+    obtain ⟨hlt_arr, hp_eq⟩ := array_split_elem (by simpa using hsplit)
+    have hp_bang : bases[pref.length]! = p := by rw [getElem!_pos bases pref.length hlt_arr, hp_eq]
+    subst hpush
+    rw [List.length_append, List.length_singleton]
+    refine ⟨by simp only [pushLimbs4LE_size, hsz]; omega, ?_⟩
+    intro i hi
+    by_cases hlt : i < pref.length
+    · exact M.baseEncodedAt_pushLimbs4LE_old (M.baseEncodedAt_pushLimbs4LE_old (hget i hlt) _) _
+    · have hik : i = pref.length := by omega
+      subst i
+      have hp := M.baseEncodedAt_push_pair bBa0 p
+      rw [hsz] at hp
+      simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hp
+      rwa [hp_bang]
+
+theorem packBases_size (bases : Array A) : (M.packBases bases).size = bases.size * 64 := by
+  simpa using (M.packBases_spec bases).1
+
+theorem packScalarsChunk_spec (scalars : Array S) (lo hi : Nat) :
+    M.scalarChunkMatches scalars lo hi (M.packScalarsChunk scalars lo hi) := by
+  rw [M.packScalarsChunk_eq]
+  generalize hpush : pushLimbs4LE = pushL
+  refine of_triple (Q := fun ch => M.scalarChunkMatches scalars lo hi ch) ?_
+  vcgen invariants
+    · fun pref _suff sBa =>
+        sBa.size = pref.length * 32 ∧
+        ∀ i, i < pref.length → ByteArrayHasLimbs4LE sBa (i * 32) (M.sToLimbs4 scalars[lo + i]!)
+  · rfl
+  · rename_i hlt; simp at hlt
+  · rename_i sBa0 hinv
+    obtain ⟨hsz, hget⟩ := hinv
+    rw [range_lo_hi_toList_length] at hsz hget
+    exact ⟨rfl, rfl, hsz, hget⟩
+  · rename_i pref idx suff hsplit sBa0 hinv
+    obtain ⟨hsz, hget⟩ := hinv
+    dsimp only [sBa] at hsz hget ⊢
+    obtain ⟨hidx_eq, _⟩ := range_lo_hi_split_elem hsplit
+    subst hpush
+    rw [List.length_append, List.length_singleton]
+    refine ⟨by rw [pushLimbs4LE_size, hsz]; omega, ?_⟩
+    intro i hi'
+    by_cases hlt : i < pref.length
+    · exact byteArrayHasLimbs4LE_pushLimbs4LE_old (hget i hlt) _
+    · have hik : i = pref.length := by omega
+      subst i
+      have hs := byteArrayHasLimbs4LE_pushLimbs4LE_self sBa0 (M.sToLimbs4 scalars[lo + pref.length]!)
+      rw [hsz] at hs
+      rw [hidx_eq]; exact hs
+
+theorem packChunksPar_spec (bases : Array A) (scalars : Array S)
+    (n numChunks : Nat) (hn0 : 0 < n) (hnc : 1 ≤ numChunks) :
+    let chunks := M.packChunksPar bases scalars n numChunks
+    ∃ bounds : Nat → Nat,
+      bounds 0 = 0 ∧
+      bounds chunks.size = n ∧
+      ∀ t (ht : t < chunks.size),
+        bounds t < bounds (t + 1) ∧ M.packedChunkMatches bases scalars (bounds t) (bounds (t + 1)) chunks[t] := by
+  dsimp only
+  rw [M.packChunksPar_eq]
+  exact packPar_partition_spec (M.packChunk bases scalars) (M.packedChunkMatches bases scalars)
+    n numChunks hnc (fun lo hi _ _ => M.packChunk_spec bases scalars lo hi) hn0
+
+theorem packScalarsPar_spec (scalars : Array S)
+    (n numChunks : Nat) (hn0 : 0 < n) (hnc : 1 ≤ numChunks) :
+    let chunks := M.packScalarsPar scalars n numChunks
+    ∃ bounds : Nat → Nat,
+      bounds 0 = 0 ∧
+      bounds chunks.size = n ∧
+      ∀ t (ht : t < chunks.size),
+        bounds t < bounds (t + 1) ∧ M.scalarChunkMatches scalars (bounds t) (bounds (t + 1)) chunks[t] := by
+  dsimp only
+  rw [M.packScalarsPar_eq]
+  exact packPar_partition_spec (M.packScalarsChunk scalars) (M.scalarChunkMatches scalars)
+    n numChunks hnc (fun lo hi _ _ => M.packScalarsChunk_spec scalars lo hi) hn0
+
+private theorem bucket_point_step_spec
+    (buckets : Array X) (c w : Nat) (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
+    (hsz : buckets.size = 1 <<< (c - 1))
+    (hb_inv : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (buckets[j]'(hsz ▸ hj)))
+    (p : A) (hp : M.affIsOnCurve p = true) (s : S) :
+    let sL := M.sToLimbs4 s
+    let raw := extractWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c w
+    let half : UInt64 := 1 <<< (c - 1).toUInt64
+    let full : UInt64 := 1 <<< c.toUInt64
+    let carry := carryIntoWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c half w
+    let val := raw + carry
+    let isNeg := val > half
+    let mag := if isNeg then full - val else val
+    let bkts' : Array X :=
+      if mag != 0 then
+        let qx := if M.affIsInf p then Limbs4.zero else M.bridge.val (M.affX p)
+        let qy := if M.affIsInf p then Limbs4.zero else M.bridge.val (M.affY p)
+        if (qx.l0 ||| qx.l1 ||| qx.l2 ||| qx.l3 ||| qy.l0 ||| qy.l1 ||| qy.l2 ||| qy.l3) != 0 then
+          let idx := (mag - 1).toNat
+          buckets.modify idx fun cur =>
+            M.xyzzAddMixedRaw cur qx.l0 qx.l1 qx.l2 qx.l3 qy.l0 qy.l1 qy.l2 qy.l3 isNeg
+        else buckets
+      else buckets
+    ∃ (hsz' : bkts'.size = 1 <<< (c - 1))
+      (hb_inv' : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (bkts'[j]'(hsz' ▸ hj))),
+      ∀ j (hj : j < 1 <<< (c - 1)),
+        M.xyzzToWeierstrass (bkts'[j]'(hsz' ▸ hj)) (hb_inv' j hj) =
+          M.xyzzToWeierstrass (buckets[j]'(hsz ▸ hj)) (hb_inv j hj) +
+            if (signedWindowDigit sL c w).2 = j + 1 then
+              if (signedWindowDigit sL c w).1 then -(M.affToWeierstrass p hp) else M.affToWeierstrass p hp
+            else 0 := by
+  dsimp only
+  set sL := M.sToLimbs4 s
+  set raw := extractWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c w
+  set half : UInt64 := 1 <<< (c - 1).toUInt64
+  set full : UInt64 := 1 <<< c.toUInt64
+  set carry := carryIntoWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c half w
+  set val := raw + carry
+  set isNeg : Bool := decide (val > half)
+  set mag : UInt64 := if val > half then full - val else val
+  have hdig : signedWindowDigit sL c w = (isNeg, mag.toNat) := by
+    unfold signedWindowDigit
+    change (if val ≤ half then (false, val.toNat) else (true, (full - val).toNat)) = (isNeg, mag.toNat)
+    by_cases hle : val ≤ half
+    · have hgt : ¬(val > half) := fun h =>
+        not_lt_of_ge (UInt64.le_iff_toNat_le.mp hle) (UInt64.lt_iff_toNat_lt.mp h)
+      have hisNeg : isNeg = false := decide_eq_false hgt
+      simp only [hle, hgt, ↓reduceIte, mag, hisNeg]
+    · have hgt : val > half := by
+        apply UInt64.lt_iff_toNat_lt.mpr
+        have hnot : ¬(val.toNat ≤ half.toNat) := fun h => hle (UInt64.le_iff_toNat_le.mpr h)
+        omega
+      have hisNeg : isNeg = true := decide_eq_true hgt
+      simp only [hle, hgt, ↓reduceIte, mag, hisNeg]
+  have hspec := signedWindowDigit_spec sL c w hc2 hc63
+  rw [hdig] at hspec
+  dsimp only at hspec
+  have hnb : 1 <<< (c - 1) = 2 ^ (c - 1) := by rw [Nat.shiftLeft_eq, Nat.one_mul]
+  by_cases hmag0 : mag = 0
+  · have hb : (mag != 0) = false := by simp [hmag0]
+    simp only [hb, Bool.false_eq_true, ↓reduceIte]
+    refine ⟨hsz, hb_inv, ?_⟩
+    intro j hj
+    rw [hdig]
+    have hm0 : mag.toNat = 0 := by rw [hmag0]; rfl
+    have hne : mag.toNat ≠ j + 1 := by omega
+    simp [hne]
+  · have hb : (mag != 0) = true := bne_iff_ne.mpr hmag0
+    have hmag_pos : 0 < mag.toNat := by
+      by_contra h0
+      have h0' : mag.toNat = 0 := by omega
+      exact hmag0 (UInt64.toNat_inj.mp h0')
+    have hsub1 : (mag - 1).toNat = mag.toNat - 1 := by
+      have hle1 : (1 : UInt64) ≤ mag := UInt64.le_iff_toNat_le.mpr hmag_pos
+      rw [UInt64.toNat_sub_of_le _ _ hle1]; rfl
+    have hidx_lt : (mag - 1).toNat < 1 <<< (c - 1) := by rw [hsub1, hnb]; omega
+    cases hpInf : M.affIsInf p
+    · have hor := M.aff_or_limbs_ne_zero_of_isOnCurve hp hpInf
+      simp only [hb, Bool.false_eq_true, ↓reduceIte, hor]
+      have hsz' : (buckets.modify (mag - 1).toNat fun cur =>
+          M.xyzzAddMixedRaw cur
+            (M.bridge.val (M.affX p)).l0 (M.bridge.val (M.affX p)).l1
+            (M.bridge.val (M.affX p)).l2 (M.bridge.val (M.affX p)).l3
+            (M.bridge.val (M.affY p)).l0 (M.bridge.val (M.affY p)).l1
+            (M.bridge.val (M.affY p)).l2 (M.bridge.val (M.affY p)).l3 isNeg).size = 1 <<< (c - 1) := by
+        rw [Array.size_modify, hsz]
+      have hb_inv' : ∀ j (hj : j < 1 <<< (c - 1)),
+          M.xyzzValidP ((buckets.modify (mag - 1).toNat fun cur =>
+            M.xyzzAddMixedRaw cur
+              (M.bridge.val (M.affX p)).l0 (M.bridge.val (M.affX p)).l1
+              (M.bridge.val (M.affX p)).l2 (M.bridge.val (M.affX p)).l3
+              (M.bridge.val (M.affY p)).l0 (M.bridge.val (M.affY p)).l1
+              (M.bridge.val (M.affY p)).l2 (M.bridge.val (M.affY p)).l3 isNeg)[j]'(hsz' ▸ hj)) := by
+        intro j hj
+        rw [Array.getElem_modify]
+        split_ifs
+        · exact M.valid_addMixed (hb_inv j hj) hp hpInf isNeg
+        · exact hb_inv j hj
+      refine ⟨hsz', hb_inv', ?_⟩
+      intro j hj
+      rw [hdig]
+      dsimp only
+      by_cases hjeq : (mag - 1).toNat = j
+      · have hmag_eq : mag.toNat = j + 1 := by omega
+        have heq_get :
+            (buckets.modify (mag - 1).toNat fun cur =>
+              M.xyzzAddMixedRaw cur
+                (M.bridge.val (M.affX p)).l0 (M.bridge.val (M.affX p)).l1
+                (M.bridge.val (M.affX p)).l2 (M.bridge.val (M.affX p)).l3
+                (M.bridge.val (M.affY p)).l0 (M.bridge.val (M.affY p)).l1
+                (M.bridge.val (M.affY p)).l2 (M.bridge.val (M.affY p)).l3 isNeg)[j]'(hsz' ▸ hj) =
+            M.xyzzAddMixedRaw (buckets[j]'(hsz ▸ hj))
+              (M.bridge.val (M.affX p)).l0 (M.bridge.val (M.affX p)).l1
+              (M.bridge.val (M.affX p)).l2 (M.bridge.val (M.affX p)).l3
+              (M.bridge.val (M.affY p)).l0 (M.bridge.val (M.affY p)).l1
+              (M.bridge.val (M.affY p)).l2 (M.bridge.val (M.affY p)).l3 isNeg := by
+          rw [Array.getElem_modify]; simp [hjeq]
+        simp only [heq_get, hmag_eq, ↓reduceIte]
+        exact M.toWeierstrass_addMixed (hb_inv j hj) hp hpInf isNeg
+      · have hmag_ne : mag.toNat ≠ j + 1 := by omega
+        have heq_get :
+            (buckets.modify (mag - 1).toNat fun cur =>
+              M.xyzzAddMixedRaw cur
+                (M.bridge.val (M.affX p)).l0 (M.bridge.val (M.affX p)).l1
+                (M.bridge.val (M.affX p)).l2 (M.bridge.val (M.affX p)).l3
+                (M.bridge.val (M.affY p)).l0 (M.bridge.val (M.affY p)).l1
+                (M.bridge.val (M.affY p)).l2 (M.bridge.val (M.affY p)).l3 isNeg)[j]'(hsz' ▸ hj) =
+            buckets[j]'(hsz ▸ hj) := by
+          rw [Array.getElem_modify]; simp [hjeq]
+        simp only [heq_get, hmag_ne, ↓reduceIte, add_zero]
+    · have hor0 : ((Limbs4.zero.l0 ||| Limbs4.zero.l1 ||| Limbs4.zero.l2 ||| Limbs4.zero.l3 |||
+          Limbs4.zero.l0 ||| Limbs4.zero.l1 ||| Limbs4.zero.l2 ||| Limbs4.zero.l3) != 0) = false := by
+        decide
+      simp only [hb, ↓reduceIte, hor0, Bool.false_eq_true]
+      refine ⟨hsz, hb_inv, ?_⟩
+      intro j hj
+      have hpEq : p = M.affInf := ((M.affIsOnCurve_iff_onCurve p).mp hp).1 hpInf
+      have hp0 : M.affToWeierstrass p hp = 0 := by subst hpEq; exact M.affToWeierstrass_inf
+      simp [hp0]
+
+/-- Unified bucket-accumulation specification covering BOTH `accumChunk` (`baseStart = 0`) and
+`accumPrepackedChunk` (`baseStart = lo`) across both Pasta curves. -/
+theorem accumBytesLoop_spec
+    (buckets : Array X) (baseBytes scalarBytes : ByteArray)
+    (bases : Array A) (scalars : Array S)
+    (baseStart lo hi c w : Nat)
+    (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
+    (hlo_hi : lo ≤ hi) (hhi_b : hi ≤ bases.size)
+    (hb_size : (baseStart + (hi - lo)) * 64 ≤ baseBytes.size)
+    (hs_size : (hi - lo) * 32 ≤ scalarBytes.size)
+    (hUS : (baseStart + (hi - lo)) * 64 < USize.size)
+    (hb_on : ∀ i (hi' : i < bases.size), M.affIsOnCurve bases[i] = true)
+    (hb_enc : ∀ i, i < hi - lo → M.baseEncodedAt baseBytes ((baseStart + i) * 64) bases[lo + i]!)
+    (hs_enc : ∀ i, i < hi - lo → ByteArrayHasLimbs4LE scalarBytes (i * 32) (M.sToLimbs4 scalars[lo + i]!))
+    (hsz : buckets.size = 1 <<< (c - 1))
+    (hb_inv : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (buckets[j]'(hsz ▸ hj))) :
+    let bitPos := w * c
+    let limbIdx := bitPos / 64
+    let bitOffNat := bitPos % 64
+    let bitOff : UInt64 := bitOffNat.toUInt64
+    let spans : Bool := bitOffNat + c > 64
+    let hiShift : UInt64 := (64 - bitOffNat).toUInt64
+    let mask : UInt64 := (1 <<< c.toUInt64) - 1
+    let half : UInt64 := 1 <<< (c - 1).toUInt64
+    let full : UInt64 := 1 <<< c.toUInt64
+    let bkts' := accumBytesLoop M.xyzzAddMixedRaw buckets baseBytes scalarBytes baseStart (hi - lo)
+      c w limbIdx bitOff spans hiShift mask half full
+    ∃ (hsz' : bkts'.size = 1 <<< (c - 1))
+      (hb_inv' : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (bkts'[j]'(hsz' ▸ hj))),
+      ∀ j (hj : j < 1 <<< (c - 1)),
+        M.xyzzToWeierstrass (bkts'[j]'(hsz' ▸ hj)) (hb_inv' j hj) =
+          M.xyzzToWeierstrass (buckets[j]'(hsz ▸ hj)) (hb_inv j hj) +
+            ∑ i ∈ Finset.Ico lo hi,
+              if hi' : i < bases.size then
+                if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).2 = j + 1 then
+                  if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).1 then
+                    -(M.affToWeierstrass bases[i] (hb_on i hi'))
+                  else M.affToWeierstrass bases[i] (hb_on i hi')
+                else 0
+              else 0 := by
+  dsimp only
+  set len := hi - lo
+  have hBound : (baseStart + len) * 64 ≤ baseBytes.size ∧
+      len * 32 ≤ scalarBytes.size ∧ (baseStart + len) * 64 < USize.size :=
+    ⟨hb_size, hs_size, hUS⟩
+  let half : UInt64 := 1 <<< (c - 1).toUInt64
+  let full : UInt64 := 1 <<< c.toUInt64
+  let step : Nat → Array X → Array X := fun i bkts =>
+    let sL := M.sToLimbs4 scalars[lo + i]!
+    let p := bases[lo + i]!
+    let raw := extractWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c w
+    let carry := carryIntoWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c half w
+    let val := raw + carry
+    let isNeg := val > half
+    let mag := if isNeg then full - val else val
+    if mag != 0 then
+      let qx := if M.affIsInf p then Limbs4.zero else M.bridge.val (M.affX p)
+      let qy := if M.affIsInf p then Limbs4.zero else M.bridge.val (M.affY p)
+      if (qx.l0 ||| qx.l1 ||| qx.l2 ||| qx.l3 ||| qy.l0 ||| qy.l1 ||| qy.l2 ||| qy.l3) != 0 then
+        let idx := (mag - 1).toNat
+        bkts.modify idx fun cur =>
+          M.xyzzAddMixedRaw cur qx.l0 qx.l1 qx.l2 qx.l3 qy.l0 qy.l1 qy.l2 qy.l3 isNeg
+      else bkts
+    else bkts
+  have hloop :
+      accumBytesLoop M.xyzzAddMixedRaw buckets baseBytes scalarBytes baseStart len
+        c w (w * c / 64) (w * c % 64).toUInt64 (decide (w * c % 64 + c > 64))
+        (64 - w * c % 64).toUInt64 ((1 <<< c.toUInt64) - 1) half full =
+      (List.range len).foldl (fun bkts i => step i bkts) buckets := by
+    unfold accumBytesLoop
+    rw [dite_eq_left_of_eq_true (eq_true hBound)]
+    simp only [Id.run]
+    refine forIn'_range_yield_eq len buckets _ step ?_
+    intro i hiMem bkts
+    have hiLt : i < len := hiMem.2.1
+    have hsHas := hs_enc i hiLt
+    have hbHas := hb_enc i hiLt
+    have hsOff : (USize.ofNat (i * 32)).toNat = i * 32 := USize.toNat_ofNat_of_lt (by omega)
+    have hsOff8 : (USize.ofNat (i * 32) + 8).toNat = i * 32 + 8 := usize_ofNat_add_toNat (i * 32) 8 (by omega)
+    have hsOff16 : (USize.ofNat (i * 32) + 16).toNat = i * 32 + 16 := usize_ofNat_add_toNat (i * 32) 16 (by omega)
+    have hsOff24 : (USize.ofNat (i * 32) + 24).toNat = i * 32 + 24 := usize_ofNat_add_toNat (i * 32) 24 (by omega)
+    have hs0 : ugetU64LE scalarBytes (USize.ofNat (i * 32)) (by omega) (by omega) =
+        (M.sToLimbs4 scalars[lo + i]!).l0 := ugetU64LE_eq_of_has _ _ (by rw [hsOff]; exact hsHas.1)
+    have hs1 : ugetU64LE scalarBytes (USize.ofNat (i * 32) + 8) (by omega) (by omega) =
+        (M.sToLimbs4 scalars[lo + i]!).l1 := ugetU64LE_eq_of_has _ _ (by rw [hsOff8]; exact hsHas.2.1)
+    have hs2 : ugetU64LE scalarBytes (USize.ofNat (i * 32) + 16) (by omega) (by omega) =
+        (M.sToLimbs4 scalars[lo + i]!).l2 := ugetU64LE_eq_of_has _ _ (by rw [hsOff16]; exact hsHas.2.2.1)
+    have hs3 : ugetU64LE scalarBytes (USize.ofNat (i * 32) + 24) (by omega) (by omega) =
+        (M.sToLimbs4 scalars[lo + i]!).l3 := ugetU64LE_eq_of_has _ _ (by rw [hsOff24]; exact hsHas.2.2.2)
+    have hraw := extractWindowPre_eq_extractWindow4
+      (M.sToLimbs4 scalars[lo + i]!).l0 (M.sToLimbs4 scalars[lo + i]!).l1
+      (M.sToLimbs4 scalars[lo + i]!).l2 (M.sToLimbs4 scalars[lo + i]!).l3 c w (by omega) hc63
+    have hbOff : (USize.ofNat ((baseStart + i) * 64)).toNat = (baseStart + i) * 64 := USize.toNat_ofNat_of_lt (by omega)
+    have hbOff8 : (USize.ofNat ((baseStart + i) * 64) + 8).toNat = (baseStart + i) * 64 + 8 := usize_ofNat_add_toNat ((baseStart + i) * 64) 8 (by omega)
+    have hbOff16 : (USize.ofNat ((baseStart + i) * 64) + 16).toNat = (baseStart + i) * 64 + 16 := usize_ofNat_add_toNat ((baseStart + i) * 64) 16 (by omega)
+    have hbOff24 : (USize.ofNat ((baseStart + i) * 64) + 24).toNat = (baseStart + i) * 64 + 24 := usize_ofNat_add_toNat ((baseStart + i) * 64) 24 (by omega)
+    have hbOff32 : (USize.ofNat ((baseStart + i) * 64) + 32).toNat = (baseStart + i) * 64 + 32 := usize_ofNat_add_toNat ((baseStart + i) * 64) 32 (by omega)
+    have hbOff40 : (USize.ofNat ((baseStart + i) * 64) + 40).toNat = (baseStart + i) * 64 + 40 := usize_ofNat_add_toNat ((baseStart + i) * 64) 40 (by omega)
+    have hbOff48 : (USize.ofNat ((baseStart + i) * 64) + 48).toNat = (baseStart + i) * 64 + 48 := usize_ofNat_add_toNat ((baseStart + i) * 64) 48 (by omega)
+    have hbOff56 : (USize.ofNat ((baseStart + i) * 64) + 56).toNat = (baseStart + i) * 64 + 56 := usize_ofNat_add_toNat ((baseStart + i) * 64) 56 (by omega)
+    set qx := if M.affIsInf bases[lo + i]! then Limbs4.zero else M.bridge.val (M.affX bases[lo + i]!)
+    set qy := if M.affIsInf bases[lo + i]! then Limbs4.zero else M.bridge.val (M.affY bases[lo + i]!)
+    have hqxHas : ByteArrayHasLimbs4LE baseBytes ((baseStart + i) * 64) qx := by
+      unfold baseEncodedAt at hbHas; dsimp only [qx]; split_ifs at hbHas ⊢ <;> exact hbHas.1
+    have hqyHas : ByteArrayHasLimbs4LE baseBytes ((baseStart + i) * 64 + 32) qy := by
+      unfold baseEncodedAt at hbHas; dsimp only [qy]; split_ifs at hbHas ⊢ <;> exact hbHas.2
+    have hbx0 : ugetU64LE baseBytes (USize.ofNat ((baseStart + i) * 64)) (by omega) (by omega) = qx.l0 :=
+      ugetU64LE_eq_of_has _ _ (by rw [hbOff]; exact hqxHas.1)
+    have hbx1 : ugetU64LE baseBytes (USize.ofNat ((baseStart + i) * 64) + 8) (by omega) (by omega) = qx.l1 :=
+      ugetU64LE_eq_of_has _ _ (by rw [hbOff8]; exact hqxHas.2.1)
+    have hbx2 : ugetU64LE baseBytes (USize.ofNat ((baseStart + i) * 64) + 16) (by omega) (by omega) = qx.l2 :=
+      ugetU64LE_eq_of_has _ _ (by rw [hbOff16]; exact hqxHas.2.2.1)
+    have hbx3 : ugetU64LE baseBytes (USize.ofNat ((baseStart + i) * 64) + 24) (by omega) (by omega) = qx.l3 :=
+      ugetU64LE_eq_of_has _ _ (by rw [hbOff24]; exact hqxHas.2.2.2)
+    have hby0 : ugetU64LE baseBytes (USize.ofNat ((baseStart + i) * 64) + 32) (by omega) (by omega) = qy.l0 :=
+      ugetU64LE_eq_of_has _ _ (by rw [hbOff32]; exact hqyHas.1)
+    have hby1 : ugetU64LE baseBytes (USize.ofNat ((baseStart + i) * 64) + 40) (by omega) (by omega) = qy.l1 :=
+      ugetU64LE_eq_of_has _ _ (by rw [hbOff40, show (baseStart + i) * 64 + 40 = (baseStart + i) * 64 + 32 + 8 by omega]; exact hqyHas.2.1)
+    have hby2 : ugetU64LE baseBytes (USize.ofNat ((baseStart + i) * 64) + 48) (by omega) (by omega) = qy.l2 :=
+      ugetU64LE_eq_of_has _ _ (by rw [hbOff48, show (baseStart + i) * 64 + 48 = (baseStart + i) * 64 + 32 + 16 by omega]; exact hqyHas.2.2.1)
+    have hby3 : ugetU64LE baseBytes (USize.ofNat ((baseStart + i) * 64) + 56) (by omega) (by omega) = qy.l3 :=
+      ugetU64LE_eq_of_has _ _ (by rw [hbOff56, show (baseStart + i) * 64 + 56 = (baseStart + i) * 64 + 32 + 24 by omega]; exact hqyHas.2.2.2)
+    dsimp only [step]
+    simp only [hs0, hs1, hs2, hs3, hraw, hbx0, hbx1, hbx2, hbx3, hby0, hby1, hby2, hby3,
+      pure_yield_ite]
+    rfl
+  rw [hloop]
+  have hinv := foldl_range_inv len buckets step
+    (fun k bkts =>
+      ∃ (hszk : bkts.size = 1 <<< (c - 1))
+        (hinvk : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (bkts[j]'(hszk ▸ hj))),
+        ∀ j (hj : j < 1 <<< (c - 1)),
+          M.xyzzToWeierstrass (bkts[j]'(hszk ▸ hj)) (hinvk j hj) =
+            M.xyzzToWeierstrass (buckets[j]'(hsz ▸ hj)) (hb_inv j hj) +
+              ∑ i ∈ Finset.Ico lo (lo + k),
+                if hi' : i < bases.size then
+                  if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).2 = j + 1 then
+                    if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).1 then
+                      -(M.affToWeierstrass bases[i] (hb_on i hi'))
+                    else M.affToWeierstrass bases[i] (hb_on i hi')
+                  else 0
+                else 0)
+    ⟨hsz, hb_inv, fun j hj => by simp⟩
+    (by
+      intro k bkts hk ⟨hszk, hinvk, hvalk⟩
+      have hidx_b : lo + k < bases.size := by omega
+      have hp_eq : bases[lo + k]! = bases[lo + k] := getElem!_pos bases (lo + k) hidx_b
+      have hp_on : M.affIsOnCurve bases[lo + k]! = true := by rw [hp_eq]; exact hb_on (lo + k) hidx_b
+      obtain ⟨hsz', hinv', hval'⟩ := M.bucket_point_step_spec bkts c w hc2 hc63 hszk hinvk
+        bases[lo + k]! hp_on scalars[lo + k]!
+      refine ⟨hsz', hinv', ?_⟩
+      intro j hj
+      rw [hval' j hj, hvalk j hj, add_assoc]
+      congr 1
+      have hIco : Finset.Ico lo (lo + (k + 1)) = insert (lo + k) (Finset.Ico lo (lo + k)) := by
+        ext x; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
+      have hnotmem : lo + k ∉ Finset.Ico lo (lo + k) := by simp
+      rw [hIco, Finset.sum_insert hnotmem, add_comm]
+      congr 1
+      simp only [hidx_b, ↓reduceDIte]
+      have hpw : M.affToWeierstrass bases[lo + k]! hp_on =
+          M.affToWeierstrass bases[lo + k] (hb_on (lo + k) hidx_b) := by congr 1
+      simp only [hpw])
+  obtain ⟨hsz', hinv', hval'⟩ := hinv
+  have hlo_len : lo + len = hi := by omega
+  rw [hlo_len] at hval'
+  exact ⟨hsz', hinv', hval'⟩
+
+theorem accumChunk_spec
+    (buckets : Array X) (bases : Array A) (scalars : Array S)
+    (lo hi c w : Nat) (chunk : PackedChunk)
+    (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
+    (hlo_hi : lo ≤ hi) (hhi_b : hi ≤ bases.size) (_hhi_s : hi ≤ scalars.size)
+    (hUS : (hi - lo) * 64 < USize.size)
+    (hb_on : ∀ i (hi' : i < bases.size), M.affIsOnCurve bases[i] = true)
+    (hch : M.packedChunkMatches bases scalars lo hi chunk)
+    (hsz : buckets.size = 1 <<< (c - 1))
+    (hb_inv : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (buckets[j]'(hsz ▸ hj))) :
+    let bitPos := w * c
+    let limbIdx := bitPos / 64
+    let bitOffNat := bitPos % 64
+    let bitOff : UInt64 := bitOffNat.toUInt64
+    let spans : Bool := bitOffNat + c > 64
+    let hiShift : UInt64 := (64 - bitOffNat).toUInt64
+    let mask : UInt64 := (1 <<< c.toUInt64) - 1
+    let half : UInt64 := 1 <<< (c - 1).toUInt64
+    let full : UInt64 := 1 <<< c.toUInt64
+    let bkts' := M.accumChunk buckets chunk c w limbIdx bitOff spans hiShift mask half full
+    ∃ (hsz' : bkts'.size = 1 <<< (c - 1))
+      (hb_inv' : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (bkts'[j]'(hsz' ▸ hj))),
+      ∀ j (hj : j < 1 <<< (c - 1)),
+        M.xyzzToWeierstrass (bkts'[j]'(hsz' ▸ hj)) (hb_inv' j hj) =
+          M.xyzzToWeierstrass (buckets[j]'(hsz ▸ hj)) (hb_inv j hj) +
+            ∑ i ∈ Finset.Ico lo hi,
+              if hi' : i < bases.size then
+                if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).2 = j + 1 then
+                  if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).1 then
+                    -(M.affToWeierstrass bases[i] (hb_on i hi'))
+                  else M.affToWeierstrass bases[i] (hb_on i hi')
+                else 0
+              else 0 := by
+  dsimp only
+  obtain ⟨hlen, ⟨hbsz, hbget⟩, ⟨hssz, hsget⟩⟩ := hch
+  rw [M.accumChunk_eq, hlen]
+  exact M.accumBytesLoop_spec buckets chunk.baseBytes chunk.scalarBytes bases scalars
+    0 lo hi c w hc2 hc63 hlo_hi hhi_b (by omega) (by omega) (by omega)
+    hb_on (fun i hi' => by simpa using hbget i hi') hsget hsz hb_inv
+
+theorem accumPrepackedChunk_spec
+    (buckets : Array X) (baseBytes : ByteArray)
+    (bases : Array A) (scalars : Array S)
+    (lo hi c w : Nat) (chunk : ScalarChunk)
+    (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
+    (hlo_hi : lo ≤ hi) (hhi_b : hi ≤ bases.size) (_hhi_s : hi ≤ scalars.size)
+    (hUS : hi * 64 < USize.size)
+    (hb_on : ∀ i (hi' : i < bases.size), M.affIsOnCurve bases[i] = true)
+    (hbase : M.baseBytesMatch bases 0 bases.size baseBytes)
+    (hch : M.scalarChunkMatches scalars lo hi chunk)
+    (hsz : buckets.size = 1 <<< (c - 1))
+    (hb_inv : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (buckets[j]'(hsz ▸ hj))) :
+    let bitPos := w * c
+    let limbIdx := bitPos / 64
+    let bitOffNat := bitPos % 64
+    let bitOff : UInt64 := bitOffNat.toUInt64
+    let spans : Bool := bitOffNat + c > 64
+    let hiShift : UInt64 := (64 - bitOffNat).toUInt64
+    let mask : UInt64 := (1 <<< c.toUInt64) - 1
+    let half : UInt64 := 1 <<< (c - 1).toUInt64
+    let full : UInt64 := 1 <<< c.toUInt64
+    let bkts' := M.accumPrepackedChunk buckets baseBytes chunk c w limbIdx bitOff spans hiShift mask half full
+    ∃ (hsz' : bkts'.size = 1 <<< (c - 1))
+      (hb_inv' : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (bkts'[j]'(hsz' ▸ hj))),
+      ∀ j (hj : j < 1 <<< (c - 1)),
+        M.xyzzToWeierstrass (bkts'[j]'(hsz' ▸ hj)) (hb_inv' j hj) =
+          M.xyzzToWeierstrass (buckets[j]'(hsz ▸ hj)) (hb_inv j hj) +
+            ∑ i ∈ Finset.Ico lo hi,
+              if hi' : i < bases.size then
+                if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).2 = j + 1 then
+                  if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).1 then
+                    -(M.affToWeierstrass bases[i] (hb_on i hi'))
+                  else M.affToWeierstrass bases[i] (hb_on i hi')
+                else 0
+              else 0 := by
+  dsimp only
+  obtain ⟨hbsz, hbget⟩ := hbase
+  obtain ⟨hstart, hlen, ⟨hssz, hsget⟩⟩ := hch
+  rw [M.accumPrepackedChunk_eq, hstart, hlen]
+  have hlo_hi' : lo + (hi - lo) = hi := by omega
+  exact M.accumBytesLoop_spec buckets baseBytes chunk.scalarBytes bases scalars
+    lo lo hi c w hc2 hc63 hlo_hi hhi_b
+    (by rw [hlo_hi', hbsz]; exact Nat.mul_le_mul_right 64 hhi_b)
+    (by omega) (by rw [hlo_hi']; exact hUS)
+    hb_on (fun i hi' => by simpa using hbget (lo + i) (by omega)) hsget hsz hb_inv
+
+/-- Unified window-accumulation + bucket-reduction specification covering BOTH `msmWindowChunks`
+and `msmWindowPrepacked` across both Pasta curves. -/
+private theorem msmWindowLoop_spec {C : Type}
+    (bases : Array A) (scalars : Array S) (chunks : Array C)
+    (bounds : Nat → Nat) (c w : Nat)
+    (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true)
+    (accumOne : Array X → C → Array X)
+    (hmono : ∀ t, t < chunks.size → bounds t ≤ bounds (t + 1))
+    (haccum : ∀ t (ht : t < chunks.size) (bkts : Array X)
+      (hsz : bkts.size = 1 <<< (c - 1))
+      (hinv : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (bkts[j]'(hsz ▸ hj))),
+      let bkts' := accumOne bkts chunks[t]
+      ∃ (hsz' : bkts'.size = 1 <<< (c - 1))
+        (hinv' : ∀ j (hj : j < 1 <<< (c - 1)), M.xyzzValidP (bkts'[j]'(hsz' ▸ hj))),
+        ∀ j (hj : j < 1 <<< (c - 1)),
+          M.xyzzToWeierstrass (bkts'[j]'(hsz' ▸ hj)) (hinv' j hj) =
+            M.xyzzToWeierstrass (bkts[j]'(hsz ▸ hj)) (hinv j hj) +
+              ∑ i ∈ Finset.Ico (bounds t) (bounds (t + 1)),
+                if hi : i < bases.size then
+                  if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).2 = j + 1 then
+                    if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).1 then
+                      -(M.affToWeierstrass bases[i] (hb_on i hi))
+                    else M.affToWeierstrass bases[i] (hb_on i hi)
+                  else 0
+                else 0) :
+    let numBuckets := 1 <<< (c - 1)
+    let res : J := Id.run do
+      let mut buckets : Array X := Array.replicate numBuckets M.xyzzInf
+      for chunk in chunks do
+        buckets := accumOne buckets chunk
+      let mut running := M.xyzzInf
+      let mut windowSum := M.xyzzInf
+      for k in [:numBuckets] do
+        let idx := numBuckets - 1 - k
+        let bkt := buckets[idx]!
+        if !M.xyzzIsInf bkt then
+          running := M.xyzzAdd running bkt
+        if !M.xyzzIsInf running then
+          windowSum := M.xyzzAdd windowSum running
+      return M.xyzzToJacobian windowSum
+    ∃ (hon : M.jacIsOnCurve res = true),
+      M.jacToWeierstrass res hon =
+        ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
+          if hi : i < bases.size then
+            signedDigitInt (M.sToLimbs4 scalars[i]!) c w • M.affToWeierstrass bases[i] (hb_on i hi)
+          else 0 := by
+  have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
+    intro a b hab hb
+    induction hab with
+    | refl => exact Nat.le_refl _
+    | @step m _ ih => exact Nat.le_trans (ih (by omega)) (hmono m (by omega))
+  set numBuckets := 1 <<< (c - 1)
+  have hbkts :
+      let bktsEnd : Array X := Id.run do
+        let mut buckets : Array X := Array.replicate numBuckets M.xyzzInf
+        for chunk in chunks do
+          buckets := accumOne buckets chunk
+        return buckets
+      ∃ (hsz_end : bktsEnd.size = numBuckets)
+        (hinv_end : ∀ j (hj : j < numBuckets), M.xyzzValidP (bktsEnd[j]'(hsz_end ▸ hj))),
+        ∀ j (hj : j < numBuckets),
+          M.xyzzToWeierstrass (bktsEnd[j]'(hsz_end ▸ hj)) (hinv_end j hj) =
+            ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
+              if hi : i < bases.size then
+                if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).2 = j + 1 then
+                  if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).1 then
+                    -(M.affToWeierstrass bases[i] (hb_on i hi))
+                  else M.affToWeierstrass bases[i] (hb_on i hi)
+                else 0
+              else 0 := by
+    dsimp only
+    refine of_triple (Q := fun (bkts : Array X) =>
+      ∃ (hszk : bkts.size = numBuckets)
+        (hinvk : ∀ j (hj : j < numBuckets), M.xyzzValidP (bkts[j]'(hszk ▸ hj))),
+        ∀ j (hj : j < numBuckets),
+          M.xyzzToWeierstrass (bkts[j]'(hszk ▸ hj)) (hinvk j hj) =
+            ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
+              if hi : i < bases.size then
+                if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).2 = j + 1 then
+                  if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).1 then
+                    -(M.affToWeierstrass bases[i] (hb_on i hi))
+                  else M.affToWeierstrass bases[i] (hb_on i hi)
+                else 0
+              else 0) ?_
+    vcgen invariants
+      · fun pref _suff (bkts : Array X) =>
+          ∃ (hszk : bkts.size = numBuckets)
+            (hinvk : ∀ j (hj : j < numBuckets), M.xyzzValidP (bkts[j]'(hszk ▸ hj))),
+            ∀ j (hj : j < numBuckets),
+              M.xyzzToWeierstrass (bkts[j]'(hszk ▸ hj)) (hinvk j hj) =
+                ∑ i ∈ Finset.Ico (bounds 0) (bounds pref.length),
+                  if hi : i < bases.size then
+                    if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).2 = j + 1 then
+                      if (signedWindowDigit (M.sToLimbs4 scalars[i]!) c w).1 then
+                        -(M.affToWeierstrass bases[i] (hb_on i hi))
+                      else M.affToWeierstrass bases[i] (hb_on i hi)
+                    else 0
+                  else 0
+    · simp
+    · simpa using M.valid_inf
+    · simp [M.toWeierstrass_inf]
+    · rename_i bkts hinv; exact hinv.1
+    · rename_i bkts hinv _ j hj; exact hinv.2.1 j hj
+    · rename_i bkts hinv _ _ j hj
+      obtain ⟨_, _, hval⟩ := hinv
+      have hlen : (ForIn.toList chunks).length = chunks.size := by simp
+      simpa only [hlen] using hval j hj
+    · rename_i pref ch suff hsplit bkts hinv
+      obtain ⟨hszt, hinvt, hvalt⟩ := hinv
+      obtain ⟨ht_lt, hch_eq⟩ := array_split_elem (by simpa using hsplit)
+      have hbt0_le_t : bounds 0 ≤ bounds pref.length := hbounds_mono 0 pref.length (Nat.zero_le _) (by omega)
+      have hbt_le : bounds pref.length ≤ bounds (pref.length + 1) := hmono pref.length ht_lt
+      obtain ⟨hsz', hinv', hval'⟩ := haccum pref.length ht_lt bkts hszt hinvt
+      simp only [List.length_append, List.length_singleton, hch_eq]
+      refine ⟨hsz', hinv', fun j hj => ?_⟩
+      rw [hval' j hj, hvalt j hj, Finset.sum_Ico_consecutive _ hbt0_le_t hbt_le]
+  obtain ⟨hsz_end, hinv_end, hval_end⟩ := hbkts
+  set bktsEnd : Array X := Id.run do
+    let mut buckets : Array X := Array.replicate numBuckets M.xyzzInf
+    for chunk in chunks do
+      buckets := accumOne buckets chunk
+    return buckets
+  have hred := bucketReduceLoop_spec
+    M.xyzzValidP M.xyzzToWeierstrass
+    M.xyzzInf M.xyzzIsInf M.xyzzAdd
+    M.valid_inf M.toWeierstrass_inf
+    (fun x hx hinf => M.toWeierstrass_eq_zero_of_isInf hx hinf)
+    (fun _ _ hx hy => M.valid_add hx hy)
+    (fun _ _ hx hy => M.toWeierstrass_add hx hy)
+    numBuckets bktsEnd hsz_end hinv_end
+  obtain ⟨hws_valid, hws_val⟩ := hred
+  refine ⟨M.isOnCurve_toJacobian hws_valid, ?_⟩
+  change M.xyzzToWeierstrass _ hws_valid = _
+  rw [hws_val]
+  let P : Nat → (shortWeierstrass M.b).toAffine.Point := fun i =>
+    if hi : i < bases.size then M.affToWeierstrass bases[i] (hb_on i hi) else 0
+  let sFn : Nat → Limbs4 := fun i => M.sToLimbs4 scalars[i]!
+  have hconv :
+      (∑ j ∈ Finset.range numBuckets,
+        if hj : j < numBuckets then (j + 1) • M.xyzzToWeierstrass (bktsEnd[j]'(hsz_end ▸ hj)) (hinv_end j hj) else 0) =
+      ∑ j ∈ Finset.range numBuckets,
+        (j + 1) • (∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
+          if (signedWindowDigit (sFn i) c w).2 = j + 1 then
+            if (signedWindowDigit (sFn i) c w).1 then -(P i) else P i
+          else 0) := by
+    apply Finset.sum_congr rfl
+    intro j hj
+    have hjlt : j < numBuckets := Finset.mem_range.mp hj
+    simp only [hjlt, ↓reduceDIte]
+    rw [hval_end j hjlt]
+    congr 1
+    apply Finset.sum_congr rfl
+    intro i _
+    dsimp only [P, sFn]
+    by_cases hi : i < bases.size <;> simp [hi]
+  rw [hconv, bucket_sum_eq_window_sum c w (bounds 0) (bounds chunks.size) hc2 hc63 P sFn]
+  apply Finset.sum_congr rfl
+  intro i _
+  dsimp only [P, sFn]
+  by_cases hi : i < bases.size <;> simp [hi]
+
+theorem msmWindowChunks_spec
+    (bases : Array A) (scalars : Array S) (chunks : Array PackedChunk)
+    (bounds : Nat → Nat) (c w : Nat)
+    (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
+    (hb_end : bounds chunks.size ≤ bases.size)
+    (hs_end : bounds chunks.size ≤ scalars.size)
+    (hUS : bounds chunks.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true)
+    (hchunks : ∀ t (ht : t < chunks.size),
+      bounds t ≤ bounds (t + 1) ∧ M.packedChunkMatches bases scalars (bounds t) (bounds (t + 1)) chunks[t]) :
+    ∃ (hon : M.jacIsOnCurve (M.msmWindowChunks chunks c w) = true),
+      M.jacToWeierstrass (M.msmWindowChunks chunks c w) hon =
+        ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
+          if hi : i < bases.size then
+            signedDigitInt (M.sToLimbs4 scalars[i]!) c w • M.affToWeierstrass bases[i] (hb_on i hi)
+          else 0 := by
+  have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
+    intro a b hab hb
+    induction hab with
+    | refl => exact Nat.le_refl _
+    | @step m _ ih => exact Nat.le_trans (ih (by omega)) (hchunks m (by omega)).1
+  rw [M.msmWindowChunks_eq]
+  exact M.msmWindowLoop_spec bases scalars chunks bounds c w hc2 hc63 hb_on
+    (fun bkts ch => M.accumChunk bkts ch c w (w * c / 64) (w * c % 64).toUInt64
+      (decide (w * c % 64 + c > 64)) (64 - w * c % 64).toUInt64
+      ((1 <<< c.toUInt64) - 1) (1 <<< (c - 1).toUInt64) (1 <<< c.toUInt64))
+    (fun t ht => (hchunks t ht).1)
+    (fun t ht bkts hsz hinv => by
+      have hbt1_le : bounds (t + 1) ≤ bounds chunks.size := hbounds_mono (t + 1) chunks.size ht (Nat.le_refl _)
+      have hUS_t : (bounds (t + 1) - bounds t) * 64 < USize.size := by
+        have h1 : (bounds (t + 1) - bounds t) * 64 ≤ bounds chunks.size * 64 :=
+          Nat.mul_le_mul_right 64 (by omega)
+        omega
+      exact M.accumChunk_spec bkts bases scalars (bounds t) (bounds (t + 1)) c w chunks[t]
+        hc2 hc63 (hchunks t ht).1 (by omega) (by omega) hUS_t hb_on (hchunks t ht).2 hsz hinv)
+
+theorem msmWindowPrepacked_spec
+    (baseBytes : ByteArray) (bases : Array A) (scalars : Array S)
+    (chunks : Array ScalarChunk) (bounds : Nat → Nat) (c w : Nat)
+    (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
+    (hb_end : bounds chunks.size ≤ bases.size)
+    (hs_end : bounds chunks.size ≤ scalars.size)
+    (hUS : bounds chunks.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true)
+    (hbase : M.baseBytesMatch bases 0 bases.size baseBytes)
+    (hchunks : ∀ t (ht : t < chunks.size),
+      bounds t ≤ bounds (t + 1) ∧ M.scalarChunkMatches scalars (bounds t) (bounds (t + 1)) chunks[t]) :
+    ∃ (hon : M.jacIsOnCurve (M.msmWindowPrepacked baseBytes chunks c w) = true),
+      M.jacToWeierstrass (M.msmWindowPrepacked baseBytes chunks c w) hon =
+        ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
+          if hi : i < bases.size then
+            signedDigitInt (M.sToLimbs4 scalars[i]!) c w • M.affToWeierstrass bases[i] (hb_on i hi)
+          else 0 := by
+  have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
+    intro a b hab hb
+    induction hab with
+    | refl => exact Nat.le_refl _
+    | @step m _ ih => exact Nat.le_trans (ih (by omega)) (hchunks m (by omega)).1
+  rw [M.msmWindowPrepacked_eq]
+  exact M.msmWindowLoop_spec bases scalars chunks bounds c w hc2 hc63 hb_on
+    (fun bkts ch => M.accumPrepackedChunk bkts baseBytes ch c w (w * c / 64) (w * c % 64).toUInt64
+      (decide (w * c % 64 + c > 64)) (64 - w * c % 64).toUInt64
+      ((1 <<< c.toUInt64) - 1) (1 <<< (c - 1).toUInt64) (1 <<< c.toUInt64))
+    (fun t ht => (hchunks t ht).1)
+    (fun t ht bkts hsz hinv => by
+      have hbt1_le : bounds (t + 1) ≤ bounds chunks.size := hbounds_mono (t + 1) chunks.size ht (Nat.le_refl _)
+      have hUS_t : bounds (t + 1) * 64 < USize.size := by
+        have h1 : bounds (t + 1) * 64 ≤ bounds chunks.size * 64 := Nat.mul_le_mul_right 64 hbt1_le
+        omega
+      exact M.accumPrepackedChunk_spec bkts baseBytes bases scalars (bounds t) (bounds (t + 1)) c w chunks[t]
+        hc2 hc63 (hchunks t ht).1 (by omega) (by omega) hUS_t hb_on hbase (hchunks t ht).2 hsz hinv)
+
+theorem combineWindows_spec (windowSums : Array J) (c : Nat)
+    (hws : ∀ w (hw : w < windowSums.size), M.jacIsOnCurve windowSums[w] = true) :
+    ∃ (hon : M.jacIsOnCurve (M.combineWindows windowSums c) = true),
+      M.jacToWeierstrass (M.combineWindows windowSums c) hon =
+        ∑ w ∈ Finset.range windowSums.size,
+          if hw : w < windowSums.size then (2 ^ (w * c)) • M.jacToWeierstrass windowSums[w] (hws w hw) else 0 := by
+  rw [M.combineWindows_eq]
+  exact combineWindowsLoop_spec
+    (fun x => M.jacIsOnCurve x = true) M.jacToWeierstrass
+    M.jacInf M.jacDouble M.jacAdd
+    M.jacIsOnCurve_inf M.jacToWeierstrass_inf
+    (fun _ hx => M.jacIsOnCurve_double hx)
+    (fun x hx => M.jacToWeierstrass_double x hx)
+    (fun _ _ hx hy => M.jacIsOnCurve_add hx hy)
+    (fun _ _ hx hy => M.jacToWeierstrass_add hx hy)
+    windowSums c hws
+
+def msmSpecSum (bases : Array A) (scalars : Array S)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    (shortWeierstrass M.b).toAffine.Point :=
+  ∑ i : Fin (min bases.size scalars.size),
+    FieldModel.toNat (scalars[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_right _ _))) •
+      M.affToWeierstrass (bases[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))
+        (hb_on i.val (lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))
+
+private theorem msmSpecSum_eq_sum_range (bases : Array A) (scalars : Array S)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.msmSpecSum bases scalars hb_on =
+      ∑ i ∈ Finset.range (min bases.size scalars.size),
+        if hi : i < bases.size then
+          (M.sToLimbs4 scalars[i]!).toNat • M.affToWeierstrass bases[i] (hb_on i hi)
+        else 0 := by
+  unfold msmSpecSum
+  let f : Nat → (shortWeierstrass M.b).toAffine.Point := fun i =>
+    if hi : i < bases.size then
+      (M.sToLimbs4 scalars[i]!).toNat • M.affToWeierstrass bases[i] (hb_on i hi)
+    else 0
+  have hfin :
+      (∑ i : Fin (min bases.size scalars.size),
+        FieldModel.toNat (scalars[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_right _ _))) •
+          M.affToWeierstrass (bases[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))
+            (hb_on i.val (lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))) =
+      ∑ i : Fin (min bases.size scalars.size), f i.val := by
+    apply Finset.sum_congr rfl
+    intro i _
+    have hib : i.val < bases.size := lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)
+    have his : i.val < scalars.size := lt_of_lt_of_le i.isLt (Nat.min_le_right _ _)
+    simp only [f, hib, ↓reduceDIte, M.sToLimbs4_toNat]
+    rw [getElem!_pos scalars i.val his]
+  rw [hfin, Fin.sum_univ_eq_sum_range]
+
+theorem msmNaive_spec (bases : Array A) (scalars : Array S)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    ∃ (hon : M.jacIsOnCurve (M.msmNaive bases scalars) = true),
+      M.jacToWeierstrass (M.msmNaive bases scalars) hon = M.msmSpecSum bases scalars hb_on := by
+  rw [M.msmNaive_eq]
+  refine of_triple (Q := fun res =>
+    ∃ (hon : M.jacIsOnCurve res = true),
+      M.jacToWeierstrass res hon = M.msmSpecSum bases scalars hb_on) ?_
+  vcgen invariants
+    · fun pref _suff acc =>
+        ∃ (hon : M.jacIsOnCurve acc = true),
+          M.jacToWeierstrass acc hon =
+            ∑ i ∈ Finset.range pref.length,
+              if hi : i < bases.size then
+                (M.sToLimbs4 scalars[i]!).toNat • M.affToWeierstrass bases[i] (hb_on i hi)
+              else 0
+  · exact M.jacIsOnCurve_inf
+  · simp [acc, M.jacToWeierstrass_inf]
+  · rename_i acc0 hinv; exact hinv.1
+  · rename_i acc0 hinv _
+    obtain ⟨_, hval⟩ := hinv
+    rw [hval, range_toList_length, M.msmSpecSum_eq_sum_range]
+  · rename_i pref k suff hsplit acc0 hinv
+    obtain ⟨hacc, hval⟩ := hinv
+    obtain ⟨hk_eq, hk_lt⟩ := range_split_elem hsplit
+    have hkb : pref.length < bases.size := lt_of_lt_of_le hk_lt (Nat.min_le_left _ _)
+    have hbk : bases[pref.length]! = bases[pref.length] := getElem!_pos bases pref.length hkb
+    have hterm_on : M.jacIsOnCurve (M.affScalarMul bases[pref.length]! scalars[pref.length]!) = true := by
+      rw [hbk]; exact M.affIsOnCurve_scalarMul (hb_on pref.length hkb) scalars[pref.length]!
+    simp only [acc, List.length_append, List.length_singleton, hk_eq]
+    refine ⟨M.jacIsOnCurve_add hacc hterm_on, ?_⟩
+    rw [M.jacToWeierstrass_add hacc hterm_on, hval, Finset.sum_range_succ]
+    simp only [hkb, ↓reduceDIte]
+    congr 1
+    have htw : M.jacToWeierstrass (M.affScalarMul bases[pref.length]! scalars[pref.length]!) hterm_on =
+        M.jacToWeierstrass (M.affScalarMul bases[pref.length] scalars[pref.length]!)
+          (M.affIsOnCurve_scalarMul (hb_on pref.length hkb) scalars[pref.length]!) := by
+      simp only [hbk]
+    rw [htw, M.affToWeierstrass_scalarMul, M.sToLimbs4_toNat]
+
+theorem msmNaive_isOnCurve (bases : Array A) (scalars : Array S)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacIsOnCurve (M.msmNaive bases scalars) = true :=
+  (M.msmNaive_spec bases scalars hb_on).1
+
+theorem msmNaive_toWeierstrass (bases : Array A) (scalars : Array S)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacToWeierstrass (M.msmNaive bases scalars) (M.msmNaive_isOnCurve bases scalars hb_on) =
+      M.msmSpecSum bases scalars hb_on :=
+  (M.msmNaive_spec bases scalars hb_on).2
+
+private theorem combine_recombine
+    (bases : Array A) (scalars : Array S) (c : Nat) (sums : Array J)
+    (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true)
+    (hsz : sums.size = numWindows c)
+    (hwin : ∀ w (hw : w < numWindows c),
+      ∃ (hon : M.jacIsOnCurve (sums[w]'(hsz ▸ hw)) = true),
+        M.jacToWeierstrass (sums[w]'(hsz ▸ hw)) hon =
+          ∑ i ∈ Finset.Ico 0 (min bases.size scalars.size),
+            if hi : i < bases.size then
+              signedDigitInt (M.sToLimbs4 scalars[i]!) c w • M.affToWeierstrass bases[i] (hb_on i hi)
+            else 0) :
+    ∃ (hon : M.jacIsOnCurve (M.combineWindows sums c) = true),
+      M.jacToWeierstrass (M.combineWindows sums c) hon = M.msmSpecSum bases scalars hb_on := by
+  have hws : ∀ w (hw : w < sums.size), M.jacIsOnCurve sums[w] = true := fun w hw =>
+    (hwin w (hsz ▸ hw)).1
+  obtain ⟨hon, hcomb⟩ := M.combineWindows_spec sums c hws
+  refine ⟨hon, ?_⟩
+  rw [hcomb, M.msmSpecSum_eq_sum_range]
+  set n := min bases.size scalars.size
+  let P : Nat → (shortWeierstrass M.b).toAffine.Point := fun i =>
+    if hi : i < bases.size then M.affToWeierstrass bases[i] (hb_on i hi) else 0
+  let sFn : Nat → Limbs4 := fun i => M.sToLimbs4 scalars[i]!
+  have h1 :
+      (∑ w ∈ Finset.range sums.size,
+        if hw : w < sums.size then (2 ^ (w * c)) • M.jacToWeierstrass sums[w] (hws w hw) else 0) =
+      ∑ w ∈ Finset.range (numWindows c),
+        (2 ^ (w * c)) • (∑ i ∈ Finset.range n, signedDigitInt (sFn i) c w • P i) := by
+    apply Finset.sum_congr (by rw [hsz])
+    intro w hw
+    have hwlt : w < numWindows c := Finset.mem_range.mp hw
+    have hwlt' : w < sums.size := hsz ▸ hwlt
+    simp only [hwlt', ↓reduceDIte]
+    rw [(hwin w hwlt).2, Nat.Ico_zero_eq_range]
+    congr 1
+    apply Finset.sum_congr rfl
+    intro i _
+    dsimp only [P, sFn]
+    by_cases hi : i < bases.size <;> simp [hi]
+  rw [h1, msm_window_recombine n c hc2 hc63 P sFn (fun i _ => M.sToLimbs4_toNat_lt scalars[i]!)]
+  apply Finset.sum_congr rfl
+  intro i _
+  dsimp only [P, sFn]
+  by_cases hi : i < bases.size <;> simp [hi]
+
+private theorem jacToWeierstrass_congr {x y : J} (hxy : x = y) (hy : M.jacIsOnCurve y = true) :
+    M.jacToWeierstrass x (hxy ▸ hy) = M.jacToWeierstrass y hy := by
+  subst hxy; rfl
+
+/-- Shared proof for the `if s == 1 then parWindowArray else splitSubWindow` dispatcher used by
+BOTH `msmWithWindowSplits` and `msmPrepacked`. -/
+private theorem parOrSplitWindows_spec {C : Type}
+    (bases : Array A) (scalars : Array S) (chunks : Array C)
+    (bounds : Nat → Nat) (c' s : Nat)
+    (hc2 : 2 ≤ c') (hc63 : c' ≤ 63) (hs_pos : 1 ≤ s)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true)
+    (hb0_eq : bounds 0 = 0) (hbn_eq : bounds chunks.size = min bases.size scalars.size)
+    (hmono : ∀ t, t < chunks.size → bounds t ≤ bounds (t + 1))
+    (runWin : Array C → Nat → J)
+    (hrun : ∀ (lo hi w : Nat), lo ≤ hi → hi ≤ chunks.size → w < numWindows c' →
+      ∃ (hon : M.jacIsOnCurve (runWin (chunks.extract lo hi) w) = true),
+        M.jacToWeierstrass (runWin (chunks.extract lo hi) w) hon =
+          ∑ i ∈ Finset.Ico (bounds lo) (bounds hi),
+            if hbi : i < bases.size then
+              signedDigitInt (M.sToLimbs4 scalars[i]!) c' w • M.affToWeierstrass bases[i] (hb_on i hbi)
+            else 0) :
+    let res : J := Id.run do
+      let nw := numWindows c'
+      if s == 1 then
+        let mut tasks : Array (Task J) := Array.mkEmpty nw
         for w in [:nw] do
-          for j in [:s] do
-            let lo := j * nc / s
-            let hi := (j + 1) * nc / s
-            if lo < hi then
-              let sub := chunks.extract lo hi
-              tasks := tasks.push (Task.spawn fun _ => runWindow sub w)
-        return tasks) =
-      tasksArr := by
-    change forIn (m := Id) [:nw] (Array.mkEmpty (nw * s)) _ = _
-    dsimp only [tasksArr]
-    rw [← forIn_range_yield]
-    congr 1
-    funext w tasks
-    refine congrArg (fun x => (pure (ForInStep.yield x) : Id _)) ?_
-    change forIn (m := Id) [:s] tasks _ = innerTasks w tasks
-    dsimp only [innerTasks]
-    rw [← forIn_range_yield]
-    congr 1
-    funext j t
-    dsimp only [taskStep]
-    split_ifs <;> rfl
-  have hres_eq :
-      (Id.run do
+          tasks := tasks.push (Task.spawn fun _ => runWin chunks w)
+        let sums := tasks.map Task.get
+        return M.combineWindows sums c'
+      else
         let nc := chunks.size
         let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
         for w in [:nw] do
@@ -2047,224 +3054,1069 @@ theorem splitSubWindow_spec {C J G : Type} [AddCommGroup G] [Inhabited J]
             let hi := (j + 1) * nc / s
             if lo < hi then
               let sub := chunks.extract lo hi
-              tasks := tasks.push (Task.spawn fun _ => runWindow sub w)
+              tasks := tasks.push (Task.spawn fun _ => runWin sub w)
         let partials := tasks.map Task.get
         let mut sums : Array J := Array.mkEmpty nw
         let mut idx := 0
         for _ in [:nw] do
-          let mut acc := infJ
+          let mut acc := M.jacInf
           for j in [:s] do
             let lo := j * nc / s
             let hi := (j + 1) * nc / s
             if lo < hi then
-              acc := addJ acc partials[idx]!
+              acc := M.jacAdd acc partials[idx]!
               idx := idx + 1
           sums := sums.push acc
-        return sums) =
-      ((List.range nw).foldl (fun st k => outerSumStep k st) (Array.mkEmpty nw, 0)).1 := by
-    have hrun_split :
+        return M.combineWindows sums c'
+    ∃ (hon : M.jacIsOnCurve res = true),
+      M.jacToWeierstrass res hon = M.msmSpecSum bases scalars hb_on := by
+  dsimp only
+  by_cases hs1 : s = 1
+  · have hbs : (s == 1) = true := beq_iff_eq.mpr hs1
+    have hres_eq :
         (Id.run do
+          let nw := numWindows c'
+          if s == 1 then
+            let mut tasks : Array (Task J) := Array.mkEmpty nw
+            for w in [:nw] do
+              tasks := tasks.push (Task.spawn fun _ => runWin chunks w)
+            let sums := tasks.map Task.get
+            return M.combineWindows sums c'
+          else
+            let nc := chunks.size
+            let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+            for w in [:nw] do
+              for j in [:s] do
+                let lo := j * nc / s
+                let hi := (j + 1) * nc / s
+                if lo < hi then
+                  let sub := chunks.extract lo hi
+                  tasks := tasks.push (Task.spawn fun _ => runWin sub w)
+            let partials := tasks.map Task.get
+            let mut sums : Array J := Array.mkEmpty nw
+            let mut idx := 0
+            for _ in [:nw] do
+              let mut acc := M.jacInf
+              for j in [:s] do
+                let lo := j * nc / s
+                let hi := (j + 1) * nc / s
+                if lo < hi then
+                  acc := M.jacAdd acc partials[idx]!
+                  idx := idx + 1
+              sums := sums.push acc
+            return M.combineWindows sums c') =
+        M.combineWindows (Id.run do
+          let mut tasks : Array (Task J) := Array.mkEmpty (numWindows c')
+          for w in [:numWindows c'] do
+            tasks := tasks.push (Task.spawn fun _ => runWin chunks w)
+          return tasks.map Task.get) c' := by
+      simp only [Id.run, hbs, ↓reduceIte, bind, pure]
+    rw [hres_eq]
+    obtain ⟨hsz, hget⟩ := parWindowArray_spec (numWindows c') (fun w => runWin chunks w)
+    refine M.combine_recombine bases scalars c' _ hc2 hc63 hb_on hsz ?_
+    intro w hw
+    have hwin_eq := hget w hw
+    have hex : chunks.extract 0 chunks.size = chunks := by
+      apply Array.ext
+      · simp
+      · intro i hi1 hi2; simp
+    obtain ⟨hon_w, hval_w⟩ := hrun 0 chunks.size w (Nat.zero_le _) (Nat.le_refl _) hw
+    have hon_w' : M.jacIsOnCurve (runWin chunks w) = true := by rwa [hex] at hon_w
+    have hval_w' : M.jacToWeierstrass (runWin chunks w) hon_w' =
+        ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
+          if hbi : i < bases.size then
+            signedDigitInt (M.sToLimbs4 scalars[i]!) c' w • M.affToWeierstrass bases[i] (hb_on i hbi)
+          else 0 := by
+      simpa only [hex] using hval_w
+    refine ⟨hwin_eq ▸ hon_w', ?_⟩
+    rw [M.jacToWeierstrass_congr hwin_eq hon_w', hval_w', hb0_eq, hbn_eq]
+  · have hbs : (s == 1) = false := beq_eq_false_iff_ne.mpr hs1
+    have hres_eq :
+        (Id.run do
+          let nw := numWindows c'
+          if s == 1 then
+            let mut tasks : Array (Task J) := Array.mkEmpty nw
+            for w in [:nw] do
+              tasks := tasks.push (Task.spawn fun _ => runWin chunks w)
+            let sums := tasks.map Task.get
+            return M.combineWindows sums c'
+          else
+            let nc := chunks.size
+            let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+            for w in [:nw] do
+              for j in [:s] do
+                let lo := j * nc / s
+                let hi := (j + 1) * nc / s
+                if lo < hi then
+                  let sub := chunks.extract lo hi
+                  tasks := tasks.push (Task.spawn fun _ => runWin sub w)
+            let partials := tasks.map Task.get
+            let mut sums : Array J := Array.mkEmpty nw
+            let mut idx := 0
+            for _ in [:nw] do
+              let mut acc := M.jacInf
+              for j in [:s] do
+                let lo := j * nc / s
+                let hi := (j + 1) * nc / s
+                if lo < hi then
+                  acc := M.jacAdd acc partials[idx]!
+                  idx := idx + 1
+              sums := sums.push acc
+            return M.combineWindows sums c') =
+        M.combineWindows (Id.run do
           let nc := chunks.size
-          let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
-          for w in [:nw] do
+          let mut tasks : Array (Task J) := Array.mkEmpty (numWindows c' * s)
+          for w in [:numWindows c'] do
             for j in [:s] do
               let lo := j * nc / s
               let hi := (j + 1) * nc / s
               if lo < hi then
                 let sub := chunks.extract lo hi
-                tasks := tasks.push (Task.spawn fun _ => runWindow sub w)
+                tasks := tasks.push (Task.spawn fun _ => runWin sub w)
           let partials := tasks.map Task.get
-          let mut sums : Array J := Array.mkEmpty nw
+          let mut sums : Array J := Array.mkEmpty (numWindows c')
           let mut idx := 0
-          for _ in [:nw] do
-            let mut acc := infJ
+          for _ in [:numWindows c'] do
+            let mut acc := M.jacInf
             for j in [:s] do
               let lo := j * nc / s
               let hi := (j + 1) * nc / s
               if lo < hi then
-                acc := addJ acc partials[idx]!
+                acc := M.jacAdd acc partials[idx]!
                 idx := idx + 1
             sums := sums.push acc
-          return sums) =
-        (Id.run do
-          let mut sums : Array J := Array.mkEmpty nw
-          let mut idx := 0
-          for _ in [:nw] do
-            let mut acc := infJ
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                acc := addJ acc partials[idx]!
-                idx := idx + 1
-            sums := sums.push acc
-          return sums) := by
-      exact congrArg (fun (tasks : Array (Task J)) =>
-        let partials' := tasks.map Task.get
-        Id.run do
-          let mut sums : Array J := Array.mkEmpty nw
-          let mut idx := 0
-          for _ in [:nw] do
-            let mut acc := infJ
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                acc := addJ acc partials'[idx]!
-                idx := idx + 1
-            sums := sums.push acc
-          return sums) houter_tasks_eq
-    rw [hrun_split]
-    rw [← forIn_range_yield]
-    refine congrArg Prod.fst ?_
-    change forIn (m := Id) [:nw] (Array.mkEmpty nw, 0) _ = _
-    congr 1
-    funext _ st
-    dsimp only [outerSumStep]
-    have hinner :
-        (forIn (m := Id) [:s] (st.2, infJ) fun j __s =>
-          let idx := __s.1
-          let acc := __s.2
-          let lo := j * nc / s
-          let hi := (j + 1) * nc / s
-          if lo < hi then
-            let acc := addJ acc partials[idx]!
-            let idx := idx + 1
-            pure (ForInStep.yield (idx, acc))
-          else pure (ForInStep.yield (idx, acc))) = innerSum st.2 := by
-      dsimp only [innerSum]
-      rw [← forIn_range_yield]
-      congr 1; funext j st'; dsimp only [sumStep]; split_ifs <;> rfl
-    exact congrArg (fun (p : Nat × J) => (pure (ForInStep.yield (st.1.push p.2, p.1)) :
-      Id (ForInStep (Array J × Nat)))) hinner
-  dsimp only
-  rw [hres_eq]
-  have houter_inv := foldl_range_inv nw (Array.mkEmpty nw, 0) outerSumStep
-    (fun k st =>
-      ∃ (hsz : st.1.size = k), st.2 = k * splitCount nc s s ∧
-      ∀ w (hw : w < k),
-        ∃ h : inv (st.1[w]'(by omega)),
-          toG (st.1[w]'(by omega)) h = ∑ t ∈ Finset.range chunks.size, chunkSum t w)
-    ⟨by simp, by simp, fun w hw => by omega⟩
-    (by
-      intro k st hk ⟨hsz, hidx, hget⟩
-      rcases st with ⟨sumsAcc, idxAcc⟩
-      dsimp only [outerSumStep] at hsz hidx hget ⊢
-      subst hidx
-      obtain ⟨hidx', hval_inv, hval_eq⟩ := hinner_sum_spec k hk
-      refine ⟨by rw [Array.size_push, hsz], hidx', ?_⟩
+          return sums) c' := by
+      simp only [Id.run, hbs, Bool.false_eq_true, ↓reduceIte, bind, pure]
+    rw [hres_eq]
+    have hsplit := splitSubWindow_spec
+      (fun x => M.jacIsOnCurve x = true) M.jacToWeierstrass
+      M.jacInf M.jacAdd
+      M.jacIsOnCurve_inf M.jacToWeierstrass_inf
+      (fun _ _ hx hy => M.jacIsOnCurve_add hx hy)
+      (fun _ _ hx hy => M.jacToWeierstrass_add hx hy)
+      chunks (numWindows c') s hs_pos runWin
+      (fun t w =>
+        ∑ i ∈ Finset.Ico (bounds t) (bounds (t + 1)),
+          if hbi : i < bases.size then
+            signedDigitInt (M.sToLimbs4 scalars[i]!) c' w • M.affToWeierstrass bases[i] (hb_on i hbi)
+          else 0)
+      (fun w lo hi hw hlo_hi hhi_nc => by
+        obtain ⟨hon_s, hval_s⟩ := hrun lo hi w (Nat.le_of_lt hlo_hi) hhi_nc hw
+        refine ⟨hon_s, ?_⟩
+        rw [hval_s]
+        exact (sum_Ico_chunk_telescope bounds
+          (fun i => if hbi : i < bases.size then
+            signedDigitInt (M.sToLimbs4 scalars[i]!) c' w • M.affToWeierstrass bases[i] (hb_on i hbi)
+          else 0)
+          lo hi (fun t _ ht => hmono t (by omega)) (Nat.le_of_lt hlo_hi)).symm)
+    obtain ⟨hsz, hget⟩ := hsplit
+    refine M.combine_recombine bases scalars c' _ hc2 hc63 hb_on hsz ?_
+    intro w hw
+    obtain ⟨hon_w, hval_w⟩ := hget w hw
+    refine ⟨hon_w, ?_⟩
+    rw [hval_w, ← Nat.Ico_zero_eq_range,
+      sum_Ico_chunk_telescope bounds _ 0 chunks.size (fun t _ ht => hmono t ht) (Nat.zero_le _),
+      hb0_eq, hbn_eq]
+
+theorem msmSeqWithWindow_spec (c : Nat) (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    ∃ (hon : M.jacIsOnCurve (M.msmSeqWithWindow c bases scalars) = true),
+      M.jacToWeierstrass (M.msmSeqWithWindow c bases scalars) hon = M.msmSpecSum bases scalars hb_on := by
+  rw [M.msmSeqWithWindow_eq]
+  by_cases hn0 : min bases.size scalars.size = 0
+  · have hb : (min bases.size scalars.size == 0) = true := beq_iff_eq.mpr hn0
+    simp only [Id.run, hb, ↓reduceIte, pure]
+    refine ⟨M.jacIsOnCurve_inf, ?_⟩
+    rw [M.jacToWeierstrass_inf, M.msmSpecSum_eq_sum_range, hn0]; simp
+  · have hb0 : (min bases.size scalars.size == 0) = false := beq_eq_false_iff_ne.mpr hn0
+    by_cases hn1 : min bases.size scalars.size = 1
+    · have hb1 : (min bases.size scalars.size == 1) = true := beq_iff_eq.mpr hn1
+      have h0b : 0 < bases.size := by omega
+      have hb_eq : bases[0]! = bases[0] := getElem!_pos bases 0 h0b
+      simp only [Id.run, hb0, hb1, Bool.false_eq_true, ↓reduceIte, pure, hb_eq]
+      refine ⟨M.affIsOnCurve_scalarMul (hb_on 0 h0b) scalars[0]!, ?_⟩
+      rw [M.affToWeierstrass_scalarMul (hb_on 0 h0b), M.msmSpecSum_eq_sum_range, hn1]
+      simp [h0b, M.sToLimbs4_toNat]
+    · have hb1 : (min bases.size scalars.size == 1) = false := beq_eq_false_iff_ne.mpr hn1
+      set n := min bases.size scalars.size
+      set c' := clampWindowBits c
+      have hc2 : 2 ≤ c' := clampWindowBits_ge_two c
+      have hc63 : c' ≤ 63 := le_trans (clampWindowBits_le_18 c) (by omega)
+      set chunks : Array PackedChunk := #[M.packChunk bases scalars 0 n]
+      have hres_eq :
+          (Id.run do
+            let n := min bases.size scalars.size
+            if n == 0 then return M.jacInf
+            if n == 1 then return M.affScalarMul bases[0]! scalars[0]!
+            let c := clampWindowBits c
+            let nw := numWindows c
+            let chunks := #[M.packChunk bases scalars 0 n]
+            let mut sums : Array J := Array.mkEmpty nw
+            for w in [:nw] do
+              sums := sums.push (M.msmWindowChunks chunks c w)
+            return M.combineWindows sums c) =
+          M.combineWindows (Id.run do
+            let mut sums : Array J := Array.mkEmpty (numWindows c')
+            for w in [:numWindows c'] do
+              sums := sums.push (M.msmWindowChunks chunks c' w)
+            return sums) c' := by
+        dsimp only [Id.run, n, c', chunks]
+        simp only [show (min bases.size scalars.size == 0) = false from hb0,
+          show (min bases.size scalars.size == 1) = false from hb1,
+          Bool.false_eq_true, ↓reduceIte, bind, pure]
+      rw [hres_eq]
+      obtain ⟨hsz, hget⟩ := seqWindowArray_spec (numWindows c') (fun w => M.msmWindowChunks chunks c' w)
+      refine M.combine_recombine bases scalars c' _ hc2 hc63 hb_on hsz ?_
       intro w hw
-      by_cases hlt : w < k
-      · obtain ⟨hw_inv, hw_val⟩ := hget w hlt
-        have heq : (sumsAcc.push (innerSum (k * splitCount nc s s)).2)[w]'(by rw [Array.size_push, hsz]; omega) =
-            sumsAcc[w]'(by omega) := Array.getElem_push_lt (by omega)
-        refine ⟨by rw [heq]; exact hw_inv, ?_⟩
-        simpa only [heq] using hw_val
-      · have hwk : w = k := by omega
-        subst w
-        have heq : (sumsAcc.push (innerSum (k * splitCount nc s s)).2)[k]'(by rw [Array.size_push, hsz]; omega) =
-            (innerSum (k * splitCount nc s s)).2 := by
-          simp only [← hsz, Array.getElem_push_eq]
-        refine ⟨by rw [heq]; exact hval_inv, ?_⟩
-        simpa only [heq] using hval_eq)
-  obtain ⟨hsz, _, hget⟩ := houter_inv
-  exact ⟨hsz, hget⟩
+      have hwin_eq := hget w hw
+      obtain ⟨hon_w, hval_w⟩ := M.msmWindowChunks_spec bases scalars chunks
+        (fun t => if t = 0 then 0 else n) c' w hc2 hc63
+        (by simp [chunks]; exact Nat.min_le_left _ _)
+        (by simp [chunks]; exact Nat.min_le_right _ _)
+        (by simpa [chunks] using hUS) hb_on
+        (fun t ht => by
+          have ht0 : t = 0 := by simp [chunks] at ht; omega
+          subst ht0
+          refine ⟨Nat.zero_le _, ?_⟩
+          simpa [chunks] using M.packChunk_spec bases scalars 0 n)
+      refine ⟨hwin_eq ▸ hon_w, ?_⟩
+      rw [M.jacToWeierstrass_congr hwin_eq hon_w, hval_w]
+      simp [chunks]; rfl
 
-private theorem forIn'_range_yield {α : Type} (n : Nat) (init : α)
-    (f : (i : Nat) → i ∈ [:n] → α → α) (g : Nat → α → α)
-    (hfg : ∀ i (hi : i ∈ [:n]) acc, f i hi acc = g i acc) :
-    (forIn' (m := Id) [:n] init fun i hi acc => pure (ForInStep.yield (f i hi acc))) =
-      (List.range n).foldl (fun acc i => g i acc) init := by
-  have hmem : (forIn' (m := Id) [:n] init fun i hi acc => pure (ForInStep.yield (f i hi acc))) =
-      (forIn' (m := Id) [:n] init fun i _ acc => pure (ForInStep.yield (g i acc))) := by
-    congr 1; funext i hi acc; rw [hfg i hi acc]
-  rw [hmem]
-  have hEq : (forIn' (m := Id) [:n] init fun i _ acc => pure (ForInStep.yield (g i acc))) =
-      (forIn (m := Id) [:n] init fun i acc => pure (ForInStep.yield (g i acc))) := by
-    simp [Std.Legacy.Range.forIn_eq_forIn_range']
-  rw [hEq, forIn_range_yield]
+theorem msmSeqWithWindow_isOnCurve (c : Nat) (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacIsOnCurve (M.msmSeqWithWindow c bases scalars) = true :=
+  (M.msmSeqWithWindow_spec c bases scalars hUS hb_on).1
 
-end GenericMSMLoops
+theorem msmSeqWithWindow_toWeierstrass (c : Nat) (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacToWeierstrass (M.msmSeqWithWindow c bases scalars)
+      (M.msmSeqWithWindow_isOnCurve c bases scalars hUS hb_on) =
+      M.msmSpecSum bases scalars hb_on :=
+  (M.msmSeqWithWindow_spec c bases scalars hUS hb_on).2
+
+theorem msmWithWindowSplits_spec (c splits : Nat) (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    ∃ (hon : M.jacIsOnCurve (M.msmWithWindowSplits c splits bases scalars) = true),
+      M.jacToWeierstrass (M.msmWithWindowSplits c splits bases scalars) hon =
+        M.msmSpecSum bases scalars hb_on := by
+  rw [M.msmWithWindowSplits_eq]
+  by_cases hn0 : min bases.size scalars.size = 0
+  · have hb : (min bases.size scalars.size == 0) = true := beq_iff_eq.mpr hn0
+    simp only [Id.run, hb, ↓reduceIte, pure]
+    refine ⟨M.jacIsOnCurve_inf, ?_⟩
+    rw [M.jacToWeierstrass_inf, M.msmSpecSum_eq_sum_range, hn0]; simp
+  · have hb0 : (min bases.size scalars.size == 0) = false := beq_eq_false_iff_ne.mpr hn0
+    by_cases hn1 : min bases.size scalars.size = 1
+    · have hb1 : (min bases.size scalars.size == 1) = true := beq_iff_eq.mpr hn1
+      have h0b : 0 < bases.size := by omega
+      have hb_eq : bases[0]! = bases[0] := getElem!_pos bases 0 h0b
+      simp only [Id.run, hb0, hb1, Bool.false_eq_true, ↓reduceIte, pure, hb_eq]
+      refine ⟨M.affIsOnCurve_scalarMul (hb_on 0 h0b) scalars[0]!, ?_⟩
+      rw [M.affToWeierstrass_scalarMul (hb_on 0 h0b), M.msmSpecSum_eq_sum_range, hn1]
+      simp [h0b, M.sToLimbs4_toNat]
+    · have hb1 : (min bases.size scalars.size == 1) = false := beq_eq_false_iff_ne.mpr hn1
+      set n := min bases.size scalars.size
+      set c' := clampWindowBits c
+      have hc2 : 2 ≤ c' := clampWindowBits_ge_two c
+      have hc63 : c' ≤ 63 := le_trans (clampWindowBits_le_18 c) (by omega)
+      set s := if (decide (splits ≤ 1) || decide (n < 2048)) = true then 1 else splits
+      have hs_pos : 1 ≤ s := by
+        dsimp only [s]; split_ifs with h
+        · omega
+        · simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at h; omega
+      set numChunks := max 16 s
+      set chunks := M.packChunksPar bases scalars n numChunks
+      obtain ⟨bounds, hb0_eq, hbn_eq, hchunks⟩ :=
+        M.packChunksPar_spec bases scalars n numChunks (by omega) (by omega)
+      have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
+        intro a b hab hb
+        induction hab with
+        | refl => exact Nat.le_refl _
+        | @step m _ ih =>
+          exact Nat.le_trans (ih (Nat.le_of_succ_le hb)) (Nat.le_of_lt (hchunks m (Nat.lt_of_succ_le hb)).1)
+      have hres_eq :
+          (Id.run do
+            let n := min bases.size scalars.size
+            if n == 0 then return M.jacInf
+            if n == 1 then return M.affScalarMul bases[0]! scalars[0]!
+            let c := clampWindowBits c
+            let nw := numWindows c
+            let s := if splits ≤ 1 || n < 2048 then 1 else splits
+            let numChunks := max 16 s
+            let chunks := M.packChunksPar bases scalars n numChunks
+            if s == 1 then
+              let mut tasks : Array (Task J) := Array.mkEmpty nw
+              for w in [:nw] do
+                tasks := tasks.push (Task.spawn fun _ => M.msmWindowChunks chunks c w)
+              let sums := tasks.map Task.get
+              return M.combineWindows sums c
+            else
+              let nc := chunks.size
+              let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+              for w in [:nw] do
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    let sub := chunks.extract lo hi
+                    tasks := tasks.push (Task.spawn fun _ => M.msmWindowChunks sub c w)
+              let partials := tasks.map Task.get
+              let mut sums : Array J := Array.mkEmpty nw
+              let mut idx := 0
+              for _ in [:nw] do
+                let mut acc := M.jacInf
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    acc := M.jacAdd acc partials[idx]!
+                    idx := idx + 1
+                sums := sums.push acc
+              return M.combineWindows sums c) =
+          (Id.run do
+            let nw := numWindows c'
+            if s == 1 then
+              let mut tasks : Array (Task J) := Array.mkEmpty nw
+              for w in [:nw] do
+                tasks := tasks.push (Task.spawn fun _ => M.msmWindowChunks chunks c' w)
+              let sums := tasks.map Task.get
+              return M.combineWindows sums c'
+            else
+              let nc := chunks.size
+              let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+              for w in [:nw] do
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    let sub := chunks.extract lo hi
+                    tasks := tasks.push (Task.spawn fun _ => M.msmWindowChunks sub c' w)
+              let partials := tasks.map Task.get
+              let mut sums : Array J := Array.mkEmpty nw
+              let mut idx := 0
+              for _ in [:nw] do
+                let mut acc := M.jacInf
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    acc := M.jacAdd acc partials[idx]!
+                    idx := idx + 1
+                sums := sums.push acc
+              return M.combineWindows sums c') := by
+        dsimp only [Id.run, n, c', s, numChunks, chunks]
+        simp only [show (min bases.size scalars.size == 0) = false from hb0,
+          show (min bases.size scalars.size == 1) = false from hb1, Bool.false_eq_true, ↓reduceIte]
+      rw [hres_eq]
+      exact M.parOrSplitWindows_spec bases scalars chunks bounds c' s hc2 hc63 hs_pos
+        hb_on hb0_eq hbn_eq (fun t ht => Nat.le_of_lt (hchunks t ht).1)
+        (fun sub w => M.msmWindowChunks sub c' w)
+        (fun lo hi w hlo_hi hhi_nc _ => by
+          have hsz_e : (chunks.extract lo hi).size = hi - lo := by rw [Array.size_extract]; omega
+          have hsub := M.msmWindowChunks_spec bases scalars (chunks.extract lo hi)
+            (fun t => bounds (lo + t)) c' w hc2 hc63
+            (by rw [hsz_e, show lo + (hi - lo) = hi by omega]
+                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
+                  (hbn_eq ▸ Nat.min_le_left _ _))
+            (by rw [hsz_e, show lo + (hi - lo) = hi by omega]
+                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
+                  (hbn_eq ▸ Nat.min_le_right _ _))
+            (by rw [hsz_e, show lo + (hi - lo) = hi by omega]
+                have hle := hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _)
+                have hmul : bounds hi * 64 ≤ bounds chunks.size * 64 := Nat.mul_le_mul_right 64 hle
+                have hUS' : bounds chunks.size * 64 < USize.size := by
+                  rw [hbn_eq]; exact hUS
+                have : bounds hi * 64 < USize.size := lt_of_le_of_lt hmul hUS'
+                exact this)
+            hb_on
+            (fun t ht => by
+              rw [hsz_e] at ht
+              have hlt_nc : lo + t < chunks.size := by omega
+              rw [Array.getElem_extract]
+              have hlt := hchunks (lo + t) hlt_nc
+              simpa [Nat.add_assoc] using ⟨Nat.le_of_lt hlt.1, hlt.2⟩)
+          obtain ⟨hon_s, hval_s⟩ := hsub
+          refine ⟨hon_s, ?_⟩
+          have hhi_eq : lo + (hi - lo) = hi := by omega
+          simpa only [hsz_e, Nat.add_zero, hhi_eq] using hval_s)
+
+theorem msmWithWindowSplits_isOnCurve (c splits : Nat) (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacIsOnCurve (M.msmWithWindowSplits c splits bases scalars) = true :=
+  (M.msmWithWindowSplits_spec c splits bases scalars hUS hb_on).1
+
+theorem msmWithWindowSplits_toWeierstrass (c splits : Nat) (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacToWeierstrass (M.msmWithWindowSplits c splits bases scalars)
+      (M.msmWithWindowSplits_isOnCurve c splits bases scalars hUS hb_on) =
+      M.msmSpecSum bases scalars hb_on :=
+  (M.msmWithWindowSplits_spec c splits bases scalars hUS hb_on).2
+
+theorem msmWithWindow_isOnCurve (c : Nat) (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacIsOnCurve (M.msmWithWindow c bases scalars) = true := by
+  rw [M.msmWithWindow_eq]; exact M.msmWithWindowSplits_isOnCurve c _ bases scalars hUS hb_on
+
+theorem msmWithWindow_toWeierstrass (c : Nat) (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacToWeierstrass (M.msmWithWindow c bases scalars)
+      (M.msmWithWindow_isOnCurve c bases scalars hUS hb_on) =
+      M.msmSpecSum bases scalars hb_on := by
+  have heq := M.msmWithWindow_eq c bases scalars
+  have h1 := M.msmWithWindowSplits_toWeierstrass c (if min bases.size scalars.size ≥ 32768 then 3 else 1)
+    bases scalars hUS hb_on
+  simpa only [heq] using h1
+
+theorem msm_isOnCurve (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacIsOnCurve (M.msm bases scalars) = true := by
+  rw [M.msm_eq]; dsimp only
+  split_ifs
+  · exact M.msmSeqWithWindow_isOnCurve _ bases scalars hUS hb_on
+  · exact M.msmWithWindow_isOnCurve _ bases scalars hUS hb_on
+
+theorem msm_toWeierstrass (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacToWeierstrass (M.msm bases scalars) (M.msm_isOnCurve bases scalars hUS hb_on) =
+      M.msmSpecSum bases scalars hb_on := by
+  have heq := M.msm_eq bases scalars
+  dsimp only at heq
+  split_ifs at heq
+  · have h1 := M.msmSeqWithWindow_toWeierstrass (optimalWindowBits (min bases.size scalars.size))
+      bases scalars hUS hb_on
+    simpa only [heq] using h1
+  · have h1 := M.msmWithWindow_toWeierstrass (optimalWindowBits (min bases.size scalars.size))
+      bases scalars hUS hb_on
+    simpa only [heq] using h1
+
+theorem msm_toAffine_eq_msmNaive (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacToAffine (M.msm bases scalars) = M.jacToAffine (M.msmNaive bases scalars) := by
+  have h1 := M.msm_isOnCurve bases scalars hUS hb_on
+  have h2 := M.msmNaive_isOnCurve bases scalars hb_on
+  exact M.affToWeierstrass_injective (M.jacIsOnCurve_toAffine h1) (M.jacIsOnCurve_toAffine h2)
+    (by change M.jacToWeierstrass _ h1 = M.jacToWeierstrass _ h2
+        rw [M.msm_toWeierstrass bases scalars hUS hb_on, M.msmNaive_toWeierstrass bases scalars hb_on])
+
+theorem msm_eq_msmNaive (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacEq (M.msm bases scalars) (M.msmNaive bases scalars) = true :=
+  (M.jacEq_iff_toAffine _ _).mpr (M.msm_toAffine_eq_msmNaive bases scalars hUS hb_on)
+
+theorem msmPrepacked_spec_of_match (baseBytes : ByteArray) (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true)
+    (hbase : M.baseBytesMatch bases 0 bases.size baseBytes) :
+    ∃ (hon : M.jacIsOnCurve (M.msmPrepacked baseBytes scalars) = true),
+      M.jacToWeierstrass (M.msmPrepacked baseBytes scalars) hon = M.msmSpecSum bases scalars hb_on := by
+  have hdiv : baseBytes.size / 64 = bases.size := by
+    have hsz : baseBytes.size = bases.size * 64 := by simpa using hbase.1
+    rw [hsz]; omega
+  rw [M.msmPrepacked_eq, hdiv]
+  by_cases hn0 : min bases.size scalars.size = 0
+  · have hb : (min bases.size scalars.size == 0) = true := beq_iff_eq.mpr hn0
+    simp only [Id.run, hb, ↓reduceIte, pure]
+    refine ⟨M.jacIsOnCurve_inf, ?_⟩
+    rw [M.jacToWeierstrass_inf, M.msmSpecSum_eq_sum_range, hn0]; simp
+  · have hb0 : (min bases.size scalars.size == 0) = false := beq_eq_false_iff_ne.mpr hn0
+    set n := min bases.size scalars.size
+    set c' := clampWindowBits (optimalWindowBits n)
+    have hc2 : 2 ≤ c' := clampWindowBits_ge_two _
+    have hc63 : c' ≤ 63 := le_trans (clampWindowBits_le_18 _) (by omega)
+    by_cases hn64 : n < 64
+    · set chunks : Array ScalarChunk := #[M.packScalarsChunk scalars 0 n]
+      have hres_eq :
+          (Id.run do
+            let n := min bases.size scalars.size
+            if n == 0 then return M.jacInf
+            let c := clampWindowBits (optimalWindowBits n)
+            let nw := numWindows c
+            if n < 64 then
+              let chunks := #[M.packScalarsChunk scalars 0 n]
+              let mut sums : Array J := Array.mkEmpty nw
+              for w in [:nw] do
+                sums := sums.push (M.msmWindowPrepacked baseBytes chunks c w)
+              return M.combineWindows sums c
+            let s := if n ≥ 32768 then 3 else 1
+            let numChunks := max 16 s
+            let chunks := M.packScalarsPar scalars n numChunks
+            if s == 1 then
+              let mut tasks : Array (Task J) := Array.mkEmpty nw
+              for w in [:nw] do
+                tasks := tasks.push (Task.spawn fun _ => M.msmWindowPrepacked baseBytes chunks c w)
+              let sums := tasks.map Task.get
+              return M.combineWindows sums c
+            else
+              let nc := chunks.size
+              let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+              for w in [:nw] do
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    let sub := chunks.extract lo hi
+                    tasks := tasks.push (Task.spawn fun _ => M.msmWindowPrepacked baseBytes sub c w)
+              let partials := tasks.map Task.get
+              let mut sums : Array J := Array.mkEmpty nw
+              let mut idx := 0
+              for _ in [:nw] do
+                let mut acc := M.jacInf
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    acc := M.jacAdd acc partials[idx]!
+                    idx := idx + 1
+                sums := sums.push acc
+              return M.combineWindows sums c) =
+          M.combineWindows (Id.run do
+            let mut sums : Array J := Array.mkEmpty (numWindows c')
+            for w in [:numWindows c'] do
+              sums := sums.push (M.msmWindowPrepacked baseBytes chunks c' w)
+            return sums) c' := by
+        dsimp only [Id.run, n, c', chunks]
+        simp only [show (min bases.size scalars.size == 0) = false from hb0,
+          Bool.false_eq_true, ↓reduceIte, show min bases.size scalars.size < 64 from hn64, bind, pure]
+      rw [hres_eq]
+      obtain ⟨hsz, hget⟩ := seqWindowArray_spec (numWindows c')
+        (fun w => M.msmWindowPrepacked baseBytes chunks c' w)
+      refine M.combine_recombine bases scalars c' _ hc2 hc63 hb_on hsz ?_
+      intro w hw
+      have hwin_eq := hget w hw
+      obtain ⟨hon_w, hval_w⟩ := M.msmWindowPrepacked_spec baseBytes bases scalars chunks
+        (fun t => if t = 0 then 0 else n) c' w hc2 hc63
+        (by simp [chunks]; exact Nat.min_le_left _ _)
+        (by simp [chunks]; exact Nat.min_le_right _ _)
+        (by simpa [chunks] using hUS) hb_on hbase
+        (fun t ht => by
+          have ht0 : t = 0 := by simp [chunks] at ht; omega
+          subst ht0
+          refine ⟨Nat.zero_le _, ?_⟩
+          simpa [chunks] using M.packScalarsChunk_spec scalars 0 n)
+      refine ⟨hwin_eq ▸ hon_w, ?_⟩
+      rw [M.jacToWeierstrass_congr hwin_eq hon_w, hval_w]
+      simp [chunks]; rfl
+    · set s := if n ≥ 32768 then 3 else 1
+      have hs_pos : 1 ≤ s := by dsimp only [s]; split_ifs <;> omega
+      set numChunks := max 16 s
+      set chunks := M.packScalarsPar scalars n numChunks
+      obtain ⟨bounds, hb0_eq, hbn_eq, hchunks⟩ :=
+        M.packScalarsPar_spec scalars n numChunks (by omega) (by omega)
+      have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
+        intro a b hab hb
+        induction hab with
+        | refl => exact Nat.le_refl _
+        | @step m _ ih =>
+          exact Nat.le_trans (ih (Nat.le_of_succ_le hb)) (Nat.le_of_lt (hchunks m (Nat.lt_of_succ_le hb)).1)
+      have hres_eq :
+          (Id.run do
+            let n := min bases.size scalars.size
+            if n == 0 then return M.jacInf
+            let c := clampWindowBits (optimalWindowBits n)
+            let nw := numWindows c
+            if n < 64 then
+              let chunks := #[M.packScalarsChunk scalars 0 n]
+              let mut sums : Array J := Array.mkEmpty nw
+              for w in [:nw] do
+                sums := sums.push (M.msmWindowPrepacked baseBytes chunks c w)
+              return M.combineWindows sums c
+            let s := if n ≥ 32768 then 3 else 1
+            let numChunks := max 16 s
+            let chunks := M.packScalarsPar scalars n numChunks
+            if s == 1 then
+              let mut tasks : Array (Task J) := Array.mkEmpty nw
+              for w in [:nw] do
+                tasks := tasks.push (Task.spawn fun _ => M.msmWindowPrepacked baseBytes chunks c w)
+              let sums := tasks.map Task.get
+              return M.combineWindows sums c
+            else
+              let nc := chunks.size
+              let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+              for w in [:nw] do
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    let sub := chunks.extract lo hi
+                    tasks := tasks.push (Task.spawn fun _ => M.msmWindowPrepacked baseBytes sub c w)
+              let partials := tasks.map Task.get
+              let mut sums : Array J := Array.mkEmpty nw
+              let mut idx := 0
+              for _ in [:nw] do
+                let mut acc := M.jacInf
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    acc := M.jacAdd acc partials[idx]!
+                    idx := idx + 1
+                sums := sums.push acc
+              return M.combineWindows sums c) =
+          (Id.run do
+            let nw := numWindows c'
+            if s == 1 then
+              let mut tasks : Array (Task J) := Array.mkEmpty nw
+              for w in [:nw] do
+                tasks := tasks.push (Task.spawn fun _ => M.msmWindowPrepacked baseBytes chunks c' w)
+              let sums := tasks.map Task.get
+              return M.combineWindows sums c'
+            else
+              let nc := chunks.size
+              let mut tasks : Array (Task J) := Array.mkEmpty (nw * s)
+              for w in [:nw] do
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    let sub := chunks.extract lo hi
+                    tasks := tasks.push (Task.spawn fun _ => M.msmWindowPrepacked baseBytes sub c' w)
+              let partials := tasks.map Task.get
+              let mut sums : Array J := Array.mkEmpty nw
+              let mut idx := 0
+              for _ in [:nw] do
+                let mut acc := M.jacInf
+                for j in [:s] do
+                  let lo := j * nc / s
+                  let hi := (j + 1) * nc / s
+                  if lo < hi then
+                    acc := M.jacAdd acc partials[idx]!
+                    idx := idx + 1
+                sums := sums.push acc
+              return M.combineWindows sums c') := by
+        dsimp only [Id.run, n, c', s, numChunks, chunks]
+        simp only [show (min bases.size scalars.size == 0) = false from hb0,
+          Bool.false_eq_true, ↓reduceIte, show ¬(min bases.size scalars.size < 64) from hn64]
+      rw [hres_eq]
+      exact M.parOrSplitWindows_spec bases scalars chunks bounds c' s hc2 hc63 hs_pos
+        hb_on hb0_eq hbn_eq (fun t ht => Nat.le_of_lt (hchunks t ht).1)
+        (fun sub w => M.msmWindowPrepacked baseBytes sub c' w)
+        (fun lo hi w hlo_hi hhi_nc _ => by
+          have hsz_e : (chunks.extract lo hi).size = hi - lo := by rw [Array.size_extract]; omega
+          have hsub := M.msmWindowPrepacked_spec baseBytes bases scalars (chunks.extract lo hi)
+            (fun t => bounds (lo + t)) c' w hc2 hc63
+            (by rw [hsz_e, show lo + (hi - lo) = hi by omega]
+                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
+                  (hbn_eq ▸ Nat.min_le_left _ _))
+            (by rw [hsz_e, show lo + (hi - lo) = hi by omega]
+                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
+                  (hbn_eq ▸ Nat.min_le_right _ _))
+            (by rw [hsz_e, show lo + (hi - lo) = hi by omega]
+                have hle := hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _)
+                have hmul : bounds hi * 64 ≤ bounds chunks.size * 64 := Nat.mul_le_mul_right 64 hle
+                have hUS' : bounds chunks.size * 64 < USize.size := by
+                  rw [hbn_eq]; exact hUS
+                have : bounds hi * 64 < USize.size := lt_of_le_of_lt hmul hUS'
+                exact this)
+            hb_on hbase
+            (fun t ht => by
+              rw [hsz_e] at ht
+              have hlt_nc : lo + t < chunks.size := by omega
+              rw [Array.getElem_extract]
+              have hlt := hchunks (lo + t) hlt_nc
+              simpa [Nat.add_assoc] using ⟨Nat.le_of_lt hlt.1, hlt.2⟩)
+          obtain ⟨hon_s, hval_s⟩ := hsub
+          refine ⟨hon_s, ?_⟩
+          have hhi_eq : lo + (hi - lo) = hi := by omega
+          simpa only [hsz_e, Nat.add_zero, hhi_eq] using hval_s)
+
+theorem msmPrepacked_isOnCurve (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacIsOnCurve (M.msmPrepacked (M.packBases bases) scalars) = true :=
+  (M.msmPrepacked_spec_of_match (M.packBases bases) bases scalars hUS hb_on (M.packBases_spec bases)).1
+
+theorem msmPrepacked_toWeierstrass (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacToWeierstrass (M.msmPrepacked (M.packBases bases) scalars)
+      (M.msmPrepacked_isOnCurve bases scalars hUS hb_on) =
+      M.msmSpecSum bases scalars hb_on :=
+  (M.msmPrepacked_spec_of_match (M.packBases bases) bases scalars hUS hb_on (M.packBases_spec bases)).2
+
+theorem msmPrepacked_toAffine_eq_msm (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacToAffine (M.msmPrepacked (M.packBases bases) scalars) = M.jacToAffine (M.msm bases scalars) := by
+  have h1 := M.msmPrepacked_isOnCurve bases scalars hUS hb_on
+  have h2 := M.msm_isOnCurve bases scalars hUS hb_on
+  exact M.affToWeierstrass_injective (M.jacIsOnCurve_toAffine h1) (M.jacIsOnCurve_toAffine h2)
+    (by change M.jacToWeierstrass _ h1 = M.jacToWeierstrass _ h2
+        rw [M.msmPrepacked_toWeierstrass bases scalars hUS hb_on, M.msm_toWeierstrass bases scalars hUS hb_on])
+
+theorem msmPrepacked_eq_msm (bases : Array A) (scalars : Array S)
+    (hUS : min bases.size scalars.size * 64 < USize.size)
+    (hb_on : ∀ i (hi : i < bases.size), M.affIsOnCurve bases[i] = true) :
+    M.jacEq (M.msmPrepacked (M.packBases bases) scalars) (M.msm bases scalars) = true :=
+  (M.jacEq_iff_toAffine _ _).mpr (M.msmPrepacked_toAffine_eq_msm bases scalars hUS hb_on)
+
+theorem msmPrepackedChecked_eq (bases : Array A) (scalars : Array S)
+    (hle : scalars.size ≤ bases.size) :
+    M.msmPrepackedChecked (M.packBases bases) scalars =
+      .ok (M.msmPrepacked (M.packBases bases) scalars) := by
+  have hsz : (M.packBases bases).size = bases.size * 64 := M.packBases_size bases
+  exact M.msmPrepackedChecked_ok (M.packBases bases) scalars (by rw [hsz]; omega)
+    (by rw [hsz]; omega)
+
+/-! ### Pedersen commitments & homomorphism -/
+
+def gpValid (params : G) : Prop :=
+  (∀ i (hi : i < (M.gpGens params).size), M.affIsOnCurve (M.gpGens params)[i] = true) ∧
+  M.affIsOnCurve (M.gpH params) = true ∧
+  ((M.gpPackedBases params).size = (M.gpGens params).size * 64 →
+    M.gpPackedBases params = M.packBases (M.gpGens params))
+
+theorem commit_isOnCurve (params : G) (vals : Array S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size)
+    (hUS : vals.size * 64 < USize.size) :
+    M.jacIsOnCurve (M.commit params vals) = true := by
+  have hmin : min (M.gpGens params).size vals.size = vals.size := Nat.min_eq_right hlen
+  have hUS' : min (M.gpGens params).size vals.size * 64 < USize.size := by rw [hmin]; exact hUS
+  rw [M.commit_eq]
+  by_cases hp : (M.gpPackedBases params).size = (M.gpGens params).size * 64
+  · have hbp : ((M.gpPackedBases params).size == (M.gpGens params).size * 64) = true := beq_iff_eq.mpr hp
+    rw [hbp]; simp only [↓reduceIte, hv.2.2 hp]
+    exact M.msmPrepacked_isOnCurve (M.gpGens params) vals hUS' hv.1
+  · have hbp : ((M.gpPackedBases params).size == (M.gpGens params).size * 64) = false := beq_eq_false_iff_ne.mpr hp
+    rw [hbp]; simp only [Bool.false_eq_true, ↓reduceIte]
+    exact M.msm_isOnCurve (M.gpGens params) vals hUS' hv.1
+
+theorem commit_toWeierstrass (params : G) (vals : Array S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size)
+    (hUS : vals.size * 64 < USize.size) :
+    M.jacToWeierstrass (M.commit params vals) (M.commit_isOnCurve params vals hv hlen hUS) =
+      ∑ i : Fin vals.size,
+        FieldModel.toNat vals[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
+  have hmin : min (M.gpGens params).size vals.size = vals.size := Nat.min_eq_right hlen
+  have hUS' : min (M.gpGens params).size vals.size * 64 < USize.size := by rw [hmin]; exact hUS
+  have hspec_eq :
+      M.msmSpecSum (M.gpGens params) vals hv.1 =
+        ∑ i : Fin vals.size,
+          FieldModel.toNat vals[i.val] •
+            M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+              (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
+    let f : Nat → (shortWeierstrass M.b).toAffine.Point := fun i =>
+      if hi : i < vals.size then
+        FieldModel.toNat vals[i] •
+          M.affToWeierstrass ((M.gpGens params)[i]'(lt_of_lt_of_le hi hlen))
+            (hv.1 i (lt_of_lt_of_le hi hlen))
+      else 0
+    have hfin :
+        (∑ i : Fin vals.size,
+          FieldModel.toNat vals[i.val] •
+            M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+              (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) =
+        ∑ i : Fin vals.size, f i.val := by
+      apply Finset.sum_congr rfl; intro i _; simp [f, i.isLt]
+    rw [M.msmSpecSum_eq_sum_range, hmin, hfin, Fin.sum_univ_eq_sum_range]
+    apply Finset.sum_congr rfl
+    intro i hi
+    have hilt : i < vals.size := Finset.mem_range.mp hi
+    have hig : i < (M.gpGens params).size := lt_of_lt_of_le hilt hlen
+    simp only [f, hilt, hig, ↓reduceDIte, M.sToLimbs4_toNat]
+    rw [getElem!_pos vals i hilt]
+  rw [← hspec_eq]
+  have hceq := M.commit_eq params vals
+  by_cases hp : (M.gpPackedBases params).size = (M.gpGens params).size * 64
+  · have hbp : ((M.gpPackedBases params).size == (M.gpGens params).size * 64) = true := beq_iff_eq.mpr hp
+    have hpeq : M.gpPackedBases params = M.packBases (M.gpGens params) := hv.2.2 hp
+    have hEq : M.commit params vals = M.msmPrepacked (M.packBases (M.gpGens params)) vals := by
+      rw [hceq, hbp]; simp only [↓reduceIte, hpeq]
+    simpa only [hEq] using M.msmPrepacked_toWeierstrass (M.gpGens params) vals hUS' hv.1
+  · have hbp : ((M.gpPackedBases params).size == (M.gpGens params).size * 64) = false := beq_eq_false_iff_ne.mpr hp
+    have hEq : M.commit params vals = M.msm (M.gpGens params) vals := by
+      rw [hceq, hbp]; simp only [Bool.false_eq_true, ↓reduceIte]
+    simpa only [hEq] using M.msm_toWeierstrass (M.gpGens params) vals hUS' hv.1
+
+theorem commitBlinded_isOnCurve (params : G) (vals : Array S) (r : S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size)
+    (hUS : vals.size * 64 < USize.size) :
+    M.jacIsOnCurve (M.commitBlinded params vals r) = true := by
+  rw [M.commitBlinded_eq]
+  exact M.jacIsOnCurve_add (M.commit_isOnCurve params vals hv hlen hUS)
+    (M.affIsOnCurve_scalarMul hv.2.1 r)
+
+theorem commitBlinded_toWeierstrass (params : G) (vals : Array S) (r : S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size)
+    (hUS : vals.size * 64 < USize.size) :
+    M.jacToWeierstrass (M.commitBlinded params vals r)
+      (M.commitBlinded_isOnCurve params vals r hv hlen hUS) =
+      (∑ i : Fin vals.size,
+        FieldModel.toNat vals[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) +
+      FieldModel.toNat r • M.affToWeierstrass (M.gpH params) hv.2.1 := by
+  have heq := M.commitBlinded_eq params vals r
+  have h1 := M.jacToWeierstrass_add (M.commit_isOnCurve params vals hv hlen hUS)
+    (M.affIsOnCurve_scalarMul hv.2.1 r)
+  rw [M.commit_toWeierstrass params vals hv hlen hUS, M.affToWeierstrass_scalarMul] at h1
+  simpa only [heq] using h1
+
+theorem commitAffine_isOnCurve (params : G) (vals : Array S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size)
+    (hUS : vals.size * 64 < USize.size) :
+    M.affIsOnCurve (M.commitAffine params vals) = true := by
+  rw [M.commitAffine_eq]; exact M.jacIsOnCurve_toAffine (M.commit_isOnCurve params vals hv hlen hUS)
+
+theorem commitAffine_toWeierstrass (params : G) (vals : Array S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size)
+    (hUS : vals.size * 64 < USize.size) :
+    M.affToWeierstrass (M.commitAffine params vals) (M.commitAffine_isOnCurve params vals hv hlen hUS) =
+      ∑ i : Fin vals.size,
+        FieldModel.toNat vals[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
+  have heq := M.commitAffine_eq params vals
+  have h1 : M.affToWeierstrass (M.jacToAffine (M.commit params vals))
+      (M.jacIsOnCurve_toAffine (M.commit_isOnCurve params vals hv hlen hUS)) =
+      ∑ i : Fin vals.size,
+        FieldModel.toNat vals[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) :=
+    M.commit_toWeierstrass params vals hv hlen hUS
+  simpa only [heq] using h1
+
+theorem commitBlindedAffine_isOnCurve (params : G) (vals : Array S) (r : S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size)
+    (hUS : vals.size * 64 < USize.size) :
+    M.affIsOnCurve (M.commitBlindedAffine params vals r) = true := by
+  rw [M.commitBlindedAffine_eq]
+  exact M.jacIsOnCurve_toAffine (M.commitBlinded_isOnCurve params vals r hv hlen hUS)
+
+theorem commitBlindedAffine_toWeierstrass (params : G) (vals : Array S) (r : S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size)
+    (hUS : vals.size * 64 < USize.size) :
+    M.affToWeierstrass (M.commitBlindedAffine params vals r)
+      (M.commitBlindedAffine_isOnCurve params vals r hv hlen hUS) =
+      (∑ i : Fin vals.size,
+        FieldModel.toNat vals[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) +
+      FieldModel.toNat r • M.affToWeierstrass (M.gpH params) hv.2.1 := by
+  have heq := M.commitBlindedAffine_eq params vals r
+  have h1 : M.affToWeierstrass (M.jacToAffine (M.commitBlinded params vals r))
+      (M.jacIsOnCurve_toAffine (M.commitBlinded_isOnCurve params vals r hv hlen hUS)) =
+      (∑ i : Fin vals.size,
+        FieldModel.toNat vals[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) +
+      FieldModel.toNat r • M.affToWeierstrass (M.gpH params) hv.2.1 :=
+    M.commitBlinded_toWeierstrass params vals r hv hlen hUS
+  simpa only [heq] using h1
+
+theorem commitBlindedAffine_homomorphic
+    (params : G) (v1 v2 vFold : Array S) (r1 r2 r : S)
+    (hv : M.gpValid params)
+    (heq : v1.size = v2.size)
+    (hfold_sz : vFold.size = v1.size)
+    (hfold_get : ∀ i (hi : i < v1.size),
+      vFold[i]'(hfold_sz ▸ hi) = v1[i] + r * v2[i]'(heq ▸ hi))
+    (hlen : v1.size ≤ (M.gpGens params).size)
+    (hUS : v1.size * 64 < USize.size)
+    (hOrderG : ∀ i (hi : i < v1.size),
+      FieldModel.modulus S • M.affToWeierstrass ((M.gpGens params)[i]'(lt_of_lt_of_le hi hlen))
+        (hv.1 i (lt_of_lt_of_le hi hlen)) = 0)
+    (hOrderH : FieldModel.modulus S • M.affToWeierstrass (M.gpH params) hv.2.1 = 0) :
+    M.affToWeierstrass (M.commitBlindedAffine params vFold (r1 + r * r2))
+      (M.commitBlindedAffine_isOnCurve params vFold (r1 + r * r2) hv (hfold_sz ▸ hlen) (hfold_sz ▸ hUS)) =
+    M.affToWeierstrass (M.commitBlindedAffine params v1 r1)
+      (M.commitBlindedAffine_isOnCurve params v1 r1 hv hlen hUS) +
+    FieldModel.toNat r • M.affToWeierstrass (M.commitBlindedAffine params v2 r2)
+      (M.commitBlindedAffine_isOnCurve params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)) := by
+  rw [M.commitBlindedAffine_toWeierstrass params vFold (r1 + r * r2) hv (hfold_sz ▸ hlen) (hfold_sz ▸ hUS),
+    M.commitBlindedAffine_toWeierstrass params v1 r1 hv hlen hUS,
+    M.commitBlindedAffine_toWeierstrass params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)]
+  rw [smul_add, Finset.smul_sum]
+  have hsum_fold :
+      (∑ i : Fin vFold.size,
+        FieldModel.toNat vFold[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen)))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen)))) =
+      ∑ i : Fin v1.size,
+        (FieldModel.toNat v1[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) +
+         FieldModel.toNat r • FieldModel.toNat (v2[i.val]'(heq ▸ i.isLt)) •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) := by
+    let f1 : Nat → (shortWeierstrass M.b).toAffine.Point := fun i =>
+      if hi : i < vFold.size then
+        FieldModel.toNat vFold[i] •
+          M.affToWeierstrass ((M.gpGens params)[i]'(lt_of_lt_of_le hi (hfold_sz ▸ hlen)))
+            (hv.1 i (lt_of_lt_of_le hi (hfold_sz ▸ hlen)))
+      else 0
+    let f2 : Nat → (shortWeierstrass M.b).toAffine.Point := fun i =>
+      if hi : i < v1.size then
+        FieldModel.toNat v1[i] •
+          M.affToWeierstrass ((M.gpGens params)[i]'(lt_of_lt_of_le hi hlen))
+            (hv.1 i (lt_of_lt_of_le hi hlen)) +
+        FieldModel.toNat r • FieldModel.toNat (v2[i]'(heq ▸ hi)) •
+          M.affToWeierstrass ((M.gpGens params)[i]'(lt_of_lt_of_le hi hlen))
+            (hv.1 i (lt_of_lt_of_le hi hlen))
+      else 0
+    have hl : (∑ i : Fin vFold.size,
+        FieldModel.toNat vFold[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen)))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen)))) =
+        ∑ i : Fin vFold.size, f1 i.val :=
+      Finset.sum_congr rfl (fun i _ => by simp [f1, i.isLt])
+    have hr : (∑ i : Fin v1.size,
+        (FieldModel.toNat v1[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) +
+         FieldModel.toNat r • FieldModel.toNat (v2[i.val]'(heq ▸ i.isLt)) •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)))) =
+        ∑ i : Fin v1.size, f2 i.val :=
+      Finset.sum_congr rfl (fun i _ => by simp [f2, i.isLt])
+    rw [hl, hr, Fin.sum_univ_eq_sum_range, Fin.sum_univ_eq_sum_range, hfold_sz]
+    apply Finset.sum_congr rfl
+    intro i hi
+    have hilt : i < v1.size := Finset.mem_range.mp hi
+    have hilt' : i < vFold.size := hfold_sz ▸ hilt
+    simp only [f1, f2, hilt, hilt', ↓reduceDIte]
+    rw [hfold_get i hilt, FieldModel.toNat_add,
+      nsmul_mod_eq_of_order_zero (hOrderG i hilt), add_nsmul,
+      FieldModel.toNat_mul, nsmul_mod_eq_of_order_zero (hOrderG i hilt), mul_nsmul']
+  have hsum_v2 :
+      (∑ i : Fin v2.size,
+        FieldModel.toNat r • FieldModel.toNat v2[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt (heq ▸ hlen)))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt (heq ▸ hlen)))) =
+      ∑ i : Fin v1.size,
+        FieldModel.toNat r • FieldModel.toNat (v2[i.val]'(heq ▸ i.isLt)) •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
+    let g1 : Nat → (shortWeierstrass M.b).toAffine.Point := fun i =>
+      if hi : i < v2.size then
+        FieldModel.toNat r • FieldModel.toNat v2[i] •
+          M.affToWeierstrass ((M.gpGens params)[i]'(lt_of_lt_of_le hi (heq ▸ hlen)))
+            (hv.1 i (lt_of_lt_of_le hi (heq ▸ hlen)))
+      else 0
+    let g2 : Nat → (shortWeierstrass M.b).toAffine.Point := fun i =>
+      if hi : i < v1.size then
+        FieldModel.toNat r • FieldModel.toNat (v2[i]'(heq ▸ hi)) •
+          M.affToWeierstrass ((M.gpGens params)[i]'(lt_of_lt_of_le hi hlen))
+            (hv.1 i (lt_of_lt_of_le hi hlen))
+      else 0
+    have hl : (∑ i : Fin v2.size,
+        FieldModel.toNat r • FieldModel.toNat v2[i.val] •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt (heq ▸ hlen)))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt (heq ▸ hlen)))) =
+        ∑ i : Fin v2.size, g1 i.val :=
+      Finset.sum_congr rfl (fun i _ => by simp [g1, i.isLt])
+    have hr : (∑ i : Fin v1.size,
+        FieldModel.toNat r • FieldModel.toNat (v2[i.val]'(heq ▸ i.isLt)) •
+          M.affToWeierstrass ((M.gpGens params)[i.val]'(lt_of_lt_of_le i.isLt hlen))
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) =
+        ∑ i : Fin v1.size, g2 i.val :=
+      Finset.sum_congr rfl (fun i _ => by simp [g2, i.isLt])
+    rw [hl, hr, Fin.sum_univ_eq_sum_range, Fin.sum_univ_eq_sum_range, ← heq]
+    apply Finset.sum_congr rfl
+    intro i hi
+    have hilt : i < v1.size := Finset.mem_range.mp hi
+    have hilt2 : i < v2.size := heq ▸ hilt
+    simp only [g1, g2, hilt, hilt2, ↓reduceDIte]
+  have hblind :
+      FieldModel.toNat (r1 + r * r2) • M.affToWeierstrass (M.gpH params) hv.2.1 =
+        FieldModel.toNat r1 • M.affToWeierstrass (M.gpH params) hv.2.1 +
+        FieldModel.toNat r • FieldModel.toNat r2 • M.affToWeierstrass (M.gpH params) hv.2.1 := by
+    rw [FieldModel.toNat_add, nsmul_mod_eq_of_order_zero hOrderH, add_nsmul,
+      FieldModel.toNat_mul, nsmul_mod_eq_of_order_zero hOrderH, mul_nsmul']
+  rw [hsum_fold, Finset.sum_add_distrib, hsum_v2, hblind]
+  abel
+
+theorem commitBlindedAffine_homomorphic_affine
+    (params : G) (v1 v2 vFold : Array S) (r1 r2 r : S)
+    (hv : M.gpValid params)
+    (heq : v1.size = v2.size)
+    (hfold_sz : vFold.size = v1.size)
+    (hfold_get : ∀ i (hi : i < v1.size),
+      vFold[i]'(hfold_sz ▸ hi) = v1[i] + r * v2[i]'(heq ▸ hi))
+    (hlen : v1.size ≤ (M.gpGens params).size)
+    (hUS : v1.size * 64 < USize.size)
+    (hOrderG : ∀ i (hi : i < v1.size),
+      FieldModel.modulus S • M.affToWeierstrass ((M.gpGens params)[i]'(lt_of_lt_of_le hi hlen))
+        (hv.1 i (lt_of_lt_of_le hi hlen)) = 0)
+    (hOrderH : FieldModel.modulus S • M.affToWeierstrass (M.gpH params) hv.2.1 = 0) :
+    M.commitBlindedAffine params vFold (r1 + r * r2) =
+      M.jacToAffine (M.jacAdd (M.affToJacobian (M.commitBlindedAffine params v1 r1))
+        (M.affScalarMul (M.commitBlindedAffine params v2 r2) r)) := by
+  have hc1 := M.commitBlindedAffine_isOnCurve params v1 r1 hv hlen hUS
+  have hc2 := M.commitBlindedAffine_isOnCurve params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)
+  have hcf := M.commitBlindedAffine_isOnCurve params vFold (r1 + r * r2) hv
+    (hfold_sz ▸ hlen) (hfold_sz ▸ hUS)
+  have hrhs_on : M.jacIsOnCurve (M.jacAdd (M.affToJacobian (M.commitBlindedAffine params v1 r1))
+      (M.affScalarMul (M.commitBlindedAffine params v2 r2) r)) = true :=
+    M.jacIsOnCurve_add (M.jacIsOnCurve_ofAffine hc1) (M.affIsOnCurve_scalarMul hc2 r)
+  apply M.affToWeierstrass_injective hcf (M.jacIsOnCurve_toAffine hrhs_on)
+  change M.affToWeierstrass _ hcf = M.jacToWeierstrass _ hrhs_on
+  rw [M.jacToWeierstrass_add (M.jacIsOnCurve_ofAffine hc1) (M.affIsOnCurve_scalarMul hc2 r),
+    M.affToWeierstrass_scalarMul hc2]
+  have hof : M.jacToWeierstrass (M.affToJacobian (M.commitBlindedAffine params v1 r1))
+      (M.jacIsOnCurve_ofAffine hc1) =
+      M.affToWeierstrass (M.commitBlindedAffine params v1 r1) hc1 := by
+    change M.affToWeierstrass (M.jacToAffine (M.affToJacobian (M.commitBlindedAffine params v1 r1))) _ = _
+    simp only [M.jacToAffine_ofAffine hc1]
+  rw [hof]
+  exact M.commitBlindedAffine_homomorphic params v1 v2 vFold r1 r2 r hv heq hfold_sz hfold_get
+    hlen hUS hOrderG hOrderH
+
+theorem commitChecked_eq (params : G) (vals : Array S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size) :
+    M.commitChecked params vals = .ok (M.commit params vals) := by
+  rw [M.commitChecked_eq_branch params vals hlen, M.commit_eq]
+  by_cases hp : (M.gpPackedBases params).size = (M.gpGens params).size * 64
+  · have hbp : ((M.gpPackedBases params).size == (M.gpGens params).size * 64) = true := beq_iff_eq.mpr hp
+    rw [hbp]; simp only [↓reduceIte, hv.2.2 hp]
+    exact M.msmPrepackedChecked_eq (M.gpGens params) vals hlen
+  · have hbp : ((M.gpPackedBases params).size == (M.gpGens params).size * 64) = false := beq_eq_false_iff_ne.mpr hp
+    rw [hbp]; simp only [Bool.false_eq_true, ↓reduceIte]
+    exact M.msmChecked_ok (M.gpGens params) vals hlen
+
+theorem commitBlindedChecked_eq (params : G) (vals : Array S) (r : S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size) :
+    M.commitBlindedChecked params vals r = .ok (M.commitBlinded params vals r) := by
+  rw [M.commitBlindedChecked_def, M.commitChecked_eq params vals hv hlen, M.commitBlinded_eq]
+  rfl
+
+theorem commitAffineChecked_eq (params : G) (vals : Array S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size) :
+    M.commitAffineChecked params vals = .ok (M.commitAffine params vals) := by
+  rw [M.commitAffineChecked_def, M.commitChecked_eq params vals hv hlen, M.commitAffine_eq]
+  rfl
+
+theorem commitBlindedAffineChecked_eq (params : G) (vals : Array S) (r : S)
+    (hv : M.gpValid params) (hlen : vals.size ≤ (M.gpGens params).size) :
+    M.commitBlindedAffineChecked params vals r = .ok (M.commitBlindedAffine params vals r) := by
+  rw [M.commitBlindedAffineChecked_def, M.commitBlindedChecked_eq params vals r hv hlen,
+    M.commitBlindedAffine_eq]
+  rfl
+
+end FlatMSMModel
+
+end FlatMSMModelSection
+
 
 /-! ## Section 5: `Lurk.Pallas` — `FlatXYZZ`, Pippenger MSM, and Pedersen commitments -/
-
-private theorem forIn'_range_yield_eq {α : Type} (n : Nat) (init : α)
-    (f : (i : Nat) → i ∈ [:n] → α → Id (ForInStep α))
-    (g : Nat → α → α)
-    (hfg : ∀ (i : Nat) (hi : i ∈ [:n]) (acc : α), f i hi acc = pure (ForInStep.yield (g i acc))) :
-    forIn' (m := Id) [:n] init f = (List.range n).foldl (fun acc i => g i acc) init := by
-  have heq : f = fun i _ acc => pure (ForInStep.yield (g i acc)) := by
-    funext i hi acc; exact hfg i hi acc
-  rw [heq]
-  exact forIn'_range_yield n init (fun i _ acc => g i acc) g (fun _ _ _ => rfl)
-
-private theorem pure_yield_ite {α : Type} (c : Bool) (a b : α) :
-    (if c = true then (pure (ForInStep.yield a) : Id (ForInStep α)) else pure (ForInStep.yield b)) =
-    pure (ForInStep.yield (if c = true then a else b)) := by
-  cases c <;> rfl
-
-private theorem nsmul_mod_eq_of_order_zero {G : Type*} [AddCommGroup G] {q : Nat} {P : G}
-    (hq : q • P = 0) (k : Nat) : (k % q) • P = k • P := by
-  conv_rhs => rw [← Nat.div_add_mod k q]
-  rw [add_nsmul, Nat.mul_comm, mul_nsmul', hq, smul_zero, zero_add]
-
-private theorem sum_Ico_chunk_telescope {G : Type*} [AddCommGroup G]
-    (bounds : Nat → Nat) (f : Nat → G) (lo hi : Nat)
-    (hmono : ∀ t, lo ≤ t → t < hi → bounds t ≤ bounds (t + 1)) (hlo_hi : lo ≤ hi) :
-    ∑ t ∈ Finset.Ico lo hi, ∑ i ∈ Finset.Ico (bounds t) (bounds (t + 1)), f i =
-      ∑ i ∈ Finset.Ico (bounds lo) (bounds hi), f i := by
-  have hle_of_mono : ∀ m, lo ≤ m → m ≤ hi → bounds lo ≤ bounds m := by
-    intro m hlm hmh
-    induction hlm with
-    | refl => exact Nat.le_refl _
-    | @step k hk ih => exact le_trans (ih (by omega)) (hmono k hk (by omega))
-  induction hlo_hi with
-  | refl => simp
-  | @step k hk ih =>
-    have hlk : lo ≤ k := hk
-    have hIco : Finset.Ico lo (k + 1) = insert k (Finset.Ico lo k) := by
-      ext t; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
-    have hnotmem : k ∉ Finset.Ico lo k := by simp
-    have hbl_k : bounds lo ≤ bounds k := hle_of_mono k hk (Nat.le_succ k)
-    rw [hIco, Finset.sum_insert hnotmem,
-      ih (fun t ht1 ht2 => hmono t ht1 (Nat.lt_succ_of_lt ht2))
-        (fun m h1 h2 => hle_of_mono m h1 (le_trans h2 (Nat.le_succ k))),
-      add_comm, Finset.sum_Ico_consecutive f hbl_k (hmono k hk (Nat.lt_succ_self k))]
-
-private theorem seqWindowArray_spec {J : Type} (nw : Nat) (mkWin : Nat → J) :
-    let sums : Array J :=
-      forIn (m := Id) [:nw] (Array.mkEmpty nw) fun w acc => pure (ForInStep.yield (acc.push (mkWin w)))
-    ∃ (hsz : sums.size = nw), ∀ w (hw : w < nw), sums[w]'(hsz ▸ hw) = mkWin w := by
-  dsimp only
-  rw [forIn_range_yield nw (Array.mkEmpty nw) (fun w sums => sums.push (mkWin w))]
-  exact foldl_range_inv nw (Array.mkEmpty nw) (fun w sums => sums.push (mkWin w))
-    (fun k sums => ∃ hsz : sums.size = k, ∀ w (hw : w < k), sums[w]'(hsz ▸ hw) = mkWin w)
-    ⟨by simp, fun w hw => by omega⟩
-    (fun k sums _ ⟨hsz, hget⟩ => by
-      refine ⟨by simp [hsz], ?_⟩
-      intro w hw
-      by_cases hlt : w < k
-      · rw [Array.getElem_push_lt (hsz ▸ hlt)]; exact hget w hlt
-      · have hwk : w = k := by omega
-        subst hwk
-        simp [Array.getElem_push, hsz])
-
-private theorem parWindowArray_spec {J : Type} (nw : Nat) (mkWin : Nat → J) :
-    let sums : Array J :=
-      (forIn (m := Id) [:nw] (Array.mkEmpty nw) fun w acc =>
-        pure (ForInStep.yield (acc.push (Task.spawn fun _ => mkWin w)))).map Task.get
-    ∃ (hsz : sums.size = nw), ∀ w (hw : w < nw), sums[w]'(hsz ▸ hw) = mkWin w := by
-  have htasks := seqWindowArray_spec nw (fun w => Task.spawn fun _ => mkWin w)
-  obtain ⟨hsz, hget⟩ := htasks
-  refine ⟨by rw [Array.size_map, hsz], ?_⟩
-  intro w hw
-  rw [Array.getElem_map, hget w hw, task_get_spawn]
 
 namespace Pallas
 
 open Lurk.MSM
-
-/-! ### 5.1 `Pallas.FlatXYZZ` group-law equivalence -/
 
 namespace FlatXYZZ
 
@@ -2275,7 +4127,7 @@ def ofFp (X Y ZZ ZZZ : PallasFp) : FlatXYZZ :=
    ZZ.val.l0, ZZ.val.l1, ZZ.val.l2, ZZ.val.l3,
    ZZZ.val.l0, ZZZ.val.l1, ZZZ.val.l2, ZZZ.val.l3⟩
 
-private abbrev ofQuad (t : PallasFp × PallasFp × PallasFp × PallasFp) : FlatXYZZ :=
+abbrev ofQuad (t : PallasFp × PallasFp × PallasFp × PallasFp) : FlatXYZZ :=
   ofFp t.1 t.2.1 t.2.2.1 t.2.2.2
 
 private theorem limbs4_eta (v : Limbs4) : (⟨v.l0, v.l1, v.l2, v.l3⟩ : Limbs4) = v := by
@@ -2292,9 +4144,6 @@ def Valid (p : FlatXYZZ) : Prop :=
 
 theorem inf_eq_ofFp : FlatXYZZ.inf = ofFp 0 0 0 0 := rfl
 
-theorem valid_inf : FlatXYZZ.inf.Valid :=
-  ⟨0, 0, 0, 0, inf_eq_ofFp, xyzzValid_inf Pallas.b⟩
-
 theorem isInf_ofFp_iff (X Y ZZ ZZZ : PallasFp) :
     (ofFp X Y ZZ ZZZ).isInf = true ↔ ZZ = 0 := by
   have h : (ofFp X Y ZZ ZZZ).isInf = limbs4IsZero ZZ.val := by
@@ -2310,16 +4159,10 @@ private theorem fSqr_val (a : PallasFp) : fSqr a.val = (a * a).val :=
 private theorem fIsZero_val_iff (a : PallasFp) : fIsZero a.val = true ↔ a = 0 :=
   PallasFp.limbs4IsZero_val_iff a
 
-private theorem ite_ofQuad_congr {c : Prop} {d1 d2 : Decidable c}
-    {a1 b1 : FlatXYZZ} {a2 b2 : PallasFp × PallasFp × PallasFp × PallasFp}
-    (ha : a1 = ofQuad a2) (hb : b1 = ofQuad b2) :
-    @ite _ c d1 a1 b1 = ofQuad (@ite _ c d2 a2 b2) := by
-  by_cases h : c <;> simp only [h, ↓reduceIte, ha, hb]
-
-private theorem double_ofFp (X Y ZZ ZZZ : PallasFp) :
+theorem double_ofFp (X Y ZZ ZZZ : PallasFp) :
     (ofFp X Y ZZ ZZZ).double = ofQuad (xyzzDouble X Y ZZ ZZZ) := by
   unfold FlatXYZZ.double xyzzDouble
-  dsimp (config := { zeta := false }) only [ofFp]
+  dsimp only [ofFp]
   have hcond_iff :
       ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0 ||
        (Y.val.l0 ||| Y.val.l1 ||| Y.val.l2 ||| Y.val.l3) == 0) = true ↔
@@ -2328,21 +4171,21 @@ private theorem double_ofFp (X Y ZZ ZZZ : PallasFp) :
   by_cases hcond : ZZ = 0 ∨ Y = 0
   · have hb : ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0 ||
        (Y.val.l0 ||| Y.val.l1 ||| Y.val.l2 ||| Y.val.l3) == 0) = true := hcond_iff.mpr hcond
-    rw [hb]; simp (config := { zeta := false }) only [hcond, ↓reduceIte, ofQuad, inf_eq_ofFp]
+    rw [hb]; simp only [hcond, ↓reduceIte, ofQuad, inf_eq_ofFp]
   · have hb : ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0 ||
        (Y.val.l0 ||| Y.val.l1 ||| Y.val.l2 ||| Y.val.l3) == 0) = false :=
       Bool.eq_false_iff.mpr (fun h => hcond (hcond_iff.mp h))
-    rw [hb]; simp (config := { zeta := false }) only [hcond, Bool.false_eq_true, ↓reduceIte]
-    dsimp only [ofFp, ofQuad]
-    simp only [limbs4_eta, fAdd_val, fSub_val, fMul_val, fDbl_val, fSqr_val]
+    rw [hb]; simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+    sym_lift_lets
+    simp only [ofFp, limbs4_eta, fAdd_val, fSub_val, fMul_val, fDbl_val, fSqr_val]
 
-private theorem addMixed_ofFp (X Y ZZ ZZZ qx qy : PallasFp) (isNeg : Bool) :
+theorem addMixed_ofFp (X Y ZZ ZZZ qx qy : PallasFp) (isNeg : Bool) :
     (ofFp X Y ZZ ZZZ).addMixed
       qx.val.l0 qx.val.l1 qx.val.l2 qx.val.l3
       qy.val.l0 qy.val.l1 qy.val.l2 qy.val.l3 isNeg =
     ofQuad (xyzzAddMixed X Y ZZ ZZZ qx qy isNeg) := by
   unfold FlatXYZZ.addMixed xyzzAddMixed
-  dsimp (config := { zeta := false }) only [ofFp]
+  dsimp only [ofFp]
   have hqy'_val :
       (if isNeg then Limbs4.negMod Pasta.pLimbs qy.val else qy.val) =
         (if isNeg then -qy else qy).val := by
@@ -2351,8 +4194,7 @@ private theorem addMixed_ofFp (X Y ZZ ZZZ qx qy : PallasFp) (isNeg : Bool) :
   · have hb : ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0) = true :=
       (pallasFp_or_zero_iff ZZ).mpr hZZ0
     dsimp only [ofQuad]
-    rw [hb]; simp only [hZZ0, ↓reduceIte, limbs4_eta, hqy'_val]
-    rfl
+    rw [hb]; simp only [hZZ0, ↓reduceIte, limbs4_eta, hqy'_val]; rfl
   · have hb : ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0) = false :=
       Bool.eq_false_iff.mpr (fun h => hZZ0 ((pallasFp_or_zero_iff ZZ).mp h))
     dsimp only [ofQuad]
@@ -2373,29 +4215,28 @@ private theorem addMixed_ofFp (X Y ZZ ZZZ qx qy : PallasFp) (isNeg : Bool) :
     · have hpb : fIsZero pL.val = false := Bool.eq_false_iff.mpr (fun h => hp0 ((fIsZero_val_iff pL).mp h))
       rw [hpb]; simp only [hp0, Bool.false_eq_true, ↓reduceIte, ofFp]
 
-private theorem add_ofFp (X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 : PallasFp) :
+theorem add_ofFp (X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 : PallasFp) :
     (ofFp X1 Y1 ZZ1 ZZZ1).add (ofFp X2 Y2 ZZ2 ZZZ2) =
     ofQuad (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2) := by
   unfold FlatXYZZ.add xyzzAdd
   by_cases hZZ2_0 : ZZ2 = 0
   · have hb2 : (ofFp X2 Y2 ZZ2 ZZZ2).isInf = true := (isInf_ofFp_iff ..).mpr hZZ2_0
-    rw [hb2]; simp (config := { zeta := false }) only [hZZ2_0, ↓reduceIte, ofQuad]
+    rw [hb2]; simp only [hZZ2_0, ↓reduceIte, ofQuad]
   · have hb2 : (ofFp X2 Y2 ZZ2 ZZZ2).isInf = false :=
       Bool.eq_false_iff.mpr (fun h => hZZ2_0 ((isInf_ofFp_iff ..).mp h))
-    rw [hb2]; simp (config := { zeta := false }) only [hZZ2_0, Bool.false_eq_true, ↓reduceIte]
-    dsimp (config := { zeta := false }) only [ofFp]
+    rw [hb2]; simp only [hZZ2_0, Bool.false_eq_true, ↓reduceIte]
+    dsimp only [ofFp]
     by_cases hZZ1_0 : ZZ1 = 0
     · have hb1 : ((ZZ1.val.l0 ||| ZZ1.val.l1 ||| ZZ1.val.l2 ||| ZZ1.val.l3) == 0) = true :=
         (pallasFp_or_zero_iff ZZ1).mpr hZZ1_0
       dsimp only [ofQuad]
-      simp (config := { zeta := false }) only [hb1, ↓reduceIte]
+      simp only [hb1, ↓reduceIte]
       simp only [hZZ1_0, ↓reduceIte, ofFp]
     · have hb1 : ((ZZ1.val.l0 ||| ZZ1.val.l1 ||| ZZ1.val.l2 ||| ZZ1.val.l3) == 0) = false :=
         Bool.eq_false_iff.mpr (fun h => hZZ1_0 ((pallasFp_or_zero_iff ZZ1).mp h))
       dsimp only [ofQuad]
-      simp (config := { zeta := false }) only [hb1, Bool.false_eq_true, ↓reduceIte]
-      simp only [hZZ1_0, ↓reduceIte, limbs4_eta,
-        fSub_val, fMul_val, fDbl_val, fSqr_val]
+      simp only [hb1, Bool.false_eq_true, ↓reduceIte]
+      simp only [hZZ1_0, ↓reduceIte, limbs4_eta, fSub_val, fMul_val, fDbl_val, fSqr_val]
       set u1 : PallasFp := X1 * ZZ2
       set s1 : PallasFp := Y1 * ZZZ2
       set pL : PallasFp := X2 * ZZ1 - u1
@@ -2422,9 +4263,7 @@ theorem toJacobian_ofFp (X Y ZZ ZZZ : PallasFp) :
   unfold FlatXYZZ.toJacobian xyzzToJac
   by_cases hZZ0 : ZZ = 0
   · have hb : (ofFp X Y ZZ ZZZ).isInf = true := (isInf_ofFp_iff ..).mpr hZZ0
-    rw [hb]
-    simp only [hZZ0, ↓reduceIte]
-    rfl
+    rw [hb]; simp only [hZZ0, ↓reduceIte]; rfl
   · have hb : (ofFp X Y ZZ ZZZ).isInf = false :=
       Bool.eq_false_iff.mpr (fun h => hZZ0 ((isInf_ofFp_iff ..).mp h))
     simp only [hb, Bool.false_eq_true, hZZ0, ↓reduceIte]
@@ -2445,11 +4284,129 @@ theorem toJacobian_ofFp (X Y ZZ ZZZ : PallasFp) :
       (Limbs4.lt_iff _ _).mpr (Pasta.pLimbs_toNat.symm ▸ ZZZ.isLt)
     simp only [hltX, hltY, hltZ, ↓reduceDIte]
 
+end FlatXYZZ
+
+/-- Proof-side `FlatXYZZModel` instance for `Lurk.Pallas`. -/
+def xyzzModel : FlatXYZZModel PallasFp VestaFp Affine Jacobian FlatXYZZ where
+  toFlatCurveModel := Pallas.curveModel
+  xyzzOfFp := FlatXYZZ.ofFp
+  xyzzInf := FlatXYZZ.inf
+  xyzzInf_eq := FlatXYZZ.inf_eq_ofFp
+  xyzzIsInf := FlatXYZZ.isInf
+  xyzzIsInf_ofFp_iff := FlatXYZZ.isInf_ofFp_iff
+  xyzzDouble := FlatXYZZ.double
+  xyzzDouble_ofFp := FlatXYZZ.double_ofFp
+  xyzzAddMixedRaw := FlatXYZZ.addMixed
+  xyzzAddMixed_ofFp := FlatXYZZ.addMixed_ofFp
+  xyzzAdd := FlatXYZZ.add
+  xyzzAdd_ofFp := FlatXYZZ.add_ofFp
+  xyzzToJacobian := FlatXYZZ.toJacobian
+  xyzzToJacobian_ofFp := FlatXYZZ.toJacobian_ofFp
+  xyzzToJacobian_of_isInf := fun p h => by simp [FlatXYZZ.toJacobian, h]; rfl
+
+/-- Proof-side `FlatMSMModel` instance for `Lurk.Pallas`. -/
+def msmModel : FlatMSMModel PallasFp VestaFp Affine Jacobian FlatXYZZ GeneratorParams where
+  toFlatXYZZModel := Pallas.xyzzModel
+  s_modulus_lt := by decide
+  packChunk := Pallas.packChunk
+  packChunk_eq := fun _ _ _ _ => rfl
+  packChunksPar := fun bases scalars n numChunks => Pallas.packChunksPar bases scalars n numChunks
+  packChunksPar_eq := fun _ _ _ _ => rfl
+  packBases := Pallas.packBases
+  packBases_eq := fun _ => rfl
+  packScalarsChunk := Pallas.packScalarsChunk
+  packScalarsChunk_eq := fun _ _ _ => rfl
+  packScalarsPar := fun scalars n numChunks => Pallas.packScalarsPar scalars n numChunks
+  packScalarsPar_eq := fun _ _ _ => rfl
+  accumChunk := Pallas.accumChunkPallas
+  accumChunk_eq := fun b ch c w li bo sp hs m ha fu => by
+    unfold Pallas.accumChunkPallas accumBytesLoop
+    dsimp only [Id.run, bind, pure]
+    by_cases hBound : ch.len * 64 ≤ ch.baseBytes.size ∧ ch.len * 32 ≤ ch.scalarBytes.size ∧
+        ch.len * 64 < USize.size
+    · have hBound0 : (0 + ch.len) * 64 ≤ ch.baseBytes.size ∧ ch.len * 32 ≤ ch.scalarBytes.size ∧
+          (0 + ch.len) * 64 < USize.size := by simpa only [Nat.zero_add] using hBound
+      rw [dite_eq_left hBound, dite_eq_left hBound0]
+      apply congrArg (forIn' (m := Id) [:ch.len] b)
+      funext i hi bkts
+      simp only [ugetU64LE_ofNat_zero_add, ugetU64LE_ofNat_zero_add_off]
+      rfl
+    · have hBound0 : ¬((0 + ch.len) * 64 ≤ ch.baseBytes.size ∧ ch.len * 32 ≤ ch.scalarBytes.size ∧
+          (0 + ch.len) * 64 < USize.size) := by simpa only [Nat.zero_add] using hBound
+      rw [dite_eq_right hBound, dite_eq_right hBound0]
+  accumPrepackedChunk := Pallas.accumPrepackedChunkPallas
+  accumPrepackedChunk_eq := fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl
+  msmWindowChunks := Pallas.msmWindowChunks
+  msmWindowChunks_eq := fun _ _ _ => rfl
+  msmWindowPrepacked := Pallas.msmWindowPrepacked
+  msmWindowPrepacked_eq := fun _ _ _ _ => rfl
+  combineWindows := Pallas.combineWindows
+  combineWindows_eq := fun _ _ => rfl
+  msmNaive := Pallas.msmNaive
+  msmNaive_eq := fun _ _ => rfl
+  msmSeqWithWindow := Pallas.msmSeqWithWindow
+  msmSeqWithWindow_eq := fun _ _ _ => rfl
+  msmWithWindowSplits := Pallas.msmWithWindowSplits
+  msmWithWindowSplits_eq := fun _ _ _ _ => rfl
+  msmWithWindow := Pallas.msmWithWindow
+  msmWithWindow_eq := fun _ _ _ => rfl
+  msm := Pallas.msm
+  msm_eq := fun _ _ => rfl
+  msmPrepacked := Pallas.msmPrepacked
+  msmPrepacked_eq := fun _ _ => rfl
+  msmSeqWithWindowChecked := Pallas.msmSeqWithWindowChecked
+  msmSeqWithWindowChecked_ok := fun _ bases scalars hle => by
+    unfold Pallas.msmSeqWithWindowChecked
+    have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
+    simp only [hng, ↓reduceIte]; rfl
+  msmWithWindowChecked := Pallas.msmWithWindowChecked
+  msmWithWindowChecked_ok := fun _ bases scalars hle => by
+    unfold Pallas.msmWithWindowChecked
+    have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
+    simp only [hng, ↓reduceIte]; rfl
+  msmChecked := Pallas.msmChecked
+  msmChecked_ok := fun bases scalars hle => by
+    unfold Pallas.msmChecked
+    have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
+    simp only [hng, ↓reduceIte]; rfl
+  msmPrepackedChecked := Pallas.msmPrepackedChecked
+  msmPrepackedChecked_ok := fun baseBytes scalars hmod0 hle => by
+    unfold Pallas.msmPrepackedChecked
+    have hmod : (baseBytes.size % 64 != 0) = false := by simp [hmod0]
+    have hng : ¬(scalars.size > baseBytes.size / 64) := Nat.not_lt.mpr hle
+    simp only [hmod, Bool.false_eq_true, ↓reduceIte, hng]; rfl
+  gpGens := GeneratorParams.gens
+  gpH := GeneratorParams.h
+  gpPackedBases := GeneratorParams.packedBases
+  commit := Pallas.commit
+  commit_eq := fun _ _ => rfl
+  commitBlinded := Pallas.commitBlinded
+  commitBlinded_eq := fun _ _ _ => rfl
+  commitAffine := Pallas.commitAffine
+  commitAffine_eq := fun _ _ => rfl
+  commitBlindedAffine := Pallas.commitBlindedAffine
+  commitBlindedAffine_eq := fun _ _ _ => rfl
+  commitChecked := Pallas.commitChecked
+  commitChecked_eq_branch := fun params vals hle => by
+    unfold Pallas.commitChecked
+    have hng : ¬(vals.size > params.gens.size) := Nat.not_lt.mpr hle
+    simp only [hng, ↓reduceIte]
+  commitBlindedChecked := Pallas.commitBlindedChecked
+  commitBlindedChecked_def := fun params vals r => by
+    unfold Pallas.commitBlindedChecked; cases Pallas.commitChecked params vals <;> rfl
+  commitAffineChecked := Pallas.commitAffineChecked
+  commitAffineChecked_def := fun params vals => by
+    unfold Pallas.commitAffineChecked; cases Pallas.commitChecked params vals <;> rfl
+  commitBlindedAffineChecked := Pallas.commitBlindedAffineChecked
+  commitBlindedAffineChecked_def := fun params vals r => by
+    unfold Pallas.commitBlindedAffineChecked; cases Pallas.commitBlindedChecked params vals r <;> rfl
+
+namespace FlatXYZZ
+
+theorem valid_inf : FlatXYZZ.inf.Valid := Pallas.xyzzModel.valid_inf
+
 theorem isOnCurve_toJacobian {p : FlatXYZZ} (hp : p.Valid) :
-    p.toJacobian.isOnCurve = true := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  rw [toJacobian_ofFp, Jacobian.isOnCurve_iff, Jacobian.mkFp_x, Jacobian.mkFp_y, Jacobian.mkFp_z]
-  exact (xyzzToJac_spec X Y ZZ ZZZ hval).2
+    p.toJacobian.isOnCurve = true := Pallas.xyzzModel.isOnCurve_toJacobian hp
 
 /-- Map a valid `Pallas.FlatXYZZ` point to Mathlib's `(shortWeierstrass Pallas.b).toAffine.Point`. -/
 def toWeierstrass (p : FlatXYZZ) (hp : p.Valid) :
@@ -2459,387 +4416,86 @@ def toWeierstrass (p : FlatXYZZ) (hp : p.Valid) :
 @[simp] theorem toWeierstrass_toJacobian (p : FlatXYZZ) (hp : p.Valid) :
     p.toJacobian.toWeierstrass (isOnCurve_toJacobian hp) = p.toWeierstrass hp := rfl
 
-private theorem toWeierstrass_ofFp_eq (X Y ZZ ZZZ : PallasFp) (hval : xyzzValid Pallas.b X Y ZZ ZZZ) :
-    (ofFp X Y ZZ ZZZ).toWeierstrass ⟨X, Y, ZZ, ZZZ, rfl, hval⟩ =
-      toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero (xyzzToCurvePoint X Y ZZ ZZZ) hval.2 := by
-  unfold toWeierstrass Jacobian.toWeierstrass Affine.toWeierstrass
-  have hcp : (ofFp X Y ZZ ZZZ).toJacobian.toAffine.toCurvePoint = xyzzToCurvePoint X Y ZZ ZZZ := by
-    rw [Jacobian.toCurvePoint_toAffine, toJacobian_ofFp, Jacobian.mkFp_x, Jacobian.mkFp_y,
-      Jacobian.mkFp_z]
-    exact (xyzzToJac_spec X Y ZZ ZZZ hval).1
-  simp only [hcp]
-
 @[simp] theorem toWeierstrass_inf :
-    FlatXYZZ.inf.toWeierstrass valid_inf = 0 := by
-  unfold toWeierstrass
-  have h : FlatXYZZ.inf.toJacobian = Jacobian.inf := by simp [FlatXYZZ.toJacobian, FlatXYZZ.isInf, FlatXYZZ.inf]
-  simp only [h, Jacobian.toWeierstrass_inf]
+    FlatXYZZ.inf.toWeierstrass valid_inf = 0 := Pallas.xyzzModel.toWeierstrass_inf
 
 theorem toWeierstrass_eq_zero_of_isInf {p : FlatXYZZ} (hp : p.Valid) (hinf : p.isInf = true) :
-    p.toWeierstrass hp = 0 := by
-  unfold toWeierstrass
-  have h : p.toJacobian = Jacobian.inf := by simp [FlatXYZZ.toJacobian, hinf]
-  simp only [h, Jacobian.toWeierstrass_inf]
+    p.toWeierstrass hp = 0 := Pallas.xyzzModel.toWeierstrass_eq_zero_of_isInf hp hinf
 
-theorem valid_double {p : FlatXYZZ} (hp : p.Valid) : p.double.Valid := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  rw [double_ofFp]
-  exact ⟨_, _, _, _, rfl, (xyzzDouble_spec Pasta.three_lt_p X Y ZZ ZZZ hval).1⟩
+theorem valid_double {p : FlatXYZZ} (hp : p.Valid) : p.double.Valid :=
+  Pallas.xyzzModel.valid_double hp
 
 theorem toWeierstrass_double {p : FlatXYZZ} (hp : p.Valid) :
-    p.double.toWeierstrass (valid_double hp) = p.toWeierstrass hp + p.toWeierstrass hp := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  have hspec := xyzzDouble_spec Pasta.three_lt_p X Y ZZ ZZZ hval
-  have h1 : (ofFp X Y ZZ ZZZ).double = ofQuad (xyzzDouble X Y ZZ ZZZ) := double_ofFp X Y ZZ ZZZ
-  have h2 : (ofQuad (xyzzDouble X Y ZZ ZZZ)).toWeierstrass ⟨_, _, _, _, rfl, hspec.1⟩ =
-      toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero (pointDouble (xyzzToCurvePoint X Y ZZ ZZZ))
-        (onCurve_pointDouble hval.2) := by
-    rw [toWeierstrass_ofFp_eq _ _ _ _ hspec.1]
-    simp only [hspec.2]
-  simp only [h1, h2, toWeierstrass_ofFp_eq X Y ZZ ZZZ hval]
-  exact toWeierstrassPoint_double Pasta.three_lt_p Pallas.b_ne_zero _ hval.2
+    p.double.toWeierstrass (valid_double hp) = p.toWeierstrass hp + p.toWeierstrass hp :=
+  Pallas.xyzzModel.toWeierstrass_double hp
 
 theorem valid_addMixed {p : FlatXYZZ} (hp : p.Valid) {q : Affine}
     (hq : q.isOnCurve = true) (hqf : q.isInf = false) (isNeg : Bool) :
     (p.addMixed q.x.val.l0 q.x.val.l1 q.x.val.l2 q.x.val.l3
-      q.y.val.l0 q.y.val.l1 q.y.val.l2 q.y.val.l3 isNeg).Valid := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  rw [addMixed_ofFp]
-  have hqEq : q.y * q.y = q.x * q.x * q.x + Pallas.b := ((Affine.isOnCurve_iff q).mp hq).2 hqf
-  exact ⟨_, _, _, _, rfl, (xyzzAddMixed_spec Pasta.three_lt_p X Y ZZ ZZZ q.x q.y isNeg hval hqEq).1⟩
+      q.y.val.l0 q.y.val.l1 q.y.val.l2 q.y.val.l3 isNeg).Valid :=
+  Pallas.xyzzModel.valid_addMixed hp hq hqf isNeg
 
 theorem toWeierstrass_addMixed {p : FlatXYZZ} (hp : p.Valid) {q : Affine}
     (hq : q.isOnCurve = true) (hqf : q.isInf = false) (isNeg : Bool) :
     (p.addMixed q.x.val.l0 q.x.val.l1 q.x.val.l2 q.x.val.l3
       q.y.val.l0 q.y.val.l1 q.y.val.l2 q.y.val.l3 isNeg).toWeierstrass
       (valid_addMixed hp hq hqf isNeg) =
-    p.toWeierstrass hp + (if isNeg then -(q.toWeierstrass hq) else q.toWeierstrass hq) := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  have hqEq : q.y * q.y = q.x * q.x * q.x + Pallas.b := ((Affine.isOnCurve_iff q).mp hq).2 hqf
-  have hspec := xyzzAddMixed_spec Pasta.three_lt_p X Y ZZ ZZZ q.x q.y isNeg hval hqEq
-  have h1 := addMixed_ofFp X Y ZZ ZZZ q.x q.y isNeg
-  have hqcp : q.toCurvePoint = ⟨q.x, q.y, 0⟩ := by simp [Affine.toCurvePoint, hqf]
-  have hqOn : onCurve Pallas.b (⟨q.x, q.y, 0⟩ : CurvePoint PallasFp) := by
-    rw [← hqcp]; exact Affine.onCurve_toCurvePoint hq
-  have h2 : (ofQuad (xyzzAddMixed X Y ZZ ZZZ q.x q.y isNeg)).toWeierstrass ⟨_, _, _, _, rfl, hspec.1⟩ =
-      toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero (xyzzToCurvePoint X Y ZZ ZZZ) hval.2 +
-        (if isNeg then -(toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero ⟨q.x, q.y, 0⟩ hqOn)
-         else toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero ⟨q.x, q.y, 0⟩ hqOn) := by
-    rw [toWeierstrass_ofFp_eq _ _ _ _ hspec.1]
-    cases isNeg
-    · simp only [Bool.false_eq_true, ↓reduceIte] at hspec ⊢
-      have hcongr :
-          toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero
-            (xyzzToCurvePoint (xyzzAddMixed X Y ZZ ZZZ q.x q.y false).1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y false).2.1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y false).2.2.1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y false).2.2.2) hspec.1.2 =
-          toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero
-            (pointAdd (xyzzToCurvePoint X Y ZZ ZZZ) ⟨q.x, q.y, 0⟩)
-            (onCurve_pointAdd hval.2 hqOn) := by
-        simp only [hspec.2]
-      rw [hcongr, toWeierstrassPoint_add]
-    · simp only [↓reduceIte] at hspec ⊢
-      have hqNegOn : onCurve Pallas.b (pointNeg (⟨q.x, q.y, 0⟩ : CurvePoint PallasFp)) :=
-        onCurve_pointNeg hqOn
-      have hcongr :
-          toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero
-            (xyzzToCurvePoint (xyzzAddMixed X Y ZZ ZZZ q.x q.y true).1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y true).2.1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y true).2.2.1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y true).2.2.2) hspec.1.2 =
-          toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero
-            (pointAdd (xyzzToCurvePoint X Y ZZ ZZZ) (pointNeg ⟨q.x, q.y, 0⟩))
-            (onCurve_pointAdd hval.2 hqNegOn) := by
-        simp only [hspec.2]
-      rw [hcongr, toWeierstrassPoint_add Pasta.three_lt_p Pallas.b_ne_zero hval.2 hqNegOn,
-        toWeierstrassPoint_neg]
-  have hqw : q.toWeierstrass hq =
-      toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero ⟨q.x, q.y, 0⟩ hqOn := by
-    unfold Affine.toWeierstrass; simp only [hqcp]
-  simp only [h1, h2, toWeierstrass_ofFp_eq X Y ZZ ZZZ hval, hqw]
+    p.toWeierstrass hp + (if isNeg then -(q.toWeierstrass hq) else q.toWeierstrass hq) :=
+  Pallas.xyzzModel.toWeierstrass_addMixed hp hq hqf isNeg
 
-theorem valid_add {p q : FlatXYZZ} (hp : p.Valid) (hq : q.Valid) : (p.add q).Valid := by
-  rcases hp with ⟨X1, Y1, ZZ1, ZZZ1, rfl, hval1⟩
-  rcases hq with ⟨X2, Y2, ZZ2, ZZZ2, rfl, hval2⟩
-  rw [add_ofFp]
-  exact ⟨_, _, _, _, rfl, (xyzzAdd_spec Pasta.three_lt_p X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 hval1 hval2).1⟩
+theorem valid_add {p q : FlatXYZZ} (hp : p.Valid) (hq : q.Valid) : (p.add q).Valid :=
+  Pallas.xyzzModel.valid_add hp hq
 
 theorem toWeierstrass_add {p q : FlatXYZZ} (hp : p.Valid) (hq : q.Valid) :
-    (p.add q).toWeierstrass (valid_add hp hq) = p.toWeierstrass hp + q.toWeierstrass hq := by
-  rcases hp with ⟨X1, Y1, ZZ1, ZZZ1, rfl, hval1⟩
-  rcases hq with ⟨X2, Y2, ZZ2, ZZZ2, rfl, hval2⟩
-  have hspec := xyzzAdd_spec Pasta.three_lt_p X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 hval1 hval2
-  have h1 := add_ofFp X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2
-  have h2 : (ofQuad (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2)).toWeierstrass ⟨_, _, _, _, rfl, hspec.1⟩ =
-      toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero (xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1) hval1.2 +
-      toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero (xyzzToCurvePoint X2 Y2 ZZ2 ZZZ2) hval2.2 := by
-    rw [toWeierstrass_ofFp_eq _ _ _ _ hspec.1]
-    have hcongr :
-        toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero
-          (xyzzToCurvePoint (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2).1
-            (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2).2.1
-            (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2).2.2.1
-            (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2).2.2.2) hspec.1.2 =
-        toWeierstrassPoint Pasta.three_lt_p Pallas.b_ne_zero
-          (pointAdd (xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1) (xyzzToCurvePoint X2 Y2 ZZ2 ZZZ2))
-          (onCurve_pointAdd hval1.2 hval2.2) := by
-      simp only [hspec.2]
-    rw [hcongr, toWeierstrassPoint_add]
-  simp only [h1, h2, toWeierstrass_ofFp_eq X1 Y1 ZZ1 ZZZ1 hval1,
-    toWeierstrass_ofFp_eq X2 Y2 ZZ2 ZZZ2 hval2]
+    (p.add q).toWeierstrass (valid_add hp hq) = p.toWeierstrass hp + q.toWeierstrass hq :=
+  Pallas.xyzzModel.toWeierstrass_add hp hq
 
 end FlatXYZZ
-
-/-! ### 5.2 `Pallas` byte-packing, `packBases`, and chunk invariants -/
 
 /-- A finite on-curve Pallas point `(x, y)` cannot have all 8 limbs equal to `0` since `0² ≠ 0³ + 5`. -/
 theorem Affine.or_limbs_ne_zero_of_isOnCurve {p : Affine}
     (hp : p.isOnCurve = true) (hf : p.isInf = false) :
     ((p.x.val.l0 ||| p.x.val.l1 ||| p.x.val.l2 ||| p.x.val.l3 |||
-      p.y.val.l0 ||| p.y.val.l1 ||| p.y.val.l2 ||| p.y.val.l3) != 0) = true := by
-  rw [bne_iff_ne]
-  intro h0
-  have h1 : ∀ a b : UInt64, (a ||| b) = 0 → a = 0 ∧ b = 0 := fun a b h => by
-    have hn : (a ||| b).toNat = 0 := by rw [h]; rfl
-    rw [UInt64.toNat_or] at hn
-    have hb := Nat.or_eq_zero_iff.mp hn
-    exact ⟨UInt64.toNat_inj.mp hb.1, UInt64.toNat_inj.mp hb.2⟩
-  have ⟨h06, hy3⟩ := h1 _ _ h0
-  have ⟨h05, hy2⟩ := h1 _ _ h06
-  have ⟨h04, hy1⟩ := h1 _ _ h05
-  have ⟨h03, hy0⟩ := h1 _ _ h04
-  have ⟨h02, hx3⟩ := h1 _ _ h03
-  have ⟨h01, hx2⟩ := h1 _ _ h02
-  have ⟨hx0, hx1⟩ := h1 _ _ h01
-  have hx : p.x = 0 := PallasFp.ext (by
-    change p.x.val = ⟨0, 0, 0, 0⟩
-    cases hv : p.x.val; rw [hv] at hx0 hx1 hx2 hx3; dsimp at hx0 hx1 hx2 hx3; subst_vars; rfl)
-  have hy : p.y = 0 := PallasFp.ext (by
-    change p.y.val = ⟨0, 0, 0, 0⟩
-    cases hv : p.y.val; rw [hv] at hy0 hy1 hy2 hy3; dsimp at hy0 hy1 hy2 hy3; subst_vars; rfl)
-  have heq := ((Affine.isOnCurve_iff p).mp hp).2 hf
-  rw [hx, hy] at heq
-  simp only [mul_zero, zero_add] at heq
-  exact Pallas.b_ne_zero heq.symm
+      p.y.val.l0 ||| p.y.val.l1 ||| p.y.val.l2 ||| p.y.val.l3) != 0) = true :=
+  Pallas.msmModel.aff_or_limbs_ne_zero_of_isOnCurve hp hf
 
-/-- Predicate asserting that `ba` encodes Pallas affine point `p` at byte offset `off` (64 bytes,
-all zeros for infinity, little-endian Montgomery `(p.x.val, p.y.val)` for finite points). -/
 def BaseEncodedAt (ba : ByteArray) (off : Nat) (p : Affine) : Prop :=
   if p.isInf then
     ByteArrayHasLimbs4LE ba off Limbs4.zero ∧ ByteArrayHasLimbs4LE ba (off + 32) Limbs4.zero
   else
     ByteArrayHasLimbs4LE ba off p.x.val ∧ ByteArrayHasLimbs4LE ba (off + 32) p.y.val
 
-/-- Predicate asserting that `baseBytes` faithfully encodes `bases[lo..hi)` (`(hi - lo) * 64` bytes). -/
 def BaseBytesMatch (bases : Array Affine) (lo hi : Nat) (baseBytes : ByteArray) : Prop :=
   baseBytes.size = (hi - lo) * 64 ∧
   ∀ i, i < hi - lo → BaseEncodedAt baseBytes (i * 64) bases[lo + i]!
 
-/-- Predicate asserting that `scalarBytes` faithfully encodes `scalars[lo..hi)` (`(hi - lo) * 32` bytes). -/
 def ScalarBytesMatch (scalars : Array VestaFp) (lo hi : Nat) (scalarBytes : ByteArray) : Prop :=
   scalarBytes.size = (hi - lo) * 32 ∧
   ∀ i, i < hi - lo → ByteArrayHasLimbs4LE scalarBytes (i * 32) scalars[lo + i]!.toLimbs4
 
-/-- Predicate asserting that `ch : PackedChunk` faithfully encodes `(bases[lo..hi), scalars[lo..hi))`. -/
 def PackedChunkMatches (bases : Array Affine) (scalars : Array VestaFp) (lo hi : Nat)
     (ch : PackedChunk) : Prop :=
   ch.len = hi - lo ∧
   BaseBytesMatch bases lo hi ch.baseBytes ∧
   ScalarBytesMatch scalars lo hi ch.scalarBytes
 
-/-- Predicate asserting that `ch : ScalarChunk` faithfully encodes `scalars[lo..hi)` starting at `lo`. -/
 def ScalarChunkMatches (scalars : Array VestaFp) (lo hi : Nat) (ch : ScalarChunk) : Prop :=
   ch.baseStart = lo ∧ ch.len = hi - lo ∧ ScalarBytesMatch scalars lo hi ch.scalarBytes
 
-private theorem baseEncodedAt_pushLimbs4LE_old {ba : ByteArray} {off : Nat} {p : Affine}
-    (h : BaseEncodedAt ba off p) (v : Limbs4) :
-    BaseEncodedAt (pushLimbs4LE ba v) off p := by
-  unfold BaseEncodedAt at h ⊢
-  cases hp : p.isInf <;> simp only [hp, ↓reduceIte, Bool.false_eq_true] at h ⊢
-  · exact ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old h.1 v,
-      byteArrayHasLimbs4LE_pushLimbs4LE_old h.2 v⟩
-  · exact ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old h.1 v,
-      byteArrayHasLimbs4LE_pushLimbs4LE_old h.2 v⟩
-
-private theorem baseEncodedAt_push_pair (ba : ByteArray) (p : Affine) :
-    BaseEncodedAt
-      (if p.isInf then pushLimbs4LE (pushLimbs4LE ba Limbs4.zero) Limbs4.zero
-       else pushLimbs4LE (pushLimbs4LE ba p.x.val) p.y.val)
-      ba.size p := by
-  unfold BaseEncodedAt
-  cases hinf : p.isInf
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    refine ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old (byteArrayHasLimbs4LE_pushLimbs4LE_self ba p.x.val) p.y.val, ?_⟩
-    simpa [pushLimbs4LE_size] using byteArrayHasLimbs4LE_pushLimbs4LE_self (pushLimbs4LE ba p.x.val) p.y.val
-  · simp only [↓reduceIte]
-    refine ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old (byteArrayHasLimbs4LE_pushLimbs4LE_self ba Limbs4.zero) Limbs4.zero, ?_⟩
-    simpa [pushLimbs4LE_size] using byteArrayHasLimbs4LE_pushLimbs4LE_self (pushLimbs4LE ba Limbs4.zero) Limbs4.zero
-
 theorem packChunk_spec (bases : Array Affine) (scalars : Array VestaFp) (lo hi : Nat) :
-    PackedChunkMatches bases scalars lo hi (packChunk bases scalars lo hi) := by
-  unfold packChunk
-  let step : Nat → ByteArray × ByteArray → ByteArray × ByteArray := fun idx st =>
-    let p := bases[idx]!
-    let bBa :=
-      if p.isInf then pushLimbs4LE (pushLimbs4LE st.1 Limbs4.zero) Limbs4.zero
-      else pushLimbs4LE (pushLimbs4LE st.1 p.x.val) p.y.val
-    let sBa := pushLimbs4LE st.2 scalars[idx]!.toLimbs4
-    (bBa, sBa)
-  have hloop :
-      (Id.run do
-        let len := hi - lo
-        let mut bBa := ByteArray.emptyWithCapacity (len * 64)
-        let mut sBa := ByteArray.emptyWithCapacity (len * 32)
-        for idx in [lo:hi] do
-          let p := bases[idx]!
-          if p.isInf then
-            bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
-          else
-            bBa := pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
-          sBa := pushLimbs4LE sBa scalars[idx]!.toLimbs4
-        return (⟨bBa, sBa, len⟩ : PackedChunk)) =
-      let r := (List.range' lo (hi - lo)).foldl (fun st idx => step idx st)
-        (ByteArray.emptyWithCapacity ((hi - lo) * 64), ByteArray.emptyWithCapacity ((hi - lo) * 32))
-      ⟨r.1, r.2, hi - lo⟩ := by
-    dsimp only
-    rw [← forIn_range_lo_hi_yield]
-    refine congrArg (fun p : ByteArray × ByteArray => (⟨p.1, p.2, hi - lo⟩ : PackedChunk)) ?_
-    change forIn (m := Id) [lo:hi] _ _ = _
-    congr 1; funext idx st; dsimp only [step]; split_ifs <;> rfl
-  rw [hloop]
-  have hinv := foldl_range'_inv lo (hi - lo)
-    (ByteArray.emptyWithCapacity ((hi - lo) * 64), ByteArray.emptyWithCapacity ((hi - lo) * 32))
-    step
-    (fun k st =>
-      st.1.size = k * 64 ∧
-      (∀ i, i < k → BaseEncodedAt st.1 (i * 64) bases[lo + i]!) ∧
-      st.2.size = k * 32 ∧
-      (∀ i, i < k → ByteArrayHasLimbs4LE st.2 (i * 32) scalars[lo + i]!.toLimbs4))
-    ⟨rfl, fun i hi => by omega,
-     rfl, fun i hi => by omega⟩
-    (by
-      intro k st _ ⟨hbsz, hbget, hssz, hsget⟩
-      dsimp only [step]
-      refine ⟨?_, ?_, ?_, ?_⟩
-      · split_ifs <;> simp only [pushLimbs4LE_size, hbsz] <;> omega
-      · intro i hi'
-        by_cases hlt : i < k
-        · split_ifs
-          · exact baseEncodedAt_pushLimbs4LE_old (baseEncodedAt_pushLimbs4LE_old (hbget i hlt) _) _
-          · exact baseEncodedAt_pushLimbs4LE_old (baseEncodedAt_pushLimbs4LE_old (hbget i hlt) _) _
-        · have hik : i = k := by omega
-          subst i
-          simpa [hbsz] using baseEncodedAt_push_pair st.1 bases[lo + k]!
-      · rw [pushLimbs4LE_size, hssz]; omega
-      · intro i hi'
-        by_cases hlt : i < k
-        · exact byteArrayHasLimbs4LE_pushLimbs4LE_old (hsget i hlt) _
-        · have hik : i = k := by omega
-          subst i
-          simpa [hssz] using byteArrayHasLimbs4LE_pushLimbs4LE_self st.2 scalars[lo + k]!.toLimbs4)
-  obtain ⟨hbsz, hbget, hssz, hsget⟩ := hinv
-  exact ⟨rfl, ⟨hbsz, hbget⟩, ⟨hssz, hsget⟩⟩
+    PackedChunkMatches bases scalars lo hi (packChunk bases scalars lo hi) :=
+  Pallas.msmModel.packChunk_spec bases scalars lo hi
 
-/-- `packBases` faithfully packs all `bases` into `64 * bases.size` bytes. -/
 theorem packBases_spec (bases : Array Affine) :
-    BaseBytesMatch bases 0 bases.size (packBases bases) := by
-  unfold packBases
-  let step : Affine → ByteArray → ByteArray := fun p bBa =>
-    if p.isInf then pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
-    else pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
-  have hloop :
-      (Id.run do
-        let n := bases.size
-        let mut bBa := ByteArray.emptyWithCapacity (n * 64)
-        for p in bases do
-          if p.isInf then
-            bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
-          else
-            bBa := pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
-        return bBa) =
-      (List.range bases.size).foldl (fun bBa i => step bases[i]! bBa)
-        (ByteArray.emptyWithCapacity (bases.size * 64)) := by
-    have h1 :
-        (Id.run do
-          let n := bases.size
-          let mut bBa := ByteArray.emptyWithCapacity (n * 64)
-          for p in bases do
-            if p.isInf then
-              bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
-            else
-              bBa := pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
-          return bBa) =
-        bases.toList.foldl (fun bBa p => step p bBa)
-          (ByteArray.emptyWithCapacity (bases.size * 64)) := by
-      rw [← forIn_array_yield]
-      change forIn (m := Id) bases _ _ = _
-      congr 1; funext p bBa; dsimp only [step]; split_ifs <;> rfl
-    rw [h1]
-    have hlist : bases.toList = (List.range bases.size).map (fun i => bases[i]!) := by
-      apply List.ext_getElem
-      · simp
-      · intro i h1 h2
-        simp only [List.getElem_map, List.getElem_range]
-        rw [getElem!_pos bases i (by simpa using h1)]
-        rfl
-    rw [hlist, List.foldl_map]
-  rw [hloop]
-  have hinv := foldl_range_inv bases.size (ByteArray.emptyWithCapacity (bases.size * 64))
-    (fun i bBa => step bases[i]! bBa)
-    (fun k bBa =>
-      bBa.size = k * 64 ∧ ∀ i, i < k → BaseEncodedAt bBa (i * 64) bases[i]!)
-    ⟨rfl, fun i hi => by omega⟩
-    (by
-      intro k bBa _ ⟨hsz, hget⟩
-      dsimp only [step]
-      refine ⟨?_, ?_⟩
-      · split_ifs <;> simp only [pushLimbs4LE_size, hsz] <;> omega
-      · intro i hi
-        by_cases hlt : i < k
-        · split_ifs
-          · exact baseEncodedAt_pushLimbs4LE_old (baseEncodedAt_pushLimbs4LE_old (hget i hlt) _) _
-          · exact baseEncodedAt_pushLimbs4LE_old (baseEncodedAt_pushLimbs4LE_old (hget i hlt) _) _
-        · have hik : i = k := by omega
-          subst i
-          simpa [hsz] using baseEncodedAt_push_pair bBa bases[k]!)
-  simpa [BaseBytesMatch] using hinv
+    BaseBytesMatch bases 0 bases.size (packBases bases) :=
+  Pallas.msmModel.packBases_spec bases
 
-theorem packBases_size (bases : Array Affine) : (packBases bases).size = bases.size * 64 := by
-  simpa using (packBases_spec bases).1
+theorem packBases_size (bases : Array Affine) : (packBases bases).size = bases.size * 64 :=
+  Pallas.msmModel.packBases_size bases
 
 theorem packScalarsChunk_spec (scalars : Array VestaFp) (lo hi : Nat) :
-    ScalarChunkMatches scalars lo hi (packScalarsChunk scalars lo hi) := by
-  unfold packScalarsChunk
-  let step : Nat → ByteArray → ByteArray := fun idx sBa =>
-    pushLimbs4LE sBa scalars[idx]!.toLimbs4
-  have hloop :
-      (Id.run do
-        let len := hi - lo
-        let mut sBa := ByteArray.emptyWithCapacity (len * 32)
-        for idx in [lo:hi] do
-          sBa := pushLimbs4LE sBa scalars[idx]!.toLimbs4
-        return (⟨sBa, lo, len⟩ : ScalarChunk)) =
-      ⟨(List.range' lo (hi - lo)).foldl (fun sBa idx => step idx sBa)
-        (ByteArray.emptyWithCapacity ((hi - lo) * 32)), lo, hi - lo⟩ := by
-    rw [← forIn_range_lo_hi_yield]
-    rfl
-  rw [hloop]
-  have hinv := foldl_range'_inv lo (hi - lo) (ByteArray.emptyWithCapacity ((hi - lo) * 32)) step
-    (fun k sBa =>
-      sBa.size = k * 32 ∧ ∀ i, i < k → ByteArrayHasLimbs4LE sBa (i * 32) scalars[lo + i]!.toLimbs4)
-    ⟨rfl, fun i hi => by omega⟩
-    (by
-      intro k sBa _ ⟨hsz, hget⟩
-      dsimp only [step]
-      refine ⟨by rw [pushLimbs4LE_size, hsz]; omega, ?_⟩
-      intro i hi'
-      by_cases hlt : i < k
-      · exact byteArrayHasLimbs4LE_pushLimbs4LE_old (hget i hlt) _
-      · have hik : i = k := by omega
-        subst i
-        simpa [hsz] using byteArrayHasLimbs4LE_pushLimbs4LE_self sBa scalars[lo + k]!.toLimbs4)
-  exact ⟨rfl, rfl, hinv⟩
+    ScalarChunkMatches scalars lo hi (packScalarsChunk scalars lo hi) :=
+  Pallas.msmModel.packScalarsChunk_spec scalars lo hi
 
 theorem packChunksPar_spec (bases : Array Affine) (scalars : Array VestaFp)
     (n numChunks : Nat) (hn0 : 0 < n) (hnc : 1 ≤ numChunks) :
@@ -2849,8 +4505,7 @@ theorem packChunksPar_spec (bases : Array Affine) (scalars : Array VestaFp)
       bounds chunks.size = n ∧
       ∀ t (ht : t < chunks.size),
         bounds t < bounds (t + 1) ∧ PackedChunkMatches bases scalars (bounds t) (bounds (t + 1)) chunks[t] :=
-  packPar_partition_spec (packChunk bases scalars) (PackedChunkMatches bases scalars) n numChunks hnc
-    (fun lo hi _ _ => packChunk_spec bases scalars lo hi) hn0
+  Pallas.msmModel.packChunksPar_spec bases scalars n numChunks hn0 hnc
 
 theorem packScalarsPar_spec (scalars : Array VestaFp)
     (n numChunks : Nat) (hn0 : 0 < n) (hnc : 1 ≤ numChunks) :
@@ -2860,145 +4515,8 @@ theorem packScalarsPar_spec (scalars : Array VestaFp)
       bounds chunks.size = n ∧
       ∀ t (ht : t < chunks.size),
         bounds t < bounds (t + 1) ∧ ScalarChunkMatches scalars (bounds t) (bounds (t + 1)) chunks[t] :=
-  packPar_partition_spec (packScalarsChunk scalars) (ScalarChunkMatches scalars) n numChunks hnc
-    (fun lo hi _ _ => packScalarsChunk_spec scalars lo hi) hn0
+  Pallas.msmModel.packScalarsPar_spec scalars n numChunks hn0 hnc
 
-/-! ### 5.3 `Pallas` bucket accumulation, window reduction, and Horner folding -/
-
-private theorem vestaFp_toLimbs4_toNat_lt (s : VestaFp) : s.toLimbs4.toNat < 2 ^ 255 := by
-  have h1 : s.toLimbs4.toNat = s.toNat := rfl
-  have h2 : s.toNat < Pasta.q := VestaFp.toNat_lt s
-  have h3 : Pasta.q < 2 ^ 255 := by decide
-  omega
-
-/-- Helper evaluating one signed-digit bucket update for a single point `(p, s)`. -/
-private theorem bucket_point_step_spec
-    (buckets : Array FlatXYZZ) (c w : Nat) (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
-    (hsz : buckets.size = 1 <<< (c - 1))
-    (hb_inv : ∀ j (hj : j < 1 <<< (c - 1)), (buckets[j]'(hsz ▸ hj)).Valid)
-    (p : Affine) (hp : p.isOnCurve = true) (s : VestaFp) :
-    let raw := extractWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c w
-    let half : UInt64 := 1 <<< (c - 1).toUInt64
-    let full : UInt64 := 1 <<< c.toUInt64
-    let carry := carryIntoWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c half w
-    let val := raw + carry
-    let isNeg : Bool := decide (val > half)
-    let mag := if isNeg then full - val else val
-    let bkts' : Array FlatXYZZ :=
-      if mag != 0 then
-        let qx := if p.isInf then Limbs4.zero else p.x.val
-        let qy := if p.isInf then Limbs4.zero else p.y.val
-        if (qx.l0 ||| qx.l1 ||| qx.l2 ||| qx.l3 ||| qy.l0 ||| qy.l1 ||| qy.l2 ||| qy.l3) != 0 then
-          let idx := (mag - 1).toNat
-          buckets.modify idx fun cur =>
-            cur.addMixed qx.l0 qx.l1 qx.l2 qx.l3 qy.l0 qy.l1 qy.l2 qy.l3 isNeg
-        else buckets
-      else buckets
-    ∃ (hsz' : bkts'.size = 1 <<< (c - 1))
-      (hb_inv' : ∀ j (hj : j < 1 <<< (c - 1)), (bkts'[j]'(hsz' ▸ hj)).Valid),
-      ∀ j (hj : j < 1 <<< (c - 1)),
-        (bkts'[j]'(hsz' ▸ hj)).toWeierstrass (hb_inv' j hj) =
-          (buckets[j]'(hsz ▸ hj)).toWeierstrass (hb_inv j hj) +
-            if (signedWindowDigit s.toLimbs4 c w).2 = j + 1 then
-              if (signedWindowDigit s.toLimbs4 c w).1 then -(p.toWeierstrass hp) else p.toWeierstrass hp
-            else 0 := by
-  dsimp only
-  set sL := s.toLimbs4
-  set raw := extractWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c w
-  set half : UInt64 := 1 <<< (c - 1).toUInt64
-  set full : UInt64 := 1 <<< c.toUInt64
-  set carry := carryIntoWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c half w
-  set val := raw + carry
-  set isNeg : Bool := decide (val > half)
-  set mag : UInt64 := if isNeg then full - val else val
-  have hdig : signedWindowDigit sL c w = (isNeg, mag.toNat) := by
-    unfold signedWindowDigit
-    change (if val ≤ half then (false, val.toNat) else (true, (full - val).toNat)) = (isNeg, mag.toNat)
-    by_cases hle : val ≤ half
-    · have hgt : ¬(val > half) := fun h =>
-        not_lt_of_ge (UInt64.le_iff_toNat_le.mp hle) (UInt64.lt_iff_toNat_lt.mp h)
-      have hisNeg : isNeg = false := decide_eq_false hgt
-      simp only [hle, ↓reduceIte, mag, hisNeg, Bool.false_eq_true]
-    · have hgt : val > half := by
-        apply UInt64.lt_iff_toNat_lt.mpr
-        have hnot : ¬(val.toNat ≤ half.toNat) := fun h => hle (UInt64.le_iff_toNat_le.mpr h)
-        omega
-      have hisNeg : isNeg = true := decide_eq_true hgt
-      simp only [hle, ↓reduceIte, mag, hisNeg]
-  have hspec := signedWindowDigit_spec sL c w hc2 hc63
-  rw [hdig] at hspec
-  dsimp only at hspec
-  have hnb : 1 <<< (c - 1) = 2 ^ (c - 1) := by rw [Nat.shiftLeft_eq, Nat.one_mul]
-  by_cases hmag0 : mag = 0
-  · have hb : (mag != 0) = false := by simp [hmag0]
-    simp only [hb, Bool.false_eq_true, ↓reduceIte]
-    refine ⟨hsz, hb_inv, ?_⟩
-    intro j hj
-    rw [hdig]
-    have hm0 : mag.toNat = 0 := by rw [hmag0]; rfl
-    have hne : mag.toNat ≠ j + 1 := by omega
-    simp [hne]
-  · have hb : (mag != 0) = true := bne_iff_ne.mpr hmag0
-    have hmag_pos : 0 < mag.toNat := by
-      by_contra h0
-      have h0' : mag.toNat = 0 := by omega
-      exact hmag0 (UInt64.toNat_inj.mp h0')
-    have hsub1 : (mag - 1).toNat = mag.toNat - 1 := by
-      have hle1 : (1 : UInt64) ≤ mag := UInt64.le_iff_toNat_le.mpr hmag_pos
-      rw [UInt64.toNat_sub_of_le _ _ hle1]; rfl
-    have hidx_lt : (mag - 1).toNat < 1 <<< (c - 1) := by rw [hsub1, hnb]; omega
-    cases hpInf : p.isInf
-    · -- finite on-curve point
-      have hor := Affine.or_limbs_ne_zero_of_isOnCurve hp hpInf
-      simp only [hb, Bool.false_eq_true, ↓reduceIte, hor]
-      have hsz' : (buckets.modify (mag - 1).toNat fun cur =>
-          cur.addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-            p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg).size = 1 <<< (c - 1) := by
-        rw [Array.size_modify, hsz]
-      have hb_inv' : ∀ j (hj : j < 1 <<< (c - 1)),
-          ((buckets.modify (mag - 1).toNat fun cur =>
-            cur.addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-              p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg)[j]'(hsz' ▸ hj)).Valid := by
-        intro j hj
-        rw [Array.getElem_modify]
-        split_ifs
-        · exact FlatXYZZ.valid_addMixed (hb_inv j hj) hp hpInf isNeg
-        · exact hb_inv j hj
-      refine ⟨hsz', hb_inv', ?_⟩
-      intro j hj
-      rw [hdig]
-      dsimp only
-      by_cases hjeq : (mag - 1).toNat = j
-      · have hmag_eq : mag.toNat = j + 1 := by omega
-        have heq_get :
-            (buckets.modify (mag - 1).toNat fun cur =>
-              cur.addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-                p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg)[j]'(hsz' ▸ hj) =
-            (buckets[j]'(hsz ▸ hj)).addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-              p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg := by
-          rw [Array.getElem_modify]; simp [hjeq]
-        simp only [heq_get, hmag_eq, ↓reduceIte]
-        exact FlatXYZZ.toWeierstrass_addMixed (hb_inv j hj) hp hpInf isNeg
-      · have hmag_ne : mag.toNat ≠ j + 1 := by omega
-        have heq_get :
-            (buckets.modify (mag - 1).toNat fun cur =>
-              cur.addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-                p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg)[j]'(hsz' ▸ hj) =
-            buckets[j]'(hsz ▸ hj) := by
-          rw [Array.getElem_modify]; simp [hjeq]
-        simp only [heq_get, hmag_ne, ↓reduceIte, add_zero]
-    · -- infinity point (encoded as all zeros)
-      have hor0 : ((Limbs4.zero.l0 ||| Limbs4.zero.l1 ||| Limbs4.zero.l2 ||| Limbs4.zero.l3 |||
-          Limbs4.zero.l0 ||| Limbs4.zero.l1 ||| Limbs4.zero.l2 ||| Limbs4.zero.l3) != 0) = false := by
-        decide
-      simp only [hb, ↓reduceIte, hor0, Bool.false_eq_true]
-      refine ⟨hsz, hb_inv, ?_⟩
-      intro j hj
-      have hpEq : p = Affine.inf := ((Affine.isOnCurve_iff_onCurve p).mp hp).1 hpInf
-      have hp0 : p.toWeierstrass hp = 0 := by subst hpEq; exact Affine.toWeierstrass_inf
-      simp [hp0]
-
-/-- Exact bucket accumulation invariant for `accumChunkPallas`. -/
 theorem accumChunkPallas_spec
     (buckets : Array FlatXYZZ) (bases : Array Affine) (scalars : Array VestaFp)
     (lo hi c w : Nat) (chunk : PackedChunk)
@@ -3031,145 +4549,10 @@ theorem accumChunkPallas_spec
                     -(bases[i].toWeierstrass (hb_on i hi'))
                   else bases[i].toWeierstrass (hb_on i hi')
                 else 0
-              else 0 := by
-  dsimp only
-  obtain ⟨hlen, ⟨hbsz, hbget⟩, ⟨hssz, hsget⟩⟩ := hch
-  set len := hi - lo
-  have hBound : chunk.len * 64 ≤ chunk.baseBytes.size ∧
-      chunk.len * 32 ≤ chunk.scalarBytes.size ∧ chunk.len * 64 < USize.size := by
-    rw [hlen, hbsz, hssz]; exact ⟨Nat.le_refl _, Nat.le_refl _, hUS⟩
-  let half : UInt64 := 1 <<< (c - 1).toUInt64
-  let full : UInt64 := 1 <<< c.toUInt64
-  let step : Nat → Array FlatXYZZ → Array FlatXYZZ := fun i bkts =>
-    let s := scalars[lo + i]!
-    let p := bases[lo + i]!
-    let raw := extractWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c w
-    let carry := carryIntoWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c half w
-    let val := raw + carry
-    let isNeg : Bool := decide (val > half)
-    let mag := if isNeg then full - val else val
-    if mag != 0 then
-      let qx := if p.isInf then Limbs4.zero else p.x.val
-      let qy := if p.isInf then Limbs4.zero else p.y.val
-      if (qx.l0 ||| qx.l1 ||| qx.l2 ||| qx.l3 ||| qy.l0 ||| qy.l1 ||| qy.l2 ||| qy.l3) != 0 then
-        let idx := (mag - 1).toNat
-        bkts.modify idx fun cur =>
-          cur.addMixed qx.l0 qx.l1 qx.l2 qx.l3 qy.l0 qy.l1 qy.l2 qy.l3 isNeg
-      else bkts
-    else bkts
-  have hloop :
-      accumChunkPallas buckets chunk c w (w * c / 64) (w * c % 64).toUInt64
-        (decide (w * c % 64 + c > 64)) (64 - w * c % 64).toUInt64
-        ((1 <<< c.toUInt64) - 1) half full =
-      (List.range len).foldl (fun bkts i => step i bkts) buckets := by
-    unfold accumChunkPallas
-    rw [dite_eq_left_of_eq_true (eq_true hBound)]
-    simp only [Id.run]
-    rw [← hlen]
-    refine forIn'_range_yield_eq chunk.len buckets _ step ?_
-    intro i hiMem bkts
-    have hiLt : i < len := hlen ▸ hiMem.2.1
-    have hsHas := hsget i hiLt
-    have hbHas := hbget i hiLt
-    have hsUS : i * 32 + 32 < USize.size := by omega
-    have hbUS : i * 64 + 64 < USize.size := by omega
-    have hsOff : (USize.ofNat (i * 32)).toNat = i * 32 := USize.toNat_ofNat_of_lt (by omega)
-    have hsOff8 : (USize.ofNat (i * 32) + 8).toNat = i * 32 + 8 := usize_ofNat_add_toNat (i * 32) 8 (by omega)
-    have hsOff16 : (USize.ofNat (i * 32) + 16).toNat = i * 32 + 16 := usize_ofNat_add_toNat (i * 32) 16 (by omega)
-    have hsOff24 : (USize.ofNat (i * 32) + 24).toNat = i * 32 + 24 := usize_ofNat_add_toNat (i * 32) 24 (by omega)
-    have hs0 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32)) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l0 := ugetU64LE_eq_of_has _ _ (by rw [hsOff]; exact hsHas.1)
-    have hs1 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 8) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l1 := ugetU64LE_eq_of_has _ _ (by rw [hsOff8]; exact hsHas.2.1)
-    have hs2 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 16) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l2 := ugetU64LE_eq_of_has _ _ (by rw [hsOff16]; exact hsHas.2.2.1)
-    have hs3 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 24) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l3 := ugetU64LE_eq_of_has _ _ (by rw [hsOff24]; exact hsHas.2.2.2)
-    have hraw := extractWindowPre_eq_extractWindow4
-      scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-      scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c w (by omega) hc63
-    have hbOff : (USize.ofNat (i * 64)).toNat = i * 64 := USize.toNat_ofNat_of_lt (by omega)
-    have hbOff8 : (USize.ofNat (i * 64) + 8).toNat = i * 64 + 8 := usize_ofNat_add_toNat (i * 64) 8 (by omega)
-    have hbOff16 : (USize.ofNat (i * 64) + 16).toNat = i * 64 + 16 := usize_ofNat_add_toNat (i * 64) 16 (by omega)
-    have hbOff24 : (USize.ofNat (i * 64) + 24).toNat = i * 64 + 24 := usize_ofNat_add_toNat (i * 64) 24 (by omega)
-    have hbOff32 : (USize.ofNat (i * 64) + 32).toNat = i * 64 + 32 := usize_ofNat_add_toNat (i * 64) 32 (by omega)
-    have hbOff40 : (USize.ofNat (i * 64) + 40).toNat = i * 64 + 40 := usize_ofNat_add_toNat (i * 64) 40 (by omega)
-    have hbOff48 : (USize.ofNat (i * 64) + 48).toNat = i * 64 + 48 := usize_ofNat_add_toNat (i * 64) 48 (by omega)
-    have hbOff56 : (USize.ofNat (i * 64) + 56).toNat = i * 64 + 56 := usize_ofNat_add_toNat (i * 64) 56 (by omega)
-    set qx := if bases[lo + i]!.isInf then Limbs4.zero else bases[lo + i]!.x.val
-    set qy := if bases[lo + i]!.isInf then Limbs4.zero else bases[lo + i]!.y.val
-    have hqxHas : ByteArrayHasLimbs4LE chunk.baseBytes (i * 64) qx := by
-      unfold BaseEncodedAt at hbHas; dsimp only [qx]; split_ifs at hbHas ⊢ <;> exact hbHas.1
-    have hqyHas : ByteArrayHasLimbs4LE chunk.baseBytes (i * 64 + 32) qy := by
-      unfold BaseEncodedAt at hbHas; dsimp only [qy]; split_ifs at hbHas ⊢ <;> exact hbHas.2
-    have hbx0 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64)) (by omega) (by omega) = qx.l0 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff]; exact hqxHas.1)
-    have hbx1 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 8) (by omega) (by omega) = qx.l1 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff8]; exact hqxHas.2.1)
-    have hbx2 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 16) (by omega) (by omega) = qx.l2 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff16]; exact hqxHas.2.2.1)
-    have hbx3 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 24) (by omega) (by omega) = qx.l3 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff24]; exact hqxHas.2.2.2)
-    have hby0 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 32) (by omega) (by omega) = qy.l0 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff32]; exact hqyHas.1)
-    have hby1 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 40) (by omega) (by omega) = qy.l1 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff40, show i * 64 + 40 = i * 64 + 32 + 8 by omega]; exact hqyHas.2.1)
-    have hby2 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 48) (by omega) (by omega) = qy.l2 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff48, show i * 64 + 48 = i * 64 + 32 + 16 by omega]; exact hqyHas.2.2.1)
-    have hby3 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 56) (by omega) (by omega) = qy.l3 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff56, show i * 64 + 56 = i * 64 + 32 + 24 by omega]; exact hqyHas.2.2.2)
-    dsimp only [step]
-    simp only [hs0, hs1, hs2, hs3, hraw, hbx0, hbx1, hbx2, hbx3, hby0, hby1, hby2, hby3,
-      pure_yield_ite]
-    by_cases hgt :
-      extractWindow4 scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-        scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c w +
-      carryIntoWindow4 scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-        scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c half w > half <;>
-      (simp only [hgt, ↓reduceIte, decide_true, decide_false, Bool.false_eq_true]; rfl)
-  rw [hloop]
-  have hinv := foldl_range_inv len buckets step
-    (fun k bkts =>
-      ∃ (hszk : bkts.size = 1 <<< (c - 1))
-        (hinvk : ∀ j (hj : j < 1 <<< (c - 1)), (bkts[j]'(hszk ▸ hj)).Valid),
-        ∀ j (hj : j < 1 <<< (c - 1)),
-          (bkts[j]'(hszk ▸ hj)).toWeierstrass (hinvk j hj) =
-            (buckets[j]'(hsz ▸ hj)).toWeierstrass (hb_inv j hj) +
-              ∑ i ∈ Finset.Ico lo (lo + k),
-                if hi' : i < bases.size then
-                  if (signedWindowDigit scalars[i]!.toLimbs4 c w).2 = j + 1 then
-                    if (signedWindowDigit scalars[i]!.toLimbs4 c w).1 then
-                      -(bases[i].toWeierstrass (hb_on i hi'))
-                    else bases[i].toWeierstrass (hb_on i hi')
-                  else 0
-                else 0)
-    ⟨hsz, hb_inv, fun j hj => by simp⟩
-    (by
-      intro k bkts hk ⟨hszk, hinvk, hvalk⟩
-      have hidx_b : lo + k < bases.size := by omega
-      have hp_eq : bases[lo + k]! = bases[lo + k] := getElem!_pos bases (lo + k) hidx_b
-      have hp_on : bases[lo + k]!.isOnCurve = true := by rw [hp_eq]; exact hb_on (lo + k) hidx_b
-      obtain ⟨hsz', hinv', hval'⟩ := bucket_point_step_spec bkts c w hc2 hc63 hszk hinvk
-        bases[lo + k]! hp_on scalars[lo + k]!
-      refine ⟨hsz', hinv', ?_⟩
-      intro j hj
-      rw [hval' j hj, hvalk j hj, add_assoc]
-      congr 1
-      have hIco : Finset.Ico lo (lo + (k + 1)) = insert (lo + k) (Finset.Ico lo (lo + k)) := by
-        ext x; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
-      have hnotmem : lo + k ∉ Finset.Ico lo (lo + k) := by simp
-      rw [hIco, Finset.sum_insert hnotmem, add_comm]
-      congr 1
-      simp only [hidx_b, ↓reduceDIte]
-      have hpw : bases[lo + k]!.toWeierstrass hp_on = bases[lo + k].toWeierstrass (hb_on (lo + k) hidx_b) := by
-        congr 1
-      simp only [hpw])
-  obtain ⟨hsz', hinv', hval'⟩ := hinv
-  have hlo_len : lo + len = hi := by omega
-  rw [hlo_len] at hval'
-  exact ⟨hsz', hinv', hval'⟩
+              else 0 :=
+  Pallas.msmModel.accumChunk_spec buckets bases scalars lo hi c w chunk hc2 hc63
+    hlo_hi hhi_b _hhi_s hUS hb_on hch hsz hb_inv
 
-/-- Exact bucket accumulation invariant for `accumPrepackedChunkPallas`. -/
 theorem accumPrepackedChunkPallas_spec
     (buckets : Array FlatXYZZ) (baseBytes : ByteArray)
     (bases : Array Affine) (scalars : Array VestaFp)
@@ -3204,157 +4587,10 @@ theorem accumPrepackedChunkPallas_spec
                     -(bases[i].toWeierstrass (hb_on i hi'))
                   else bases[i].toWeierstrass (hb_on i hi')
                 else 0
-              else 0 := by
-  dsimp only
-  obtain ⟨hbsz, hbget⟩ := hbase
-  obtain ⟨hstart, hlen, ⟨hssz, hsget⟩⟩ := hch
-  set len := hi - lo
-  have hBound : (chunk.baseStart + chunk.len) * 64 ≤ baseBytes.size ∧
-      chunk.len * 32 ≤ chunk.scalarBytes.size ∧ (chunk.baseStart + chunk.len) * 64 < USize.size := by
-    rw [hstart, hlen, hbsz, hssz, show lo + (hi - lo) = hi by omega]
-    exact ⟨Nat.mul_le_mul_right 64 hhi_b, Nat.le_refl _, hUS⟩
-  let half : UInt64 := 1 <<< (c - 1).toUInt64
-  let full : UInt64 := 1 <<< c.toUInt64
-  let step : Nat → Array FlatXYZZ → Array FlatXYZZ := fun i bkts =>
-    let s := scalars[lo + i]!
-    let p := bases[lo + i]!
-    let raw := extractWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c w
-    let carry := carryIntoWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c half w
-    let val := raw + carry
-    let isNeg : Bool := decide (val > half)
-    let mag := if isNeg then full - val else val
-    if mag != 0 then
-      let qx := if p.isInf then Limbs4.zero else p.x.val
-      let qy := if p.isInf then Limbs4.zero else p.y.val
-      if (qx.l0 ||| qx.l1 ||| qx.l2 ||| qx.l3 ||| qy.l0 ||| qy.l1 ||| qy.l2 ||| qy.l3) != 0 then
-        let idx := (mag - 1).toNat
-        bkts.modify idx fun cur =>
-          cur.addMixed qx.l0 qx.l1 qx.l2 qx.l3 qy.l0 qy.l1 qy.l2 qy.l3 isNeg
-      else bkts
-    else bkts
-  have hloop :
-      accumPrepackedChunkPallas buckets baseBytes chunk c w (w * c / 64) (w * c % 64).toUInt64
-        (decide (w * c % 64 + c > 64)) (64 - w * c % 64).toUInt64
-        ((1 <<< c.toUInt64) - 1) half full =
-      (List.range len).foldl (fun bkts i => step i bkts) buckets := by
-    unfold accumPrepackedChunkPallas
-    rw [dite_eq_left_of_eq_true (eq_true hBound)]
-    simp only [Id.run]
-    rw [← hlen]
-    refine forIn'_range_yield_eq chunk.len buckets _ step ?_
-    intro i hiMem bkts
-    have hiLt : i < len := hlen ▸ hiMem.2.1
-    have hsHas := hsget i hiLt
-    have hbHas : BaseEncodedAt baseBytes ((lo + i) * 64) bases[lo + i]! := by
-      simpa using hbget (lo + i) (by omega)
-    have hlo_i_eq : chunk.baseStart + i = lo + i := by rw [hstart]
-    have hsUS : i * 32 + 32 < USize.size := by omega
-    have hbUS : (chunk.baseStart + i) * 64 + 64 < USize.size := by rw [hlo_i_eq]; omega
-    have hsOff : (USize.ofNat (i * 32)).toNat = i * 32 := USize.toNat_ofNat_of_lt (by omega)
-    have hsOff8 : (USize.ofNat (i * 32) + 8).toNat = i * 32 + 8 := usize_ofNat_add_toNat (i * 32) 8 (by omega)
-    have hsOff16 : (USize.ofNat (i * 32) + 16).toNat = i * 32 + 16 := usize_ofNat_add_toNat (i * 32) 16 (by omega)
-    have hsOff24 : (USize.ofNat (i * 32) + 24).toNat = i * 32 + 24 := usize_ofNat_add_toNat (i * 32) 24 (by omega)
-    have hs0 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32)) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l0 := ugetU64LE_eq_of_has _ _ (by rw [hsOff]; exact hsHas.1)
-    have hs1 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 8) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l1 := ugetU64LE_eq_of_has _ _ (by rw [hsOff8]; exact hsHas.2.1)
-    have hs2 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 16) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l2 := ugetU64LE_eq_of_has _ _ (by rw [hsOff16]; exact hsHas.2.2.1)
-    have hs3 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 24) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l3 := ugetU64LE_eq_of_has _ _ (by rw [hsOff24]; exact hsHas.2.2.2)
-    have hraw := extractWindowPre_eq_extractWindow4
-      scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-      scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c w (by omega) hc63
-    have hbOff : (USize.ofNat ((chunk.baseStart + i) * 64)).toNat = (lo + i) * 64 := by
-      rw [hlo_i_eq]; exact USize.toNat_ofNat_of_lt (by omega)
-    have hbOff8 : (USize.ofNat ((chunk.baseStart + i) * 64) + 8).toNat = (lo + i) * 64 + 8 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 8 (by omega)
-    have hbOff16 : (USize.ofNat ((chunk.baseStart + i) * 64) + 16).toNat = (lo + i) * 64 + 16 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 16 (by omega)
-    have hbOff24 : (USize.ofNat ((chunk.baseStart + i) * 64) + 24).toNat = (lo + i) * 64 + 24 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 24 (by omega)
-    have hbOff32 : (USize.ofNat ((chunk.baseStart + i) * 64) + 32).toNat = (lo + i) * 64 + 32 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 32 (by omega)
-    have hbOff40 : (USize.ofNat ((chunk.baseStart + i) * 64) + 40).toNat = (lo + i) * 64 + 40 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 40 (by omega)
-    have hbOff48 : (USize.ofNat ((chunk.baseStart + i) * 64) + 48).toNat = (lo + i) * 64 + 48 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 48 (by omega)
-    have hbOff56 : (USize.ofNat ((chunk.baseStart + i) * 64) + 56).toNat = (lo + i) * 64 + 56 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 56 (by omega)
-    set qx := if bases[lo + i]!.isInf then Limbs4.zero else bases[lo + i]!.x.val
-    set qy := if bases[lo + i]!.isInf then Limbs4.zero else bases[lo + i]!.y.val
-    have hqxHas : ByteArrayHasLimbs4LE baseBytes ((lo + i) * 64) qx := by
-      unfold BaseEncodedAt at hbHas; dsimp only [qx]; split_ifs at hbHas ⊢ <;> exact hbHas.1
-    have hqyHas : ByteArrayHasLimbs4LE baseBytes ((lo + i) * 64 + 32) qy := by
-      unfold BaseEncodedAt at hbHas; dsimp only [qy]; split_ifs at hbHas ⊢ <;> exact hbHas.2
-    have hbx0 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64)) (by omega) (by omega) = qx.l0 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff]; exact hqxHas.1)
-    have hbx1 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 8) (by omega) (by omega) = qx.l1 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff8]; exact hqxHas.2.1)
-    have hbx2 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 16) (by omega) (by omega) = qx.l2 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff16]; exact hqxHas.2.2.1)
-    have hbx3 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 24) (by omega) (by omega) = qx.l3 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff24]; exact hqxHas.2.2.2)
-    have hby0 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 32) (by omega) (by omega) = qy.l0 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff32]; exact hqyHas.1)
-    have hby1 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 40) (by omega) (by omega) = qy.l1 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff40, show (lo + i) * 64 + 40 = (lo + i) * 64 + 32 + 8 by omega]; exact hqyHas.2.1)
-    have hby2 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 48) (by omega) (by omega) = qy.l2 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff48, show (lo + i) * 64 + 48 = (lo + i) * 64 + 32 + 16 by omega]; exact hqyHas.2.2.1)
-    have hby3 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 56) (by omega) (by omega) = qy.l3 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff56, show (lo + i) * 64 + 56 = (lo + i) * 64 + 32 + 24 by omega]; exact hqyHas.2.2.2)
-    dsimp only [step]
-    simp only [hs0, hs1, hs2, hs3, hraw, hbx0, hbx1, hbx2, hbx3, hby0, hby1, hby2, hby3,
-      pure_yield_ite]
-    by_cases hgt :
-      extractWindow4 scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-        scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c w +
-      carryIntoWindow4 scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-        scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c half w > half <;>
-      (simp only [hgt, ↓reduceIte, decide_true, decide_false, Bool.false_eq_true]; rfl)
-  rw [hloop]
-  have hinv := foldl_range_inv len buckets step
-    (fun k bkts =>
-      ∃ (hszk : bkts.size = 1 <<< (c - 1))
-        (hinvk : ∀ j (hj : j < 1 <<< (c - 1)), (bkts[j]'(hszk ▸ hj)).Valid),
-        ∀ j (hj : j < 1 <<< (c - 1)),
-          (bkts[j]'(hszk ▸ hj)).toWeierstrass (hinvk j hj) =
-            (buckets[j]'(hsz ▸ hj)).toWeierstrass (hb_inv j hj) +
-              ∑ i ∈ Finset.Ico lo (lo + k),
-                if hi' : i < bases.size then
-                  if (signedWindowDigit scalars[i]!.toLimbs4 c w).2 = j + 1 then
-                    if (signedWindowDigit scalars[i]!.toLimbs4 c w).1 then
-                      -(bases[i].toWeierstrass (hb_on i hi'))
-                    else bases[i].toWeierstrass (hb_on i hi')
-                  else 0
-                else 0)
-    ⟨hsz, hb_inv, fun j hj => by simp⟩
-    (by
-      intro k bkts hk ⟨hszk, hinvk, hvalk⟩
-      have hidx_b : lo + k < bases.size := by omega
-      have hp_eq : bases[lo + k]! = bases[lo + k] := getElem!_pos bases (lo + k) hidx_b
-      have hp_on : bases[lo + k]!.isOnCurve = true := by rw [hp_eq]; exact hb_on (lo + k) hidx_b
-      obtain ⟨hsz', hinv', hval'⟩ := bucket_point_step_spec bkts c w hc2 hc63 hszk hinvk
-        bases[lo + k]! hp_on scalars[lo + k]!
-      refine ⟨hsz', hinv', ?_⟩
-      intro j hj
-      rw [hval' j hj, hvalk j hj, add_assoc]
-      congr 1
-      have hIco : Finset.Ico lo (lo + (k + 1)) = insert (lo + k) (Finset.Ico lo (lo + k)) := by
-        ext x; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
-      have hnotmem : lo + k ∉ Finset.Ico lo (lo + k) := by simp
-      rw [hIco, Finset.sum_insert hnotmem, add_comm]
-      congr 1
-      simp only [hidx_b, ↓reduceDIte]
-      have hpw : bases[lo + k]!.toWeierstrass hp_on = bases[lo + k].toWeierstrass (hb_on (lo + k) hidx_b) := by
-        congr 1
-      simp only [hpw])
-  obtain ⟨hsz', hinv', hval'⟩ := hinv
-  have hlo_len : lo + len = hi := by omega
-  rw [hlo_len] at hval'
-  exact ⟨hsz', hinv', hval'⟩
+              else 0 :=
+  Pallas.msmModel.accumPrepackedChunk_spec buckets baseBytes bases scalars lo hi c w chunk hc2 hc63
+    hlo_hi hhi_b _hhi_s hUS hb_on hbase hch hsz hb_inv
 
-/-- Exact signed-digit window sum for `Pallas.msmWindowChunks`. -/
 theorem msmWindowChunks_spec
     (bases : Array Affine) (scalars : Array VestaFp) (chunks : Array PackedChunk)
     (bounds : Nat → Nat) (c w : Nat)
@@ -3370,172 +4606,10 @@ theorem msmWindowChunks_spec
         ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
           if hi : i < bases.size then
             signedDigitInt scalars[i]!.toLimbs4 c w • bases[i].toWeierstrass (hb_on i hi)
-          else 0 := by
-  have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
-    intro a b hab hb
-    induction hab with
-    | refl => exact Nat.le_refl _
-    | @step m _ ih =>
-      exact Nat.le_trans (ih (by omega)) (hchunks m (by omega)).1
-  let numBuckets := 1 <<< (c - 1)
-  let bitPos := w * c
-  let limbIdx := bitPos / 64
-  let bitOffNat := bitPos % 64
-  let bitOff : UInt64 := bitOffNat.toUInt64
-  let spans : Bool := bitOffNat + c > 64
-  let hiShift : UInt64 := (64 - bitOffNat).toUInt64
-  let mask : UInt64 := (1 <<< c.toUInt64) - 1
-  let half : UInt64 := 1 <<< (c - 1).toUInt64
-  let full : UInt64 := 1 <<< c.toUInt64
-  let _ : Inhabited PackedChunk := ⟨⟨ByteArray.empty, ByteArray.empty, 0⟩⟩
-  let accumStep : Nat → Array FlatXYZZ → Array FlatXYZZ := fun t bkts =>
-    accumChunkPallas bkts chunks[t]! c w limbIdx bitOff spans hiShift mask half full
-  let bktsEnd : Array FlatXYZZ :=
-    (List.range chunks.size).foldl (fun bkts t => accumStep t bkts)
-      (Array.replicate numBuckets FlatXYZZ.inf)
-  have hbkts_loop :
-      (Id.run do
-        let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
-        for chunk in chunks do
-          buckets := accumChunkPallas buckets chunk c w limbIdx bitOff spans hiShift mask half full
-        return buckets) = bktsEnd := by
-    have h1 :
-        (Id.run do
-          let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
-          for chunk in chunks do
-            buckets := accumChunkPallas buckets chunk c w limbIdx bitOff spans hiShift mask half full
-          return buckets) =
-        chunks.toList.foldl (fun bkts ch =>
-          accumChunkPallas bkts ch c w limbIdx bitOff spans hiShift mask half full)
-          (Array.replicate numBuckets FlatXYZZ.inf) := by
-      rw [← forIn_array_yield]; rfl
-    rw [h1]
-    have hlist : chunks.toList = (List.range chunks.size).map (fun t => chunks[t]!) := by
-      apply List.ext_getElem
-      · simp
-      · intro i h1 h2
-        simp only [List.getElem_map, List.getElem_range]
-        rw [getElem!_pos chunks i (by simpa using h1)]; rfl
-    rw [hlist, List.foldl_map]
-  have hbkts_inv := foldl_range_inv chunks.size (Array.replicate numBuckets FlatXYZZ.inf) accumStep
-    (fun k bkts =>
-      ∃ (hszk : bkts.size = numBuckets)
-        (hinvk : ∀ j (hj : j < numBuckets), (bkts[j]'(hszk ▸ hj)).Valid),
-        ∀ j (hj : j < numBuckets),
-          (bkts[j]'(hszk ▸ hj)).toWeierstrass (hinvk j hj) =
-            ∑ i ∈ Finset.Ico (bounds 0) (bounds k),
-              if hi : i < bases.size then
-                if (signedWindowDigit scalars[i]!.toLimbs4 c w).2 = j + 1 then
-                  if (signedWindowDigit scalars[i]!.toLimbs4 c w).1 then
-                    -(bases[i].toWeierstrass (hb_on i hi))
-                  else bases[i].toWeierstrass (hb_on i hi)
-                else 0
-              else 0)
-    ⟨by simp, fun j hj => by simpa using FlatXYZZ.valid_inf, fun j hj => by
-      simp [FlatXYZZ.toWeierstrass_inf]⟩
-    (by
-      intro t bkts ht ⟨hszt, hinvt, hvalt⟩
-      dsimp only [accumStep]
-      have hch_eq : chunks[t]! = chunks[t] := getElem!_pos chunks t ht
-      obtain ⟨hbt_le, hch_t⟩ := hchunks t ht
-      have hch_t' : PackedChunkMatches bases scalars (bounds t) (bounds (t + 1)) chunks[t]! := by
-        rw [hch_eq]; exact hch_t
-      have hbt1_le_end : bounds (t + 1) ≤ bounds chunks.size := hbounds_mono (t + 1) chunks.size ht (Nat.le_refl _)
-      have hbt0_le_t : bounds 0 ≤ bounds t := hbounds_mono 0 t (Nat.zero_le t) (by omega)
-      have hUS_t : (bounds (t + 1) - bounds t) * 64 < USize.size := by
-        have : (bounds (t + 1) - bounds t) * 64 ≤ bounds chunks.size * 64 :=
-          Nat.mul_le_mul_right 64 (by omega)
-        omega
-      obtain ⟨hsz', hinv', hval'⟩ := accumChunkPallas_spec bkts bases scalars
-        (bounds t) (bounds (t + 1)) c w chunks[t]! hc2 hc63 hbt_le
-        (by omega) (by omega) hUS_t hb_on hch_t' hszt hinvt
-      refine ⟨hsz', hinv', ?_⟩
-      intro j hj
-      rw [hval' j hj, hvalt j hj, Finset.sum_Ico_consecutive _ hbt0_le_t hbt_le])
-  obtain ⟨hsz_end, hinv_end, hval_end⟩ := hbkts_inv
-  have hred := bucketReduceLoop_spec
-    FlatXYZZ.Valid FlatXYZZ.toWeierstrass
-    FlatXYZZ.inf FlatXYZZ.isInf FlatXYZZ.add
-    FlatXYZZ.valid_inf FlatXYZZ.toWeierstrass_inf
-    (fun x hx hinf => FlatXYZZ.toWeierstrass_eq_zero_of_isInf hx hinf)
-    (fun x y hx hy => FlatXYZZ.valid_add hx hy)
-    (fun x y hx hy => FlatXYZZ.toWeierstrass_add hx hy)
-    numBuckets bktsEnd hsz_end hinv_end
-  have hwin_eq :
-      msmWindowChunks chunks c w =
-        (Id.run do
-          let mut running := FlatXYZZ.inf
-          let mut windowSum := FlatXYZZ.inf
-          for k in [:numBuckets] do
-            let idx := numBuckets - 1 - k
-            let bkt := bktsEnd[idx]!
-            if !bkt.isInf then
-              running := running.add bkt
-            if !running.isInf then
-              windowSum := windowSum.add running
-          return windowSum).toJacobian := by
-    unfold msmWindowChunks
-    exact congrArg (fun (b : Array FlatXYZZ) =>
-      (Id.run do
-        let mut running := FlatXYZZ.inf
-        let mut windowSum := FlatXYZZ.inf
-        for k in [:numBuckets] do
-          let idx := numBuckets - 1 - k
-          let bkt := b[idx]!
-          if !bkt.isInf then
-            running := running.add bkt
-          if !running.isInf then
-            windowSum := windowSum.add running
-        return windowSum).toJacobian) hbkts_loop
-  obtain ⟨hws_valid, hws_val⟩ := hred
-  refine ⟨by rw [hwin_eq]; exact FlatXYZZ.isOnCurve_toJacobian hws_valid, ?_⟩
-  have htw : (msmWindowChunks chunks c w).toWeierstrass
-      (by rw [hwin_eq]; exact FlatXYZZ.isOnCurve_toJacobian hws_valid) =
-      (Id.run do
-        let mut running := FlatXYZZ.inf
-        let mut windowSum := FlatXYZZ.inf
-        for k in [:numBuckets] do
-          let idx := numBuckets - 1 - k
-          let bkt := bktsEnd[idx]!
-          if !bkt.isInf then
-            running := running.add bkt
-          if !running.isInf then
-            windowSum := windowSum.add running
-        return windowSum).toWeierstrass hws_valid := by
-    simp only [hwin_eq]; rfl
-  rw [htw, hws_val]
-  let P : Nat → (shortWeierstrass Pallas.b).toAffine.Point := fun i =>
-    if hi : i < bases.size then bases[i].toWeierstrass (hb_on i hi) else 0
-  let sFn : Nat → Limbs4 := fun i => scalars[i]!.toLimbs4
-  have hconv :
-      (∑ j ∈ Finset.range numBuckets,
-        if hj : j < numBuckets then (j + 1) • (bktsEnd[j]'(hsz_end ▸ hj)).toWeierstrass (hinv_end j hj) else 0) =
-      ∑ j ∈ Finset.range numBuckets,
-        (j + 1) • (∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
-          if (signedWindowDigit (sFn i) c w).2 = j + 1 then
-            if (signedWindowDigit (sFn i) c w).1 then -(P i) else P i
-          else 0) := by
-    apply Finset.sum_congr rfl
-    intro j hj
-    have hjlt : j < numBuckets := Finset.mem_range.mp hj
-    simp only [hjlt, ↓reduceDIte]
-    rw [hval_end j hjlt]
-    congr 1
-    apply Finset.sum_congr rfl
-    intro i _
-    dsimp only [P, sFn]
-    by_cases hi : i < bases.size
-    · simp only [hi, ↓reduceDIte]
-    · simp [hi]
-  rw [hconv, bucket_sum_eq_window_sum c w (bounds 0) (bounds chunks.size) hc2 hc63 P sFn]
-  apply Finset.sum_congr rfl
-  intro i _
-  dsimp only [P, sFn]
-  by_cases hi : i < bases.size
-  · simp [hi]
-  · simp [hi]
+          else 0 :=
+  Pallas.msmModel.msmWindowChunks_spec bases scalars chunks bounds c w hc2 hc63
+    hb_end hs_end hUS hb_on hchunks
 
-/-- Exact signed-digit window sum for `Pallas.msmWindowPrepacked`. -/
 theorem msmWindowPrepacked_spec
     (baseBytes : ByteArray) (bases : Array Affine) (scalars : Array VestaFp)
     (chunks : Array ScalarChunk) (bounds : Nat → Nat) (c w : Nat)
@@ -3552,169 +4626,9 @@ theorem msmWindowPrepacked_spec
         ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
           if hi : i < bases.size then
             signedDigitInt scalars[i]!.toLimbs4 c w • bases[i].toWeierstrass (hb_on i hi)
-          else 0 := by
-  have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
-    intro a b hab hb
-    induction hab with
-    | refl => exact Nat.le_refl _
-    | @step m _ ih =>
-      exact Nat.le_trans (ih (by omega)) (hchunks m (by omega)).1
-  let numBuckets := 1 <<< (c - 1)
-  let bitPos := w * c
-  let limbIdx := bitPos / 64
-  let bitOffNat := bitPos % 64
-  let bitOff : UInt64 := bitOffNat.toUInt64
-  let spans : Bool := bitOffNat + c > 64
-  let hiShift : UInt64 := (64 - bitOffNat).toUInt64
-  let mask : UInt64 := (1 <<< c.toUInt64) - 1
-  let half : UInt64 := 1 <<< (c - 1).toUInt64
-  let full : UInt64 := 1 <<< c.toUInt64
-  let _ : Inhabited ScalarChunk := ⟨⟨ByteArray.empty, 0, 0⟩⟩
-  let accumStep : Nat → Array FlatXYZZ → Array FlatXYZZ := fun t bkts =>
-    accumPrepackedChunkPallas bkts baseBytes chunks[t]! c w limbIdx bitOff spans hiShift mask half full
-  let bktsEnd : Array FlatXYZZ :=
-    (List.range chunks.size).foldl (fun bkts t => accumStep t bkts)
-      (Array.replicate numBuckets FlatXYZZ.inf)
-  have hbkts_loop :
-      (Id.run do
-        let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
-        for chunk in chunks do
-          buckets := accumPrepackedChunkPallas buckets baseBytes chunk c w limbIdx bitOff spans hiShift mask half full
-        return buckets) = bktsEnd := by
-    have h1 :
-        (Id.run do
-          let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
-          for chunk in chunks do
-            buckets := accumPrepackedChunkPallas buckets baseBytes chunk c w limbIdx bitOff spans hiShift mask half full
-          return buckets) =
-        chunks.toList.foldl (fun bkts ch =>
-          accumPrepackedChunkPallas bkts baseBytes ch c w limbIdx bitOff spans hiShift mask half full)
-          (Array.replicate numBuckets FlatXYZZ.inf) := by
-      rw [← forIn_array_yield]; rfl
-    rw [h1]
-    have hlist : chunks.toList = (List.range chunks.size).map (fun t => chunks[t]!) := by
-      apply List.ext_getElem
-      · simp
-      · intro i h1 h2
-        simp only [List.getElem_map, List.getElem_range]
-        rw [getElem!_pos chunks i (by simpa using h1)]; rfl
-    rw [hlist, List.foldl_map]
-  have hbkts_inv := foldl_range_inv chunks.size (Array.replicate numBuckets FlatXYZZ.inf) accumStep
-    (fun k bkts =>
-      ∃ (hszk : bkts.size = numBuckets)
-        (hinvk : ∀ j (hj : j < numBuckets), (bkts[j]'(hszk ▸ hj)).Valid),
-        ∀ j (hj : j < numBuckets),
-          (bkts[j]'(hszk ▸ hj)).toWeierstrass (hinvk j hj) =
-            ∑ i ∈ Finset.Ico (bounds 0) (bounds k),
-              if hi : i < bases.size then
-                if (signedWindowDigit scalars[i]!.toLimbs4 c w).2 = j + 1 then
-                  if (signedWindowDigit scalars[i]!.toLimbs4 c w).1 then
-                    -(bases[i].toWeierstrass (hb_on i hi))
-                  else bases[i].toWeierstrass (hb_on i hi)
-                else 0
-              else 0)
-    ⟨by simp, fun j hj => by simpa using FlatXYZZ.valid_inf, fun j hj => by
-      simp [FlatXYZZ.toWeierstrass_inf]⟩
-    (by
-      intro t bkts ht ⟨hszt, hinvt, hvalt⟩
-      dsimp only [accumStep]
-      have hch_eq : chunks[t]! = chunks[t] := getElem!_pos chunks t ht
-      obtain ⟨hbt_le, hch_t⟩ := hchunks t ht
-      have hch_t' : ScalarChunkMatches scalars (bounds t) (bounds (t + 1)) chunks[t]! := by
-        rw [hch_eq]; exact hch_t
-      have hbt1_le_end : bounds (t + 1) ≤ bounds chunks.size := hbounds_mono (t + 1) chunks.size ht (Nat.le_refl _)
-      have hbt0_le_t : bounds 0 ≤ bounds t := hbounds_mono 0 t (Nat.zero_le t) (by omega)
-      have hUS_t : bounds (t + 1) * 64 < USize.size := by
-        have : bounds (t + 1) * 64 ≤ bounds chunks.size * 64 := Nat.mul_le_mul_right 64 hbt1_le_end
-        omega
-      obtain ⟨hsz', hinv', hval'⟩ := accumPrepackedChunkPallas_spec bkts baseBytes bases scalars
-        (bounds t) (bounds (t + 1)) c w chunks[t]! hc2 hc63 hbt_le
-        (by omega) (by omega) hUS_t hb_on hbase hch_t' hszt hinvt
-      refine ⟨hsz', hinv', ?_⟩
-      intro j hj
-      rw [hval' j hj, hvalt j hj, Finset.sum_Ico_consecutive _ hbt0_le_t hbt_le])
-  obtain ⟨hsz_end, hinv_end, hval_end⟩ := hbkts_inv
-  have hred := bucketReduceLoop_spec
-    FlatXYZZ.Valid FlatXYZZ.toWeierstrass
-    FlatXYZZ.inf FlatXYZZ.isInf FlatXYZZ.add
-    FlatXYZZ.valid_inf FlatXYZZ.toWeierstrass_inf
-    (fun x hx hinf => FlatXYZZ.toWeierstrass_eq_zero_of_isInf hx hinf)
-    (fun x y hx hy => FlatXYZZ.valid_add hx hy)
-    (fun x y hx hy => FlatXYZZ.toWeierstrass_add hx hy)
-    numBuckets bktsEnd hsz_end hinv_end
-  have hwin_eq :
-      msmWindowPrepacked baseBytes chunks c w =
-        (Id.run do
-          let mut running := FlatXYZZ.inf
-          let mut windowSum := FlatXYZZ.inf
-          for k in [:numBuckets] do
-            let idx := numBuckets - 1 - k
-            let bkt := bktsEnd[idx]!
-            if !bkt.isInf then
-              running := running.add bkt
-            if !running.isInf then
-              windowSum := windowSum.add running
-          return windowSum).toJacobian := by
-    unfold msmWindowPrepacked
-    exact congrArg (fun (b : Array FlatXYZZ) =>
-      (Id.run do
-        let mut running := FlatXYZZ.inf
-        let mut windowSum := FlatXYZZ.inf
-        for k in [:numBuckets] do
-          let idx := numBuckets - 1 - k
-          let bkt := b[idx]!
-          if !bkt.isInf then
-            running := running.add bkt
-          if !running.isInf then
-            windowSum := windowSum.add running
-        return windowSum).toJacobian) hbkts_loop
-  obtain ⟨hws_valid, hws_val⟩ := hred
-  refine ⟨by rw [hwin_eq]; exact FlatXYZZ.isOnCurve_toJacobian hws_valid, ?_⟩
-  have htw : (msmWindowPrepacked baseBytes chunks c w).toWeierstrass
-      (by rw [hwin_eq]; exact FlatXYZZ.isOnCurve_toJacobian hws_valid) =
-      (Id.run do
-        let mut running := FlatXYZZ.inf
-        let mut windowSum := FlatXYZZ.inf
-        for k in [:numBuckets] do
-          let idx := numBuckets - 1 - k
-          let bkt := bktsEnd[idx]!
-          if !bkt.isInf then
-            running := running.add bkt
-          if !running.isInf then
-            windowSum := windowSum.add running
-        return windowSum).toWeierstrass hws_valid := by
-    simp only [hwin_eq]; rfl
-  rw [htw, hws_val]
-  let P : Nat → (shortWeierstrass Pallas.b).toAffine.Point := fun i =>
-    if hi : i < bases.size then bases[i].toWeierstrass (hb_on i hi) else 0
-  let sFn : Nat → Limbs4 := fun i => scalars[i]!.toLimbs4
-  have hconv :
-      (∑ j ∈ Finset.range numBuckets,
-        if hj : j < numBuckets then (j + 1) • (bktsEnd[j]'(hsz_end ▸ hj)).toWeierstrass (hinv_end j hj) else 0) =
-      ∑ j ∈ Finset.range numBuckets,
-        (j + 1) • (∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
-          if (signedWindowDigit (sFn i) c w).2 = j + 1 then
-            if (signedWindowDigit (sFn i) c w).1 then -(P i) else P i
-          else 0) := by
-    apply Finset.sum_congr rfl
-    intro j hj
-    have hjlt : j < numBuckets := Finset.mem_range.mp hj
-    simp only [hjlt, ↓reduceDIte]
-    rw [hval_end j hjlt]
-    congr 1
-    apply Finset.sum_congr rfl
-    intro i _
-    dsimp only [P, sFn]
-    by_cases hi : i < bases.size
-    · simp only [hi, ↓reduceDIte]
-    · simp [hi]
-  rw [hconv, bucket_sum_eq_window_sum c w (bounds 0) (bounds chunks.size) hc2 hc63 P sFn]
-  apply Finset.sum_congr rfl
-  intro i _
-  dsimp only [P, sFn]
-  by_cases hi : i < bases.size
-  · simp [hi]
-  · simp [hi]
+          else 0 :=
+  Pallas.msmModel.msmWindowPrepacked_spec baseBytes bases scalars chunks bounds c w hc2 hc63
+    hb_end hs_end hUS hb_on hbase hchunks
 
 theorem combineWindows_spec (windowSums : Array Jacobian) (c : Nat)
     (hws : ∀ w (hw : w < windowSums.size), windowSums[w].isOnCurve = true) :
@@ -3722,43 +4636,8 @@ theorem combineWindows_spec (windowSums : Array Jacobian) (c : Nat)
       (combineWindows windowSums c).toWeierstrass hon =
         ∑ w ∈ Finset.range windowSums.size,
           if hw : w < windowSums.size then (2 ^ (w * c)) • windowSums[w].toWeierstrass (hws w hw) else 0 :=
-  combineWindowsLoop_spec
-    (fun x => x.isOnCurve = true) Jacobian.toWeierstrass
-    Jacobian.inf Jacobian.double Jacobian.add
-    Jacobian.isOnCurve_inf Jacobian.toWeierstrass_inf
-    (fun _ hx => Jacobian.isOnCurve_double hx)
-    (fun x hx => Jacobian.toWeierstrass_double x hx)
-    (fun _ _ hx hy => Jacobian.isOnCurve_add hx hy)
-    (fun _ _ hx hy => Jacobian.toWeierstrass_add hx hy)
-    windowSums c hws
+  Pallas.msmModel.combineWindows_spec windowSums c hws
 
-/-! ### 5.4 `Pallas` top-level MSM, pre-packed MSM, and Pedersen commitments -/
-
-private theorem vestaFp_toLimbs4_toNat_eq (s : VestaFp) : s.toLimbs4.toNat = s.toNat := rfl
-
-private theorem vestaFp_toZMod_cast_toNat (x : VestaFp) :
-    (x.toNat : ZMod Pasta.q) = x.toZMod := by
-  rw [← VestaFp.toZMod_ofNat, VestaFp.cast_toNat]
-
-private theorem vestaFp_toNat_add (a b : VestaFp) :
-    (a + b).toNat = (a.toNat + b.toNat) % Pasta.q := by
-  have hz : ((a + b).toNat : ZMod Pasta.q) = ((a.toNat + b.toNat : Nat) : ZMod Pasta.q) := by
-    rw [Nat.cast_add, vestaFp_toZMod_cast_toNat, vestaFp_toZMod_cast_toNat, vestaFp_toZMod_cast_toNat]
-    exact VestaFp.toZMod_add a b
-  have hv := congrArg ZMod.val hz
-  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt (a + b).toNat_lt] at hv
-  exact hv
-
-private theorem vestaFp_toNat_mul (a b : VestaFp) :
-    (a * b).toNat = (a.toNat * b.toNat) % Pasta.q := by
-  have hz : ((a * b).toNat : ZMod Pasta.q) = ((a.toNat * b.toNat : Nat) : ZMod Pasta.q) := by
-    rw [Nat.cast_mul, vestaFp_toZMod_cast_toNat, vestaFp_toZMod_cast_toNat, vestaFp_toZMod_cast_toNat]
-    exact VestaFp.toZMod_mul a b
-  have hv := congrArg ZMod.val hz
-  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt (a * b).toNat_lt] at hv
-  exact hv
-
-/-- Reference Mathlib Weierstrass sum `∑_{i < min |B| |S|} s_i.toNat • toWeierstrass B_i` on Pallas. -/
 def msmSpecSum (bases : Array Affine) (scalars : Array VestaFp)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (shortWeierstrass Pallas.b).toAffine.Point :=
@@ -3767,202 +4646,35 @@ def msmSpecSum (bases : Array Affine) (scalars : Array VestaFp)
       (bases[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_left _ _))).toWeierstrass
         (hb_on i.val (lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))
 
-private theorem msmSpecSum_eq_sum_range (bases : Array Affine) (scalars : Array VestaFp)
-    (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
-    msmSpecSum bases scalars hb_on =
-      ∑ i ∈ Finset.range (min bases.size scalars.size),
-        if hi : i < bases.size then
-          scalars[i]!.toLimbs4.toNat • bases[i].toWeierstrass (hb_on i hi)
-        else 0 := by
-  unfold msmSpecSum
-  let f : Nat → (shortWeierstrass Pallas.b).toAffine.Point := fun i =>
-    if hi : i < bases.size then
-      scalars[i]!.toLimbs4.toNat • bases[i].toWeierstrass (hb_on i hi)
-    else 0
-  have hfin :
-      (∑ i : Fin (min bases.size scalars.size),
-        (scalars[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_right _ _))).toNat •
-          (bases[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_left _ _))).toWeierstrass
-            (hb_on i.val (lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))) =
-      ∑ i : Fin (min bases.size scalars.size), f i.val := by
-    apply Finset.sum_congr rfl
-    intro i _
-    have hib : i.val < bases.size := lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)
-    have his : i.val < scalars.size := lt_of_lt_of_le i.isLt (Nat.min_le_right _ _)
-    simp only [f, hib, ↓reduceDIte, vestaFp_toLimbs4_toNat_eq]
-    rw [getElem!_pos scalars i.val his]
-  rw [hfin, Fin.sum_univ_eq_sum_range]
-
-/-- Naive scalar-multiplication oracle `Pallas.msmNaive` stays on Pallas and equals `msmSpecSum`. -/
 theorem msmNaive_spec (bases : Array Affine) (scalars : Array VestaFp)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     ∃ (hon : (msmNaive bases scalars).isOnCurve = true),
-      (msmNaive bases scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on := by
-  unfold msmNaive
-  set n := min bases.size scalars.size
-  have hloop :
-      (Id.run do
-        let mut acc := Jacobian.inf
-        for i in [:n] do
-          acc := acc.add (bases[i]!.scalarMul scalars[i]!)
-        return acc) =
-      (List.range n).foldl (fun acc i => acc.add (bases[i]!.scalarMul scalars[i]!)) Jacobian.inf :=
-    forIn_range_yield n Jacobian.inf (fun i acc => acc.add (bases[i]!.scalarMul scalars[i]!))
-  dsimp only
-  rw [hloop]
-  have hinv := foldl_range_inv n Jacobian.inf
-    (fun i acc => acc.add (bases[i]!.scalarMul scalars[i]!))
-    (fun k acc =>
-      ∃ (hon : acc.isOnCurve = true),
-        acc.toWeierstrass hon =
-          ∑ i ∈ Finset.range k,
-            if hi : i < bases.size then
-              scalars[i]!.toLimbs4.toNat • bases[i].toWeierstrass (hb_on i hi)
-            else 0)
-    ⟨Jacobian.isOnCurve_inf, by simp [Jacobian.toWeierstrass_inf]⟩
-    (by
-      intro k acc hk ⟨hacc, hval⟩
-      have hkb : k < bases.size := lt_of_lt_of_le hk (Nat.min_le_left _ _)
-      have hbk : bases[k]! = bases[k] := getElem!_pos bases k hkb
-      have hterm_on : (bases[k]!.scalarMul scalars[k]!).isOnCurve = true := by
-        rw [hbk]; exact Affine.isOnCurve_scalarMul (hb_on k hkb) scalars[k]!
-      refine ⟨Jacobian.isOnCurve_add hacc hterm_on, ?_⟩
-      rw [Jacobian.toWeierstrass_add hacc hterm_on, hval, Finset.sum_range_succ]
-      simp only [hkb, ↓reduceDIte]
-      congr 1
-      have htw : (bases[k]!.scalarMul scalars[k]!).toWeierstrass hterm_on =
-          (bases[k].scalarMul scalars[k]!).toWeierstrass (Affine.isOnCurve_scalarMul (hb_on k hkb) scalars[k]!) := by
-        simp only [hbk]
-      rw [htw, Affine.toWeierstrass_scalarMul]
-      rfl)
-  obtain ⟨hon, hval⟩ := hinv
-  exact ⟨hon, by rw [hval, msmSpecSum_eq_sum_range]⟩
+      (msmNaive bases scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on :=
+  Pallas.msmModel.msmNaive_spec bases scalars hb_on
 
 theorem msmNaive_isOnCurve (bases : Array Affine) (scalars : Array VestaFp)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmNaive bases scalars).isOnCurve = true :=
-  (msmNaive_spec bases scalars hb_on).1
+  Pallas.msmModel.msmNaive_isOnCurve bases scalars hb_on
 
 theorem msmNaive_toWeierstrass (bases : Array Affine) (scalars : Array VestaFp)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmNaive bases scalars).toWeierstrass (msmNaive_isOnCurve bases scalars hb_on) =
       msmSpecSum bases scalars hb_on :=
-  (msmNaive_spec bases scalars hb_on).2
+  Pallas.msmModel.msmNaive_toWeierstrass bases scalars hb_on
 
-private theorem combine_recombine_pallas
-    (bases : Array Affine) (scalars : Array VestaFp) (c : Nat) (sums : Array Jacobian)
-    (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
-    (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true)
-    (hsz : sums.size = numWindows c)
-    (hwin : ∀ w (hw : w < numWindows c),
-      ∃ (hon : (sums[w]'(hsz ▸ hw)).isOnCurve = true),
-        (sums[w]'(hsz ▸ hw)).toWeierstrass hon =
-          ∑ i ∈ Finset.Ico 0 (min bases.size scalars.size),
-            if hi : i < bases.size then
-              signedDigitInt scalars[i]!.toLimbs4 c w • bases[i].toWeierstrass (hb_on i hi)
-            else 0) :
-    ∃ (hon : (combineWindows sums c).isOnCurve = true),
-      (combineWindows sums c).toWeierstrass hon = msmSpecSum bases scalars hb_on := by
-  have hws : ∀ w (hw : w < sums.size), sums[w].isOnCurve = true := fun w hw =>
-    (hwin w (hsz ▸ hw)).1
-  obtain ⟨hon, hcomb⟩ := combineWindows_spec sums c hws
-  refine ⟨hon, ?_⟩
-  rw [hcomb, msmSpecSum_eq_sum_range]
-  set n := min bases.size scalars.size
-  let P : Nat → (shortWeierstrass Pallas.b).toAffine.Point := fun i =>
-    if hi : i < bases.size then bases[i].toWeierstrass (hb_on i hi) else 0
-  let sFn : Nat → Limbs4 := fun i => scalars[i]!.toLimbs4
-  have h1 :
-      (∑ w ∈ Finset.range sums.size,
-        if hw : w < sums.size then (2 ^ (w * c)) • sums[w].toWeierstrass (hws w hw) else 0) =
-      ∑ w ∈ Finset.range (numWindows c),
-        (2 ^ (w * c)) • (∑ i ∈ Finset.range n, signedDigitInt (sFn i) c w • P i) := by
-    apply Finset.sum_congr (by rw [hsz])
-    intro w hw
-    have hwlt : w < numWindows c := Finset.mem_range.mp hw
-    have hwlt' : w < sums.size := hsz ▸ hwlt
-    simp only [hwlt', ↓reduceDIte]
-    rw [(hwin w hwlt).2, Nat.Ico_zero_eq_range]
-    congr 1
-    apply Finset.sum_congr rfl
-    intro i _
-    dsimp only [P, sFn]
-    by_cases hi : i < bases.size <;> simp [hi]
-  rw [h1, msm_window_recombine n c hc2 hc63 P sFn (fun i _ => vestaFp_toLimbs4_toNat_lt scalars[i]!)]
-  apply Finset.sum_congr rfl
-  intro i _
-  dsimp only [P, sFn]
-  by_cases hi : i < bases.size <;> simp [hi]
-
-private theorem jacobian_toWeierstrass_congr {x y : Jacobian} (hxy : x = y) (hy : y.isOnCurve = true) :
-    x.toWeierstrass (hxy ▸ hy) = y.toWeierstrass hy := by
-  subst hxy; rfl
-
-/-- Sequential signed-bucket Pippenger MSM `Pallas.msmSeqWithWindow` stays on Pallas and equals
-`msmSpecSum` for any window width `c`. -/
 theorem msmSeqWithWindow_spec (c : Nat) (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     ∃ (hon : (msmSeqWithWindow c bases scalars).isOnCurve = true),
-      (msmSeqWithWindow c bases scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on := by
-  by_cases hn0 : min bases.size scalars.size = 0
-  · have hb : (min bases.size scalars.size == 0) = true := beq_iff_eq.mpr hn0
-    have hres : msmSeqWithWindow c bases scalars = Jacobian.inf := by
-      unfold msmSeqWithWindow; simp only [Id.run, hb, ↓reduceIte, pure]
-    rw [hres]
-    refine ⟨Jacobian.isOnCurve_inf, ?_⟩
-    rw [Jacobian.toWeierstrass_inf, msmSpecSum_eq_sum_range, hn0]; simp
-  · have hb0 : (min bases.size scalars.size == 0) = false := beq_eq_false_iff_ne.mpr hn0
-    by_cases hn1 : min bases.size scalars.size = 1
-    · have hb1 : (min bases.size scalars.size == 1) = true := beq_iff_eq.mpr hn1
-      have h0b : 0 < bases.size := by omega
-      have hb_eq : bases[0]! = bases[0] := getElem!_pos bases 0 h0b
-      have hres : msmSeqWithWindow c bases scalars = bases[0].scalarMul scalars[0]! := by
-        unfold msmSeqWithWindow; simp only [Id.run, hb0, hb1, Bool.false_eq_true, ↓reduceIte, pure, hb_eq]
-      rw [hres]
-      refine ⟨Affine.isOnCurve_scalarMul (hb_on 0 h0b) scalars[0]!, ?_⟩
-      rw [Affine.toWeierstrass_scalarMul (hb_on 0 h0b), msmSpecSum_eq_sum_range, hn1]
-      simp [h0b, vestaFp_toLimbs4_toNat_eq]
-    · have hb1 : (min bases.size scalars.size == 1) = false := beq_eq_false_iff_ne.mpr hn1
-      set n := min bases.size scalars.size
-      set c' := clampWindowBits c
-      have hc2 : 2 ≤ c' := clampWindowBits_ge_two c
-      have hc63 : c' ≤ 63 := le_trans (clampWindowBits_le_18 c) (by omega)
-      set chunks : Array PackedChunk := #[packChunk bases scalars 0 n]
-      have hres : msmSeqWithWindow c bases scalars =
-          combineWindows
-            (forIn (m := Id) [:numWindows c'] (Array.mkEmpty (numWindows c')) fun w acc =>
-              pure (ForInStep.yield (acc.push (msmWindowChunks chunks c' w))))
-            c' := by
-        unfold msmSeqWithWindow
-        dsimp only [Id.run]
-        simp only [show (min bases.size scalars.size == 0) = false from hb0,
-          show (min bases.size scalars.size == 1) = false from hb1, Bool.false_eq_true, ↓reduceIte]
-        rfl
-      rw [hres]
-      have hsums := seqWindowArray_spec (numWindows c') (fun w => msmWindowChunks chunks c' w)
-      obtain ⟨hsz, hget⟩ := hsums
-      refine combine_recombine_pallas bases scalars c' _ hc2 hc63 hb_on hsz ?_
-      intro w hw
-      have hwin_eq := hget w hw
-      have hspec := msmWindowChunks_spec bases scalars chunks (fun t => if t = 0 then 0 else n) c' w
-        hc2 hc63 (by simp [chunks]; exact Nat.min_le_left _ _) (by simp [chunks]; exact Nat.min_le_right _ _)
-        (by simpa [chunks] using hUS) hb_on
-        (fun t ht => by
-          have ht0 : t = 0 := by simp [chunks] at ht; omega
-          subst ht0
-          refine ⟨Nat.zero_le _, ?_⟩
-          simpa [chunks] using packChunk_spec bases scalars 0 n)
-      obtain ⟨hon_w, hval_w⟩ := hspec
-      refine ⟨hwin_eq ▸ hon_w, ?_⟩
-      rw [jacobian_toWeierstrass_congr hwin_eq hon_w, hval_w]
-      simp [chunks]; rfl
+      (msmSeqWithWindow c bases scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on :=
+  Pallas.msmModel.msmSeqWithWindow_spec c bases scalars hUS hb_on
 
 theorem msmSeqWithWindow_isOnCurve (c : Nat) (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmSeqWithWindow c bases scalars).isOnCurve = true :=
-  (msmSeqWithWindow_spec c bases scalars hUS hb_on).1
+  Pallas.msmModel.msmSeqWithWindow_isOnCurve c bases scalars hUS hb_on
 
 theorem msmSeqWithWindow_toWeierstrass (c : Nat) (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
@@ -3970,178 +4682,22 @@ theorem msmSeqWithWindow_toWeierstrass (c : Nat) (bases : Array Affine) (scalars
     (msmSeqWithWindow c bases scalars).toWeierstrass
       (msmSeqWithWindow_isOnCurve c bases scalars hUS hb_on) =
       msmSpecSum bases scalars hb_on :=
-  (msmSeqWithWindow_spec c bases scalars hUS hb_on).2
+  Pallas.msmModel.msmSeqWithWindow_toWeierstrass c bases scalars hUS hb_on
 
-/-- Parallel signed-bucket Pippenger MSM `Pallas.msmWithWindowSplits` (covering both unsplit
-`s = 1` and sub-window split `s > 1`, including the 3-way split for `n ≥ 32768`) stays on Pallas
-and equals `msmSpecSum`. -/
 theorem msmWithWindowSplits_spec (c splits : Nat) (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     ∃ (hon : (msmWithWindowSplits c splits bases scalars).isOnCurve = true),
       (msmWithWindowSplits c splits bases scalars).toWeierstrass hon =
-        msmSpecSum bases scalars hb_on := by
-  by_cases hn0 : min bases.size scalars.size = 0
-  · have hb : (min bases.size scalars.size == 0) = true := beq_iff_eq.mpr hn0
-    have hres : msmWithWindowSplits c splits bases scalars = Jacobian.inf := by
-      unfold msmWithWindowSplits; simp only [Id.run, hb, ↓reduceIte, pure]
-    rw [hres]
-    refine ⟨Jacobian.isOnCurve_inf, ?_⟩
-    rw [Jacobian.toWeierstrass_inf, msmSpecSum_eq_sum_range, hn0]; simp
-  · have hb0 : (min bases.size scalars.size == 0) = false := beq_eq_false_iff_ne.mpr hn0
-    by_cases hn1 : min bases.size scalars.size = 1
-    · have hb1 : (min bases.size scalars.size == 1) = true := beq_iff_eq.mpr hn1
-      have h0b : 0 < bases.size := by omega
-      have hb_eq : bases[0]! = bases[0] := getElem!_pos bases 0 h0b
-      have hres : msmWithWindowSplits c splits bases scalars = bases[0].scalarMul scalars[0]! := by
-        unfold msmWithWindowSplits
-        simp only [Id.run, hb0, hb1, Bool.false_eq_true, ↓reduceIte, pure, hb_eq]
-      rw [hres]
-      refine ⟨Affine.isOnCurve_scalarMul (hb_on 0 h0b) scalars[0]!, ?_⟩
-      rw [Affine.toWeierstrass_scalarMul (hb_on 0 h0b), msmSpecSum_eq_sum_range, hn1]
-      simp [h0b, vestaFp_toLimbs4_toNat_eq]
-    · have hb1 : (min bases.size scalars.size == 1) = false := beq_eq_false_iff_ne.mpr hn1
-      set n := min bases.size scalars.size
-      set c' := clampWindowBits c
-      have hc2 : 2 ≤ c' := clampWindowBits_ge_two c
-      have hc63 : c' ≤ 63 := le_trans (clampWindowBits_le_18 c) (by omega)
-      set s := if (decide (splits ≤ 1) || decide (n < 2048)) = true then 1 else splits
-      have hs_pos : 0 < s := by
-        dsimp only [s]; split_ifs with h
-        · omega
-        · simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at h; omega
-      set numChunks := max 16 s
-      let chunks := packChunksPar bases scalars n numChunks
-      obtain ⟨bounds, hb0_eq, hbn_eq, hchunks⟩ :=
-        packChunksPar_spec bases scalars n numChunks (by omega) (by omega)
-      change bounds chunks.size = n at hbn_eq
-      change ∀ t (ht : t < chunks.size), bounds t < bounds (t + 1) ∧
-        PackedChunkMatches bases scalars (bounds t) (bounds (t + 1)) chunks[t] at hchunks
-      have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
-        intro a b hab hb
-        induction hab with
-        | refl => exact Nat.le_refl _
-        | @step m _ ih => exact Nat.le_trans (ih (by omega)) (Nat.le_of_lt (hchunks m (by omega)).1)
-      by_cases hs1 : s = 1
-      · have hbs : (s == 1) = true := beq_iff_eq.mpr hs1
-        have hres_eq : msmWithWindowSplits c splits bases scalars =
-            combineWindows
-              ((forIn (m := Id) [:numWindows c'] (Array.mkEmpty (numWindows c')) fun w acc =>
-                pure (ForInStep.yield (acc.push (Task.spawn fun _ => msmWindowChunks chunks c' w)))).map Task.get)
-              c' := by
-          unfold msmWithWindowSplits
-          dsimp only [Id.run]
-          simp only [show (min bases.size scalars.size == 0) = false from hb0,
-            show (min bases.size scalars.size == 1) = false from hb1, Bool.false_eq_true, ↓reduceIte]
-          change (if (s == 1) = true then _ else _) = _
-          rw [hbs]; rfl
-        rw [hres_eq]
-        have hsums := parWindowArray_spec (numWindows c') (fun w => msmWindowChunks chunks c' w)
-        obtain ⟨hsz, hget⟩ := hsums
-        refine combine_recombine_pallas bases scalars c' _ hc2 hc63 hb_on hsz ?_
-        intro w hw
-        have hwin_eq := hget w hw
-        have hspec := msmWindowChunks_spec bases scalars chunks bounds c' w hc2 hc63
-          (hbn_eq ▸ Nat.min_le_left _ _) (hbn_eq ▸ Nat.min_le_right _ _) (hbn_eq ▸ hUS) hb_on
-          (fun t ht => ⟨Nat.le_of_lt (hchunks t ht).1, (hchunks t ht).2⟩)
-        obtain ⟨hon_w, hval_w⟩ := hspec
-        refine ⟨hwin_eq ▸ hon_w, ?_⟩
-        rw [jacobian_toWeierstrass_congr hwin_eq hon_w, hval_w, hb0_eq, hbn_eq]
-      · have hbs : (s == 1) = false := beq_eq_false_iff_ne.mpr hs1
-        let splitSums : Array Jacobian := Id.run do
-          let nc := chunks.size
-          let mut tasks : Array (Task Jacobian) := Array.mkEmpty (numWindows c' * s)
-          for w in [:numWindows c'] do
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                let sub := chunks.extract lo hi
-                tasks := tasks.push (Task.spawn fun _ => msmWindowChunks sub c' w)
-          let partials := tasks.map Task.get
-          let mut sums : Array Jacobian := Array.mkEmpty (numWindows c')
-          let mut idx := 0
-          for _ in [:numWindows c'] do
-            let mut acc := Jacobian.inf
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                acc := acc.add partials[idx]!
-                idx := idx + 1
-            sums := sums.push acc
-          return sums
-        have hres_eq : msmWithWindowSplits c splits bases scalars = combineWindows splitSums c' := by
-          unfold msmWithWindowSplits
-          dsimp only [Id.run]
-          simp only [show (min bases.size scalars.size == 0) = false from hb0,
-            show (min bases.size scalars.size == 1) = false from hb1, Bool.false_eq_true, ↓reduceIte]
-          change (if (s == 1) = true then _ else _) = _
-          rw [hbs]; rfl
-        rw [hres_eq]
-        have hsplit := splitSubWindow_spec
-          (fun x => x.isOnCurve = true) Jacobian.toWeierstrass
-          Jacobian.inf Jacobian.add
-          Jacobian.isOnCurve_inf Jacobian.toWeierstrass_inf
-          (fun _ _ hx hy => Jacobian.isOnCurve_add hx hy)
-          (fun _ _ hx hy => Jacobian.toWeierstrass_add hx hy)
-          chunks (numWindows c') s hs_pos (fun sub w => msmWindowChunks sub c' w)
-          (fun t w =>
-            ∑ i ∈ Finset.Ico (bounds t) (bounds (t + 1)),
-              if hbi : i < bases.size then
-                signedDigitInt scalars[i]!.toLimbs4 c' w • bases[i].toWeierstrass (hb_on i hbi)
-              else 0)
-          (fun w lo hi _ hlo_hi hhi_nc => by
-            have hsz_e : (chunks.extract lo hi).size = hi - lo := by
-              rw [Array.size_extract]; omega
-            have hsub := msmWindowChunks_spec bases scalars (chunks.extract lo hi)
-              (fun t => bounds (lo + t)) c' w hc2 hc63
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
-                  (hbn_eq ▸ Nat.min_le_left _ _))
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
-                  (hbn_eq ▸ Nat.min_le_right _ _))
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                have hle := hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _)
-                have hmul : bounds hi * 64 ≤ bounds chunks.size * 64 := Nat.mul_le_mul_right 64 hle
-                omega)
-              hb_on
-              (fun t ht => by
-                rw [hsz_e] at ht
-                have hlt_nc : lo + t < chunks.size := by omega
-                have hget_e : (chunks.extract lo hi)[t]'(by rw [hsz_e]; exact ht) = chunks[lo + t] := by
-                  rw [Array.getElem_extract]
-                rw [hget_e]
-                have hlt := hchunks (lo + t) hlt_nc
-                simpa [Nat.add_assoc] using ⟨Nat.le_of_lt hlt.1, hlt.2⟩)
-            obtain ⟨hon_s, hval_s⟩ := hsub
-            refine ⟨hon_s, ?_⟩
-            rw [hval_s, hsz_e, Nat.add_zero, show lo + (hi - lo) = hi by omega]
-            exact (sum_Ico_chunk_telescope bounds
-              (fun i => if hbi : i < bases.size then
-                signedDigitInt scalars[i]!.toLimbs4 c' w • bases[i].toWeierstrass (hb_on i hbi)
-              else 0)
-              lo hi (fun t _ ht => Nat.le_of_lt (hchunks t (by omega)).1) (Nat.le_of_lt hlo_hi)).symm)
-        obtain ⟨hsz, hget⟩ := hsplit
-        refine combine_recombine_pallas bases scalars c' splitSums hc2 hc63 hb_on hsz ?_
-        intro w hw
-        obtain ⟨hon_w, hval_w⟩ := hget w hw
-        refine ⟨hon_w, ?_⟩
-        rw [hval_w, ← Nat.Ico_zero_eq_range,
-          sum_Ico_chunk_telescope bounds _ 0 chunks.size
-            (fun t _ ht => Nat.le_of_lt (hchunks t ht).1) (Nat.zero_le _),
-          hb0_eq, hbn_eq]
+        msmSpecSum bases scalars hb_on :=
+  Pallas.msmModel.msmWithWindowSplits_spec c splits bases scalars hUS hb_on
 
 theorem msmWithWindowSplits_isOnCurve (c splits : Nat) (bases : Array Affine)
     (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmWithWindowSplits c splits bases scalars).isOnCurve = true :=
-  (msmWithWindowSplits_spec c splits bases scalars hUS hb_on).1
+  Pallas.msmModel.msmWithWindowSplits_isOnCurve c splits bases scalars hUS hb_on
 
 theorem msmWithWindowSplits_toWeierstrass (c splits : Nat) (bases : Array Affine)
     (scalars : Array VestaFp)
@@ -4150,13 +4706,13 @@ theorem msmWithWindowSplits_toWeierstrass (c splits : Nat) (bases : Array Affine
     (msmWithWindowSplits c splits bases scalars).toWeierstrass
       (msmWithWindowSplits_isOnCurve c splits bases scalars hUS hb_on) =
       msmSpecSum bases scalars hb_on :=
-  (msmWithWindowSplits_spec c splits bases scalars hUS hb_on).2
+  Pallas.msmModel.msmWithWindowSplits_toWeierstrass c splits bases scalars hUS hb_on
 
 theorem msmWithWindow_isOnCurve (c : Nat) (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmWithWindow c bases scalars).isOnCurve = true :=
-  msmWithWindowSplits_isOnCurve c _ bases scalars hUS hb_on
+  Pallas.msmModel.msmWithWindow_isOnCurve c bases scalars hUS hb_on
 
 theorem msmWithWindow_toWeierstrass (c : Nat) (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
@@ -4164,236 +4720,47 @@ theorem msmWithWindow_toWeierstrass (c : Nat) (bases : Array Affine) (scalars : 
     (msmWithWindow c bases scalars).toWeierstrass
       (msmWithWindow_isOnCurve c bases scalars hUS hb_on) =
       msmSpecSum bases scalars hb_on :=
-  msmWithWindowSplits_toWeierstrass c _ bases scalars hUS hb_on
+  Pallas.msmModel.msmWithWindow_toWeierstrass c bases scalars hUS hb_on
 
-/-- Full automatic parallel signed-bucket Pippenger MSM `Pallas.msm` stays on Pallas. -/
 theorem msm_isOnCurve (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
-    (msm bases scalars).isOnCurve = true := by
-  unfold msm; dsimp only
-  split_ifs
-  · exact msmSeqWithWindow_isOnCurve _ bases scalars hUS hb_on
-  · exact msmWithWindow_isOnCurve _ bases scalars hUS hb_on
+    (msm bases scalars).isOnCurve = true :=
+  Pallas.msmModel.msm_isOnCurve bases scalars hUS hb_on
 
-/-- Full automatic parallel signed-bucket Pippenger MSM `Pallas.msm` computes the exact Mathlib
-Weierstrass sum `∑_{i < min |B| |S|} s_i.toNat • toWeierstrass B_i`. -/
 theorem msm_toWeierstrass (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msm bases scalars).toWeierstrass (msm_isOnCurve bases scalars hUS hb_on) =
-      msmSpecSum bases scalars hb_on := by
-  unfold msm; dsimp only
-  split_ifs
-  · exact msmSeqWithWindow_toWeierstrass _ bases scalars hUS hb_on
-  · exact msmWithWindow_toWeierstrass _ bases scalars hUS hb_on
+      msmSpecSum bases scalars hb_on :=
+  Pallas.msmModel.msm_toWeierstrass bases scalars hUS hb_on
 
 theorem msm_toAffine_eq_msmNaive (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
-    (msm bases scalars).toAffine = (msmNaive bases scalars).toAffine := by
-  have h1 := msm_isOnCurve bases scalars hUS hb_on
-  have h2 := msmNaive_isOnCurve bases scalars hb_on
-  exact Affine.toWeierstrass_injective (Jacobian.isOnCurve_toAffine h1) (Jacobian.isOnCurve_toAffine h2)
-    (by rw [Jacobian.toWeierstrass_toAffine _ h1, Jacobian.toWeierstrass_toAffine _ h2,
-      msm_toWeierstrass bases scalars hUS hb_on, msmNaive_toWeierstrass bases scalars hb_on])
+    (msm bases scalars).toAffine = (msmNaive bases scalars).toAffine :=
+  Pallas.msmModel.msm_toAffine_eq_msmNaive bases scalars hUS hb_on
 
 theorem msm_eq_msmNaive (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msm bases scalars).eq (msmNaive bases scalars) = true :=
-  (Jacobian.eq_iff_toAffine _ _).mpr (msm_toAffine_eq_msmNaive bases scalars hUS hb_on)
+  Pallas.msmModel.msm_eq_msmNaive bases scalars hUS hb_on
 
-/-- Pre-packed parallel signed-bucket Pippenger MSM `Pallas.msmPrepacked` stays on Pallas and
-equals `msmSpecSum` whenever `baseBytes` faithfully encodes `bases` (in particular
-`baseBytes = packBases bases`). -/
 theorem msmPrepacked_spec_of_match (baseBytes : ByteArray) (bases : Array Affine)
     (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true)
     (hbase : BaseBytesMatch bases 0 bases.size baseBytes) :
     ∃ (hon : (msmPrepacked baseBytes scalars).isOnCurve = true),
-      (msmPrepacked baseBytes scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on := by
-  have hdiv : baseBytes.size / 64 = bases.size := by
-    have hsz : baseBytes.size = bases.size * 64 := by simpa using hbase.1
-    rw [hsz]; omega
-  by_cases hn0 : min bases.size scalars.size = 0
-  · have hb : (min bases.size scalars.size == 0) = true := beq_iff_eq.mpr hn0
-    have hres : msmPrepacked baseBytes scalars = Jacobian.inf := by
-      unfold msmPrepacked; rw [hdiv]; simp only [Id.run, hb, ↓reduceIte, pure]
-    rw [hres]
-    refine ⟨Jacobian.isOnCurve_inf, ?_⟩
-    rw [Jacobian.toWeierstrass_inf, msmSpecSum_eq_sum_range, hn0]; simp
-  · have hb0 : (min bases.size scalars.size == 0) = false := beq_eq_false_iff_ne.mpr hn0
-    set n := min bases.size scalars.size
-    set c' := clampWindowBits (optimalWindowBits n)
-    have hc2 : 2 ≤ c' := clampWindowBits_ge_two _
-    have hc63 : c' ≤ 63 := le_trans (clampWindowBits_le_18 _) (by omega)
-    by_cases hn64 : n < 64
-    · set chunks : Array ScalarChunk := #[packScalarsChunk scalars 0 n]
-      have hres_eq : msmPrepacked baseBytes scalars =
-          combineWindows
-            (forIn (m := Id) [:numWindows c'] (Array.mkEmpty (numWindows c')) fun w acc =>
-              pure (ForInStep.yield (acc.push (msmWindowPrepacked baseBytes chunks c' w))))
-            c' := by
-        unfold msmPrepacked
-        rw [hdiv]
-        dsimp only [Id.run]
-        simp only [show (min bases.size scalars.size == 0) = false from hb0, Bool.false_eq_true, ↓reduceIte]
-        change (if n < 64 then _ else _) = _
-        simp only [hn64, ↓reduceIte]; rfl
-      rw [hres_eq]
-      have hsums := seqWindowArray_spec (numWindows c') (fun w => msmWindowPrepacked baseBytes chunks c' w)
-      obtain ⟨hsz, hget⟩ := hsums
-      refine combine_recombine_pallas bases scalars c' _ hc2 hc63 hb_on hsz ?_
-      intro w hw
-      have hwin_eq := hget w hw
-      have hspec := msmWindowPrepacked_spec baseBytes bases scalars chunks
-        (fun t => if t = 0 then 0 else n) c' w hc2 hc63
-        (by simp [chunks]; exact Nat.min_le_left _ _) (by simp [chunks]; exact Nat.min_le_right _ _)
-        (by simpa [chunks] using hUS) hb_on hbase
-        (fun t ht => by
-          have ht0 : t = 0 := by simp [chunks] at ht; omega
-          subst ht0
-          refine ⟨Nat.zero_le _, ?_⟩
-          simpa [chunks] using packScalarsChunk_spec scalars 0 n)
-      obtain ⟨hon_w, hval_w⟩ := hspec
-      refine ⟨hwin_eq ▸ hon_w, ?_⟩
-      rw [jacobian_toWeierstrass_congr hwin_eq hon_w, hval_w]
-      simp [chunks]; rfl
-    · set s := if n ≥ 32768 then 3 else 1
-      have hs_pos : 0 < s := by dsimp only [s]; split_ifs <;> omega
-      set numChunks := max 16 s
-      let chunks := packScalarsPar scalars n numChunks
-      obtain ⟨bounds, hb0_eq, hbn_eq, hchunks⟩ :=
-        packScalarsPar_spec scalars n numChunks (by omega) (by omega)
-      change bounds chunks.size = n at hbn_eq
-      change ∀ t (ht : t < chunks.size), bounds t < bounds (t + 1) ∧
-        ScalarChunkMatches scalars (bounds t) (bounds (t + 1)) chunks[t] at hchunks
-      have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
-        intro a b hab hb
-        induction hab with
-        | refl => exact Nat.le_refl _
-        | @step m _ ih => exact Nat.le_trans (ih (by omega)) (Nat.le_of_lt (hchunks m (by omega)).1)
-      by_cases hs1 : s = 1
-      · have hbs : (s == 1) = true := beq_iff_eq.mpr hs1
-        have hres_eq : msmPrepacked baseBytes scalars =
-            combineWindows
-              ((forIn (m := Id) [:numWindows c'] (Array.mkEmpty (numWindows c')) fun w acc =>
-                pure (ForInStep.yield (acc.push (Task.spawn fun _ => msmWindowPrepacked baseBytes chunks c' w)))).map Task.get)
-              c' := by
-          unfold msmPrepacked
-          rw [hdiv]
-          dsimp only [Id.run]
-          simp only [show (min bases.size scalars.size == 0) = false from hb0, Bool.false_eq_true, ↓reduceIte]
-          change (if n < 64 then _ else if (s == 1) = true then _ else _) = _
-          simp only [hn64, hbs, ↓reduceIte]; rfl
-        rw [hres_eq]
-        have hsums := parWindowArray_spec (numWindows c') (fun w => msmWindowPrepacked baseBytes chunks c' w)
-        obtain ⟨hsz, hget⟩ := hsums
-        refine combine_recombine_pallas bases scalars c' _ hc2 hc63 hb_on hsz ?_
-        intro w hw
-        have hwin_eq := hget w hw
-        have hspec := msmWindowPrepacked_spec baseBytes bases scalars chunks bounds c' w hc2 hc63
-          (hbn_eq ▸ Nat.min_le_left _ _) (hbn_eq ▸ Nat.min_le_right _ _) (hbn_eq ▸ hUS) hb_on hbase
-          (fun t ht => ⟨Nat.le_of_lt (hchunks t ht).1, (hchunks t ht).2⟩)
-        obtain ⟨hon_w, hval_w⟩ := hspec
-        refine ⟨hwin_eq ▸ hon_w, ?_⟩
-        rw [jacobian_toWeierstrass_congr hwin_eq hon_w, hval_w, hb0_eq, hbn_eq]
-      · have hbs : (s == 1) = false := beq_eq_false_iff_ne.mpr hs1
-        let splitSums : Array Jacobian := Id.run do
-          let nc := chunks.size
-          let mut tasks : Array (Task Jacobian) := Array.mkEmpty (numWindows c' * s)
-          for w in [:numWindows c'] do
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                let sub := chunks.extract lo hi
-                tasks := tasks.push (Task.spawn fun _ => msmWindowPrepacked baseBytes sub c' w)
-          let partials := tasks.map Task.get
-          let mut sums : Array Jacobian := Array.mkEmpty (numWindows c')
-          let mut idx := 0
-          for _ in [:numWindows c'] do
-            let mut acc := Jacobian.inf
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                acc := acc.add partials[idx]!
-                idx := idx + 1
-            sums := sums.push acc
-          return sums
-        have hres_eq : msmPrepacked baseBytes scalars = combineWindows splitSums c' := by
-          unfold msmPrepacked
-          rw [hdiv]
-          dsimp only [Id.run]
-          simp only [show (min bases.size scalars.size == 0) = false from hb0, Bool.false_eq_true, ↓reduceIte]
-          change (if n < 64 then _ else if (s == 1) = true then _ else _) = _
-          simp only [hn64, hbs, Bool.false_eq_true, ↓reduceIte]; rfl
-        rw [hres_eq]
-        have hsplit := splitSubWindow_spec
-          (fun x => x.isOnCurve = true) Jacobian.toWeierstrass
-          Jacobian.inf Jacobian.add
-          Jacobian.isOnCurve_inf Jacobian.toWeierstrass_inf
-          (fun _ _ hx hy => Jacobian.isOnCurve_add hx hy)
-          (fun _ _ hx hy => Jacobian.toWeierstrass_add hx hy)
-          chunks (numWindows c') s hs_pos (fun sub w => msmWindowPrepacked baseBytes sub c' w)
-          (fun t w =>
-            ∑ i ∈ Finset.Ico (bounds t) (bounds (t + 1)),
-              if hbi : i < bases.size then
-                signedDigitInt scalars[i]!.toLimbs4 c' w • bases[i].toWeierstrass (hb_on i hbi)
-              else 0)
-          (fun w lo hi _ hlo_hi hhi_nc => by
-            have hsz_e : (chunks.extract lo hi).size = hi - lo := by
-              rw [Array.size_extract]; omega
-            have hsub := msmWindowPrepacked_spec baseBytes bases scalars (chunks.extract lo hi)
-              (fun t => bounds (lo + t)) c' w hc2 hc63
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
-                  (hbn_eq ▸ Nat.min_le_left _ _))
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
-                  (hbn_eq ▸ Nat.min_le_right _ _))
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                have hle := hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _)
-                have hmul : bounds hi * 64 ≤ bounds chunks.size * 64 := Nat.mul_le_mul_right 64 hle
-                omega)
-              hb_on hbase
-              (fun t ht => by
-                rw [hsz_e] at ht
-                have hlt_nc : lo + t < chunks.size := by omega
-                have hget_e : (chunks.extract lo hi)[t]'(by rw [hsz_e]; exact ht) = chunks[lo + t] := by
-                  rw [Array.getElem_extract]
-                rw [hget_e]
-                have hlt := hchunks (lo + t) hlt_nc
-                simpa [Nat.add_assoc] using ⟨Nat.le_of_lt hlt.1, hlt.2⟩)
-            obtain ⟨hon_s, hval_s⟩ := hsub
-            refine ⟨hon_s, ?_⟩
-            rw [hval_s, hsz_e, Nat.add_zero, show lo + (hi - lo) = hi by omega]
-            exact (sum_Ico_chunk_telescope bounds
-              (fun i => if hbi : i < bases.size then
-                signedDigitInt scalars[i]!.toLimbs4 c' w • bases[i].toWeierstrass (hb_on i hbi)
-              else 0)
-              lo hi (fun t _ ht => Nat.le_of_lt (hchunks t (by omega)).1) (Nat.le_of_lt hlo_hi)).symm)
-        obtain ⟨hsz, hget⟩ := hsplit
-        refine combine_recombine_pallas bases scalars c' splitSums hc2 hc63 hb_on hsz ?_
-        intro w hw
-        obtain ⟨hon_w, hval_w⟩ := hget w hw
-        refine ⟨hon_w, ?_⟩
-        rw [hval_w, ← Nat.Ico_zero_eq_range,
-          sum_Ico_chunk_telescope bounds _ 0 chunks.size
-            (fun t _ ht => Nat.le_of_lt (hchunks t ht).1) (Nat.zero_le _),
-          hb0_eq, hbn_eq]
+      (msmPrepacked baseBytes scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on :=
+  Pallas.msmModel.msmPrepacked_spec_of_match baseBytes bases scalars hUS hb_on hbase
 
 theorem msmPrepacked_isOnCurve (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmPrepacked (packBases bases) scalars).isOnCurve = true :=
-  (msmPrepacked_spec_of_match (packBases bases) bases scalars hUS hb_on (packBases_spec bases)).1
+  Pallas.msmModel.msmPrepacked_isOnCurve bases scalars hUS hb_on
 
 theorem msmPrepacked_toWeierstrass (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
@@ -4401,64 +4768,40 @@ theorem msmPrepacked_toWeierstrass (bases : Array Affine) (scalars : Array Vesta
     (msmPrepacked (packBases bases) scalars).toWeierstrass
       (msmPrepacked_isOnCurve bases scalars hUS hb_on) =
       msmSpecSum bases scalars hb_on :=
-  (msmPrepacked_spec_of_match (packBases bases) bases scalars hUS hb_on (packBases_spec bases)).2
+  Pallas.msmModel.msmPrepacked_toWeierstrass bases scalars hUS hb_on
 
-/-- `msmPrepacked (packBases bases) scalars` and `msm bases scalars` represent the exact same
-affine point on Pallas. -/
 theorem msmPrepacked_toAffine_eq_msm (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
-    (msmPrepacked (packBases bases) scalars).toAffine = (msm bases scalars).toAffine := by
-  have h1 := msmPrepacked_isOnCurve bases scalars hUS hb_on
-  have h2 := msm_isOnCurve bases scalars hUS hb_on
-  exact Affine.toWeierstrass_injective (Jacobian.isOnCurve_toAffine h1) (Jacobian.isOnCurve_toAffine h2)
-    (by rw [Jacobian.toWeierstrass_toAffine _ h1, Jacobian.toWeierstrass_toAffine _ h2,
-      msmPrepacked_toWeierstrass bases scalars hUS hb_on, msm_toWeierstrass bases scalars hUS hb_on])
+    (msmPrepacked (packBases bases) scalars).toAffine = (msm bases scalars).toAffine :=
+  Pallas.msmModel.msmPrepacked_toAffine_eq_msm bases scalars hUS hb_on
 
 theorem msmPrepacked_eq_msm (bases : Array Affine) (scalars : Array VestaFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmPrepacked (packBases bases) scalars).eq (msm bases scalars) = true :=
-  (Jacobian.eq_iff_toAffine _ _).mpr (msmPrepacked_toAffine_eq_msm bases scalars hUS hb_on)
+  Pallas.msmModel.msmPrepacked_eq_msm bases scalars hUS hb_on
 
 theorem msmSeqWithWindowChecked_eq (c : Nat) (bases : Array Affine) (scalars : Array VestaFp)
     (hle : scalars.size ≤ bases.size) :
-    msmSeqWithWindowChecked c bases scalars = .ok (msmSeqWithWindow c bases scalars) := by
-  unfold msmSeqWithWindowChecked
-  have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
-  simp only [hng, ↓reduceIte]; rfl
+    msmSeqWithWindowChecked c bases scalars = .ok (msmSeqWithWindow c bases scalars) :=
+  Pallas.msmModel.msmSeqWithWindowChecked_ok c bases scalars hle
 
 theorem msmWithWindowChecked_eq (c : Nat) (bases : Array Affine) (scalars : Array VestaFp)
     (hle : scalars.size ≤ bases.size) :
-    msmWithWindowChecked c bases scalars = .ok (msmWithWindow c bases scalars) := by
-  unfold msmWithWindowChecked
-  have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
-  simp only [hng, ↓reduceIte]; rfl
+    msmWithWindowChecked c bases scalars = .ok (msmWithWindow c bases scalars) :=
+  Pallas.msmModel.msmWithWindowChecked_ok c bases scalars hle
 
 theorem msmChecked_eq (bases : Array Affine) (scalars : Array VestaFp)
     (hle : scalars.size ≤ bases.size) :
-    msmChecked bases scalars = .ok (msm bases scalars) := by
-  unfold msmChecked
-  have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
-  simp only [hng, ↓reduceIte]; rfl
+    msmChecked bases scalars = .ok (msm bases scalars) :=
+  Pallas.msmModel.msmChecked_ok bases scalars hle
 
 theorem msmPrepackedChecked_eq (bases : Array Affine) (scalars : Array VestaFp)
     (hle : scalars.size ≤ bases.size) :
-    msmPrepackedChecked (packBases bases) scalars = .ok (msmPrepacked (packBases bases) scalars) := by
-  unfold msmPrepackedChecked
-  have hsz : (packBases bases).size = bases.size * 64 := packBases_size bases
-  have hmod : ((packBases bases).size % 64 != 0) = false := by
-    have : (packBases bases).size % 64 = 0 := by rw [hsz]; omega
-    simp [this]
-  have hdiv : (packBases bases).size / 64 = bases.size := by rw [hsz]; omega
-  have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
-  simp only [hmod, Bool.false_eq_true, ↓reduceIte, hdiv, hng]; rfl
+    msmPrepackedChecked (packBases bases) scalars = .ok (msmPrepacked (packBases bases) scalars) :=
+  Pallas.msmModel.msmPrepackedChecked_eq bases scalars hle
 
-/-! ### 5.5 `Pallas` Pedersen commitment correctness & homomorphism -/
-
-/-- Validity invariant for `Pallas.GeneratorParams`: all message generators `gens` and the blinding
-generator `h` lie on Pallas, and if `packedBases` has length `gens.size * 64` (activating the
-`msmPrepacked` fast path in `commit`), it matches `packBases gens`. -/
 def GeneratorParams.Valid (params : GeneratorParams) : Prop :=
   (∀ i (hi : i < params.gens.size), params.gens[i].isOnCurve = true) ∧
   params.h.isOnCurve = true ∧
@@ -4481,17 +4824,8 @@ theorem GeneratorParams.valid_of_packBases_beq (params : GeneratorParams)
 theorem commit_isOnCurve (params : GeneratorParams) (vals : Array VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
-    (commit params vals).isOnCurve = true := by
-  have hmin : min params.gens.size vals.size = vals.size := Nat.min_eq_right hlen
-  have hUS' : min params.gens.size vals.size * 64 < USize.size := by rw [hmin]; exact hUS
-  unfold commit
-  by_cases hp : params.packedBases.size = params.gens.size * 64
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = true := beq_iff_eq.mpr hp
-    rw [hbp]; simp only [↓reduceIte, hv.2.2 hp]
-    exact msmPrepacked_isOnCurve params.gens vals hUS' hv.1
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = false := beq_eq_false_iff_ne.mpr hp
-    rw [hbp]; simp only [Bool.false_eq_true, ↓reduceIte]
-    exact msm_isOnCurve params.gens vals hUS' hv.1
+    (commit params vals).isOnCurve = true :=
+  Pallas.msmModel.commit_isOnCurve params vals hv hlen hUS
 
 theorem commit_toWeierstrass (params : GeneratorParams) (vals : Array VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
@@ -4500,58 +4834,14 @@ theorem commit_toWeierstrass (params : GeneratorParams) (vals : Array VestaFp)
       ∑ i : Fin vals.size,
         vals[i.val].toNat •
           (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
-  have hmin : min params.gens.size vals.size = vals.size := Nat.min_eq_right hlen
-  have hUS' : min params.gens.size vals.size * 64 < USize.size := by rw [hmin]; exact hUS
-  have hspec_eq :
-      msmSpecSum params.gens vals hv.1 =
-        ∑ i : Fin vals.size,
-          vals[i.val].toNat •
-            (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-              (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
-    let f : Nat → (shortWeierstrass Pallas.b).toAffine.Point := fun i =>
-      if hi : i < vals.size then
-        vals[i].toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen))
-      else 0
-    have hfin :
-        (∑ i : Fin vals.size,
-          vals[i.val].toNat •
-            (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-              (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) =
-        ∑ i : Fin vals.size, f i.val := by
-      apply Finset.sum_congr rfl; intro i _; simp [f, i.isLt]
-    rw [msmSpecSum_eq_sum_range, hmin, hfin, Fin.sum_univ_eq_sum_range]
-    apply Finset.sum_congr rfl
-    intro i hi
-    have hilt : i < vals.size := Finset.mem_range.mp hi
-    have hig : i < params.gens.size := lt_of_lt_of_le hilt hlen
-    simp only [f, hilt, hig, ↓reduceDIte, vestaFp_toLimbs4_toNat_eq]
-    rw [getElem!_pos vals i hilt]
-  rw [← hspec_eq]
-  unfold commit
-  by_cases hp : params.packedBases.size = params.gens.size * 64
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = true := beq_iff_eq.mpr hp
-    have hpeq : params.packedBases = packBases params.gens := hv.2.2 hp
-    have hEq : (if (params.packedBases.size == params.gens.size * 64) = true then
-        msmPrepacked params.packedBases vals else msm params.gens vals) =
-      msmPrepacked (packBases params.gens) vals := by rw [hbp]; simp only [↓reduceIte, hpeq]
-    have htw := msmPrepacked_toWeierstrass params.gens vals hUS' hv.1
-    simpa only [hEq] using htw
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = false := beq_eq_false_iff_ne.mpr hp
-    have hEq : (if (params.packedBases.size == params.gens.size * 64) = true then
-        msmPrepacked params.packedBases vals else msm params.gens vals) =
-      msm params.gens vals := by rw [hbp]; simp only [Bool.false_eq_true, ↓reduceIte]
-    have htw := msm_toWeierstrass params.gens vals hUS' hv.1
-    simpa only [hEq] using htw
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) :=
+  Pallas.msmModel.commit_toWeierstrass params vals hv hlen hUS
 
 theorem commitBlinded_isOnCurve (params : GeneratorParams) (vals : Array VestaFp) (r : VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
     (commitBlinded params vals r).isOnCurve = true :=
-  Jacobian.isOnCurve_add (commit_isOnCurve params vals hv hlen hUS)
-    (Affine.isOnCurve_scalarMul hv.2.1 r)
+  Pallas.msmModel.commitBlinded_isOnCurve params vals r hv hlen hUS
 
 theorem commitBlinded_toWeierstrass (params : GeneratorParams) (vals : Array VestaFp) (r : VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
@@ -4561,18 +4851,14 @@ theorem commitBlinded_toWeierstrass (params : GeneratorParams) (vals : Array Ves
         vals[i.val].toNat •
           (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
             (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) +
-      r.toNat • params.h.toWeierstrass hv.2.1 := by
-  unfold commitBlinded
-  rw [Jacobian.toWeierstrass_add (commit_isOnCurve params vals hv hlen hUS)
-      (Affine.isOnCurve_scalarMul hv.2.1 r),
-    commit_toWeierstrass params vals hv hlen hUS,
-    Affine.toWeierstrass_scalarMul]
+      r.toNat • params.h.toWeierstrass hv.2.1 :=
+  Pallas.msmModel.commitBlinded_toWeierstrass params vals r hv hlen hUS
 
 theorem commitAffine_isOnCurve (params : GeneratorParams) (vals : Array VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
     (commitAffine params vals).isOnCurve = true :=
-  Jacobian.isOnCurve_toAffine (commit_isOnCurve params vals hv hlen hUS)
+  Pallas.msmModel.commitAffine_isOnCurve params vals hv hlen hUS
 
 theorem commitAffine_toWeierstrass (params : GeneratorParams) (vals : Array VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
@@ -4582,16 +4868,14 @@ theorem commitAffine_toWeierstrass (params : GeneratorParams) (vals : Array Vest
         vals[i.val].toNat •
           (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
             (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) :=
-  commit_toWeierstrass params vals hv hlen hUS
+  Pallas.msmModel.commitAffine_toWeierstrass params vals hv hlen hUS
 
 theorem commitBlindedAffine_isOnCurve (params : GeneratorParams) (vals : Array VestaFp) (r : VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
     (commitBlindedAffine params vals r).isOnCurve = true :=
-  Jacobian.isOnCurve_toAffine (commitBlinded_isOnCurve params vals r hv hlen hUS)
+  Pallas.msmModel.commitBlindedAffine_isOnCurve params vals r hv hlen hUS
 
-/-- Exact Pedersen commitment evaluation theorem for `Pallas.commitBlindedAffine` (unconditional,
-requiring no curve-order assumption). -/
 theorem commitBlindedAffine_toWeierstrass (params : GeneratorParams) (vals : Array VestaFp)
     (r : VestaFp) (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
@@ -4602,12 +4886,8 @@ theorem commitBlindedAffine_toWeierstrass (params : GeneratorParams) (vals : Arr
           (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
             (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) +
       r.toNat • params.h.toWeierstrass hv.2.1 :=
-  commitBlinded_toWeierstrass params vals r hv hlen hUS
+  Pallas.msmModel.commitBlindedAffine_toWeierstrass params vals r hv hlen hUS
 
-/-- Additive homomorphism of `Pallas.commitBlindedAffine`:
-`commit(v1 + r · v2, r1 + r · r2) = commit(v1, r1) + r · commit(v2, r2)` in Mathlib's
-`(shortWeierstrass Pallas.b).toAffine.Point` group, under the generator order hypotheses
-`Pasta.q • G_i = 0` and `Pasta.q • H = 0`. -/
 theorem commitBlindedAffine_homomorphic
     (params : GeneratorParams) (v1 v2 vFold : Array VestaFp) (r1 r2 r : VestaFp)
     (hv : params.Valid)
@@ -4626,111 +4906,10 @@ theorem commitBlindedAffine_homomorphic
     (commitBlindedAffine params v1 r1).toWeierstrass
       (commitBlindedAffine_isOnCurve params v1 r1 hv hlen hUS) +
     r.toNat • (commitBlindedAffine params v2 r2).toWeierstrass
-      (commitBlindedAffine_isOnCurve params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)) := by
-  rw [commitBlindedAffine_toWeierstrass params vFold (r1 + r * r2) hv (hfold_sz ▸ hlen) (hfold_sz ▸ hUS),
-    commitBlindedAffine_toWeierstrass params v1 r1 hv hlen hUS,
-    commitBlindedAffine_toWeierstrass params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)]
-  rw [smul_add, Finset.smul_sum]
-  have hsum_fold :
-      (∑ i : Fin vFold.size,
-        vFold[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen))).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen)))) =
-      ∑ i : Fin v1.size,
-        (v1[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) +
-         r.toNat • (v2[i.val]'(heq ▸ i.isLt)).toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) := by
-    let f1 : Nat → (shortWeierstrass Pallas.b).toAffine.Point := fun i =>
-      if hi : i < vFold.size then
-        vFold[i].toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi (hfold_sz ▸ hlen))).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi (hfold_sz ▸ hlen)))
-      else 0
-    let f2 : Nat → (shortWeierstrass Pallas.b).toAffine.Point := fun i =>
-      if hi : i < v1.size then
-        v1[i].toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen)) +
-        r.toNat • (v2[i]'(heq ▸ hi)).toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen))
-      else 0
-    have hl : (∑ i : Fin vFold.size,
-        vFold[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen))).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen)))) =
-        ∑ i : Fin vFold.size, f1 i.val :=
-      Finset.sum_congr rfl (fun i _ => by simp [f1, i.isLt])
-    have hr : (∑ i : Fin v1.size,
-        (v1[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) +
-         r.toNat • (v2[i.val]'(heq ▸ i.isLt)).toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)))) =
-        ∑ i : Fin v1.size, f2 i.val :=
-      Finset.sum_congr rfl (fun i _ => by simp [f2, i.isLt])
-    rw [hl, hr, Fin.sum_univ_eq_sum_range, Fin.sum_univ_eq_sum_range, hfold_sz]
-    apply Finset.sum_congr rfl
-    intro i hi
-    have hilt : i < v1.size := Finset.mem_range.mp hi
-    have hilt' : i < vFold.size := hfold_sz ▸ hilt
-    simp only [f1, f2, hilt, hilt', ↓reduceDIte]
-    rw [hfold_get i hilt, vestaFp_toNat_add,
-      nsmul_mod_eq_of_order_zero (hOrderG i hilt), add_nsmul,
-      vestaFp_toNat_mul, nsmul_mod_eq_of_order_zero (hOrderG i hilt), mul_nsmul']
-  have hsum_v2 :
-      (∑ i : Fin v2.size,
-        r.toNat • v2[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt (heq ▸ hlen))).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt (heq ▸ hlen)))) =
-      ∑ i : Fin v1.size,
-        r.toNat • (v2[i.val]'(heq ▸ i.isLt)).toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
-    let g1 : Nat → (shortWeierstrass Pallas.b).toAffine.Point := fun i =>
-      if hi : i < v2.size then
-        r.toNat • v2[i].toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi (heq ▸ hlen))).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi (heq ▸ hlen)))
-      else 0
-    let g2 : Nat → (shortWeierstrass Pallas.b).toAffine.Point := fun i =>
-      if hi : i < v1.size then
-        r.toNat • (v2[i]'(heq ▸ hi)).toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen))
-      else 0
-    have hl : (∑ i : Fin v2.size,
-        r.toNat • v2[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt (heq ▸ hlen))).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt (heq ▸ hlen)))) =
-        ∑ i : Fin v2.size, g1 i.val :=
-      Finset.sum_congr rfl (fun i _ => by simp [g1, i.isLt])
-    have hr : (∑ i : Fin v1.size,
-        r.toNat • (v2[i.val]'(heq ▸ i.isLt)).toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) =
-        ∑ i : Fin v1.size, g2 i.val :=
-      Finset.sum_congr rfl (fun i _ => by simp [g2, i.isLt])
-    rw [hl, hr, Fin.sum_univ_eq_sum_range, Fin.sum_univ_eq_sum_range, ← heq]
-    apply Finset.sum_congr rfl
-    intro i hi
-    have hilt : i < v1.size := Finset.mem_range.mp hi
-    have hilt2 : i < v2.size := heq ▸ hilt
-    simp only [g1, g2, hilt, hilt2, ↓reduceDIte]
-  have hblind :
-      (r1 + r * r2).toNat • params.h.toWeierstrass hv.2.1 =
-        r1.toNat • params.h.toWeierstrass hv.2.1 +
-        r.toNat • r2.toNat • params.h.toWeierstrass hv.2.1 := by
-    rw [vestaFp_toNat_add, nsmul_mod_eq_of_order_zero hOrderH, add_nsmul,
-      vestaFp_toNat_mul, nsmul_mod_eq_of_order_zero hOrderH, mul_nsmul']
-  rw [hsum_fold, Finset.sum_add_distrib, hsum_v2, hblind]
-  abel
+      (commitBlindedAffine_isOnCurve params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)) :=
+  Pallas.msmModel.commitBlindedAffine_homomorphic params v1 v2 vFold r1 r2 r hv heq hfold_sz
+    hfold_get hlen hUS hOrderG hOrderH
 
-/-- Runtime `Affine` equality form of `commitBlindedAffine_homomorphic`. -/
 theorem commitBlindedAffine_homomorphic_affine
     (params : GeneratorParams) (v1 v2 vFold : Array VestaFp) (r1 r2 r : VestaFp)
     (hv : params.Valid)
@@ -4746,29 +4925,10 @@ theorem commitBlindedAffine_homomorphic_affine
     (hOrderH : Pasta.q • params.h.toWeierstrass hv.2.1 = 0) :
     commitBlindedAffine params vFold (r1 + r * r2) =
       ((commitBlindedAffine params v1 r1).toJacobian.add
-        ((commitBlindedAffine params v2 r2).scalarMul r)).toAffine := by
-  have hc1 := commitBlindedAffine_isOnCurve params v1 r1 hv hlen hUS
-  have hc2 := commitBlindedAffine_isOnCurve params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)
-  have hcf := commitBlindedAffine_isOnCurve params vFold (r1 + r * r2) hv
-    (hfold_sz ▸ hlen) (hfold_sz ▸ hUS)
-  have hrhs_on : ((commitBlindedAffine params v1 r1).toJacobian.add
-      ((commitBlindedAffine params v2 r2).scalarMul r)).isOnCurve = true :=
-    Jacobian.isOnCurve_add (Jacobian.isOnCurve_ofAffine hc1) (Affine.isOnCurve_scalarMul hc2 r)
-  apply Affine.toWeierstrass_injective hcf (Jacobian.isOnCurve_toAffine hrhs_on)
-  rw [Jacobian.toWeierstrass_toAffine _ hrhs_on,
-    Jacobian.toWeierstrass_add (Jacobian.isOnCurve_ofAffine hc1) (Affine.isOnCurve_scalarMul hc2 r),
-    Affine.toWeierstrass_scalarMul hc2]
-  have hof : (commitBlindedAffine params v1 r1).toJacobian.toWeierstrass
-      (Jacobian.isOnCurve_ofAffine hc1) =
-      (commitBlindedAffine params v1 r1).toWeierstrass hc1 := by
-    change (commitBlindedAffine params v1 r1).toJacobian.toAffine.toWeierstrass _ = _
-    simp only [Jacobian.toAffine_ofAffine hc1]
-  rw [hof]
-  exact commitBlindedAffine_homomorphic params v1 v2 vFold r1 r2 r hv heq hfold_sz hfold_get
-    hlen hUS hOrderG hOrderH
+        ((commitBlindedAffine params v2 r2).scalarMul r)).toAffine :=
+  Pallas.msmModel.commitBlindedAffine_homomorphic_affine params v1 v2 vFold r1 r2 r hv heq hfold_sz
+    hfold_get hlen hUS hOrderG hOrderH
 
-/-- Corollary of `commitBlindedAffine_homomorphic` given a uniform curve-order hypothesis
-`∀ P, Pasta.q • P = 0` on `(shortWeierstrass Pallas.b).toAffine.Point`. -/
 theorem commitBlindedAffine_homomorphic_of_order
     (params : GeneratorParams) (v1 v2 vFold : Array VestaFp) (r1 r2 r : VestaFp)
     (hv : params.Valid)
@@ -4790,48 +4950,31 @@ theorem commitBlindedAffine_homomorphic_of_order
 
 theorem commitChecked_eq (params : GeneratorParams) (vals : Array VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size) :
-    commitChecked params vals = .ok (commit params vals) := by
-  unfold commitChecked commit
-  have hng : ¬(vals.size > params.gens.size) := Nat.not_lt.mpr hlen
-  simp only [hng, ↓reduceIte]
-  by_cases hp : params.packedBases.size = params.gens.size * 64
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = true := beq_iff_eq.mpr hp
-    rw [hbp]; simp only [↓reduceIte, hv.2.2 hp]
-    exact msmPrepackedChecked_eq params.gens vals hlen
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = false := beq_eq_false_iff_ne.mpr hp
-    rw [hbp]; simp only [Bool.false_eq_true, ↓reduceIte]
-    exact msmChecked_eq params.gens vals hlen
+    commitChecked params vals = .ok (commit params vals) :=
+  Pallas.msmModel.commitChecked_eq params vals hv hlen
 
 theorem commitBlindedChecked_eq (params : GeneratorParams) (vals : Array VestaFp) (r : VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size) :
-    commitBlindedChecked params vals r = .ok (commitBlinded params vals r) := by
-  unfold commitBlindedChecked commitBlinded
-  rw [commitChecked_eq params vals hv hlen]
-  rfl
+    commitBlindedChecked params vals r = .ok (commitBlinded params vals r) :=
+  Pallas.msmModel.commitBlindedChecked_eq params vals r hv hlen
 
 theorem commitAffineChecked_eq (params : GeneratorParams) (vals : Array VestaFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size) :
-    commitAffineChecked params vals = .ok (commitAffine params vals) := by
-  unfold commitAffineChecked commitAffine
-  rw [commitChecked_eq params vals hv hlen]
-  rfl
+    commitAffineChecked params vals = .ok (commitAffine params vals) :=
+  Pallas.msmModel.commitAffineChecked_eq params vals hv hlen
 
 theorem commitBlindedAffineChecked_eq (params : GeneratorParams) (vals : Array VestaFp)
     (r : VestaFp) (hv : params.Valid) (hlen : vals.size ≤ params.gens.size) :
-    commitBlindedAffineChecked params vals r = .ok (commitBlindedAffine params vals r) := by
-  unfold commitBlindedAffineChecked commitBlindedAffine
-  rw [commitBlindedChecked_eq params vals r hv hlen]
-  rfl
+    commitBlindedAffineChecked params vals r = .ok (commitBlindedAffine params vals r) :=
+  Pallas.msmModel.commitBlindedAffineChecked_eq params vals r hv hlen
 
 end Pallas
 
-/-! ## Section 6: `Lurk.Vesta` `FlatXYZZ`, MSM, and Pedersen proofs -/
+/-! ## Section 6: `Lurk.Vesta` — `FlatXYZZ`, Pippenger MSM, and Pedersen commitments -/
 
 namespace Vesta
 
 open Lurk.MSM
-
-/-! ### 6.1 `Vesta.FlatXYZZ` group-law equivalence -/
 
 namespace FlatXYZZ
 
@@ -4842,7 +4985,7 @@ def ofFp (X Y ZZ ZZZ : VestaFp) : FlatXYZZ :=
    ZZ.val.l0, ZZ.val.l1, ZZ.val.l2, ZZ.val.l3,
    ZZZ.val.l0, ZZZ.val.l1, ZZZ.val.l2, ZZZ.val.l3⟩
 
-private abbrev ofQuad (t : VestaFp × VestaFp × VestaFp × VestaFp) : FlatXYZZ :=
+abbrev ofQuad (t : VestaFp × VestaFp × VestaFp × VestaFp) : FlatXYZZ :=
   ofFp t.1 t.2.1 t.2.2.1 t.2.2.2
 
 private theorem limbs4_eta (v : Limbs4) : (⟨v.l0, v.l1, v.l2, v.l3⟩ : Limbs4) = v := by
@@ -4859,9 +5002,6 @@ def Valid (p : FlatXYZZ) : Prop :=
 
 theorem inf_eq_ofFp : FlatXYZZ.inf = ofFp 0 0 0 0 := rfl
 
-theorem valid_inf : FlatXYZZ.inf.Valid :=
-  ⟨0, 0, 0, 0, inf_eq_ofFp, xyzzValid_inf Vesta.b⟩
-
 theorem isInf_ofFp_iff (X Y ZZ ZZZ : VestaFp) :
     (ofFp X Y ZZ ZZZ).isInf = true ↔ ZZ = 0 := by
   have h : (ofFp X Y ZZ ZZZ).isInf = limbs4IsZero ZZ.val := by
@@ -4877,16 +5017,10 @@ private theorem fSqr_val (a : VestaFp) : fSqr a.val = (a * a).val :=
 private theorem fIsZero_val_iff (a : VestaFp) : fIsZero a.val = true ↔ a = 0 :=
   VestaFp.limbs4IsZero_val_iff a
 
-private theorem ite_ofQuad_congr {c : Prop} {d1 d2 : Decidable c}
-    {a1 b1 : FlatXYZZ} {a2 b2 : VestaFp × VestaFp × VestaFp × VestaFp}
-    (ha : a1 = ofQuad a2) (hb : b1 = ofQuad b2) :
-    @ite _ c d1 a1 b1 = ofQuad (@ite _ c d2 a2 b2) := by
-  by_cases h : c <;> simp only [h, ↓reduceIte, ha, hb]
-
-private theorem double_ofFp (X Y ZZ ZZZ : VestaFp) :
+theorem double_ofFp (X Y ZZ ZZZ : VestaFp) :
     (ofFp X Y ZZ ZZZ).double = ofQuad (xyzzDouble X Y ZZ ZZZ) := by
   unfold FlatXYZZ.double xyzzDouble
-  dsimp (config := { zeta := false }) only [ofFp]
+  dsimp only [ofFp]
   have hcond_iff :
       ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0 ||
        (Y.val.l0 ||| Y.val.l1 ||| Y.val.l2 ||| Y.val.l3) == 0) = true ↔
@@ -4895,21 +5029,21 @@ private theorem double_ofFp (X Y ZZ ZZZ : VestaFp) :
   by_cases hcond : ZZ = 0 ∨ Y = 0
   · have hb : ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0 ||
        (Y.val.l0 ||| Y.val.l1 ||| Y.val.l2 ||| Y.val.l3) == 0) = true := hcond_iff.mpr hcond
-    rw [hb]; simp (config := { zeta := false }) only [hcond, ↓reduceIte, ofQuad, inf_eq_ofFp]
+    rw [hb]; simp only [hcond, ↓reduceIte, ofQuad, inf_eq_ofFp]
   · have hb : ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0 ||
        (Y.val.l0 ||| Y.val.l1 ||| Y.val.l2 ||| Y.val.l3) == 0) = false :=
       Bool.eq_false_iff.mpr (fun h => hcond (hcond_iff.mp h))
-    rw [hb]; simp (config := { zeta := false }) only [hcond, Bool.false_eq_true, ↓reduceIte]
-    dsimp only [ofFp, ofQuad]
-    simp only [limbs4_eta, fAdd_val, fSub_val, fMul_val, fDbl_val, fSqr_val]
+    rw [hb]; simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+    sym_lift_lets
+    simp only [ofFp, limbs4_eta, fAdd_val, fSub_val, fMul_val, fDbl_val, fSqr_val]
 
-private theorem addMixed_ofFp (X Y ZZ ZZZ qx qy : VestaFp) (isNeg : Bool) :
+theorem addMixed_ofFp (X Y ZZ ZZZ qx qy : VestaFp) (isNeg : Bool) :
     (ofFp X Y ZZ ZZZ).addMixed
       qx.val.l0 qx.val.l1 qx.val.l2 qx.val.l3
       qy.val.l0 qy.val.l1 qy.val.l2 qy.val.l3 isNeg =
     ofQuad (xyzzAddMixed X Y ZZ ZZZ qx qy isNeg) := by
   unfold FlatXYZZ.addMixed xyzzAddMixed
-  dsimp (config := { zeta := false }) only [ofFp]
+  dsimp only [ofFp]
   have hqy'_val :
       (if isNeg then Limbs4.negMod Pasta.qLimbs qy.val else qy.val) =
         (if isNeg then -qy else qy).val := by
@@ -4918,8 +5052,7 @@ private theorem addMixed_ofFp (X Y ZZ ZZZ qx qy : VestaFp) (isNeg : Bool) :
   · have hb : ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0) = true :=
       (vestaFp_or_zero_iff ZZ).mpr hZZ0
     dsimp only [ofQuad]
-    rw [hb]; simp only [hZZ0, ↓reduceIte, limbs4_eta, hqy'_val]
-    rfl
+    rw [hb]; simp only [hZZ0, ↓reduceIte, limbs4_eta, hqy'_val]; rfl
   · have hb : ((ZZ.val.l0 ||| ZZ.val.l1 ||| ZZ.val.l2 ||| ZZ.val.l3) == 0) = false :=
       Bool.eq_false_iff.mpr (fun h => hZZ0 ((vestaFp_or_zero_iff ZZ).mp h))
     dsimp only [ofQuad]
@@ -4940,29 +5073,28 @@ private theorem addMixed_ofFp (X Y ZZ ZZZ qx qy : VestaFp) (isNeg : Bool) :
     · have hpb : fIsZero pL.val = false := Bool.eq_false_iff.mpr (fun h => hp0 ((fIsZero_val_iff pL).mp h))
       rw [hpb]; simp only [hp0, Bool.false_eq_true, ↓reduceIte, ofFp]
 
-private theorem add_ofFp (X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 : VestaFp) :
+theorem add_ofFp (X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 : VestaFp) :
     (ofFp X1 Y1 ZZ1 ZZZ1).add (ofFp X2 Y2 ZZ2 ZZZ2) =
     ofQuad (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2) := by
   unfold FlatXYZZ.add xyzzAdd
   by_cases hZZ2_0 : ZZ2 = 0
   · have hb2 : (ofFp X2 Y2 ZZ2 ZZZ2).isInf = true := (isInf_ofFp_iff ..).mpr hZZ2_0
-    rw [hb2]; simp (config := { zeta := false }) only [hZZ2_0, ↓reduceIte, ofQuad]
+    rw [hb2]; simp only [hZZ2_0, ↓reduceIte, ofQuad]
   · have hb2 : (ofFp X2 Y2 ZZ2 ZZZ2).isInf = false :=
       Bool.eq_false_iff.mpr (fun h => hZZ2_0 ((isInf_ofFp_iff ..).mp h))
-    rw [hb2]; simp (config := { zeta := false }) only [hZZ2_0, Bool.false_eq_true, ↓reduceIte]
-    dsimp (config := { zeta := false }) only [ofFp]
+    rw [hb2]; simp only [hZZ2_0, Bool.false_eq_true, ↓reduceIte]
+    dsimp only [ofFp]
     by_cases hZZ1_0 : ZZ1 = 0
     · have hb1 : ((ZZ1.val.l0 ||| ZZ1.val.l1 ||| ZZ1.val.l2 ||| ZZ1.val.l3) == 0) = true :=
         (vestaFp_or_zero_iff ZZ1).mpr hZZ1_0
       dsimp only [ofQuad]
-      simp (config := { zeta := false }) only [hb1, ↓reduceIte]
+      simp only [hb1, ↓reduceIte]
       simp only [hZZ1_0, ↓reduceIte, ofFp]
     · have hb1 : ((ZZ1.val.l0 ||| ZZ1.val.l1 ||| ZZ1.val.l2 ||| ZZ1.val.l3) == 0) = false :=
         Bool.eq_false_iff.mpr (fun h => hZZ1_0 ((vestaFp_or_zero_iff ZZ1).mp h))
       dsimp only [ofQuad]
-      simp (config := { zeta := false }) only [hb1, Bool.false_eq_true, ↓reduceIte]
-      simp only [hZZ1_0, ↓reduceIte, limbs4_eta,
-        fSub_val, fMul_val, fDbl_val, fSqr_val]
+      simp only [hb1, Bool.false_eq_true, ↓reduceIte]
+      simp only [hZZ1_0, ↓reduceIte, limbs4_eta, fSub_val, fMul_val, fDbl_val, fSqr_val]
       set u1 : VestaFp := X1 * ZZ2
       set s1 : VestaFp := Y1 * ZZZ2
       set pL : VestaFp := X2 * ZZ1 - u1
@@ -4989,9 +5121,7 @@ theorem toJacobian_ofFp (X Y ZZ ZZZ : VestaFp) :
   unfold FlatXYZZ.toJacobian xyzzToJac
   by_cases hZZ0 : ZZ = 0
   · have hb : (ofFp X Y ZZ ZZZ).isInf = true := (isInf_ofFp_iff ..).mpr hZZ0
-    rw [hb]
-    simp only [hZZ0, ↓reduceIte]
-    rfl
+    rw [hb]; simp only [hZZ0, ↓reduceIte]; rfl
   · have hb : (ofFp X Y ZZ ZZZ).isInf = false :=
       Bool.eq_false_iff.mpr (fun h => hZZ0 ((isInf_ofFp_iff ..).mp h))
     simp only [hb, Bool.false_eq_true, hZZ0, ↓reduceIte]
@@ -5012,11 +5142,129 @@ theorem toJacobian_ofFp (X Y ZZ ZZZ : VestaFp) :
       (Limbs4.lt_iff _ _).mpr (Pasta.qLimbs_toNat.symm ▸ ZZZ.isLt)
     simp only [hltX, hltY, hltZ, ↓reduceDIte]
 
+end FlatXYZZ
+
+/-- Proof-side `FlatXYZZModel` instance for `Lurk.Vesta`. -/
+def xyzzModel : FlatXYZZModel VestaFp PallasFp Affine Jacobian FlatXYZZ where
+  toFlatCurveModel := Vesta.curveModel
+  xyzzOfFp := FlatXYZZ.ofFp
+  xyzzInf := FlatXYZZ.inf
+  xyzzInf_eq := FlatXYZZ.inf_eq_ofFp
+  xyzzIsInf := FlatXYZZ.isInf
+  xyzzIsInf_ofFp_iff := FlatXYZZ.isInf_ofFp_iff
+  xyzzDouble := FlatXYZZ.double
+  xyzzDouble_ofFp := FlatXYZZ.double_ofFp
+  xyzzAddMixedRaw := FlatXYZZ.addMixed
+  xyzzAddMixed_ofFp := FlatXYZZ.addMixed_ofFp
+  xyzzAdd := FlatXYZZ.add
+  xyzzAdd_ofFp := FlatXYZZ.add_ofFp
+  xyzzToJacobian := FlatXYZZ.toJacobian
+  xyzzToJacobian_ofFp := FlatXYZZ.toJacobian_ofFp
+  xyzzToJacobian_of_isInf := fun p h => by simp [FlatXYZZ.toJacobian, h]; rfl
+
+/-- Proof-side `FlatMSMModel` instance for `Lurk.Vesta`. -/
+def msmModel : FlatMSMModel VestaFp PallasFp Affine Jacobian FlatXYZZ GeneratorParams where
+  toFlatXYZZModel := Vesta.xyzzModel
+  s_modulus_lt := by decide
+  packChunk := Vesta.packChunk
+  packChunk_eq := fun _ _ _ _ => rfl
+  packChunksPar := fun bases scalars n numChunks => Vesta.packChunksPar bases scalars n numChunks
+  packChunksPar_eq := fun _ _ _ _ => rfl
+  packBases := Vesta.packBases
+  packBases_eq := fun _ => rfl
+  packScalarsChunk := Vesta.packScalarsChunk
+  packScalarsChunk_eq := fun _ _ _ => rfl
+  packScalarsPar := fun scalars n numChunks => Vesta.packScalarsPar scalars n numChunks
+  packScalarsPar_eq := fun _ _ _ => rfl
+  accumChunk := Vesta.accumChunkVesta
+  accumChunk_eq := fun b ch c w li bo sp hs m ha fu => by
+    unfold Vesta.accumChunkVesta accumBytesLoop
+    dsimp only [Id.run, bind, pure]
+    by_cases hBound : ch.len * 64 ≤ ch.baseBytes.size ∧ ch.len * 32 ≤ ch.scalarBytes.size ∧
+        ch.len * 64 < USize.size
+    · have hBound0 : (0 + ch.len) * 64 ≤ ch.baseBytes.size ∧ ch.len * 32 ≤ ch.scalarBytes.size ∧
+          (0 + ch.len) * 64 < USize.size := by simpa only [Nat.zero_add] using hBound
+      rw [dite_eq_left hBound, dite_eq_left hBound0]
+      apply congrArg (forIn' (m := Id) [:ch.len] b)
+      funext i hi bkts
+      simp only [ugetU64LE_ofNat_zero_add, ugetU64LE_ofNat_zero_add_off]
+      rfl
+    · have hBound0 : ¬((0 + ch.len) * 64 ≤ ch.baseBytes.size ∧ ch.len * 32 ≤ ch.scalarBytes.size ∧
+          (0 + ch.len) * 64 < USize.size) := by simpa only [Nat.zero_add] using hBound
+      rw [dite_eq_right hBound, dite_eq_right hBound0]
+  accumPrepackedChunk := Vesta.accumPrepackedChunkVesta
+  accumPrepackedChunk_eq := fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl
+  msmWindowChunks := Vesta.msmWindowChunks
+  msmWindowChunks_eq := fun _ _ _ => rfl
+  msmWindowPrepacked := Vesta.msmWindowPrepacked
+  msmWindowPrepacked_eq := fun _ _ _ _ => rfl
+  combineWindows := Vesta.combineWindows
+  combineWindows_eq := fun _ _ => rfl
+  msmNaive := Vesta.msmNaive
+  msmNaive_eq := fun _ _ => rfl
+  msmSeqWithWindow := Vesta.msmSeqWithWindow
+  msmSeqWithWindow_eq := fun _ _ _ => rfl
+  msmWithWindowSplits := Vesta.msmWithWindowSplits
+  msmWithWindowSplits_eq := fun _ _ _ _ => rfl
+  msmWithWindow := Vesta.msmWithWindow
+  msmWithWindow_eq := fun _ _ _ => rfl
+  msm := Vesta.msm
+  msm_eq := fun _ _ => rfl
+  msmPrepacked := Vesta.msmPrepacked
+  msmPrepacked_eq := fun _ _ => rfl
+  msmSeqWithWindowChecked := Vesta.msmSeqWithWindowChecked
+  msmSeqWithWindowChecked_ok := fun _ bases scalars hle => by
+    unfold Vesta.msmSeqWithWindowChecked
+    have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
+    simp only [hng, ↓reduceIte]; rfl
+  msmWithWindowChecked := Vesta.msmWithWindowChecked
+  msmWithWindowChecked_ok := fun _ bases scalars hle => by
+    unfold Vesta.msmWithWindowChecked
+    have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
+    simp only [hng, ↓reduceIte]; rfl
+  msmChecked := Vesta.msmChecked
+  msmChecked_ok := fun bases scalars hle => by
+    unfold Vesta.msmChecked
+    have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
+    simp only [hng, ↓reduceIte]; rfl
+  msmPrepackedChecked := Vesta.msmPrepackedChecked
+  msmPrepackedChecked_ok := fun baseBytes scalars hmod0 hle => by
+    unfold Vesta.msmPrepackedChecked
+    have hmod : (baseBytes.size % 64 != 0) = false := by simp [hmod0]
+    have hng : ¬(scalars.size > baseBytes.size / 64) := Nat.not_lt.mpr hle
+    simp only [hmod, Bool.false_eq_true, ↓reduceIte, hng]; rfl
+  gpGens := GeneratorParams.gens
+  gpH := GeneratorParams.h
+  gpPackedBases := GeneratorParams.packedBases
+  commit := Vesta.commit
+  commit_eq := fun _ _ => rfl
+  commitBlinded := Vesta.commitBlinded
+  commitBlinded_eq := fun _ _ _ => rfl
+  commitAffine := Vesta.commitAffine
+  commitAffine_eq := fun _ _ => rfl
+  commitBlindedAffine := Vesta.commitBlindedAffine
+  commitBlindedAffine_eq := fun _ _ _ => rfl
+  commitChecked := Vesta.commitChecked
+  commitChecked_eq_branch := fun params vals hle => by
+    unfold Vesta.commitChecked
+    have hng : ¬(vals.size > params.gens.size) := Nat.not_lt.mpr hle
+    simp only [hng, ↓reduceIte]
+  commitBlindedChecked := Vesta.commitBlindedChecked
+  commitBlindedChecked_def := fun params vals r => by
+    unfold Vesta.commitBlindedChecked; cases Vesta.commitChecked params vals <;> rfl
+  commitAffineChecked := Vesta.commitAffineChecked
+  commitAffineChecked_def := fun params vals => by
+    unfold Vesta.commitAffineChecked; cases Vesta.commitChecked params vals <;> rfl
+  commitBlindedAffineChecked := Vesta.commitBlindedAffineChecked
+  commitBlindedAffineChecked_def := fun params vals r => by
+    unfold Vesta.commitBlindedAffineChecked; cases Vesta.commitBlindedChecked params vals r <;> rfl
+
+namespace FlatXYZZ
+
+theorem valid_inf : FlatXYZZ.inf.Valid := Vesta.xyzzModel.valid_inf
+
 theorem isOnCurve_toJacobian {p : FlatXYZZ} (hp : p.Valid) :
-    p.toJacobian.isOnCurve = true := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  rw [toJacobian_ofFp, Jacobian.isOnCurve_iff, Jacobian.mkFp_x, Jacobian.mkFp_y, Jacobian.mkFp_z]
-  exact (xyzzToJac_spec X Y ZZ ZZZ hval).2
+    p.toJacobian.isOnCurve = true := Vesta.xyzzModel.isOnCurve_toJacobian hp
 
 /-- Map a valid `Vesta.FlatXYZZ` point to Mathlib's `(shortWeierstrass Vesta.b).toAffine.Point`. -/
 def toWeierstrass (p : FlatXYZZ) (hp : p.Valid) :
@@ -5026,387 +5274,86 @@ def toWeierstrass (p : FlatXYZZ) (hp : p.Valid) :
 @[simp] theorem toWeierstrass_toJacobian (p : FlatXYZZ) (hp : p.Valid) :
     p.toJacobian.toWeierstrass (isOnCurve_toJacobian hp) = p.toWeierstrass hp := rfl
 
-private theorem toWeierstrass_ofFp_eq (X Y ZZ ZZZ : VestaFp) (hval : xyzzValid Vesta.b X Y ZZ ZZZ) :
-    (ofFp X Y ZZ ZZZ).toWeierstrass ⟨X, Y, ZZ, ZZZ, rfl, hval⟩ =
-      toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero (xyzzToCurvePoint X Y ZZ ZZZ) hval.2 := by
-  unfold toWeierstrass Jacobian.toWeierstrass Affine.toWeierstrass
-  have hcp : (ofFp X Y ZZ ZZZ).toJacobian.toAffine.toCurvePoint = xyzzToCurvePoint X Y ZZ ZZZ := by
-    rw [Jacobian.toCurvePoint_toAffine, toJacobian_ofFp, Jacobian.mkFp_x, Jacobian.mkFp_y,
-      Jacobian.mkFp_z]
-    exact (xyzzToJac_spec X Y ZZ ZZZ hval).1
-  simp only [hcp]
-
 @[simp] theorem toWeierstrass_inf :
-    FlatXYZZ.inf.toWeierstrass valid_inf = 0 := by
-  unfold toWeierstrass
-  have h : FlatXYZZ.inf.toJacobian = Jacobian.inf := by simp [FlatXYZZ.toJacobian, FlatXYZZ.isInf, FlatXYZZ.inf]
-  simp only [h, Jacobian.toWeierstrass_inf]
+    FlatXYZZ.inf.toWeierstrass valid_inf = 0 := Vesta.xyzzModel.toWeierstrass_inf
 
 theorem toWeierstrass_eq_zero_of_isInf {p : FlatXYZZ} (hp : p.Valid) (hinf : p.isInf = true) :
-    p.toWeierstrass hp = 0 := by
-  unfold toWeierstrass
-  have h : p.toJacobian = Jacobian.inf := by simp [FlatXYZZ.toJacobian, hinf]
-  simp only [h, Jacobian.toWeierstrass_inf]
+    p.toWeierstrass hp = 0 := Vesta.xyzzModel.toWeierstrass_eq_zero_of_isInf hp hinf
 
-theorem valid_double {p : FlatXYZZ} (hp : p.Valid) : p.double.Valid := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  rw [double_ofFp]
-  exact ⟨_, _, _, _, rfl, (xyzzDouble_spec Pasta.three_lt_q X Y ZZ ZZZ hval).1⟩
+theorem valid_double {p : FlatXYZZ} (hp : p.Valid) : p.double.Valid :=
+  Vesta.xyzzModel.valid_double hp
 
 theorem toWeierstrass_double {p : FlatXYZZ} (hp : p.Valid) :
-    p.double.toWeierstrass (valid_double hp) = p.toWeierstrass hp + p.toWeierstrass hp := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  have hspec := xyzzDouble_spec Pasta.three_lt_q X Y ZZ ZZZ hval
-  have h1 : (ofFp X Y ZZ ZZZ).double = ofQuad (xyzzDouble X Y ZZ ZZZ) := double_ofFp X Y ZZ ZZZ
-  have h2 : (ofQuad (xyzzDouble X Y ZZ ZZZ)).toWeierstrass ⟨_, _, _, _, rfl, hspec.1⟩ =
-      toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero (pointDouble (xyzzToCurvePoint X Y ZZ ZZZ))
-        (onCurve_pointDouble hval.2) := by
-    rw [toWeierstrass_ofFp_eq _ _ _ _ hspec.1]
-    simp only [hspec.2]
-  simp only [h1, h2, toWeierstrass_ofFp_eq X Y ZZ ZZZ hval]
-  exact toWeierstrassPoint_double Pasta.three_lt_q Vesta.b_ne_zero _ hval.2
+    p.double.toWeierstrass (valid_double hp) = p.toWeierstrass hp + p.toWeierstrass hp :=
+  Vesta.xyzzModel.toWeierstrass_double hp
 
 theorem valid_addMixed {p : FlatXYZZ} (hp : p.Valid) {q : Affine}
     (hq : q.isOnCurve = true) (hqf : q.isInf = false) (isNeg : Bool) :
     (p.addMixed q.x.val.l0 q.x.val.l1 q.x.val.l2 q.x.val.l3
-      q.y.val.l0 q.y.val.l1 q.y.val.l2 q.y.val.l3 isNeg).Valid := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  rw [addMixed_ofFp]
-  have hqEq : q.y * q.y = q.x * q.x * q.x + Vesta.b := ((Affine.isOnCurve_iff q).mp hq).2 hqf
-  exact ⟨_, _, _, _, rfl, (xyzzAddMixed_spec Pasta.three_lt_q X Y ZZ ZZZ q.x q.y isNeg hval hqEq).1⟩
+      q.y.val.l0 q.y.val.l1 q.y.val.l2 q.y.val.l3 isNeg).Valid :=
+  Vesta.xyzzModel.valid_addMixed hp hq hqf isNeg
 
 theorem toWeierstrass_addMixed {p : FlatXYZZ} (hp : p.Valid) {q : Affine}
     (hq : q.isOnCurve = true) (hqf : q.isInf = false) (isNeg : Bool) :
     (p.addMixed q.x.val.l0 q.x.val.l1 q.x.val.l2 q.x.val.l3
       q.y.val.l0 q.y.val.l1 q.y.val.l2 q.y.val.l3 isNeg).toWeierstrass
       (valid_addMixed hp hq hqf isNeg) =
-    p.toWeierstrass hp + (if isNeg then -(q.toWeierstrass hq) else q.toWeierstrass hq) := by
-  rcases hp with ⟨X, Y, ZZ, ZZZ, rfl, hval⟩
-  have hqEq : q.y * q.y = q.x * q.x * q.x + Vesta.b := ((Affine.isOnCurve_iff q).mp hq).2 hqf
-  have hspec := xyzzAddMixed_spec Pasta.three_lt_q X Y ZZ ZZZ q.x q.y isNeg hval hqEq
-  have h1 := addMixed_ofFp X Y ZZ ZZZ q.x q.y isNeg
-  have hqcp : q.toCurvePoint = ⟨q.x, q.y, 0⟩ := by simp [Affine.toCurvePoint, hqf]
-  have hqOn : onCurve Vesta.b (⟨q.x, q.y, 0⟩ : CurvePoint VestaFp) := by
-    rw [← hqcp]; exact Affine.onCurve_toCurvePoint hq
-  have h2 : (ofQuad (xyzzAddMixed X Y ZZ ZZZ q.x q.y isNeg)).toWeierstrass ⟨_, _, _, _, rfl, hspec.1⟩ =
-      toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero (xyzzToCurvePoint X Y ZZ ZZZ) hval.2 +
-        (if isNeg then -(toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero ⟨q.x, q.y, 0⟩ hqOn)
-         else toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero ⟨q.x, q.y, 0⟩ hqOn) := by
-    rw [toWeierstrass_ofFp_eq _ _ _ _ hspec.1]
-    cases isNeg
-    · simp only [Bool.false_eq_true, ↓reduceIte] at hspec ⊢
-      have hcongr :
-          toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero
-            (xyzzToCurvePoint (xyzzAddMixed X Y ZZ ZZZ q.x q.y false).1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y false).2.1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y false).2.2.1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y false).2.2.2) hspec.1.2 =
-          toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero
-            (pointAdd (xyzzToCurvePoint X Y ZZ ZZZ) ⟨q.x, q.y, 0⟩)
-            (onCurve_pointAdd hval.2 hqOn) := by
-        simp only [hspec.2]
-      rw [hcongr, toWeierstrassPoint_add]
-    · simp only [↓reduceIte] at hspec ⊢
-      have hqNegOn : onCurve Vesta.b (pointNeg (⟨q.x, q.y, 0⟩ : CurvePoint VestaFp)) :=
-        onCurve_pointNeg hqOn
-      have hcongr :
-          toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero
-            (xyzzToCurvePoint (xyzzAddMixed X Y ZZ ZZZ q.x q.y true).1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y true).2.1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y true).2.2.1
-              (xyzzAddMixed X Y ZZ ZZZ q.x q.y true).2.2.2) hspec.1.2 =
-          toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero
-            (pointAdd (xyzzToCurvePoint X Y ZZ ZZZ) (pointNeg ⟨q.x, q.y, 0⟩))
-            (onCurve_pointAdd hval.2 hqNegOn) := by
-        simp only [hspec.2]
-      rw [hcongr, toWeierstrassPoint_add Pasta.three_lt_q Vesta.b_ne_zero hval.2 hqNegOn,
-        toWeierstrassPoint_neg]
-  have hqw : q.toWeierstrass hq =
-      toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero ⟨q.x, q.y, 0⟩ hqOn := by
-    unfold Affine.toWeierstrass; simp only [hqcp]
-  simp only [h1, h2, toWeierstrass_ofFp_eq X Y ZZ ZZZ hval, hqw]
+    p.toWeierstrass hp + (if isNeg then -(q.toWeierstrass hq) else q.toWeierstrass hq) :=
+  Vesta.xyzzModel.toWeierstrass_addMixed hp hq hqf isNeg
 
-theorem valid_add {p q : FlatXYZZ} (hp : p.Valid) (hq : q.Valid) : (p.add q).Valid := by
-  rcases hp with ⟨X1, Y1, ZZ1, ZZZ1, rfl, hval1⟩
-  rcases hq with ⟨X2, Y2, ZZ2, ZZZ2, rfl, hval2⟩
-  rw [add_ofFp]
-  exact ⟨_, _, _, _, rfl, (xyzzAdd_spec Pasta.three_lt_q X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 hval1 hval2).1⟩
+theorem valid_add {p q : FlatXYZZ} (hp : p.Valid) (hq : q.Valid) : (p.add q).Valid :=
+  Vesta.xyzzModel.valid_add hp hq
 
 theorem toWeierstrass_add {p q : FlatXYZZ} (hp : p.Valid) (hq : q.Valid) :
-    (p.add q).toWeierstrass (valid_add hp hq) = p.toWeierstrass hp + q.toWeierstrass hq := by
-  rcases hp with ⟨X1, Y1, ZZ1, ZZZ1, rfl, hval1⟩
-  rcases hq with ⟨X2, Y2, ZZ2, ZZZ2, rfl, hval2⟩
-  have hspec := xyzzAdd_spec Pasta.three_lt_q X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2 hval1 hval2
-  have h1 := add_ofFp X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2
-  have h2 : (ofQuad (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2)).toWeierstrass ⟨_, _, _, _, rfl, hspec.1⟩ =
-      toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero (xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1) hval1.2 +
-      toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero (xyzzToCurvePoint X2 Y2 ZZ2 ZZZ2) hval2.2 := by
-    rw [toWeierstrass_ofFp_eq _ _ _ _ hspec.1]
-    have hcongr :
-        toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero
-          (xyzzToCurvePoint (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2).1
-            (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2).2.1
-            (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2).2.2.1
-            (xyzzAdd X1 Y1 ZZ1 ZZZ1 X2 Y2 ZZ2 ZZZ2).2.2.2) hspec.1.2 =
-        toWeierstrassPoint Pasta.three_lt_q Vesta.b_ne_zero
-          (pointAdd (xyzzToCurvePoint X1 Y1 ZZ1 ZZZ1) (xyzzToCurvePoint X2 Y2 ZZ2 ZZZ2))
-          (onCurve_pointAdd hval1.2 hval2.2) := by
-      simp only [hspec.2]
-    rw [hcongr, toWeierstrassPoint_add]
-  simp only [h1, h2, toWeierstrass_ofFp_eq X1 Y1 ZZ1 ZZZ1 hval1,
-    toWeierstrass_ofFp_eq X2 Y2 ZZ2 ZZZ2 hval2]
+    (p.add q).toWeierstrass (valid_add hp hq) = p.toWeierstrass hp + q.toWeierstrass hq :=
+  Vesta.xyzzModel.toWeierstrass_add hp hq
 
 end FlatXYZZ
-
-/-! ### 6.2 `Vesta` byte-packing, `packBases`, and chunk invariants -/
 
 /-- A finite on-curve Vesta point `(x, y)` cannot have all 8 limbs equal to `0` since `0² ≠ 0³ + 5`. -/
 theorem Affine.or_limbs_ne_zero_of_isOnCurve {p : Affine}
     (hp : p.isOnCurve = true) (hf : p.isInf = false) :
     ((p.x.val.l0 ||| p.x.val.l1 ||| p.x.val.l2 ||| p.x.val.l3 |||
-      p.y.val.l0 ||| p.y.val.l1 ||| p.y.val.l2 ||| p.y.val.l3) != 0) = true := by
-  rw [bne_iff_ne]
-  intro h0
-  have h1 : ∀ a b : UInt64, (a ||| b) = 0 → a = 0 ∧ b = 0 := fun a b h => by
-    have hn : (a ||| b).toNat = 0 := by rw [h]; rfl
-    rw [UInt64.toNat_or] at hn
-    have hb := Nat.or_eq_zero_iff.mp hn
-    exact ⟨UInt64.toNat_inj.mp hb.1, UInt64.toNat_inj.mp hb.2⟩
-  have ⟨h06, hy3⟩ := h1 _ _ h0
-  have ⟨h05, hy2⟩ := h1 _ _ h06
-  have ⟨h04, hy1⟩ := h1 _ _ h05
-  have ⟨h03, hy0⟩ := h1 _ _ h04
-  have ⟨h02, hx3⟩ := h1 _ _ h03
-  have ⟨h01, hx2⟩ := h1 _ _ h02
-  have ⟨hx0, hx1⟩ := h1 _ _ h01
-  have hx : p.x = 0 := VestaFp.ext (by
-    change p.x.val = ⟨0, 0, 0, 0⟩
-    cases hv : p.x.val; rw [hv] at hx0 hx1 hx2 hx3; dsimp at hx0 hx1 hx2 hx3; subst_vars; rfl)
-  have hy : p.y = 0 := VestaFp.ext (by
-    change p.y.val = ⟨0, 0, 0, 0⟩
-    cases hv : p.y.val; rw [hv] at hy0 hy1 hy2 hy3; dsimp at hy0 hy1 hy2 hy3; subst_vars; rfl)
-  have heq := ((Affine.isOnCurve_iff p).mp hp).2 hf
-  rw [hx, hy] at heq
-  simp only [mul_zero, zero_add] at heq
-  exact Vesta.b_ne_zero heq.symm
+      p.y.val.l0 ||| p.y.val.l1 ||| p.y.val.l2 ||| p.y.val.l3) != 0) = true :=
+  Vesta.msmModel.aff_or_limbs_ne_zero_of_isOnCurve hp hf
 
-/-- Predicate asserting that `ba` encodes Vesta affine point `p` at byte offset `off` (64 bytes,
-all zeros for infinity, little-endian Montgomery `(p.x.val, p.y.val)` for finite points). -/
 def BaseEncodedAt (ba : ByteArray) (off : Nat) (p : Affine) : Prop :=
   if p.isInf then
     ByteArrayHasLimbs4LE ba off Limbs4.zero ∧ ByteArrayHasLimbs4LE ba (off + 32) Limbs4.zero
   else
     ByteArrayHasLimbs4LE ba off p.x.val ∧ ByteArrayHasLimbs4LE ba (off + 32) p.y.val
 
-/-- Predicate asserting that `baseBytes` faithfully encodes `bases[lo..hi)` (`(hi - lo) * 64` bytes). -/
 def BaseBytesMatch (bases : Array Affine) (lo hi : Nat) (baseBytes : ByteArray) : Prop :=
   baseBytes.size = (hi - lo) * 64 ∧
   ∀ i, i < hi - lo → BaseEncodedAt baseBytes (i * 64) bases[lo + i]!
 
-/-- Predicate asserting that `scalarBytes` faithfully encodes `scalars[lo..hi)` (`(hi - lo) * 32` bytes). -/
 def ScalarBytesMatch (scalars : Array PallasFp) (lo hi : Nat) (scalarBytes : ByteArray) : Prop :=
   scalarBytes.size = (hi - lo) * 32 ∧
   ∀ i, i < hi - lo → ByteArrayHasLimbs4LE scalarBytes (i * 32) scalars[lo + i]!.toLimbs4
 
-/-- Predicate asserting that `ch : PackedChunk` faithfully encodes `(bases[lo..hi), scalars[lo..hi))`. -/
 def PackedChunkMatches (bases : Array Affine) (scalars : Array PallasFp) (lo hi : Nat)
     (ch : PackedChunk) : Prop :=
   ch.len = hi - lo ∧
   BaseBytesMatch bases lo hi ch.baseBytes ∧
   ScalarBytesMatch scalars lo hi ch.scalarBytes
 
-/-- Predicate asserting that `ch : ScalarChunk` faithfully encodes `scalars[lo..hi)` starting at `lo`. -/
 def ScalarChunkMatches (scalars : Array PallasFp) (lo hi : Nat) (ch : ScalarChunk) : Prop :=
   ch.baseStart = lo ∧ ch.len = hi - lo ∧ ScalarBytesMatch scalars lo hi ch.scalarBytes
 
-private theorem baseEncodedAt_pushLimbs4LE_old {ba : ByteArray} {off : Nat} {p : Affine}
-    (h : BaseEncodedAt ba off p) (v : Limbs4) :
-    BaseEncodedAt (pushLimbs4LE ba v) off p := by
-  unfold BaseEncodedAt at h ⊢
-  cases hp : p.isInf <;> simp only [hp, ↓reduceIte, Bool.false_eq_true] at h ⊢
-  · exact ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old h.1 v,
-      byteArrayHasLimbs4LE_pushLimbs4LE_old h.2 v⟩
-  · exact ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old h.1 v,
-      byteArrayHasLimbs4LE_pushLimbs4LE_old h.2 v⟩
-
-private theorem baseEncodedAt_push_pair (ba : ByteArray) (p : Affine) :
-    BaseEncodedAt
-      (if p.isInf then pushLimbs4LE (pushLimbs4LE ba Limbs4.zero) Limbs4.zero
-       else pushLimbs4LE (pushLimbs4LE ba p.x.val) p.y.val)
-      ba.size p := by
-  unfold BaseEncodedAt
-  cases hinf : p.isInf
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    refine ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old (byteArrayHasLimbs4LE_pushLimbs4LE_self ba p.x.val) p.y.val, ?_⟩
-    simpa [pushLimbs4LE_size] using byteArrayHasLimbs4LE_pushLimbs4LE_self (pushLimbs4LE ba p.x.val) p.y.val
-  · simp only [↓reduceIte]
-    refine ⟨byteArrayHasLimbs4LE_pushLimbs4LE_old (byteArrayHasLimbs4LE_pushLimbs4LE_self ba Limbs4.zero) Limbs4.zero, ?_⟩
-    simpa [pushLimbs4LE_size] using byteArrayHasLimbs4LE_pushLimbs4LE_self (pushLimbs4LE ba Limbs4.zero) Limbs4.zero
-
 theorem packChunk_spec (bases : Array Affine) (scalars : Array PallasFp) (lo hi : Nat) :
-    PackedChunkMatches bases scalars lo hi (packChunk bases scalars lo hi) := by
-  unfold packChunk
-  let step : Nat → ByteArray × ByteArray → ByteArray × ByteArray := fun idx st =>
-    let p := bases[idx]!
-    let bBa :=
-      if p.isInf then pushLimbs4LE (pushLimbs4LE st.1 Limbs4.zero) Limbs4.zero
-      else pushLimbs4LE (pushLimbs4LE st.1 p.x.val) p.y.val
-    let sBa := pushLimbs4LE st.2 scalars[idx]!.toLimbs4
-    (bBa, sBa)
-  have hloop :
-      (Id.run do
-        let len := hi - lo
-        let mut bBa := ByteArray.emptyWithCapacity (len * 64)
-        let mut sBa := ByteArray.emptyWithCapacity (len * 32)
-        for idx in [lo:hi] do
-          let p := bases[idx]!
-          if p.isInf then
-            bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
-          else
-            bBa := pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
-          sBa := pushLimbs4LE sBa scalars[idx]!.toLimbs4
-        return (⟨bBa, sBa, len⟩ : PackedChunk)) =
-      let r := (List.range' lo (hi - lo)).foldl (fun st idx => step idx st)
-        (ByteArray.emptyWithCapacity ((hi - lo) * 64), ByteArray.emptyWithCapacity ((hi - lo) * 32))
-      ⟨r.1, r.2, hi - lo⟩ := by
-    dsimp only
-    rw [← forIn_range_lo_hi_yield]
-    refine congrArg (fun p : ByteArray × ByteArray => (⟨p.1, p.2, hi - lo⟩ : PackedChunk)) ?_
-    change forIn (m := Id) [lo:hi] _ _ = _
-    congr 1; funext idx st; dsimp only [step]; split_ifs <;> rfl
-  rw [hloop]
-  have hinv := foldl_range'_inv lo (hi - lo)
-    (ByteArray.emptyWithCapacity ((hi - lo) * 64), ByteArray.emptyWithCapacity ((hi - lo) * 32))
-    step
-    (fun k st =>
-      st.1.size = k * 64 ∧
-      (∀ i, i < k → BaseEncodedAt st.1 (i * 64) bases[lo + i]!) ∧
-      st.2.size = k * 32 ∧
-      (∀ i, i < k → ByteArrayHasLimbs4LE st.2 (i * 32) scalars[lo + i]!.toLimbs4))
-    ⟨rfl, fun i hi => by omega,
-     rfl, fun i hi => by omega⟩
-    (by
-      intro k st _ ⟨hbsz, hbget, hssz, hsget⟩
-      dsimp only [step]
-      refine ⟨?_, ?_, ?_, ?_⟩
-      · split_ifs <;> simp only [pushLimbs4LE_size, hbsz] <;> omega
-      · intro i hi'
-        by_cases hlt : i < k
-        · split_ifs
-          · exact baseEncodedAt_pushLimbs4LE_old (baseEncodedAt_pushLimbs4LE_old (hbget i hlt) _) _
-          · exact baseEncodedAt_pushLimbs4LE_old (baseEncodedAt_pushLimbs4LE_old (hbget i hlt) _) _
-        · have hik : i = k := by omega
-          subst i
-          simpa [hbsz] using baseEncodedAt_push_pair st.1 bases[lo + k]!
-      · rw [pushLimbs4LE_size, hssz]; omega
-      · intro i hi'
-        by_cases hlt : i < k
-        · exact byteArrayHasLimbs4LE_pushLimbs4LE_old (hsget i hlt) _
-        · have hik : i = k := by omega
-          subst i
-          simpa [hssz] using byteArrayHasLimbs4LE_pushLimbs4LE_self st.2 scalars[lo + k]!.toLimbs4)
-  obtain ⟨hbsz, hbget, hssz, hsget⟩ := hinv
-  exact ⟨rfl, ⟨hbsz, hbget⟩, ⟨hssz, hsget⟩⟩
+    PackedChunkMatches bases scalars lo hi (packChunk bases scalars lo hi) :=
+  Vesta.msmModel.packChunk_spec bases scalars lo hi
 
-/-- `packBases` faithfully packs all `bases` into `64 * bases.size` bytes. -/
 theorem packBases_spec (bases : Array Affine) :
-    BaseBytesMatch bases 0 bases.size (packBases bases) := by
-  unfold packBases
-  let step : Affine → ByteArray → ByteArray := fun p bBa =>
-    if p.isInf then pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
-    else pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
-  have hloop :
-      (Id.run do
-        let n := bases.size
-        let mut bBa := ByteArray.emptyWithCapacity (n * 64)
-        for p in bases do
-          if p.isInf then
-            bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
-          else
-            bBa := pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
-        return bBa) =
-      (List.range bases.size).foldl (fun bBa i => step bases[i]! bBa)
-        (ByteArray.emptyWithCapacity (bases.size * 64)) := by
-    have h1 :
-        (Id.run do
-          let n := bases.size
-          let mut bBa := ByteArray.emptyWithCapacity (n * 64)
-          for p in bases do
-            if p.isInf then
-              bBa := pushLimbs4LE (pushLimbs4LE bBa Limbs4.zero) Limbs4.zero
-            else
-              bBa := pushLimbs4LE (pushLimbs4LE bBa p.x.val) p.y.val
-          return bBa) =
-        bases.toList.foldl (fun bBa p => step p bBa)
-          (ByteArray.emptyWithCapacity (bases.size * 64)) := by
-      rw [← forIn_array_yield]
-      change forIn (m := Id) bases _ _ = _
-      congr 1; funext p bBa; dsimp only [step]; split_ifs <;> rfl
-    rw [h1]
-    have hlist : bases.toList = (List.range bases.size).map (fun i => bases[i]!) := by
-      apply List.ext_getElem
-      · simp
-      · intro i h1 h2
-        simp only [List.getElem_map, List.getElem_range]
-        rw [getElem!_pos bases i (by simpa using h1)]
-        rfl
-    rw [hlist, List.foldl_map]
-  rw [hloop]
-  have hinv := foldl_range_inv bases.size (ByteArray.emptyWithCapacity (bases.size * 64))
-    (fun i bBa => step bases[i]! bBa)
-    (fun k bBa =>
-      bBa.size = k * 64 ∧ ∀ i, i < k → BaseEncodedAt bBa (i * 64) bases[i]!)
-    ⟨rfl, fun i hi => by omega⟩
-    (by
-      intro k bBa _ ⟨hsz, hget⟩
-      dsimp only [step]
-      refine ⟨?_, ?_⟩
-      · split_ifs <;> simp only [pushLimbs4LE_size, hsz] <;> omega
-      · intro i hi
-        by_cases hlt : i < k
-        · split_ifs
-          · exact baseEncodedAt_pushLimbs4LE_old (baseEncodedAt_pushLimbs4LE_old (hget i hlt) _) _
-          · exact baseEncodedAt_pushLimbs4LE_old (baseEncodedAt_pushLimbs4LE_old (hget i hlt) _) _
-        · have hik : i = k := by omega
-          subst i
-          simpa [hsz] using baseEncodedAt_push_pair bBa bases[k]!)
-  simpa [BaseBytesMatch] using hinv
+    BaseBytesMatch bases 0 bases.size (packBases bases) :=
+  Vesta.msmModel.packBases_spec bases
 
-theorem packBases_size (bases : Array Affine) : (packBases bases).size = bases.size * 64 := by
-  simpa using (packBases_spec bases).1
+theorem packBases_size (bases : Array Affine) : (packBases bases).size = bases.size * 64 :=
+  Vesta.msmModel.packBases_size bases
 
 theorem packScalarsChunk_spec (scalars : Array PallasFp) (lo hi : Nat) :
-    ScalarChunkMatches scalars lo hi (packScalarsChunk scalars lo hi) := by
-  unfold packScalarsChunk
-  let step : Nat → ByteArray → ByteArray := fun idx sBa =>
-    pushLimbs4LE sBa scalars[idx]!.toLimbs4
-  have hloop :
-      (Id.run do
-        let len := hi - lo
-        let mut sBa := ByteArray.emptyWithCapacity (len * 32)
-        for idx in [lo:hi] do
-          sBa := pushLimbs4LE sBa scalars[idx]!.toLimbs4
-        return (⟨sBa, lo, len⟩ : ScalarChunk)) =
-      ⟨(List.range' lo (hi - lo)).foldl (fun sBa idx => step idx sBa)
-        (ByteArray.emptyWithCapacity ((hi - lo) * 32)), lo, hi - lo⟩ := by
-    rw [← forIn_range_lo_hi_yield]
-    rfl
-  rw [hloop]
-  have hinv := foldl_range'_inv lo (hi - lo) (ByteArray.emptyWithCapacity ((hi - lo) * 32)) step
-    (fun k sBa =>
-      sBa.size = k * 32 ∧ ∀ i, i < k → ByteArrayHasLimbs4LE sBa (i * 32) scalars[lo + i]!.toLimbs4)
-    ⟨rfl, fun i hi => by omega⟩
-    (by
-      intro k sBa _ ⟨hsz, hget⟩
-      dsimp only [step]
-      refine ⟨by rw [pushLimbs4LE_size, hsz]; omega, ?_⟩
-      intro i hi'
-      by_cases hlt : i < k
-      · exact byteArrayHasLimbs4LE_pushLimbs4LE_old (hget i hlt) _
-      · have hik : i = k := by omega
-        subst i
-        simpa [hsz] using byteArrayHasLimbs4LE_pushLimbs4LE_self sBa scalars[lo + k]!.toLimbs4)
-  exact ⟨rfl, rfl, hinv⟩
+    ScalarChunkMatches scalars lo hi (packScalarsChunk scalars lo hi) :=
+  Vesta.msmModel.packScalarsChunk_spec scalars lo hi
 
 theorem packChunksPar_spec (bases : Array Affine) (scalars : Array PallasFp)
     (n numChunks : Nat) (hn0 : 0 < n) (hnc : 1 ≤ numChunks) :
@@ -5416,8 +5363,7 @@ theorem packChunksPar_spec (bases : Array Affine) (scalars : Array PallasFp)
       bounds chunks.size = n ∧
       ∀ t (ht : t < chunks.size),
         bounds t < bounds (t + 1) ∧ PackedChunkMatches bases scalars (bounds t) (bounds (t + 1)) chunks[t] :=
-  packPar_partition_spec (packChunk bases scalars) (PackedChunkMatches bases scalars) n numChunks hnc
-    (fun lo hi _ _ => packChunk_spec bases scalars lo hi) hn0
+  Vesta.msmModel.packChunksPar_spec bases scalars n numChunks hn0 hnc
 
 theorem packScalarsPar_spec (scalars : Array PallasFp)
     (n numChunks : Nat) (hn0 : 0 < n) (hnc : 1 ≤ numChunks) :
@@ -5427,145 +5373,8 @@ theorem packScalarsPar_spec (scalars : Array PallasFp)
       bounds chunks.size = n ∧
       ∀ t (ht : t < chunks.size),
         bounds t < bounds (t + 1) ∧ ScalarChunkMatches scalars (bounds t) (bounds (t + 1)) chunks[t] :=
-  packPar_partition_spec (packScalarsChunk scalars) (ScalarChunkMatches scalars) n numChunks hnc
-    (fun lo hi _ _ => packScalarsChunk_spec scalars lo hi) hn0
+  Vesta.msmModel.packScalarsPar_spec scalars n numChunks hn0 hnc
 
-/-! ### 6.3 `Vesta` bucket accumulation, window reduction, and Horner folding -/
-
-private theorem pallasFp_toLimbs4_toNat_lt (s : PallasFp) : s.toLimbs4.toNat < 2 ^ 255 := by
-  have h1 : s.toLimbs4.toNat = s.toNat := rfl
-  have h2 : s.toNat < Pasta.p := PallasFp.toNat_lt s
-  have h3 : Pasta.p < 2 ^ 255 := by decide
-  omega
-
-/-- Helper evaluating one signed-digit bucket update for a single point `(p, s)`. -/
-private theorem bucket_point_step_spec
-    (buckets : Array FlatXYZZ) (c w : Nat) (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
-    (hsz : buckets.size = 1 <<< (c - 1))
-    (hb_inv : ∀ j (hj : j < 1 <<< (c - 1)), (buckets[j]'(hsz ▸ hj)).Valid)
-    (p : Affine) (hp : p.isOnCurve = true) (s : PallasFp) :
-    let raw := extractWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c w
-    let half : UInt64 := 1 <<< (c - 1).toUInt64
-    let full : UInt64 := 1 <<< c.toUInt64
-    let carry := carryIntoWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c half w
-    let val := raw + carry
-    let isNeg : Bool := decide (val > half)
-    let mag := if isNeg then full - val else val
-    let bkts' : Array FlatXYZZ :=
-      if mag != 0 then
-        let qx := if p.isInf then Limbs4.zero else p.x.val
-        let qy := if p.isInf then Limbs4.zero else p.y.val
-        if (qx.l0 ||| qx.l1 ||| qx.l2 ||| qx.l3 ||| qy.l0 ||| qy.l1 ||| qy.l2 ||| qy.l3) != 0 then
-          let idx := (mag - 1).toNat
-          buckets.modify idx fun cur =>
-            cur.addMixed qx.l0 qx.l1 qx.l2 qx.l3 qy.l0 qy.l1 qy.l2 qy.l3 isNeg
-        else buckets
-      else buckets
-    ∃ (hsz' : bkts'.size = 1 <<< (c - 1))
-      (hb_inv' : ∀ j (hj : j < 1 <<< (c - 1)), (bkts'[j]'(hsz' ▸ hj)).Valid),
-      ∀ j (hj : j < 1 <<< (c - 1)),
-        (bkts'[j]'(hsz' ▸ hj)).toWeierstrass (hb_inv' j hj) =
-          (buckets[j]'(hsz ▸ hj)).toWeierstrass (hb_inv j hj) +
-            if (signedWindowDigit s.toLimbs4 c w).2 = j + 1 then
-              if (signedWindowDigit s.toLimbs4 c w).1 then -(p.toWeierstrass hp) else p.toWeierstrass hp
-            else 0 := by
-  dsimp only
-  set sL := s.toLimbs4
-  set raw := extractWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c w
-  set half : UInt64 := 1 <<< (c - 1).toUInt64
-  set full : UInt64 := 1 <<< c.toUInt64
-  set carry := carryIntoWindow4 sL.l0 sL.l1 sL.l2 sL.l3 c half w
-  set val := raw + carry
-  set isNeg : Bool := decide (val > half)
-  set mag : UInt64 := if isNeg then full - val else val
-  have hdig : signedWindowDigit sL c w = (isNeg, mag.toNat) := by
-    unfold signedWindowDigit
-    change (if val ≤ half then (false, val.toNat) else (true, (full - val).toNat)) = (isNeg, mag.toNat)
-    by_cases hle : val ≤ half
-    · have hgt : ¬(val > half) := fun h =>
-        not_lt_of_ge (UInt64.le_iff_toNat_le.mp hle) (UInt64.lt_iff_toNat_lt.mp h)
-      have hisNeg : isNeg = false := decide_eq_false hgt
-      simp only [hle, ↓reduceIte, mag, hisNeg, Bool.false_eq_true]
-    · have hgt : val > half := by
-        apply UInt64.lt_iff_toNat_lt.mpr
-        have hnot : ¬(val.toNat ≤ half.toNat) := fun h => hle (UInt64.le_iff_toNat_le.mpr h)
-        omega
-      have hisNeg : isNeg = true := decide_eq_true hgt
-      simp only [hle, ↓reduceIte, mag, hisNeg]
-  have hspec := signedWindowDigit_spec sL c w hc2 hc63
-  rw [hdig] at hspec
-  dsimp only at hspec
-  have hnb : 1 <<< (c - 1) = 2 ^ (c - 1) := by rw [Nat.shiftLeft_eq, Nat.one_mul]
-  by_cases hmag0 : mag = 0
-  · have hb : (mag != 0) = false := by simp [hmag0]
-    simp only [hb, Bool.false_eq_true, ↓reduceIte]
-    refine ⟨hsz, hb_inv, ?_⟩
-    intro j hj
-    rw [hdig]
-    have hm0 : mag.toNat = 0 := by rw [hmag0]; rfl
-    have hne : mag.toNat ≠ j + 1 := by omega
-    simp [hne]
-  · have hb : (mag != 0) = true := bne_iff_ne.mpr hmag0
-    have hmag_pos : 0 < mag.toNat := by
-      by_contra h0
-      have h0' : mag.toNat = 0 := by omega
-      exact hmag0 (UInt64.toNat_inj.mp h0')
-    have hsub1 : (mag - 1).toNat = mag.toNat - 1 := by
-      have hle1 : (1 : UInt64) ≤ mag := UInt64.le_iff_toNat_le.mpr hmag_pos
-      rw [UInt64.toNat_sub_of_le _ _ hle1]; rfl
-    have hidx_lt : (mag - 1).toNat < 1 <<< (c - 1) := by rw [hsub1, hnb]; omega
-    cases hpInf : p.isInf
-    · -- finite on-curve point
-      have hor := Affine.or_limbs_ne_zero_of_isOnCurve hp hpInf
-      simp only [hb, Bool.false_eq_true, ↓reduceIte, hor]
-      have hsz' : (buckets.modify (mag - 1).toNat fun cur =>
-          cur.addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-            p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg).size = 1 <<< (c - 1) := by
-        rw [Array.size_modify, hsz]
-      have hb_inv' : ∀ j (hj : j < 1 <<< (c - 1)),
-          ((buckets.modify (mag - 1).toNat fun cur =>
-            cur.addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-              p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg)[j]'(hsz' ▸ hj)).Valid := by
-        intro j hj
-        rw [Array.getElem_modify]
-        split_ifs
-        · exact FlatXYZZ.valid_addMixed (hb_inv j hj) hp hpInf isNeg
-        · exact hb_inv j hj
-      refine ⟨hsz', hb_inv', ?_⟩
-      intro j hj
-      rw [hdig]
-      dsimp only
-      by_cases hjeq : (mag - 1).toNat = j
-      · have hmag_eq : mag.toNat = j + 1 := by omega
-        have heq_get :
-            (buckets.modify (mag - 1).toNat fun cur =>
-              cur.addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-                p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg)[j]'(hsz' ▸ hj) =
-            (buckets[j]'(hsz ▸ hj)).addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-              p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg := by
-          rw [Array.getElem_modify]; simp [hjeq]
-        simp only [heq_get, hmag_eq, ↓reduceIte]
-        exact FlatXYZZ.toWeierstrass_addMixed (hb_inv j hj) hp hpInf isNeg
-      · have hmag_ne : mag.toNat ≠ j + 1 := by omega
-        have heq_get :
-            (buckets.modify (mag - 1).toNat fun cur =>
-              cur.addMixed p.x.val.l0 p.x.val.l1 p.x.val.l2 p.x.val.l3
-                p.y.val.l0 p.y.val.l1 p.y.val.l2 p.y.val.l3 isNeg)[j]'(hsz' ▸ hj) =
-            buckets[j]'(hsz ▸ hj) := by
-          rw [Array.getElem_modify]; simp [hjeq]
-        simp only [heq_get, hmag_ne, ↓reduceIte, add_zero]
-    · -- infinity point (encoded as all zeros)
-      have hor0 : ((Limbs4.zero.l0 ||| Limbs4.zero.l1 ||| Limbs4.zero.l2 ||| Limbs4.zero.l3 |||
-          Limbs4.zero.l0 ||| Limbs4.zero.l1 ||| Limbs4.zero.l2 ||| Limbs4.zero.l3) != 0) = false := by
-        decide
-      simp only [hb, ↓reduceIte, hor0, Bool.false_eq_true]
-      refine ⟨hsz, hb_inv, ?_⟩
-      intro j hj
-      have hpEq : p = Affine.inf := ((Affine.isOnCurve_iff_onCurve p).mp hp).1 hpInf
-      have hp0 : p.toWeierstrass hp = 0 := by subst hpEq; exact Affine.toWeierstrass_inf
-      simp [hp0]
-
-/-- Exact bucket accumulation invariant for `accumChunkVesta`. -/
 theorem accumChunkVesta_spec
     (buckets : Array FlatXYZZ) (bases : Array Affine) (scalars : Array PallasFp)
     (lo hi c w : Nat) (chunk : PackedChunk)
@@ -5598,145 +5407,10 @@ theorem accumChunkVesta_spec
                     -(bases[i].toWeierstrass (hb_on i hi'))
                   else bases[i].toWeierstrass (hb_on i hi')
                 else 0
-              else 0 := by
-  dsimp only
-  obtain ⟨hlen, ⟨hbsz, hbget⟩, ⟨hssz, hsget⟩⟩ := hch
-  set len := hi - lo
-  have hBound : chunk.len * 64 ≤ chunk.baseBytes.size ∧
-      chunk.len * 32 ≤ chunk.scalarBytes.size ∧ chunk.len * 64 < USize.size := by
-    rw [hlen, hbsz, hssz]; exact ⟨Nat.le_refl _, Nat.le_refl _, hUS⟩
-  let half : UInt64 := 1 <<< (c - 1).toUInt64
-  let full : UInt64 := 1 <<< c.toUInt64
-  let step : Nat → Array FlatXYZZ → Array FlatXYZZ := fun i bkts =>
-    let s := scalars[lo + i]!
-    let p := bases[lo + i]!
-    let raw := extractWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c w
-    let carry := carryIntoWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c half w
-    let val := raw + carry
-    let isNeg : Bool := decide (val > half)
-    let mag := if isNeg then full - val else val
-    if mag != 0 then
-      let qx := if p.isInf then Limbs4.zero else p.x.val
-      let qy := if p.isInf then Limbs4.zero else p.y.val
-      if (qx.l0 ||| qx.l1 ||| qx.l2 ||| qx.l3 ||| qy.l0 ||| qy.l1 ||| qy.l2 ||| qy.l3) != 0 then
-        let idx := (mag - 1).toNat
-        bkts.modify idx fun cur =>
-          cur.addMixed qx.l0 qx.l1 qx.l2 qx.l3 qy.l0 qy.l1 qy.l2 qy.l3 isNeg
-      else bkts
-    else bkts
-  have hloop :
-      accumChunkVesta buckets chunk c w (w * c / 64) (w * c % 64).toUInt64
-        (decide (w * c % 64 + c > 64)) (64 - w * c % 64).toUInt64
-        ((1 <<< c.toUInt64) - 1) half full =
-      (List.range len).foldl (fun bkts i => step i bkts) buckets := by
-    unfold accumChunkVesta
-    rw [dite_eq_left_of_eq_true (eq_true hBound)]
-    simp only [Id.run]
-    rw [← hlen]
-    refine forIn'_range_yield_eq chunk.len buckets _ step ?_
-    intro i hiMem bkts
-    have hiLt : i < len := hlen ▸ hiMem.2.1
-    have hsHas := hsget i hiLt
-    have hbHas := hbget i hiLt
-    have hsUS : i * 32 + 32 < USize.size := by omega
-    have hbUS : i * 64 + 64 < USize.size := by omega
-    have hsOff : (USize.ofNat (i * 32)).toNat = i * 32 := USize.toNat_ofNat_of_lt (by omega)
-    have hsOff8 : (USize.ofNat (i * 32) + 8).toNat = i * 32 + 8 := usize_ofNat_add_toNat (i * 32) 8 (by omega)
-    have hsOff16 : (USize.ofNat (i * 32) + 16).toNat = i * 32 + 16 := usize_ofNat_add_toNat (i * 32) 16 (by omega)
-    have hsOff24 : (USize.ofNat (i * 32) + 24).toNat = i * 32 + 24 := usize_ofNat_add_toNat (i * 32) 24 (by omega)
-    have hs0 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32)) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l0 := ugetU64LE_eq_of_has _ _ (by rw [hsOff]; exact hsHas.1)
-    have hs1 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 8) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l1 := ugetU64LE_eq_of_has _ _ (by rw [hsOff8]; exact hsHas.2.1)
-    have hs2 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 16) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l2 := ugetU64LE_eq_of_has _ _ (by rw [hsOff16]; exact hsHas.2.2.1)
-    have hs3 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 24) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l3 := ugetU64LE_eq_of_has _ _ (by rw [hsOff24]; exact hsHas.2.2.2)
-    have hraw := extractWindowPre_eq_extractWindow4
-      scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-      scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c w (by omega) hc63
-    have hbOff : (USize.ofNat (i * 64)).toNat = i * 64 := USize.toNat_ofNat_of_lt (by omega)
-    have hbOff8 : (USize.ofNat (i * 64) + 8).toNat = i * 64 + 8 := usize_ofNat_add_toNat (i * 64) 8 (by omega)
-    have hbOff16 : (USize.ofNat (i * 64) + 16).toNat = i * 64 + 16 := usize_ofNat_add_toNat (i * 64) 16 (by omega)
-    have hbOff24 : (USize.ofNat (i * 64) + 24).toNat = i * 64 + 24 := usize_ofNat_add_toNat (i * 64) 24 (by omega)
-    have hbOff32 : (USize.ofNat (i * 64) + 32).toNat = i * 64 + 32 := usize_ofNat_add_toNat (i * 64) 32 (by omega)
-    have hbOff40 : (USize.ofNat (i * 64) + 40).toNat = i * 64 + 40 := usize_ofNat_add_toNat (i * 64) 40 (by omega)
-    have hbOff48 : (USize.ofNat (i * 64) + 48).toNat = i * 64 + 48 := usize_ofNat_add_toNat (i * 64) 48 (by omega)
-    have hbOff56 : (USize.ofNat (i * 64) + 56).toNat = i * 64 + 56 := usize_ofNat_add_toNat (i * 64) 56 (by omega)
-    set qx := if bases[lo + i]!.isInf then Limbs4.zero else bases[lo + i]!.x.val
-    set qy := if bases[lo + i]!.isInf then Limbs4.zero else bases[lo + i]!.y.val
-    have hqxHas : ByteArrayHasLimbs4LE chunk.baseBytes (i * 64) qx := by
-      unfold BaseEncodedAt at hbHas; dsimp only [qx]; split_ifs at hbHas ⊢ <;> exact hbHas.1
-    have hqyHas : ByteArrayHasLimbs4LE chunk.baseBytes (i * 64 + 32) qy := by
-      unfold BaseEncodedAt at hbHas; dsimp only [qy]; split_ifs at hbHas ⊢ <;> exact hbHas.2
-    have hbx0 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64)) (by omega) (by omega) = qx.l0 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff]; exact hqxHas.1)
-    have hbx1 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 8) (by omega) (by omega) = qx.l1 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff8]; exact hqxHas.2.1)
-    have hbx2 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 16) (by omega) (by omega) = qx.l2 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff16]; exact hqxHas.2.2.1)
-    have hbx3 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 24) (by omega) (by omega) = qx.l3 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff24]; exact hqxHas.2.2.2)
-    have hby0 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 32) (by omega) (by omega) = qy.l0 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff32]; exact hqyHas.1)
-    have hby1 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 40) (by omega) (by omega) = qy.l1 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff40, show i * 64 + 40 = i * 64 + 32 + 8 by omega]; exact hqyHas.2.1)
-    have hby2 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 48) (by omega) (by omega) = qy.l2 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff48, show i * 64 + 48 = i * 64 + 32 + 16 by omega]; exact hqyHas.2.2.1)
-    have hby3 : ugetU64LE chunk.baseBytes (USize.ofNat (i * 64) + 56) (by omega) (by omega) = qy.l3 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff56, show i * 64 + 56 = i * 64 + 32 + 24 by omega]; exact hqyHas.2.2.2)
-    dsimp only [step]
-    simp only [hs0, hs1, hs2, hs3, hraw, hbx0, hbx1, hbx2, hbx3, hby0, hby1, hby2, hby3,
-      pure_yield_ite]
-    by_cases hgt :
-      extractWindow4 scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-        scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c w +
-      carryIntoWindow4 scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-        scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c half w > half <;>
-      (simp only [hgt, ↓reduceIte, decide_true, decide_false, Bool.false_eq_true]; rfl)
-  rw [hloop]
-  have hinv := foldl_range_inv len buckets step
-    (fun k bkts =>
-      ∃ (hszk : bkts.size = 1 <<< (c - 1))
-        (hinvk : ∀ j (hj : j < 1 <<< (c - 1)), (bkts[j]'(hszk ▸ hj)).Valid),
-        ∀ j (hj : j < 1 <<< (c - 1)),
-          (bkts[j]'(hszk ▸ hj)).toWeierstrass (hinvk j hj) =
-            (buckets[j]'(hsz ▸ hj)).toWeierstrass (hb_inv j hj) +
-              ∑ i ∈ Finset.Ico lo (lo + k),
-                if hi' : i < bases.size then
-                  if (signedWindowDigit scalars[i]!.toLimbs4 c w).2 = j + 1 then
-                    if (signedWindowDigit scalars[i]!.toLimbs4 c w).1 then
-                      -(bases[i].toWeierstrass (hb_on i hi'))
-                    else bases[i].toWeierstrass (hb_on i hi')
-                  else 0
-                else 0)
-    ⟨hsz, hb_inv, fun j hj => by simp⟩
-    (by
-      intro k bkts hk ⟨hszk, hinvk, hvalk⟩
-      have hidx_b : lo + k < bases.size := by omega
-      have hp_eq : bases[lo + k]! = bases[lo + k] := getElem!_pos bases (lo + k) hidx_b
-      have hp_on : bases[lo + k]!.isOnCurve = true := by rw [hp_eq]; exact hb_on (lo + k) hidx_b
-      obtain ⟨hsz', hinv', hval'⟩ := bucket_point_step_spec bkts c w hc2 hc63 hszk hinvk
-        bases[lo + k]! hp_on scalars[lo + k]!
-      refine ⟨hsz', hinv', ?_⟩
-      intro j hj
-      rw [hval' j hj, hvalk j hj, add_assoc]
-      congr 1
-      have hIco : Finset.Ico lo (lo + (k + 1)) = insert (lo + k) (Finset.Ico lo (lo + k)) := by
-        ext x; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
-      have hnotmem : lo + k ∉ Finset.Ico lo (lo + k) := by simp
-      rw [hIco, Finset.sum_insert hnotmem, add_comm]
-      congr 1
-      simp only [hidx_b, ↓reduceDIte]
-      have hpw : bases[lo + k]!.toWeierstrass hp_on = bases[lo + k].toWeierstrass (hb_on (lo + k) hidx_b) := by
-        congr 1
-      simp only [hpw])
-  obtain ⟨hsz', hinv', hval'⟩ := hinv
-  have hlo_len : lo + len = hi := by omega
-  rw [hlo_len] at hval'
-  exact ⟨hsz', hinv', hval'⟩
+              else 0 :=
+  Vesta.msmModel.accumChunk_spec buckets bases scalars lo hi c w chunk hc2 hc63
+    hlo_hi hhi_b _hhi_s hUS hb_on hch hsz hb_inv
 
-/-- Exact bucket accumulation invariant for `accumPrepackedChunkVesta`. -/
 theorem accumPrepackedChunkVesta_spec
     (buckets : Array FlatXYZZ) (baseBytes : ByteArray)
     (bases : Array Affine) (scalars : Array PallasFp)
@@ -5771,157 +5445,10 @@ theorem accumPrepackedChunkVesta_spec
                     -(bases[i].toWeierstrass (hb_on i hi'))
                   else bases[i].toWeierstrass (hb_on i hi')
                 else 0
-              else 0 := by
-  dsimp only
-  obtain ⟨hbsz, hbget⟩ := hbase
-  obtain ⟨hstart, hlen, ⟨hssz, hsget⟩⟩ := hch
-  set len := hi - lo
-  have hBound : (chunk.baseStart + chunk.len) * 64 ≤ baseBytes.size ∧
-      chunk.len * 32 ≤ chunk.scalarBytes.size ∧ (chunk.baseStart + chunk.len) * 64 < USize.size := by
-    rw [hstart, hlen, hbsz, hssz, show lo + (hi - lo) = hi by omega]
-    exact ⟨Nat.mul_le_mul_right 64 hhi_b, Nat.le_refl _, hUS⟩
-  let half : UInt64 := 1 <<< (c - 1).toUInt64
-  let full : UInt64 := 1 <<< c.toUInt64
-  let step : Nat → Array FlatXYZZ → Array FlatXYZZ := fun i bkts =>
-    let s := scalars[lo + i]!
-    let p := bases[lo + i]!
-    let raw := extractWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c w
-    let carry := carryIntoWindow4 s.toLimbs4.l0 s.toLimbs4.l1 s.toLimbs4.l2 s.toLimbs4.l3 c half w
-    let val := raw + carry
-    let isNeg : Bool := decide (val > half)
-    let mag := if isNeg then full - val else val
-    if mag != 0 then
-      let qx := if p.isInf then Limbs4.zero else p.x.val
-      let qy := if p.isInf then Limbs4.zero else p.y.val
-      if (qx.l0 ||| qx.l1 ||| qx.l2 ||| qx.l3 ||| qy.l0 ||| qy.l1 ||| qy.l2 ||| qy.l3) != 0 then
-        let idx := (mag - 1).toNat
-        bkts.modify idx fun cur =>
-          cur.addMixed qx.l0 qx.l1 qx.l2 qx.l3 qy.l0 qy.l1 qy.l2 qy.l3 isNeg
-      else bkts
-    else bkts
-  have hloop :
-      accumPrepackedChunkVesta buckets baseBytes chunk c w (w * c / 64) (w * c % 64).toUInt64
-        (decide (w * c % 64 + c > 64)) (64 - w * c % 64).toUInt64
-        ((1 <<< c.toUInt64) - 1) half full =
-      (List.range len).foldl (fun bkts i => step i bkts) buckets := by
-    unfold accumPrepackedChunkVesta
-    rw [dite_eq_left_of_eq_true (eq_true hBound)]
-    simp only [Id.run]
-    rw [← hlen]
-    refine forIn'_range_yield_eq chunk.len buckets _ step ?_
-    intro i hiMem bkts
-    have hiLt : i < len := hlen ▸ hiMem.2.1
-    have hsHas := hsget i hiLt
-    have hbHas : BaseEncodedAt baseBytes ((lo + i) * 64) bases[lo + i]! := by
-      simpa using hbget (lo + i) (by omega)
-    have hlo_i_eq : chunk.baseStart + i = lo + i := by rw [hstart]
-    have hsUS : i * 32 + 32 < USize.size := by omega
-    have hbUS : (chunk.baseStart + i) * 64 + 64 < USize.size := by rw [hlo_i_eq]; omega
-    have hsOff : (USize.ofNat (i * 32)).toNat = i * 32 := USize.toNat_ofNat_of_lt (by omega)
-    have hsOff8 : (USize.ofNat (i * 32) + 8).toNat = i * 32 + 8 := usize_ofNat_add_toNat (i * 32) 8 (by omega)
-    have hsOff16 : (USize.ofNat (i * 32) + 16).toNat = i * 32 + 16 := usize_ofNat_add_toNat (i * 32) 16 (by omega)
-    have hsOff24 : (USize.ofNat (i * 32) + 24).toNat = i * 32 + 24 := usize_ofNat_add_toNat (i * 32) 24 (by omega)
-    have hs0 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32)) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l0 := ugetU64LE_eq_of_has _ _ (by rw [hsOff]; exact hsHas.1)
-    have hs1 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 8) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l1 := ugetU64LE_eq_of_has _ _ (by rw [hsOff8]; exact hsHas.2.1)
-    have hs2 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 16) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l2 := ugetU64LE_eq_of_has _ _ (by rw [hsOff16]; exact hsHas.2.2.1)
-    have hs3 : ugetU64LE chunk.scalarBytes (USize.ofNat (i * 32) + 24) (by omega) (by omega) =
-        scalars[lo + i]!.toLimbs4.l3 := ugetU64LE_eq_of_has _ _ (by rw [hsOff24]; exact hsHas.2.2.2)
-    have hraw := extractWindowPre_eq_extractWindow4
-      scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-      scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c w (by omega) hc63
-    have hbOff : (USize.ofNat ((chunk.baseStart + i) * 64)).toNat = (lo + i) * 64 := by
-      rw [hlo_i_eq]; exact USize.toNat_ofNat_of_lt (by omega)
-    have hbOff8 : (USize.ofNat ((chunk.baseStart + i) * 64) + 8).toNat = (lo + i) * 64 + 8 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 8 (by omega)
-    have hbOff16 : (USize.ofNat ((chunk.baseStart + i) * 64) + 16).toNat = (lo + i) * 64 + 16 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 16 (by omega)
-    have hbOff24 : (USize.ofNat ((chunk.baseStart + i) * 64) + 24).toNat = (lo + i) * 64 + 24 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 24 (by omega)
-    have hbOff32 : (USize.ofNat ((chunk.baseStart + i) * 64) + 32).toNat = (lo + i) * 64 + 32 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 32 (by omega)
-    have hbOff40 : (USize.ofNat ((chunk.baseStart + i) * 64) + 40).toNat = (lo + i) * 64 + 40 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 40 (by omega)
-    have hbOff48 : (USize.ofNat ((chunk.baseStart + i) * 64) + 48).toNat = (lo + i) * 64 + 48 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 48 (by omega)
-    have hbOff56 : (USize.ofNat ((chunk.baseStart + i) * 64) + 56).toNat = (lo + i) * 64 + 56 := by
-      rw [hlo_i_eq]; exact usize_ofNat_add_toNat ((lo + i) * 64) 56 (by omega)
-    set qx := if bases[lo + i]!.isInf then Limbs4.zero else bases[lo + i]!.x.val
-    set qy := if bases[lo + i]!.isInf then Limbs4.zero else bases[lo + i]!.y.val
-    have hqxHas : ByteArrayHasLimbs4LE baseBytes ((lo + i) * 64) qx := by
-      unfold BaseEncodedAt at hbHas; dsimp only [qx]; split_ifs at hbHas ⊢ <;> exact hbHas.1
-    have hqyHas : ByteArrayHasLimbs4LE baseBytes ((lo + i) * 64 + 32) qy := by
-      unfold BaseEncodedAt at hbHas; dsimp only [qy]; split_ifs at hbHas ⊢ <;> exact hbHas.2
-    have hbx0 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64)) (by omega) (by omega) = qx.l0 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff]; exact hqxHas.1)
-    have hbx1 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 8) (by omega) (by omega) = qx.l1 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff8]; exact hqxHas.2.1)
-    have hbx2 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 16) (by omega) (by omega) = qx.l2 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff16]; exact hqxHas.2.2.1)
-    have hbx3 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 24) (by omega) (by omega) = qx.l3 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff24]; exact hqxHas.2.2.2)
-    have hby0 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 32) (by omega) (by omega) = qy.l0 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff32]; exact hqyHas.1)
-    have hby1 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 40) (by omega) (by omega) = qy.l1 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff40, show (lo + i) * 64 + 40 = (lo + i) * 64 + 32 + 8 by omega]; exact hqyHas.2.1)
-    have hby2 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 48) (by omega) (by omega) = qy.l2 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff48, show (lo + i) * 64 + 48 = (lo + i) * 64 + 32 + 16 by omega]; exact hqyHas.2.2.1)
-    have hby3 : ugetU64LE baseBytes (USize.ofNat ((chunk.baseStart + i) * 64) + 56) (by omega) (by omega) = qy.l3 :=
-      ugetU64LE_eq_of_has _ _ (by rw [hbOff56, show (lo + i) * 64 + 56 = (lo + i) * 64 + 32 + 24 by omega]; exact hqyHas.2.2.2)
-    dsimp only [step]
-    simp only [hs0, hs1, hs2, hs3, hraw, hbx0, hbx1, hbx2, hbx3, hby0, hby1, hby2, hby3,
-      pure_yield_ite]
-    by_cases hgt :
-      extractWindow4 scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-        scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c w +
-      carryIntoWindow4 scalars[lo + i]!.toLimbs4.l0 scalars[lo + i]!.toLimbs4.l1
-        scalars[lo + i]!.toLimbs4.l2 scalars[lo + i]!.toLimbs4.l3 c half w > half <;>
-      (simp only [hgt, ↓reduceIte, decide_true, decide_false, Bool.false_eq_true]; rfl)
-  rw [hloop]
-  have hinv := foldl_range_inv len buckets step
-    (fun k bkts =>
-      ∃ (hszk : bkts.size = 1 <<< (c - 1))
-        (hinvk : ∀ j (hj : j < 1 <<< (c - 1)), (bkts[j]'(hszk ▸ hj)).Valid),
-        ∀ j (hj : j < 1 <<< (c - 1)),
-          (bkts[j]'(hszk ▸ hj)).toWeierstrass (hinvk j hj) =
-            (buckets[j]'(hsz ▸ hj)).toWeierstrass (hb_inv j hj) +
-              ∑ i ∈ Finset.Ico lo (lo + k),
-                if hi' : i < bases.size then
-                  if (signedWindowDigit scalars[i]!.toLimbs4 c w).2 = j + 1 then
-                    if (signedWindowDigit scalars[i]!.toLimbs4 c w).1 then
-                      -(bases[i].toWeierstrass (hb_on i hi'))
-                    else bases[i].toWeierstrass (hb_on i hi')
-                  else 0
-                else 0)
-    ⟨hsz, hb_inv, fun j hj => by simp⟩
-    (by
-      intro k bkts hk ⟨hszk, hinvk, hvalk⟩
-      have hidx_b : lo + k < bases.size := by omega
-      have hp_eq : bases[lo + k]! = bases[lo + k] := getElem!_pos bases (lo + k) hidx_b
-      have hp_on : bases[lo + k]!.isOnCurve = true := by rw [hp_eq]; exact hb_on (lo + k) hidx_b
-      obtain ⟨hsz', hinv', hval'⟩ := bucket_point_step_spec bkts c w hc2 hc63 hszk hinvk
-        bases[lo + k]! hp_on scalars[lo + k]!
-      refine ⟨hsz', hinv', ?_⟩
-      intro j hj
-      rw [hval' j hj, hvalk j hj, add_assoc]
-      congr 1
-      have hIco : Finset.Ico lo (lo + (k + 1)) = insert (lo + k) (Finset.Ico lo (lo + k)) := by
-        ext x; simp only [Finset.mem_Ico, Finset.mem_insert]; omega
-      have hnotmem : lo + k ∉ Finset.Ico lo (lo + k) := by simp
-      rw [hIco, Finset.sum_insert hnotmem, add_comm]
-      congr 1
-      simp only [hidx_b, ↓reduceDIte]
-      have hpw : bases[lo + k]!.toWeierstrass hp_on = bases[lo + k].toWeierstrass (hb_on (lo + k) hidx_b) := by
-        congr 1
-      simp only [hpw])
-  obtain ⟨hsz', hinv', hval'⟩ := hinv
-  have hlo_len : lo + len = hi := by omega
-  rw [hlo_len] at hval'
-  exact ⟨hsz', hinv', hval'⟩
+              else 0 :=
+  Vesta.msmModel.accumPrepackedChunk_spec buckets baseBytes bases scalars lo hi c w chunk hc2 hc63
+    hlo_hi hhi_b _hhi_s hUS hb_on hbase hch hsz hb_inv
 
-/-- Exact signed-digit window sum for `Vesta.msmWindowChunks`. -/
 theorem msmWindowChunks_spec
     (bases : Array Affine) (scalars : Array PallasFp) (chunks : Array PackedChunk)
     (bounds : Nat → Nat) (c w : Nat)
@@ -5937,172 +5464,10 @@ theorem msmWindowChunks_spec
         ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
           if hi : i < bases.size then
             signedDigitInt scalars[i]!.toLimbs4 c w • bases[i].toWeierstrass (hb_on i hi)
-          else 0 := by
-  have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
-    intro a b hab hb
-    induction hab with
-    | refl => exact Nat.le_refl _
-    | @step m _ ih =>
-      exact Nat.le_trans (ih (by omega)) (hchunks m (by omega)).1
-  let numBuckets := 1 <<< (c - 1)
-  let bitPos := w * c
-  let limbIdx := bitPos / 64
-  let bitOffNat := bitPos % 64
-  let bitOff : UInt64 := bitOffNat.toUInt64
-  let spans : Bool := bitOffNat + c > 64
-  let hiShift : UInt64 := (64 - bitOffNat).toUInt64
-  let mask : UInt64 := (1 <<< c.toUInt64) - 1
-  let half : UInt64 := 1 <<< (c - 1).toUInt64
-  let full : UInt64 := 1 <<< c.toUInt64
-  let _ : Inhabited PackedChunk := ⟨⟨ByteArray.empty, ByteArray.empty, 0⟩⟩
-  let accumStep : Nat → Array FlatXYZZ → Array FlatXYZZ := fun t bkts =>
-    accumChunkVesta bkts chunks[t]! c w limbIdx bitOff spans hiShift mask half full
-  let bktsEnd : Array FlatXYZZ :=
-    (List.range chunks.size).foldl (fun bkts t => accumStep t bkts)
-      (Array.replicate numBuckets FlatXYZZ.inf)
-  have hbkts_loop :
-      (Id.run do
-        let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
-        for chunk in chunks do
-          buckets := accumChunkVesta buckets chunk c w limbIdx bitOff spans hiShift mask half full
-        return buckets) = bktsEnd := by
-    have h1 :
-        (Id.run do
-          let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
-          for chunk in chunks do
-            buckets := accumChunkVesta buckets chunk c w limbIdx bitOff spans hiShift mask half full
-          return buckets) =
-        chunks.toList.foldl (fun bkts ch =>
-          accumChunkVesta bkts ch c w limbIdx bitOff spans hiShift mask half full)
-          (Array.replicate numBuckets FlatXYZZ.inf) := by
-      rw [← forIn_array_yield]; rfl
-    rw [h1]
-    have hlist : chunks.toList = (List.range chunks.size).map (fun t => chunks[t]!) := by
-      apply List.ext_getElem
-      · simp
-      · intro i h1 h2
-        simp only [List.getElem_map, List.getElem_range]
-        rw [getElem!_pos chunks i (by simpa using h1)]; rfl
-    rw [hlist, List.foldl_map]
-  have hbkts_inv := foldl_range_inv chunks.size (Array.replicate numBuckets FlatXYZZ.inf) accumStep
-    (fun k bkts =>
-      ∃ (hszk : bkts.size = numBuckets)
-        (hinvk : ∀ j (hj : j < numBuckets), (bkts[j]'(hszk ▸ hj)).Valid),
-        ∀ j (hj : j < numBuckets),
-          (bkts[j]'(hszk ▸ hj)).toWeierstrass (hinvk j hj) =
-            ∑ i ∈ Finset.Ico (bounds 0) (bounds k),
-              if hi : i < bases.size then
-                if (signedWindowDigit scalars[i]!.toLimbs4 c w).2 = j + 1 then
-                  if (signedWindowDigit scalars[i]!.toLimbs4 c w).1 then
-                    -(bases[i].toWeierstrass (hb_on i hi))
-                  else bases[i].toWeierstrass (hb_on i hi)
-                else 0
-              else 0)
-    ⟨by simp, fun j hj => by simpa using FlatXYZZ.valid_inf, fun j hj => by
-      simp [FlatXYZZ.toWeierstrass_inf]⟩
-    (by
-      intro t bkts ht ⟨hszt, hinvt, hvalt⟩
-      dsimp only [accumStep]
-      have hch_eq : chunks[t]! = chunks[t] := getElem!_pos chunks t ht
-      obtain ⟨hbt_le, hch_t⟩ := hchunks t ht
-      have hch_t' : PackedChunkMatches bases scalars (bounds t) (bounds (t + 1)) chunks[t]! := by
-        rw [hch_eq]; exact hch_t
-      have hbt1_le_end : bounds (t + 1) ≤ bounds chunks.size := hbounds_mono (t + 1) chunks.size ht (Nat.le_refl _)
-      have hbt0_le_t : bounds 0 ≤ bounds t := hbounds_mono 0 t (Nat.zero_le t) (by omega)
-      have hUS_t : (bounds (t + 1) - bounds t) * 64 < USize.size := by
-        have : (bounds (t + 1) - bounds t) * 64 ≤ bounds chunks.size * 64 :=
-          Nat.mul_le_mul_right 64 (by omega)
-        omega
-      obtain ⟨hsz', hinv', hval'⟩ := accumChunkVesta_spec bkts bases scalars
-        (bounds t) (bounds (t + 1)) c w chunks[t]! hc2 hc63 hbt_le
-        (by omega) (by omega) hUS_t hb_on hch_t' hszt hinvt
-      refine ⟨hsz', hinv', ?_⟩
-      intro j hj
-      rw [hval' j hj, hvalt j hj, Finset.sum_Ico_consecutive _ hbt0_le_t hbt_le])
-  obtain ⟨hsz_end, hinv_end, hval_end⟩ := hbkts_inv
-  have hred := bucketReduceLoop_spec
-    FlatXYZZ.Valid FlatXYZZ.toWeierstrass
-    FlatXYZZ.inf FlatXYZZ.isInf FlatXYZZ.add
-    FlatXYZZ.valid_inf FlatXYZZ.toWeierstrass_inf
-    (fun x hx hinf => FlatXYZZ.toWeierstrass_eq_zero_of_isInf hx hinf)
-    (fun x y hx hy => FlatXYZZ.valid_add hx hy)
-    (fun x y hx hy => FlatXYZZ.toWeierstrass_add hx hy)
-    numBuckets bktsEnd hsz_end hinv_end
-  have hwin_eq :
-      msmWindowChunks chunks c w =
-        (Id.run do
-          let mut running := FlatXYZZ.inf
-          let mut windowSum := FlatXYZZ.inf
-          for k in [:numBuckets] do
-            let idx := numBuckets - 1 - k
-            let bkt := bktsEnd[idx]!
-            if !bkt.isInf then
-              running := running.add bkt
-            if !running.isInf then
-              windowSum := windowSum.add running
-          return windowSum).toJacobian := by
-    unfold msmWindowChunks
-    exact congrArg (fun (b : Array FlatXYZZ) =>
-      (Id.run do
-        let mut running := FlatXYZZ.inf
-        let mut windowSum := FlatXYZZ.inf
-        for k in [:numBuckets] do
-          let idx := numBuckets - 1 - k
-          let bkt := b[idx]!
-          if !bkt.isInf then
-            running := running.add bkt
-          if !running.isInf then
-            windowSum := windowSum.add running
-        return windowSum).toJacobian) hbkts_loop
-  obtain ⟨hws_valid, hws_val⟩ := hred
-  refine ⟨by rw [hwin_eq]; exact FlatXYZZ.isOnCurve_toJacobian hws_valid, ?_⟩
-  have htw : (msmWindowChunks chunks c w).toWeierstrass
-      (by rw [hwin_eq]; exact FlatXYZZ.isOnCurve_toJacobian hws_valid) =
-      (Id.run do
-        let mut running := FlatXYZZ.inf
-        let mut windowSum := FlatXYZZ.inf
-        for k in [:numBuckets] do
-          let idx := numBuckets - 1 - k
-          let bkt := bktsEnd[idx]!
-          if !bkt.isInf then
-            running := running.add bkt
-          if !running.isInf then
-            windowSum := windowSum.add running
-        return windowSum).toWeierstrass hws_valid := by
-    simp only [hwin_eq]; rfl
-  rw [htw, hws_val]
-  let P : Nat → (shortWeierstrass Vesta.b).toAffine.Point := fun i =>
-    if hi : i < bases.size then bases[i].toWeierstrass (hb_on i hi) else 0
-  let sFn : Nat → Limbs4 := fun i => scalars[i]!.toLimbs4
-  have hconv :
-      (∑ j ∈ Finset.range numBuckets,
-        if hj : j < numBuckets then (j + 1) • (bktsEnd[j]'(hsz_end ▸ hj)).toWeierstrass (hinv_end j hj) else 0) =
-      ∑ j ∈ Finset.range numBuckets,
-        (j + 1) • (∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
-          if (signedWindowDigit (sFn i) c w).2 = j + 1 then
-            if (signedWindowDigit (sFn i) c w).1 then -(P i) else P i
-          else 0) := by
-    apply Finset.sum_congr rfl
-    intro j hj
-    have hjlt : j < numBuckets := Finset.mem_range.mp hj
-    simp only [hjlt, ↓reduceDIte]
-    rw [hval_end j hjlt]
-    congr 1
-    apply Finset.sum_congr rfl
-    intro i _
-    dsimp only [P, sFn]
-    by_cases hi : i < bases.size
-    · simp only [hi, ↓reduceDIte]
-    · simp [hi]
-  rw [hconv, bucket_sum_eq_window_sum c w (bounds 0) (bounds chunks.size) hc2 hc63 P sFn]
-  apply Finset.sum_congr rfl
-  intro i _
-  dsimp only [P, sFn]
-  by_cases hi : i < bases.size
-  · simp [hi]
-  · simp [hi]
+          else 0 :=
+  Vesta.msmModel.msmWindowChunks_spec bases scalars chunks bounds c w hc2 hc63
+    hb_end hs_end hUS hb_on hchunks
 
-/-- Exact signed-digit window sum for `Vesta.msmWindowPrepacked`. -/
 theorem msmWindowPrepacked_spec
     (baseBytes : ByteArray) (bases : Array Affine) (scalars : Array PallasFp)
     (chunks : Array ScalarChunk) (bounds : Nat → Nat) (c w : Nat)
@@ -6119,169 +5484,9 @@ theorem msmWindowPrepacked_spec
         ∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
           if hi : i < bases.size then
             signedDigitInt scalars[i]!.toLimbs4 c w • bases[i].toWeierstrass (hb_on i hi)
-          else 0 := by
-  have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
-    intro a b hab hb
-    induction hab with
-    | refl => exact Nat.le_refl _
-    | @step m _ ih =>
-      exact Nat.le_trans (ih (by omega)) (hchunks m (by omega)).1
-  let numBuckets := 1 <<< (c - 1)
-  let bitPos := w * c
-  let limbIdx := bitPos / 64
-  let bitOffNat := bitPos % 64
-  let bitOff : UInt64 := bitOffNat.toUInt64
-  let spans : Bool := bitOffNat + c > 64
-  let hiShift : UInt64 := (64 - bitOffNat).toUInt64
-  let mask : UInt64 := (1 <<< c.toUInt64) - 1
-  let half : UInt64 := 1 <<< (c - 1).toUInt64
-  let full : UInt64 := 1 <<< c.toUInt64
-  let _ : Inhabited ScalarChunk := ⟨⟨ByteArray.empty, 0, 0⟩⟩
-  let accumStep : Nat → Array FlatXYZZ → Array FlatXYZZ := fun t bkts =>
-    accumPrepackedChunkVesta bkts baseBytes chunks[t]! c w limbIdx bitOff spans hiShift mask half full
-  let bktsEnd : Array FlatXYZZ :=
-    (List.range chunks.size).foldl (fun bkts t => accumStep t bkts)
-      (Array.replicate numBuckets FlatXYZZ.inf)
-  have hbkts_loop :
-      (Id.run do
-        let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
-        for chunk in chunks do
-          buckets := accumPrepackedChunkVesta buckets baseBytes chunk c w limbIdx bitOff spans hiShift mask half full
-        return buckets) = bktsEnd := by
-    have h1 :
-        (Id.run do
-          let mut buckets : Array FlatXYZZ := Array.replicate numBuckets FlatXYZZ.inf
-          for chunk in chunks do
-            buckets := accumPrepackedChunkVesta buckets baseBytes chunk c w limbIdx bitOff spans hiShift mask half full
-          return buckets) =
-        chunks.toList.foldl (fun bkts ch =>
-          accumPrepackedChunkVesta bkts baseBytes ch c w limbIdx bitOff spans hiShift mask half full)
-          (Array.replicate numBuckets FlatXYZZ.inf) := by
-      rw [← forIn_array_yield]; rfl
-    rw [h1]
-    have hlist : chunks.toList = (List.range chunks.size).map (fun t => chunks[t]!) := by
-      apply List.ext_getElem
-      · simp
-      · intro i h1 h2
-        simp only [List.getElem_map, List.getElem_range]
-        rw [getElem!_pos chunks i (by simpa using h1)]; rfl
-    rw [hlist, List.foldl_map]
-  have hbkts_inv := foldl_range_inv chunks.size (Array.replicate numBuckets FlatXYZZ.inf) accumStep
-    (fun k bkts =>
-      ∃ (hszk : bkts.size = numBuckets)
-        (hinvk : ∀ j (hj : j < numBuckets), (bkts[j]'(hszk ▸ hj)).Valid),
-        ∀ j (hj : j < numBuckets),
-          (bkts[j]'(hszk ▸ hj)).toWeierstrass (hinvk j hj) =
-            ∑ i ∈ Finset.Ico (bounds 0) (bounds k),
-              if hi : i < bases.size then
-                if (signedWindowDigit scalars[i]!.toLimbs4 c w).2 = j + 1 then
-                  if (signedWindowDigit scalars[i]!.toLimbs4 c w).1 then
-                    -(bases[i].toWeierstrass (hb_on i hi))
-                  else bases[i].toWeierstrass (hb_on i hi)
-                else 0
-              else 0)
-    ⟨by simp, fun j hj => by simpa using FlatXYZZ.valid_inf, fun j hj => by
-      simp [FlatXYZZ.toWeierstrass_inf]⟩
-    (by
-      intro t bkts ht ⟨hszt, hinvt, hvalt⟩
-      dsimp only [accumStep]
-      have hch_eq : chunks[t]! = chunks[t] := getElem!_pos chunks t ht
-      obtain ⟨hbt_le, hch_t⟩ := hchunks t ht
-      have hch_t' : ScalarChunkMatches scalars (bounds t) (bounds (t + 1)) chunks[t]! := by
-        rw [hch_eq]; exact hch_t
-      have hbt1_le_end : bounds (t + 1) ≤ bounds chunks.size := hbounds_mono (t + 1) chunks.size ht (Nat.le_refl _)
-      have hbt0_le_t : bounds 0 ≤ bounds t := hbounds_mono 0 t (Nat.zero_le t) (by omega)
-      have hUS_t : bounds (t + 1) * 64 < USize.size := by
-        have : bounds (t + 1) * 64 ≤ bounds chunks.size * 64 := Nat.mul_le_mul_right 64 hbt1_le_end
-        omega
-      obtain ⟨hsz', hinv', hval'⟩ := accumPrepackedChunkVesta_spec bkts baseBytes bases scalars
-        (bounds t) (bounds (t + 1)) c w chunks[t]! hc2 hc63 hbt_le
-        (by omega) (by omega) hUS_t hb_on hbase hch_t' hszt hinvt
-      refine ⟨hsz', hinv', ?_⟩
-      intro j hj
-      rw [hval' j hj, hvalt j hj, Finset.sum_Ico_consecutive _ hbt0_le_t hbt_le])
-  obtain ⟨hsz_end, hinv_end, hval_end⟩ := hbkts_inv
-  have hred := bucketReduceLoop_spec
-    FlatXYZZ.Valid FlatXYZZ.toWeierstrass
-    FlatXYZZ.inf FlatXYZZ.isInf FlatXYZZ.add
-    FlatXYZZ.valid_inf FlatXYZZ.toWeierstrass_inf
-    (fun x hx hinf => FlatXYZZ.toWeierstrass_eq_zero_of_isInf hx hinf)
-    (fun x y hx hy => FlatXYZZ.valid_add hx hy)
-    (fun x y hx hy => FlatXYZZ.toWeierstrass_add hx hy)
-    numBuckets bktsEnd hsz_end hinv_end
-  have hwin_eq :
-      msmWindowPrepacked baseBytes chunks c w =
-        (Id.run do
-          let mut running := FlatXYZZ.inf
-          let mut windowSum := FlatXYZZ.inf
-          for k in [:numBuckets] do
-            let idx := numBuckets - 1 - k
-            let bkt := bktsEnd[idx]!
-            if !bkt.isInf then
-              running := running.add bkt
-            if !running.isInf then
-              windowSum := windowSum.add running
-          return windowSum).toJacobian := by
-    unfold msmWindowPrepacked
-    exact congrArg (fun (b : Array FlatXYZZ) =>
-      (Id.run do
-        let mut running := FlatXYZZ.inf
-        let mut windowSum := FlatXYZZ.inf
-        for k in [:numBuckets] do
-          let idx := numBuckets - 1 - k
-          let bkt := b[idx]!
-          if !bkt.isInf then
-            running := running.add bkt
-          if !running.isInf then
-            windowSum := windowSum.add running
-        return windowSum).toJacobian) hbkts_loop
-  obtain ⟨hws_valid, hws_val⟩ := hred
-  refine ⟨by rw [hwin_eq]; exact FlatXYZZ.isOnCurve_toJacobian hws_valid, ?_⟩
-  have htw : (msmWindowPrepacked baseBytes chunks c w).toWeierstrass
-      (by rw [hwin_eq]; exact FlatXYZZ.isOnCurve_toJacobian hws_valid) =
-      (Id.run do
-        let mut running := FlatXYZZ.inf
-        let mut windowSum := FlatXYZZ.inf
-        for k in [:numBuckets] do
-          let idx := numBuckets - 1 - k
-          let bkt := bktsEnd[idx]!
-          if !bkt.isInf then
-            running := running.add bkt
-          if !running.isInf then
-            windowSum := windowSum.add running
-        return windowSum).toWeierstrass hws_valid := by
-    simp only [hwin_eq]; rfl
-  rw [htw, hws_val]
-  let P : Nat → (shortWeierstrass Vesta.b).toAffine.Point := fun i =>
-    if hi : i < bases.size then bases[i].toWeierstrass (hb_on i hi) else 0
-  let sFn : Nat → Limbs4 := fun i => scalars[i]!.toLimbs4
-  have hconv :
-      (∑ j ∈ Finset.range numBuckets,
-        if hj : j < numBuckets then (j + 1) • (bktsEnd[j]'(hsz_end ▸ hj)).toWeierstrass (hinv_end j hj) else 0) =
-      ∑ j ∈ Finset.range numBuckets,
-        (j + 1) • (∑ i ∈ Finset.Ico (bounds 0) (bounds chunks.size),
-          if (signedWindowDigit (sFn i) c w).2 = j + 1 then
-            if (signedWindowDigit (sFn i) c w).1 then -(P i) else P i
-          else 0) := by
-    apply Finset.sum_congr rfl
-    intro j hj
-    have hjlt : j < numBuckets := Finset.mem_range.mp hj
-    simp only [hjlt, ↓reduceDIte]
-    rw [hval_end j hjlt]
-    congr 1
-    apply Finset.sum_congr rfl
-    intro i _
-    dsimp only [P, sFn]
-    by_cases hi : i < bases.size
-    · simp only [hi, ↓reduceDIte]
-    · simp [hi]
-  rw [hconv, bucket_sum_eq_window_sum c w (bounds 0) (bounds chunks.size) hc2 hc63 P sFn]
-  apply Finset.sum_congr rfl
-  intro i _
-  dsimp only [P, sFn]
-  by_cases hi : i < bases.size
-  · simp [hi]
-  · simp [hi]
+          else 0 :=
+  Vesta.msmModel.msmWindowPrepacked_spec baseBytes bases scalars chunks bounds c w hc2 hc63
+    hb_end hs_end hUS hb_on hbase hchunks
 
 theorem combineWindows_spec (windowSums : Array Jacobian) (c : Nat)
     (hws : ∀ w (hw : w < windowSums.size), windowSums[w].isOnCurve = true) :
@@ -6289,43 +5494,8 @@ theorem combineWindows_spec (windowSums : Array Jacobian) (c : Nat)
       (combineWindows windowSums c).toWeierstrass hon =
         ∑ w ∈ Finset.range windowSums.size,
           if hw : w < windowSums.size then (2 ^ (w * c)) • windowSums[w].toWeierstrass (hws w hw) else 0 :=
-  combineWindowsLoop_spec
-    (fun x => x.isOnCurve = true) Jacobian.toWeierstrass
-    Jacobian.inf Jacobian.double Jacobian.add
-    Jacobian.isOnCurve_inf Jacobian.toWeierstrass_inf
-    (fun _ hx => Jacobian.isOnCurve_double hx)
-    (fun x hx => Jacobian.toWeierstrass_double x hx)
-    (fun _ _ hx hy => Jacobian.isOnCurve_add hx hy)
-    (fun _ _ hx hy => Jacobian.toWeierstrass_add hx hy)
-    windowSums c hws
+  Vesta.msmModel.combineWindows_spec windowSums c hws
 
-/-! ### 6.4 `Vesta` top-level MSM, pre-packed MSM, and Pedersen commitments -/
-
-private theorem pallasFp_toLimbs4_toNat_eq (s : PallasFp) : s.toLimbs4.toNat = s.toNat := rfl
-
-private theorem pallasFp_toZMod_cast_toNat (x : PallasFp) :
-    (x.toNat : ZMod Pasta.p) = x.toZMod := by
-  rw [← PallasFp.toZMod_ofNat, PallasFp.cast_toNat]
-
-private theorem pallasFp_toNat_add (a b : PallasFp) :
-    (a + b).toNat = (a.toNat + b.toNat) % Pasta.p := by
-  have hz : ((a + b).toNat : ZMod Pasta.p) = ((a.toNat + b.toNat : Nat) : ZMod Pasta.p) := by
-    rw [Nat.cast_add, pallasFp_toZMod_cast_toNat, pallasFp_toZMod_cast_toNat, pallasFp_toZMod_cast_toNat]
-    exact PallasFp.toZMod_add a b
-  have hv := congrArg ZMod.val hz
-  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt (a + b).toNat_lt] at hv
-  exact hv
-
-private theorem pallasFp_toNat_mul (a b : PallasFp) :
-    (a * b).toNat = (a.toNat * b.toNat) % Pasta.p := by
-  have hz : ((a * b).toNat : ZMod Pasta.p) = ((a.toNat * b.toNat : Nat) : ZMod Pasta.p) := by
-    rw [Nat.cast_mul, pallasFp_toZMod_cast_toNat, pallasFp_toZMod_cast_toNat, pallasFp_toZMod_cast_toNat]
-    exact PallasFp.toZMod_mul a b
-  have hv := congrArg ZMod.val hz
-  rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt (a * b).toNat_lt] at hv
-  exact hv
-
-/-- Reference Mathlib Weierstrass sum `∑_{i < min |B| |S|} s_i.toNat • toWeierstrass B_i` on Vesta. -/
 def msmSpecSum (bases : Array Affine) (scalars : Array PallasFp)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (shortWeierstrass Vesta.b).toAffine.Point :=
@@ -6334,202 +5504,35 @@ def msmSpecSum (bases : Array Affine) (scalars : Array PallasFp)
       (bases[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_left _ _))).toWeierstrass
         (hb_on i.val (lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))
 
-private theorem msmSpecSum_eq_sum_range (bases : Array Affine) (scalars : Array PallasFp)
-    (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
-    msmSpecSum bases scalars hb_on =
-      ∑ i ∈ Finset.range (min bases.size scalars.size),
-        if hi : i < bases.size then
-          scalars[i]!.toLimbs4.toNat • bases[i].toWeierstrass (hb_on i hi)
-        else 0 := by
-  unfold msmSpecSum
-  let f : Nat → (shortWeierstrass Vesta.b).toAffine.Point := fun i =>
-    if hi : i < bases.size then
-      scalars[i]!.toLimbs4.toNat • bases[i].toWeierstrass (hb_on i hi)
-    else 0
-  have hfin :
-      (∑ i : Fin (min bases.size scalars.size),
-        (scalars[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_right _ _))).toNat •
-          (bases[i.val]'(lt_of_lt_of_le i.isLt (Nat.min_le_left _ _))).toWeierstrass
-            (hb_on i.val (lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))) =
-      ∑ i : Fin (min bases.size scalars.size), f i.val := by
-    apply Finset.sum_congr rfl
-    intro i _
-    have hib : i.val < bases.size := lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)
-    have his : i.val < scalars.size := lt_of_lt_of_le i.isLt (Nat.min_le_right _ _)
-    simp only [f, hib, ↓reduceDIte, pallasFp_toLimbs4_toNat_eq]
-    rw [getElem!_pos scalars i.val his]
-  rw [hfin, Fin.sum_univ_eq_sum_range]
-
-/-- Naive scalar-multiplication oracle `Vesta.msmNaive` stays on Vesta and equals `msmSpecSum`. -/
 theorem msmNaive_spec (bases : Array Affine) (scalars : Array PallasFp)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     ∃ (hon : (msmNaive bases scalars).isOnCurve = true),
-      (msmNaive bases scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on := by
-  unfold msmNaive
-  set n := min bases.size scalars.size
-  have hloop :
-      (Id.run do
-        let mut acc := Jacobian.inf
-        for i in [:n] do
-          acc := acc.add (bases[i]!.scalarMul scalars[i]!)
-        return acc) =
-      (List.range n).foldl (fun acc i => acc.add (bases[i]!.scalarMul scalars[i]!)) Jacobian.inf :=
-    forIn_range_yield n Jacobian.inf (fun i acc => acc.add (bases[i]!.scalarMul scalars[i]!))
-  dsimp only
-  rw [hloop]
-  have hinv := foldl_range_inv n Jacobian.inf
-    (fun i acc => acc.add (bases[i]!.scalarMul scalars[i]!))
-    (fun k acc =>
-      ∃ (hon : acc.isOnCurve = true),
-        acc.toWeierstrass hon =
-          ∑ i ∈ Finset.range k,
-            if hi : i < bases.size then
-              scalars[i]!.toLimbs4.toNat • bases[i].toWeierstrass (hb_on i hi)
-            else 0)
-    ⟨Jacobian.isOnCurve_inf, by simp [Jacobian.toWeierstrass_inf]⟩
-    (by
-      intro k acc hk ⟨hacc, hval⟩
-      have hkb : k < bases.size := lt_of_lt_of_le hk (Nat.min_le_left _ _)
-      have hbk : bases[k]! = bases[k] := getElem!_pos bases k hkb
-      have hterm_on : (bases[k]!.scalarMul scalars[k]!).isOnCurve = true := by
-        rw [hbk]; exact Affine.isOnCurve_scalarMul (hb_on k hkb) scalars[k]!
-      refine ⟨Jacobian.isOnCurve_add hacc hterm_on, ?_⟩
-      rw [Jacobian.toWeierstrass_add hacc hterm_on, hval, Finset.sum_range_succ]
-      simp only [hkb, ↓reduceDIte]
-      congr 1
-      have htw : (bases[k]!.scalarMul scalars[k]!).toWeierstrass hterm_on =
-          (bases[k].scalarMul scalars[k]!).toWeierstrass (Affine.isOnCurve_scalarMul (hb_on k hkb) scalars[k]!) := by
-        simp only [hbk]
-      rw [htw, Affine.toWeierstrass_scalarMul]
-      rfl)
-  obtain ⟨hon, hval⟩ := hinv
-  exact ⟨hon, by rw [hval, msmSpecSum_eq_sum_range]⟩
+      (msmNaive bases scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on :=
+  Vesta.msmModel.msmNaive_spec bases scalars hb_on
 
 theorem msmNaive_isOnCurve (bases : Array Affine) (scalars : Array PallasFp)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmNaive bases scalars).isOnCurve = true :=
-  (msmNaive_spec bases scalars hb_on).1
+  Vesta.msmModel.msmNaive_isOnCurve bases scalars hb_on
 
 theorem msmNaive_toWeierstrass (bases : Array Affine) (scalars : Array PallasFp)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmNaive bases scalars).toWeierstrass (msmNaive_isOnCurve bases scalars hb_on) =
       msmSpecSum bases scalars hb_on :=
-  (msmNaive_spec bases scalars hb_on).2
+  Vesta.msmModel.msmNaive_toWeierstrass bases scalars hb_on
 
-private theorem combine_recombine_vesta
-    (bases : Array Affine) (scalars : Array PallasFp) (c : Nat) (sums : Array Jacobian)
-    (hc2 : 2 ≤ c) (hc63 : c ≤ 63)
-    (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true)
-    (hsz : sums.size = numWindows c)
-    (hwin : ∀ w (hw : w < numWindows c),
-      ∃ (hon : (sums[w]'(hsz ▸ hw)).isOnCurve = true),
-        (sums[w]'(hsz ▸ hw)).toWeierstrass hon =
-          ∑ i ∈ Finset.Ico 0 (min bases.size scalars.size),
-            if hi : i < bases.size then
-              signedDigitInt scalars[i]!.toLimbs4 c w • bases[i].toWeierstrass (hb_on i hi)
-            else 0) :
-    ∃ (hon : (combineWindows sums c).isOnCurve = true),
-      (combineWindows sums c).toWeierstrass hon = msmSpecSum bases scalars hb_on := by
-  have hws : ∀ w (hw : w < sums.size), sums[w].isOnCurve = true := fun w hw =>
-    (hwin w (hsz ▸ hw)).1
-  obtain ⟨hon, hcomb⟩ := combineWindows_spec sums c hws
-  refine ⟨hon, ?_⟩
-  rw [hcomb, msmSpecSum_eq_sum_range]
-  set n := min bases.size scalars.size
-  let P : Nat → (shortWeierstrass Vesta.b).toAffine.Point := fun i =>
-    if hi : i < bases.size then bases[i].toWeierstrass (hb_on i hi) else 0
-  let sFn : Nat → Limbs4 := fun i => scalars[i]!.toLimbs4
-  have h1 :
-      (∑ w ∈ Finset.range sums.size,
-        if hw : w < sums.size then (2 ^ (w * c)) • sums[w].toWeierstrass (hws w hw) else 0) =
-      ∑ w ∈ Finset.range (numWindows c),
-        (2 ^ (w * c)) • (∑ i ∈ Finset.range n, signedDigitInt (sFn i) c w • P i) := by
-    apply Finset.sum_congr (by rw [hsz])
-    intro w hw
-    have hwlt : w < numWindows c := Finset.mem_range.mp hw
-    have hwlt' : w < sums.size := hsz ▸ hwlt
-    simp only [hwlt', ↓reduceDIte]
-    rw [(hwin w hwlt).2, Nat.Ico_zero_eq_range]
-    congr 1
-    apply Finset.sum_congr rfl
-    intro i _
-    dsimp only [P, sFn]
-    by_cases hi : i < bases.size <;> simp [hi]
-  rw [h1, msm_window_recombine n c hc2 hc63 P sFn (fun i _ => pallasFp_toLimbs4_toNat_lt scalars[i]!)]
-  apply Finset.sum_congr rfl
-  intro i _
-  dsimp only [P, sFn]
-  by_cases hi : i < bases.size <;> simp [hi]
-
-private theorem jacobian_toWeierstrass_congr {x y : Jacobian} (hxy : x = y) (hy : y.isOnCurve = true) :
-    x.toWeierstrass (hxy ▸ hy) = y.toWeierstrass hy := by
-  subst hxy; rfl
-
-/-- Sequential signed-bucket Pippenger MSM `Vesta.msmSeqWithWindow` stays on Vesta and equals
-`msmSpecSum` for any window width `c`. -/
 theorem msmSeqWithWindow_spec (c : Nat) (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     ∃ (hon : (msmSeqWithWindow c bases scalars).isOnCurve = true),
-      (msmSeqWithWindow c bases scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on := by
-  by_cases hn0 : min bases.size scalars.size = 0
-  · have hb : (min bases.size scalars.size == 0) = true := beq_iff_eq.mpr hn0
-    have hres : msmSeqWithWindow c bases scalars = Jacobian.inf := by
-      unfold msmSeqWithWindow; simp only [Id.run, hb, ↓reduceIte, pure]
-    rw [hres]
-    refine ⟨Jacobian.isOnCurve_inf, ?_⟩
-    rw [Jacobian.toWeierstrass_inf, msmSpecSum_eq_sum_range, hn0]; simp
-  · have hb0 : (min bases.size scalars.size == 0) = false := beq_eq_false_iff_ne.mpr hn0
-    by_cases hn1 : min bases.size scalars.size = 1
-    · have hb1 : (min bases.size scalars.size == 1) = true := beq_iff_eq.mpr hn1
-      have h0b : 0 < bases.size := by omega
-      have hb_eq : bases[0]! = bases[0] := getElem!_pos bases 0 h0b
-      have hres : msmSeqWithWindow c bases scalars = bases[0].scalarMul scalars[0]! := by
-        unfold msmSeqWithWindow; simp only [Id.run, hb0, hb1, Bool.false_eq_true, ↓reduceIte, pure, hb_eq]
-      rw [hres]
-      refine ⟨Affine.isOnCurve_scalarMul (hb_on 0 h0b) scalars[0]!, ?_⟩
-      rw [Affine.toWeierstrass_scalarMul (hb_on 0 h0b), msmSpecSum_eq_sum_range, hn1]
-      simp [h0b, pallasFp_toLimbs4_toNat_eq]
-    · have hb1 : (min bases.size scalars.size == 1) = false := beq_eq_false_iff_ne.mpr hn1
-      set n := min bases.size scalars.size
-      set c' := clampWindowBits c
-      have hc2 : 2 ≤ c' := clampWindowBits_ge_two c
-      have hc63 : c' ≤ 63 := le_trans (clampWindowBits_le_18 c) (by omega)
-      set chunks : Array PackedChunk := #[packChunk bases scalars 0 n]
-      have hres : msmSeqWithWindow c bases scalars =
-          combineWindows
-            (forIn (m := Id) [:numWindows c'] (Array.mkEmpty (numWindows c')) fun w acc =>
-              pure (ForInStep.yield (acc.push (msmWindowChunks chunks c' w))))
-            c' := by
-        unfold msmSeqWithWindow
-        dsimp only [Id.run]
-        simp only [show (min bases.size scalars.size == 0) = false from hb0,
-          show (min bases.size scalars.size == 1) = false from hb1, Bool.false_eq_true, ↓reduceIte]
-        rfl
-      rw [hres]
-      have hsums := seqWindowArray_spec (numWindows c') (fun w => msmWindowChunks chunks c' w)
-      obtain ⟨hsz, hget⟩ := hsums
-      refine combine_recombine_vesta bases scalars c' _ hc2 hc63 hb_on hsz ?_
-      intro w hw
-      have hwin_eq := hget w hw
-      have hspec := msmWindowChunks_spec bases scalars chunks (fun t => if t = 0 then 0 else n) c' w
-        hc2 hc63 (by simp [chunks]; exact Nat.min_le_left _ _) (by simp [chunks]; exact Nat.min_le_right _ _)
-        (by simpa [chunks] using hUS) hb_on
-        (fun t ht => by
-          have ht0 : t = 0 := by simp [chunks] at ht; omega
-          subst ht0
-          refine ⟨Nat.zero_le _, ?_⟩
-          simpa [chunks] using packChunk_spec bases scalars 0 n)
-      obtain ⟨hon_w, hval_w⟩ := hspec
-      refine ⟨hwin_eq ▸ hon_w, ?_⟩
-      rw [jacobian_toWeierstrass_congr hwin_eq hon_w, hval_w]
-      simp [chunks]; rfl
+      (msmSeqWithWindow c bases scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on :=
+  Vesta.msmModel.msmSeqWithWindow_spec c bases scalars hUS hb_on
 
 theorem msmSeqWithWindow_isOnCurve (c : Nat) (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmSeqWithWindow c bases scalars).isOnCurve = true :=
-  (msmSeqWithWindow_spec c bases scalars hUS hb_on).1
+  Vesta.msmModel.msmSeqWithWindow_isOnCurve c bases scalars hUS hb_on
 
 theorem msmSeqWithWindow_toWeierstrass (c : Nat) (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
@@ -6537,178 +5540,22 @@ theorem msmSeqWithWindow_toWeierstrass (c : Nat) (bases : Array Affine) (scalars
     (msmSeqWithWindow c bases scalars).toWeierstrass
       (msmSeqWithWindow_isOnCurve c bases scalars hUS hb_on) =
       msmSpecSum bases scalars hb_on :=
-  (msmSeqWithWindow_spec c bases scalars hUS hb_on).2
+  Vesta.msmModel.msmSeqWithWindow_toWeierstrass c bases scalars hUS hb_on
 
-/-- Parallel signed-bucket Pippenger MSM `Vesta.msmWithWindowSplits` (covering both unsplit
-`s = 1` and sub-window split `s > 1`, including the 3-way split for `n ≥ 32768`) stays on Vesta
-and equals `msmSpecSum`. -/
 theorem msmWithWindowSplits_spec (c splits : Nat) (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     ∃ (hon : (msmWithWindowSplits c splits bases scalars).isOnCurve = true),
       (msmWithWindowSplits c splits bases scalars).toWeierstrass hon =
-        msmSpecSum bases scalars hb_on := by
-  by_cases hn0 : min bases.size scalars.size = 0
-  · have hb : (min bases.size scalars.size == 0) = true := beq_iff_eq.mpr hn0
-    have hres : msmWithWindowSplits c splits bases scalars = Jacobian.inf := by
-      unfold msmWithWindowSplits; simp only [Id.run, hb, ↓reduceIte, pure]
-    rw [hres]
-    refine ⟨Jacobian.isOnCurve_inf, ?_⟩
-    rw [Jacobian.toWeierstrass_inf, msmSpecSum_eq_sum_range, hn0]; simp
-  · have hb0 : (min bases.size scalars.size == 0) = false := beq_eq_false_iff_ne.mpr hn0
-    by_cases hn1 : min bases.size scalars.size = 1
-    · have hb1 : (min bases.size scalars.size == 1) = true := beq_iff_eq.mpr hn1
-      have h0b : 0 < bases.size := by omega
-      have hb_eq : bases[0]! = bases[0] := getElem!_pos bases 0 h0b
-      have hres : msmWithWindowSplits c splits bases scalars = bases[0].scalarMul scalars[0]! := by
-        unfold msmWithWindowSplits
-        simp only [Id.run, hb0, hb1, Bool.false_eq_true, ↓reduceIte, pure, hb_eq]
-      rw [hres]
-      refine ⟨Affine.isOnCurve_scalarMul (hb_on 0 h0b) scalars[0]!, ?_⟩
-      rw [Affine.toWeierstrass_scalarMul (hb_on 0 h0b), msmSpecSum_eq_sum_range, hn1]
-      simp [h0b, pallasFp_toLimbs4_toNat_eq]
-    · have hb1 : (min bases.size scalars.size == 1) = false := beq_eq_false_iff_ne.mpr hn1
-      set n := min bases.size scalars.size
-      set c' := clampWindowBits c
-      have hc2 : 2 ≤ c' := clampWindowBits_ge_two c
-      have hc63 : c' ≤ 63 := le_trans (clampWindowBits_le_18 c) (by omega)
-      set s := if (decide (splits ≤ 1) || decide (n < 2048)) = true then 1 else splits
-      have hs_pos : 0 < s := by
-        dsimp only [s]; split_ifs with h
-        · omega
-        · simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at h; omega
-      set numChunks := max 16 s
-      let chunks := packChunksPar bases scalars n numChunks
-      obtain ⟨bounds, hb0_eq, hbn_eq, hchunks⟩ :=
-        packChunksPar_spec bases scalars n numChunks (by omega) (by omega)
-      change bounds chunks.size = n at hbn_eq
-      change ∀ t (ht : t < chunks.size), bounds t < bounds (t + 1) ∧
-        PackedChunkMatches bases scalars (bounds t) (bounds (t + 1)) chunks[t] at hchunks
-      have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
-        intro a b hab hb
-        induction hab with
-        | refl => exact Nat.le_refl _
-        | @step m _ ih => exact Nat.le_trans (ih (by omega)) (Nat.le_of_lt (hchunks m (by omega)).1)
-      by_cases hs1 : s = 1
-      · have hbs : (s == 1) = true := beq_iff_eq.mpr hs1
-        have hres_eq : msmWithWindowSplits c splits bases scalars =
-            combineWindows
-              ((forIn (m := Id) [:numWindows c'] (Array.mkEmpty (numWindows c')) fun w acc =>
-                pure (ForInStep.yield (acc.push (Task.spawn fun _ => msmWindowChunks chunks c' w)))).map Task.get)
-              c' := by
-          unfold msmWithWindowSplits
-          dsimp only [Id.run]
-          simp only [show (min bases.size scalars.size == 0) = false from hb0,
-            show (min bases.size scalars.size == 1) = false from hb1, Bool.false_eq_true, ↓reduceIte]
-          change (if (s == 1) = true then _ else _) = _
-          rw [hbs]; rfl
-        rw [hres_eq]
-        have hsums := parWindowArray_spec (numWindows c') (fun w => msmWindowChunks chunks c' w)
-        obtain ⟨hsz, hget⟩ := hsums
-        refine combine_recombine_vesta bases scalars c' _ hc2 hc63 hb_on hsz ?_
-        intro w hw
-        have hwin_eq := hget w hw
-        have hspec := msmWindowChunks_spec bases scalars chunks bounds c' w hc2 hc63
-          (hbn_eq ▸ Nat.min_le_left _ _) (hbn_eq ▸ Nat.min_le_right _ _) (hbn_eq ▸ hUS) hb_on
-          (fun t ht => ⟨Nat.le_of_lt (hchunks t ht).1, (hchunks t ht).2⟩)
-        obtain ⟨hon_w, hval_w⟩ := hspec
-        refine ⟨hwin_eq ▸ hon_w, ?_⟩
-        rw [jacobian_toWeierstrass_congr hwin_eq hon_w, hval_w, hb0_eq, hbn_eq]
-      · have hbs : (s == 1) = false := beq_eq_false_iff_ne.mpr hs1
-        let splitSums : Array Jacobian := Id.run do
-          let nc := chunks.size
-          let mut tasks : Array (Task Jacobian) := Array.mkEmpty (numWindows c' * s)
-          for w in [:numWindows c'] do
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                let sub := chunks.extract lo hi
-                tasks := tasks.push (Task.spawn fun _ => msmWindowChunks sub c' w)
-          let partials := tasks.map Task.get
-          let mut sums : Array Jacobian := Array.mkEmpty (numWindows c')
-          let mut idx := 0
-          for _ in [:numWindows c'] do
-            let mut acc := Jacobian.inf
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                acc := acc.add partials[idx]!
-                idx := idx + 1
-            sums := sums.push acc
-          return sums
-        have hres_eq : msmWithWindowSplits c splits bases scalars = combineWindows splitSums c' := by
-          unfold msmWithWindowSplits
-          dsimp only [Id.run]
-          simp only [show (min bases.size scalars.size == 0) = false from hb0,
-            show (min bases.size scalars.size == 1) = false from hb1, Bool.false_eq_true, ↓reduceIte]
-          change (if (s == 1) = true then _ else _) = _
-          rw [hbs]; rfl
-        rw [hres_eq]
-        have hsplit := splitSubWindow_spec
-          (fun x => x.isOnCurve = true) Jacobian.toWeierstrass
-          Jacobian.inf Jacobian.add
-          Jacobian.isOnCurve_inf Jacobian.toWeierstrass_inf
-          (fun _ _ hx hy => Jacobian.isOnCurve_add hx hy)
-          (fun _ _ hx hy => Jacobian.toWeierstrass_add hx hy)
-          chunks (numWindows c') s hs_pos (fun sub w => msmWindowChunks sub c' w)
-          (fun t w =>
-            ∑ i ∈ Finset.Ico (bounds t) (bounds (t + 1)),
-              if hbi : i < bases.size then
-                signedDigitInt scalars[i]!.toLimbs4 c' w • bases[i].toWeierstrass (hb_on i hbi)
-              else 0)
-          (fun w lo hi _ hlo_hi hhi_nc => by
-            have hsz_e : (chunks.extract lo hi).size = hi - lo := by
-              rw [Array.size_extract]; omega
-            have hsub := msmWindowChunks_spec bases scalars (chunks.extract lo hi)
-              (fun t => bounds (lo + t)) c' w hc2 hc63
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
-                  (hbn_eq ▸ Nat.min_le_left _ _))
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
-                  (hbn_eq ▸ Nat.min_le_right _ _))
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                have hle := hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _)
-                have hmul : bounds hi * 64 ≤ bounds chunks.size * 64 := Nat.mul_le_mul_right 64 hle
-                omega)
-              hb_on
-              (fun t ht => by
-                rw [hsz_e] at ht
-                have hlt_nc : lo + t < chunks.size := by omega
-                have hget_e : (chunks.extract lo hi)[t]'(by rw [hsz_e]; exact ht) = chunks[lo + t] := by
-                  rw [Array.getElem_extract]
-                rw [hget_e]
-                have hlt := hchunks (lo + t) hlt_nc
-                simpa [Nat.add_assoc] using ⟨Nat.le_of_lt hlt.1, hlt.2⟩)
-            obtain ⟨hon_s, hval_s⟩ := hsub
-            refine ⟨hon_s, ?_⟩
-            rw [hval_s, hsz_e, Nat.add_zero, show lo + (hi - lo) = hi by omega]
-            exact (sum_Ico_chunk_telescope bounds
-              (fun i => if hbi : i < bases.size then
-                signedDigitInt scalars[i]!.toLimbs4 c' w • bases[i].toWeierstrass (hb_on i hbi)
-              else 0)
-              lo hi (fun t _ ht => Nat.le_of_lt (hchunks t (by omega)).1) (Nat.le_of_lt hlo_hi)).symm)
-        obtain ⟨hsz, hget⟩ := hsplit
-        refine combine_recombine_vesta bases scalars c' splitSums hc2 hc63 hb_on hsz ?_
-        intro w hw
-        obtain ⟨hon_w, hval_w⟩ := hget w hw
-        refine ⟨hon_w, ?_⟩
-        rw [hval_w, ← Nat.Ico_zero_eq_range,
-          sum_Ico_chunk_telescope bounds _ 0 chunks.size
-            (fun t _ ht => Nat.le_of_lt (hchunks t ht).1) (Nat.zero_le _),
-          hb0_eq, hbn_eq]
+        msmSpecSum bases scalars hb_on :=
+  Vesta.msmModel.msmWithWindowSplits_spec c splits bases scalars hUS hb_on
 
 theorem msmWithWindowSplits_isOnCurve (c splits : Nat) (bases : Array Affine)
     (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmWithWindowSplits c splits bases scalars).isOnCurve = true :=
-  (msmWithWindowSplits_spec c splits bases scalars hUS hb_on).1
+  Vesta.msmModel.msmWithWindowSplits_isOnCurve c splits bases scalars hUS hb_on
 
 theorem msmWithWindowSplits_toWeierstrass (c splits : Nat) (bases : Array Affine)
     (scalars : Array PallasFp)
@@ -6717,13 +5564,13 @@ theorem msmWithWindowSplits_toWeierstrass (c splits : Nat) (bases : Array Affine
     (msmWithWindowSplits c splits bases scalars).toWeierstrass
       (msmWithWindowSplits_isOnCurve c splits bases scalars hUS hb_on) =
       msmSpecSum bases scalars hb_on :=
-  (msmWithWindowSplits_spec c splits bases scalars hUS hb_on).2
+  Vesta.msmModel.msmWithWindowSplits_toWeierstrass c splits bases scalars hUS hb_on
 
 theorem msmWithWindow_isOnCurve (c : Nat) (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmWithWindow c bases scalars).isOnCurve = true :=
-  msmWithWindowSplits_isOnCurve c _ bases scalars hUS hb_on
+  Vesta.msmModel.msmWithWindow_isOnCurve c bases scalars hUS hb_on
 
 theorem msmWithWindow_toWeierstrass (c : Nat) (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
@@ -6731,236 +5578,47 @@ theorem msmWithWindow_toWeierstrass (c : Nat) (bases : Array Affine) (scalars : 
     (msmWithWindow c bases scalars).toWeierstrass
       (msmWithWindow_isOnCurve c bases scalars hUS hb_on) =
       msmSpecSum bases scalars hb_on :=
-  msmWithWindowSplits_toWeierstrass c _ bases scalars hUS hb_on
+  Vesta.msmModel.msmWithWindow_toWeierstrass c bases scalars hUS hb_on
 
-/-- Full automatic parallel signed-bucket Pippenger MSM `Vesta.msm` stays on Vesta. -/
 theorem msm_isOnCurve (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
-    (msm bases scalars).isOnCurve = true := by
-  unfold msm; dsimp only
-  split_ifs
-  · exact msmSeqWithWindow_isOnCurve _ bases scalars hUS hb_on
-  · exact msmWithWindow_isOnCurve _ bases scalars hUS hb_on
+    (msm bases scalars).isOnCurve = true :=
+  Vesta.msmModel.msm_isOnCurve bases scalars hUS hb_on
 
-/-- Full automatic parallel signed-bucket Pippenger MSM `Vesta.msm` computes the exact Mathlib
-Weierstrass sum `∑_{i < min |B| |S|} s_i.toNat • toWeierstrass B_i`. -/
 theorem msm_toWeierstrass (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msm bases scalars).toWeierstrass (msm_isOnCurve bases scalars hUS hb_on) =
-      msmSpecSum bases scalars hb_on := by
-  unfold msm; dsimp only
-  split_ifs
-  · exact msmSeqWithWindow_toWeierstrass _ bases scalars hUS hb_on
-  · exact msmWithWindow_toWeierstrass _ bases scalars hUS hb_on
+      msmSpecSum bases scalars hb_on :=
+  Vesta.msmModel.msm_toWeierstrass bases scalars hUS hb_on
 
 theorem msm_toAffine_eq_msmNaive (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
-    (msm bases scalars).toAffine = (msmNaive bases scalars).toAffine := by
-  have h1 := msm_isOnCurve bases scalars hUS hb_on
-  have h2 := msmNaive_isOnCurve bases scalars hb_on
-  exact Affine.toWeierstrass_injective (Jacobian.isOnCurve_toAffine h1) (Jacobian.isOnCurve_toAffine h2)
-    (by rw [Jacobian.toWeierstrass_toAffine _ h1, Jacobian.toWeierstrass_toAffine _ h2,
-      msm_toWeierstrass bases scalars hUS hb_on, msmNaive_toWeierstrass bases scalars hb_on])
+    (msm bases scalars).toAffine = (msmNaive bases scalars).toAffine :=
+  Vesta.msmModel.msm_toAffine_eq_msmNaive bases scalars hUS hb_on
 
 theorem msm_eq_msmNaive (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msm bases scalars).eq (msmNaive bases scalars) = true :=
-  (Jacobian.eq_iff_toAffine _ _).mpr (msm_toAffine_eq_msmNaive bases scalars hUS hb_on)
+  Vesta.msmModel.msm_eq_msmNaive bases scalars hUS hb_on
 
-/-- Pre-packed parallel signed-bucket Pippenger MSM `Vesta.msmPrepacked` stays on Vesta and
-equals `msmSpecSum` whenever `baseBytes` faithfully encodes `bases` (in particular
-`baseBytes = packBases bases`). -/
 theorem msmPrepacked_spec_of_match (baseBytes : ByteArray) (bases : Array Affine)
     (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true)
     (hbase : BaseBytesMatch bases 0 bases.size baseBytes) :
     ∃ (hon : (msmPrepacked baseBytes scalars).isOnCurve = true),
-      (msmPrepacked baseBytes scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on := by
-  have hdiv : baseBytes.size / 64 = bases.size := by
-    have hsz : baseBytes.size = bases.size * 64 := by simpa using hbase.1
-    rw [hsz]; omega
-  by_cases hn0 : min bases.size scalars.size = 0
-  · have hb : (min bases.size scalars.size == 0) = true := beq_iff_eq.mpr hn0
-    have hres : msmPrepacked baseBytes scalars = Jacobian.inf := by
-      unfold msmPrepacked; rw [hdiv]; simp only [Id.run, hb, ↓reduceIte, pure]
-    rw [hres]
-    refine ⟨Jacobian.isOnCurve_inf, ?_⟩
-    rw [Jacobian.toWeierstrass_inf, msmSpecSum_eq_sum_range, hn0]; simp
-  · have hb0 : (min bases.size scalars.size == 0) = false := beq_eq_false_iff_ne.mpr hn0
-    set n := min bases.size scalars.size
-    set c' := clampWindowBits (optimalWindowBits n)
-    have hc2 : 2 ≤ c' := clampWindowBits_ge_two _
-    have hc63 : c' ≤ 63 := le_trans (clampWindowBits_le_18 _) (by omega)
-    by_cases hn64 : n < 64
-    · set chunks : Array ScalarChunk := #[packScalarsChunk scalars 0 n]
-      have hres_eq : msmPrepacked baseBytes scalars =
-          combineWindows
-            (forIn (m := Id) [:numWindows c'] (Array.mkEmpty (numWindows c')) fun w acc =>
-              pure (ForInStep.yield (acc.push (msmWindowPrepacked baseBytes chunks c' w))))
-            c' := by
-        unfold msmPrepacked
-        rw [hdiv]
-        dsimp only [Id.run]
-        simp only [show (min bases.size scalars.size == 0) = false from hb0, Bool.false_eq_true, ↓reduceIte]
-        change (if n < 64 then _ else _) = _
-        simp only [hn64, ↓reduceIte]; rfl
-      rw [hres_eq]
-      have hsums := seqWindowArray_spec (numWindows c') (fun w => msmWindowPrepacked baseBytes chunks c' w)
-      obtain ⟨hsz, hget⟩ := hsums
-      refine combine_recombine_vesta bases scalars c' _ hc2 hc63 hb_on hsz ?_
-      intro w hw
-      have hwin_eq := hget w hw
-      have hspec := msmWindowPrepacked_spec baseBytes bases scalars chunks
-        (fun t => if t = 0 then 0 else n) c' w hc2 hc63
-        (by simp [chunks]; exact Nat.min_le_left _ _) (by simp [chunks]; exact Nat.min_le_right _ _)
-        (by simpa [chunks] using hUS) hb_on hbase
-        (fun t ht => by
-          have ht0 : t = 0 := by simp [chunks] at ht; omega
-          subst ht0
-          refine ⟨Nat.zero_le _, ?_⟩
-          simpa [chunks] using packScalarsChunk_spec scalars 0 n)
-      obtain ⟨hon_w, hval_w⟩ := hspec
-      refine ⟨hwin_eq ▸ hon_w, ?_⟩
-      rw [jacobian_toWeierstrass_congr hwin_eq hon_w, hval_w]
-      simp [chunks]; rfl
-    · set s := if n ≥ 32768 then 3 else 1
-      have hs_pos : 0 < s := by dsimp only [s]; split_ifs <;> omega
-      set numChunks := max 16 s
-      let chunks := packScalarsPar scalars n numChunks
-      obtain ⟨bounds, hb0_eq, hbn_eq, hchunks⟩ :=
-        packScalarsPar_spec scalars n numChunks (by omega) (by omega)
-      change bounds chunks.size = n at hbn_eq
-      change ∀ t (ht : t < chunks.size), bounds t < bounds (t + 1) ∧
-        ScalarChunkMatches scalars (bounds t) (bounds (t + 1)) chunks[t] at hchunks
-      have hbounds_mono : ∀ a b, a ≤ b → b ≤ chunks.size → bounds a ≤ bounds b := by
-        intro a b hab hb
-        induction hab with
-        | refl => exact Nat.le_refl _
-        | @step m _ ih => exact Nat.le_trans (ih (by omega)) (Nat.le_of_lt (hchunks m (by omega)).1)
-      by_cases hs1 : s = 1
-      · have hbs : (s == 1) = true := beq_iff_eq.mpr hs1
-        have hres_eq : msmPrepacked baseBytes scalars =
-            combineWindows
-              ((forIn (m := Id) [:numWindows c'] (Array.mkEmpty (numWindows c')) fun w acc =>
-                pure (ForInStep.yield (acc.push (Task.spawn fun _ => msmWindowPrepacked baseBytes chunks c' w)))).map Task.get)
-              c' := by
-          unfold msmPrepacked
-          rw [hdiv]
-          dsimp only [Id.run]
-          simp only [show (min bases.size scalars.size == 0) = false from hb0, Bool.false_eq_true, ↓reduceIte]
-          change (if n < 64 then _ else if (s == 1) = true then _ else _) = _
-          simp only [hn64, hbs, ↓reduceIte]; rfl
-        rw [hres_eq]
-        have hsums := parWindowArray_spec (numWindows c') (fun w => msmWindowPrepacked baseBytes chunks c' w)
-        obtain ⟨hsz, hget⟩ := hsums
-        refine combine_recombine_vesta bases scalars c' _ hc2 hc63 hb_on hsz ?_
-        intro w hw
-        have hwin_eq := hget w hw
-        have hspec := msmWindowPrepacked_spec baseBytes bases scalars chunks bounds c' w hc2 hc63
-          (hbn_eq ▸ Nat.min_le_left _ _) (hbn_eq ▸ Nat.min_le_right _ _) (hbn_eq ▸ hUS) hb_on hbase
-          (fun t ht => ⟨Nat.le_of_lt (hchunks t ht).1, (hchunks t ht).2⟩)
-        obtain ⟨hon_w, hval_w⟩ := hspec
-        refine ⟨hwin_eq ▸ hon_w, ?_⟩
-        rw [jacobian_toWeierstrass_congr hwin_eq hon_w, hval_w, hb0_eq, hbn_eq]
-      · have hbs : (s == 1) = false := beq_eq_false_iff_ne.mpr hs1
-        let splitSums : Array Jacobian := Id.run do
-          let nc := chunks.size
-          let mut tasks : Array (Task Jacobian) := Array.mkEmpty (numWindows c' * s)
-          for w in [:numWindows c'] do
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                let sub := chunks.extract lo hi
-                tasks := tasks.push (Task.spawn fun _ => msmWindowPrepacked baseBytes sub c' w)
-          let partials := tasks.map Task.get
-          let mut sums : Array Jacobian := Array.mkEmpty (numWindows c')
-          let mut idx := 0
-          for _ in [:numWindows c'] do
-            let mut acc := Jacobian.inf
-            for j in [:s] do
-              let lo := j * nc / s
-              let hi := (j + 1) * nc / s
-              if lo < hi then
-                acc := acc.add partials[idx]!
-                idx := idx + 1
-            sums := sums.push acc
-          return sums
-        have hres_eq : msmPrepacked baseBytes scalars = combineWindows splitSums c' := by
-          unfold msmPrepacked
-          rw [hdiv]
-          dsimp only [Id.run]
-          simp only [show (min bases.size scalars.size == 0) = false from hb0, Bool.false_eq_true, ↓reduceIte]
-          change (if n < 64 then _ else if (s == 1) = true then _ else _) = _
-          simp only [hn64, hbs, Bool.false_eq_true, ↓reduceIte]; rfl
-        rw [hres_eq]
-        have hsplit := splitSubWindow_spec
-          (fun x => x.isOnCurve = true) Jacobian.toWeierstrass
-          Jacobian.inf Jacobian.add
-          Jacobian.isOnCurve_inf Jacobian.toWeierstrass_inf
-          (fun _ _ hx hy => Jacobian.isOnCurve_add hx hy)
-          (fun _ _ hx hy => Jacobian.toWeierstrass_add hx hy)
-          chunks (numWindows c') s hs_pos (fun sub w => msmWindowPrepacked baseBytes sub c' w)
-          (fun t w =>
-            ∑ i ∈ Finset.Ico (bounds t) (bounds (t + 1)),
-              if hbi : i < bases.size then
-                signedDigitInt scalars[i]!.toLimbs4 c' w • bases[i].toWeierstrass (hb_on i hbi)
-              else 0)
-          (fun w lo hi _ hlo_hi hhi_nc => by
-            have hsz_e : (chunks.extract lo hi).size = hi - lo := by
-              rw [Array.size_extract]; omega
-            have hsub := msmWindowPrepacked_spec baseBytes bases scalars (chunks.extract lo hi)
-              (fun t => bounds (lo + t)) c' w hc2 hc63
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
-                  (hbn_eq ▸ Nat.min_le_left _ _))
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                exact le_trans (hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _))
-                  (hbn_eq ▸ Nat.min_le_right _ _))
-              (by
-                rw [hsz_e, show lo + (hi - lo) = hi by omega]
-                have hle := hbounds_mono hi chunks.size hhi_nc (Nat.le_refl _)
-                have hmul : bounds hi * 64 ≤ bounds chunks.size * 64 := Nat.mul_le_mul_right 64 hle
-                omega)
-              hb_on hbase
-              (fun t ht => by
-                rw [hsz_e] at ht
-                have hlt_nc : lo + t < chunks.size := by omega
-                have hget_e : (chunks.extract lo hi)[t]'(by rw [hsz_e]; exact ht) = chunks[lo + t] := by
-                  rw [Array.getElem_extract]
-                rw [hget_e]
-                have hlt := hchunks (lo + t) hlt_nc
-                simpa [Nat.add_assoc] using ⟨Nat.le_of_lt hlt.1, hlt.2⟩)
-            obtain ⟨hon_s, hval_s⟩ := hsub
-            refine ⟨hon_s, ?_⟩
-            rw [hval_s, hsz_e, Nat.add_zero, show lo + (hi - lo) = hi by omega]
-            exact (sum_Ico_chunk_telescope bounds
-              (fun i => if hbi : i < bases.size then
-                signedDigitInt scalars[i]!.toLimbs4 c' w • bases[i].toWeierstrass (hb_on i hbi)
-              else 0)
-              lo hi (fun t _ ht => Nat.le_of_lt (hchunks t (by omega)).1) (Nat.le_of_lt hlo_hi)).symm)
-        obtain ⟨hsz, hget⟩ := hsplit
-        refine combine_recombine_vesta bases scalars c' splitSums hc2 hc63 hb_on hsz ?_
-        intro w hw
-        obtain ⟨hon_w, hval_w⟩ := hget w hw
-        refine ⟨hon_w, ?_⟩
-        rw [hval_w, ← Nat.Ico_zero_eq_range,
-          sum_Ico_chunk_telescope bounds _ 0 chunks.size
-            (fun t _ ht => Nat.le_of_lt (hchunks t ht).1) (Nat.zero_le _),
-          hb0_eq, hbn_eq]
+      (msmPrepacked baseBytes scalars).toWeierstrass hon = msmSpecSum bases scalars hb_on :=
+  Vesta.msmModel.msmPrepacked_spec_of_match baseBytes bases scalars hUS hb_on hbase
 
 theorem msmPrepacked_isOnCurve (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmPrepacked (packBases bases) scalars).isOnCurve = true :=
-  (msmPrepacked_spec_of_match (packBases bases) bases scalars hUS hb_on (packBases_spec bases)).1
+  Vesta.msmModel.msmPrepacked_isOnCurve bases scalars hUS hb_on
 
 theorem msmPrepacked_toWeierstrass (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
@@ -6968,64 +5626,40 @@ theorem msmPrepacked_toWeierstrass (bases : Array Affine) (scalars : Array Palla
     (msmPrepacked (packBases bases) scalars).toWeierstrass
       (msmPrepacked_isOnCurve bases scalars hUS hb_on) =
       msmSpecSum bases scalars hb_on :=
-  (msmPrepacked_spec_of_match (packBases bases) bases scalars hUS hb_on (packBases_spec bases)).2
+  Vesta.msmModel.msmPrepacked_toWeierstrass bases scalars hUS hb_on
 
-/-- `msmPrepacked (packBases bases) scalars` and `msm bases scalars` represent the exact same
-affine point on Vesta. -/
 theorem msmPrepacked_toAffine_eq_msm (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
-    (msmPrepacked (packBases bases) scalars).toAffine = (msm bases scalars).toAffine := by
-  have h1 := msmPrepacked_isOnCurve bases scalars hUS hb_on
-  have h2 := msm_isOnCurve bases scalars hUS hb_on
-  exact Affine.toWeierstrass_injective (Jacobian.isOnCurve_toAffine h1) (Jacobian.isOnCurve_toAffine h2)
-    (by rw [Jacobian.toWeierstrass_toAffine _ h1, Jacobian.toWeierstrass_toAffine _ h2,
-      msmPrepacked_toWeierstrass bases scalars hUS hb_on, msm_toWeierstrass bases scalars hUS hb_on])
+    (msmPrepacked (packBases bases) scalars).toAffine = (msm bases scalars).toAffine :=
+  Vesta.msmModel.msmPrepacked_toAffine_eq_msm bases scalars hUS hb_on
 
 theorem msmPrepacked_eq_msm (bases : Array Affine) (scalars : Array PallasFp)
     (hUS : min bases.size scalars.size * 64 < USize.size)
     (hb_on : ∀ i (hi : i < bases.size), bases[i].isOnCurve = true) :
     (msmPrepacked (packBases bases) scalars).eq (msm bases scalars) = true :=
-  (Jacobian.eq_iff_toAffine _ _).mpr (msmPrepacked_toAffine_eq_msm bases scalars hUS hb_on)
+  Vesta.msmModel.msmPrepacked_eq_msm bases scalars hUS hb_on
 
 theorem msmSeqWithWindowChecked_eq (c : Nat) (bases : Array Affine) (scalars : Array PallasFp)
     (hle : scalars.size ≤ bases.size) :
-    msmSeqWithWindowChecked c bases scalars = .ok (msmSeqWithWindow c bases scalars) := by
-  unfold msmSeqWithWindowChecked
-  have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
-  simp only [hng, ↓reduceIte]; rfl
+    msmSeqWithWindowChecked c bases scalars = .ok (msmSeqWithWindow c bases scalars) :=
+  Vesta.msmModel.msmSeqWithWindowChecked_ok c bases scalars hle
 
 theorem msmWithWindowChecked_eq (c : Nat) (bases : Array Affine) (scalars : Array PallasFp)
     (hle : scalars.size ≤ bases.size) :
-    msmWithWindowChecked c bases scalars = .ok (msmWithWindow c bases scalars) := by
-  unfold msmWithWindowChecked
-  have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
-  simp only [hng, ↓reduceIte]; rfl
+    msmWithWindowChecked c bases scalars = .ok (msmWithWindow c bases scalars) :=
+  Vesta.msmModel.msmWithWindowChecked_ok c bases scalars hle
 
 theorem msmChecked_eq (bases : Array Affine) (scalars : Array PallasFp)
     (hle : scalars.size ≤ bases.size) :
-    msmChecked bases scalars = .ok (msm bases scalars) := by
-  unfold msmChecked
-  have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
-  simp only [hng, ↓reduceIte]; rfl
+    msmChecked bases scalars = .ok (msm bases scalars) :=
+  Vesta.msmModel.msmChecked_ok bases scalars hle
 
 theorem msmPrepackedChecked_eq (bases : Array Affine) (scalars : Array PallasFp)
     (hle : scalars.size ≤ bases.size) :
-    msmPrepackedChecked (packBases bases) scalars = .ok (msmPrepacked (packBases bases) scalars) := by
-  unfold msmPrepackedChecked
-  have hsz : (packBases bases).size = bases.size * 64 := packBases_size bases
-  have hmod : ((packBases bases).size % 64 != 0) = false := by
-    have : (packBases bases).size % 64 = 0 := by rw [hsz]; omega
-    simp [this]
-  have hdiv : (packBases bases).size / 64 = bases.size := by rw [hsz]; omega
-  have hng : ¬(scalars.size > bases.size) := Nat.not_lt.mpr hle
-  simp only [hmod, Bool.false_eq_true, ↓reduceIte, hdiv, hng]; rfl
+    msmPrepackedChecked (packBases bases) scalars = .ok (msmPrepacked (packBases bases) scalars) :=
+  Vesta.msmModel.msmPrepackedChecked_eq bases scalars hle
 
-/-! ### 6.5 `Vesta` Pedersen commitment correctness & homomorphism -/
-
-/-- Validity invariant for `Vesta.GeneratorParams`: all message generators `gens` and the blinding
-generator `h` lie on Vesta, and if `packedBases` has length `gens.size * 64` (activating the
-`msmPrepacked` fast path in `commit`), it matches `packBases gens`. -/
 def GeneratorParams.Valid (params : GeneratorParams) : Prop :=
   (∀ i (hi : i < params.gens.size), params.gens[i].isOnCurve = true) ∧
   params.h.isOnCurve = true ∧
@@ -7048,17 +5682,8 @@ theorem GeneratorParams.valid_of_packBases_beq (params : GeneratorParams)
 theorem commit_isOnCurve (params : GeneratorParams) (vals : Array PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
-    (commit params vals).isOnCurve = true := by
-  have hmin : min params.gens.size vals.size = vals.size := Nat.min_eq_right hlen
-  have hUS' : min params.gens.size vals.size * 64 < USize.size := by rw [hmin]; exact hUS
-  unfold commit
-  by_cases hp : params.packedBases.size = params.gens.size * 64
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = true := beq_iff_eq.mpr hp
-    rw [hbp]; simp only [↓reduceIte, hv.2.2 hp]
-    exact msmPrepacked_isOnCurve params.gens vals hUS' hv.1
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = false := beq_eq_false_iff_ne.mpr hp
-    rw [hbp]; simp only [Bool.false_eq_true, ↓reduceIte]
-    exact msm_isOnCurve params.gens vals hUS' hv.1
+    (commit params vals).isOnCurve = true :=
+  Vesta.msmModel.commit_isOnCurve params vals hv hlen hUS
 
 theorem commit_toWeierstrass (params : GeneratorParams) (vals : Array PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
@@ -7067,58 +5692,14 @@ theorem commit_toWeierstrass (params : GeneratorParams) (vals : Array PallasFp)
       ∑ i : Fin vals.size,
         vals[i.val].toNat •
           (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
-  have hmin : min params.gens.size vals.size = vals.size := Nat.min_eq_right hlen
-  have hUS' : min params.gens.size vals.size * 64 < USize.size := by rw [hmin]; exact hUS
-  have hspec_eq :
-      msmSpecSum params.gens vals hv.1 =
-        ∑ i : Fin vals.size,
-          vals[i.val].toNat •
-            (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-              (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
-    let f : Nat → (shortWeierstrass Vesta.b).toAffine.Point := fun i =>
-      if hi : i < vals.size then
-        vals[i].toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen))
-      else 0
-    have hfin :
-        (∑ i : Fin vals.size,
-          vals[i.val].toNat •
-            (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-              (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) =
-        ∑ i : Fin vals.size, f i.val := by
-      apply Finset.sum_congr rfl; intro i _; simp [f, i.isLt]
-    rw [msmSpecSum_eq_sum_range, hmin, hfin, Fin.sum_univ_eq_sum_range]
-    apply Finset.sum_congr rfl
-    intro i hi
-    have hilt : i < vals.size := Finset.mem_range.mp hi
-    have hig : i < params.gens.size := lt_of_lt_of_le hilt hlen
-    simp only [f, hilt, hig, ↓reduceDIte, pallasFp_toLimbs4_toNat_eq]
-    rw [getElem!_pos vals i hilt]
-  rw [← hspec_eq]
-  unfold commit
-  by_cases hp : params.packedBases.size = params.gens.size * 64
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = true := beq_iff_eq.mpr hp
-    have hpeq : params.packedBases = packBases params.gens := hv.2.2 hp
-    have hEq : (if (params.packedBases.size == params.gens.size * 64) = true then
-        msmPrepacked params.packedBases vals else msm params.gens vals) =
-      msmPrepacked (packBases params.gens) vals := by rw [hbp]; simp only [↓reduceIte, hpeq]
-    have htw := msmPrepacked_toWeierstrass params.gens vals hUS' hv.1
-    simpa only [hEq] using htw
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = false := beq_eq_false_iff_ne.mpr hp
-    have hEq : (if (params.packedBases.size == params.gens.size * 64) = true then
-        msmPrepacked params.packedBases vals else msm params.gens vals) =
-      msm params.gens vals := by rw [hbp]; simp only [Bool.false_eq_true, ↓reduceIte]
-    have htw := msm_toWeierstrass params.gens vals hUS' hv.1
-    simpa only [hEq] using htw
+            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) :=
+  Vesta.msmModel.commit_toWeierstrass params vals hv hlen hUS
 
 theorem commitBlinded_isOnCurve (params : GeneratorParams) (vals : Array PallasFp) (r : PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
     (commitBlinded params vals r).isOnCurve = true :=
-  Jacobian.isOnCurve_add (commit_isOnCurve params vals hv hlen hUS)
-    (Affine.isOnCurve_scalarMul hv.2.1 r)
+  Vesta.msmModel.commitBlinded_isOnCurve params vals r hv hlen hUS
 
 theorem commitBlinded_toWeierstrass (params : GeneratorParams) (vals : Array PallasFp) (r : PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
@@ -7128,18 +5709,14 @@ theorem commitBlinded_toWeierstrass (params : GeneratorParams) (vals : Array Pal
         vals[i.val].toNat •
           (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
             (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) +
-      r.toNat • params.h.toWeierstrass hv.2.1 := by
-  unfold commitBlinded
-  rw [Jacobian.toWeierstrass_add (commit_isOnCurve params vals hv hlen hUS)
-      (Affine.isOnCurve_scalarMul hv.2.1 r),
-    commit_toWeierstrass params vals hv hlen hUS,
-    Affine.toWeierstrass_scalarMul]
+      r.toNat • params.h.toWeierstrass hv.2.1 :=
+  Vesta.msmModel.commitBlinded_toWeierstrass params vals r hv hlen hUS
 
 theorem commitAffine_isOnCurve (params : GeneratorParams) (vals : Array PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
     (commitAffine params vals).isOnCurve = true :=
-  Jacobian.isOnCurve_toAffine (commit_isOnCurve params vals hv hlen hUS)
+  Vesta.msmModel.commitAffine_isOnCurve params vals hv hlen hUS
 
 theorem commitAffine_toWeierstrass (params : GeneratorParams) (vals : Array PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
@@ -7149,16 +5726,14 @@ theorem commitAffine_toWeierstrass (params : GeneratorParams) (vals : Array Pall
         vals[i.val].toNat •
           (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
             (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) :=
-  commit_toWeierstrass params vals hv hlen hUS
+  Vesta.msmModel.commitAffine_toWeierstrass params vals hv hlen hUS
 
 theorem commitBlindedAffine_isOnCurve (params : GeneratorParams) (vals : Array PallasFp) (r : PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
     (commitBlindedAffine params vals r).isOnCurve = true :=
-  Jacobian.isOnCurve_toAffine (commitBlinded_isOnCurve params vals r hv hlen hUS)
+  Vesta.msmModel.commitBlindedAffine_isOnCurve params vals r hv hlen hUS
 
-/-- Exact Pedersen commitment evaluation theorem for `Vesta.commitBlindedAffine` (unconditional,
-requiring no curve-order assumption). -/
 theorem commitBlindedAffine_toWeierstrass (params : GeneratorParams) (vals : Array PallasFp)
     (r : PallasFp) (hv : params.Valid) (hlen : vals.size ≤ params.gens.size)
     (hUS : vals.size * 64 < USize.size) :
@@ -7169,12 +5744,8 @@ theorem commitBlindedAffine_toWeierstrass (params : GeneratorParams) (vals : Arr
           (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
             (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) +
       r.toNat • params.h.toWeierstrass hv.2.1 :=
-  commitBlinded_toWeierstrass params vals r hv hlen hUS
+  Vesta.msmModel.commitBlindedAffine_toWeierstrass params vals r hv hlen hUS
 
-/-- Additive homomorphism of `Vesta.commitBlindedAffine`:
-`commit(v1 + r · v2, r1 + r · r2) = commit(v1, r1) + r · commit(v2, r2)` in Mathlib's
-`(shortWeierstrass Vesta.b).toAffine.Point` group, under the generator order hypotheses
-`Pasta.p • G_i = 0` and `Pasta.p • H = 0`. -/
 theorem commitBlindedAffine_homomorphic
     (params : GeneratorParams) (v1 v2 vFold : Array PallasFp) (r1 r2 r : PallasFp)
     (hv : params.Valid)
@@ -7193,111 +5764,10 @@ theorem commitBlindedAffine_homomorphic
     (commitBlindedAffine params v1 r1).toWeierstrass
       (commitBlindedAffine_isOnCurve params v1 r1 hv hlen hUS) +
     r.toNat • (commitBlindedAffine params v2 r2).toWeierstrass
-      (commitBlindedAffine_isOnCurve params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)) := by
-  rw [commitBlindedAffine_toWeierstrass params vFold (r1 + r * r2) hv (hfold_sz ▸ hlen) (hfold_sz ▸ hUS),
-    commitBlindedAffine_toWeierstrass params v1 r1 hv hlen hUS,
-    commitBlindedAffine_toWeierstrass params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)]
-  rw [smul_add, Finset.smul_sum]
-  have hsum_fold :
-      (∑ i : Fin vFold.size,
-        vFold[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen))).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen)))) =
-      ∑ i : Fin v1.size,
-        (v1[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) +
-         r.toNat • (v2[i.val]'(heq ▸ i.isLt)).toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) := by
-    let f1 : Nat → (shortWeierstrass Vesta.b).toAffine.Point := fun i =>
-      if hi : i < vFold.size then
-        vFold[i].toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi (hfold_sz ▸ hlen))).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi (hfold_sz ▸ hlen)))
-      else 0
-    let f2 : Nat → (shortWeierstrass Vesta.b).toAffine.Point := fun i =>
-      if hi : i < v1.size then
-        v1[i].toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen)) +
-        r.toNat • (v2[i]'(heq ▸ hi)).toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen))
-      else 0
-    have hl : (∑ i : Fin vFold.size,
-        vFold[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen))).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt (hfold_sz ▸ hlen)))) =
-        ∑ i : Fin vFold.size, f1 i.val :=
-      Finset.sum_congr rfl (fun i _ => by simp [f1, i.isLt])
-    have hr : (∑ i : Fin v1.size,
-        (v1[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) +
-         r.toNat • (v2[i.val]'(heq ▸ i.isLt)).toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)))) =
-        ∑ i : Fin v1.size, f2 i.val :=
-      Finset.sum_congr rfl (fun i _ => by simp [f2, i.isLt])
-    rw [hl, hr, Fin.sum_univ_eq_sum_range, Fin.sum_univ_eq_sum_range, hfold_sz]
-    apply Finset.sum_congr rfl
-    intro i hi
-    have hilt : i < v1.size := Finset.mem_range.mp hi
-    have hilt' : i < vFold.size := hfold_sz ▸ hilt
-    simp only [f1, f2, hilt, hilt', ↓reduceDIte]
-    rw [hfold_get i hilt, pallasFp_toNat_add,
-      nsmul_mod_eq_of_order_zero (hOrderG i hilt), add_nsmul,
-      pallasFp_toNat_mul, nsmul_mod_eq_of_order_zero (hOrderG i hilt), mul_nsmul']
-  have hsum_v2 :
-      (∑ i : Fin v2.size,
-        r.toNat • v2[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt (heq ▸ hlen))).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt (heq ▸ hlen)))) =
-      ∑ i : Fin v1.size,
-        r.toNat • (v2[i.val]'(heq ▸ i.isLt)).toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen)) := by
-    let g1 : Nat → (shortWeierstrass Vesta.b).toAffine.Point := fun i =>
-      if hi : i < v2.size then
-        r.toNat • v2[i].toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi (heq ▸ hlen))).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi (heq ▸ hlen)))
-      else 0
-    let g2 : Nat → (shortWeierstrass Vesta.b).toAffine.Point := fun i =>
-      if hi : i < v1.size then
-        r.toNat • (v2[i]'(heq ▸ hi)).toNat •
-          (params.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen))
-      else 0
-    have hl : (∑ i : Fin v2.size,
-        r.toNat • v2[i.val].toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt (heq ▸ hlen))).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt (heq ▸ hlen)))) =
-        ∑ i : Fin v2.size, g1 i.val :=
-      Finset.sum_congr rfl (fun i _ => by simp [g1, i.isLt])
-    have hr : (∑ i : Fin v1.size,
-        r.toNat • (v2[i.val]'(heq ▸ i.isLt)).toNat •
-          (params.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-            (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) =
-        ∑ i : Fin v1.size, g2 i.val :=
-      Finset.sum_congr rfl (fun i _ => by simp [g2, i.isLt])
-    rw [hl, hr, Fin.sum_univ_eq_sum_range, Fin.sum_univ_eq_sum_range, ← heq]
-    apply Finset.sum_congr rfl
-    intro i hi
-    have hilt : i < v1.size := Finset.mem_range.mp hi
-    have hilt2 : i < v2.size := heq ▸ hilt
-    simp only [g1, g2, hilt, hilt2, ↓reduceDIte]
-  have hblind :
-      (r1 + r * r2).toNat • params.h.toWeierstrass hv.2.1 =
-        r1.toNat • params.h.toWeierstrass hv.2.1 +
-        r.toNat • r2.toNat • params.h.toWeierstrass hv.2.1 := by
-    rw [pallasFp_toNat_add, nsmul_mod_eq_of_order_zero hOrderH, add_nsmul,
-      pallasFp_toNat_mul, nsmul_mod_eq_of_order_zero hOrderH, mul_nsmul']
-  rw [hsum_fold, Finset.sum_add_distrib, hsum_v2, hblind]
-  abel
+      (commitBlindedAffine_isOnCurve params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)) :=
+  Vesta.msmModel.commitBlindedAffine_homomorphic params v1 v2 vFold r1 r2 r hv heq hfold_sz
+    hfold_get hlen hUS hOrderG hOrderH
 
-/-- Runtime `Affine` equality form of `commitBlindedAffine_homomorphic`. -/
 theorem commitBlindedAffine_homomorphic_affine
     (params : GeneratorParams) (v1 v2 vFold : Array PallasFp) (r1 r2 r : PallasFp)
     (hv : params.Valid)
@@ -7313,29 +5783,10 @@ theorem commitBlindedAffine_homomorphic_affine
     (hOrderH : Pasta.p • params.h.toWeierstrass hv.2.1 = 0) :
     commitBlindedAffine params vFold (r1 + r * r2) =
       ((commitBlindedAffine params v1 r1).toJacobian.add
-        ((commitBlindedAffine params v2 r2).scalarMul r)).toAffine := by
-  have hc1 := commitBlindedAffine_isOnCurve params v1 r1 hv hlen hUS
-  have hc2 := commitBlindedAffine_isOnCurve params v2 r2 hv (heq ▸ hlen) (heq ▸ hUS)
-  have hcf := commitBlindedAffine_isOnCurve params vFold (r1 + r * r2) hv
-    (hfold_sz ▸ hlen) (hfold_sz ▸ hUS)
-  have hrhs_on : ((commitBlindedAffine params v1 r1).toJacobian.add
-      ((commitBlindedAffine params v2 r2).scalarMul r)).isOnCurve = true :=
-    Jacobian.isOnCurve_add (Jacobian.isOnCurve_ofAffine hc1) (Affine.isOnCurve_scalarMul hc2 r)
-  apply Affine.toWeierstrass_injective hcf (Jacobian.isOnCurve_toAffine hrhs_on)
-  rw [Jacobian.toWeierstrass_toAffine _ hrhs_on,
-    Jacobian.toWeierstrass_add (Jacobian.isOnCurve_ofAffine hc1) (Affine.isOnCurve_scalarMul hc2 r),
-    Affine.toWeierstrass_scalarMul hc2]
-  have hof : (commitBlindedAffine params v1 r1).toJacobian.toWeierstrass
-      (Jacobian.isOnCurve_ofAffine hc1) =
-      (commitBlindedAffine params v1 r1).toWeierstrass hc1 := by
-    change (commitBlindedAffine params v1 r1).toJacobian.toAffine.toWeierstrass _ = _
-    simp only [Jacobian.toAffine_ofAffine hc1]
-  rw [hof]
-  exact commitBlindedAffine_homomorphic params v1 v2 vFold r1 r2 r hv heq hfold_sz hfold_get
-    hlen hUS hOrderG hOrderH
+        ((commitBlindedAffine params v2 r2).scalarMul r)).toAffine :=
+  Vesta.msmModel.commitBlindedAffine_homomorphic_affine params v1 v2 vFold r1 r2 r hv heq hfold_sz
+    hfold_get hlen hUS hOrderG hOrderH
 
-/-- Corollary of `commitBlindedAffine_homomorphic` given a uniform curve-order hypothesis
-`∀ P, Pasta.p • P = 0` on `(shortWeierstrass Vesta.b).toAffine.Point`. -/
 theorem commitBlindedAffine_homomorphic_of_order
     (params : GeneratorParams) (v1 v2 vFold : Array PallasFp) (r1 r2 r : PallasFp)
     (hv : params.Valid)
@@ -7357,38 +5808,23 @@ theorem commitBlindedAffine_homomorphic_of_order
 
 theorem commitChecked_eq (params : GeneratorParams) (vals : Array PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size) :
-    commitChecked params vals = .ok (commit params vals) := by
-  unfold commitChecked commit
-  have hng : ¬(vals.size > params.gens.size) := Nat.not_lt.mpr hlen
-  simp only [hng, ↓reduceIte]
-  by_cases hp : params.packedBases.size = params.gens.size * 64
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = true := beq_iff_eq.mpr hp
-    rw [hbp]; simp only [↓reduceIte, hv.2.2 hp]
-    exact msmPrepackedChecked_eq params.gens vals hlen
-  · have hbp : (params.packedBases.size == params.gens.size * 64) = false := beq_eq_false_iff_ne.mpr hp
-    rw [hbp]; simp only [Bool.false_eq_true, ↓reduceIte]
-    exact msmChecked_eq params.gens vals hlen
+    commitChecked params vals = .ok (commit params vals) :=
+  Vesta.msmModel.commitChecked_eq params vals hv hlen
 
 theorem commitBlindedChecked_eq (params : GeneratorParams) (vals : Array PallasFp) (r : PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size) :
-    commitBlindedChecked params vals r = .ok (commitBlinded params vals r) := by
-  unfold commitBlindedChecked commitBlinded
-  rw [commitChecked_eq params vals hv hlen]
-  rfl
+    commitBlindedChecked params vals r = .ok (commitBlinded params vals r) :=
+  Vesta.msmModel.commitBlindedChecked_eq params vals r hv hlen
 
 theorem commitAffineChecked_eq (params : GeneratorParams) (vals : Array PallasFp)
     (hv : params.Valid) (hlen : vals.size ≤ params.gens.size) :
-    commitAffineChecked params vals = .ok (commitAffine params vals) := by
-  unfold commitAffineChecked commitAffine
-  rw [commitChecked_eq params vals hv hlen]
-  rfl
+    commitAffineChecked params vals = .ok (commitAffine params vals) :=
+  Vesta.msmModel.commitAffineChecked_eq params vals hv hlen
 
 theorem commitBlindedAffineChecked_eq (params : GeneratorParams) (vals : Array PallasFp)
     (r : PallasFp) (hv : params.Valid) (hlen : vals.size ≤ params.gens.size) :
-    commitBlindedAffineChecked params vals r = .ok (commitBlindedAffine params vals r) := by
-  unfold commitBlindedAffineChecked commitBlindedAffine
-  rw [commitBlindedChecked_eq params vals r hv hlen]
-  rfl
+    commitBlindedAffineChecked params vals r = .ok (commitBlindedAffine params vals r) :=
+  Vesta.msmModel.commitBlindedAffineChecked_eq params vals r hv hlen
 
 end Vesta
 
