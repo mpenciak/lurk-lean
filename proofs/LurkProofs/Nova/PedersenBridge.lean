@@ -4,12 +4,12 @@ public import LurkProofs.Curve.MSM
 public import LurkProofs.Nova.IVC
 
 /-!
-# Concrete Pedersen Commitment Bridge for Nova (`AUD-31`)
+# Concrete Pedersen Commitment Bridge for Nova (`AUD-31`, `D87`)
 
-Discharges the abstract `Lurk.Nova.Pallas.PedersenHomomorphic` and
-`Lurk.Nova.Vesta.PedersenHomomorphic` interfaces directly from the verified signed-bucket
-Pippenger MSM & Pedersen commitment proofs in `LurkProofs.Curve.MSM` and the native curve
-homomorphism proofs in `LurkProofs.Nova.NIFS`:
+Discharges the unified `LawfulCommitmentKey` (`Lurk.Nova.Pallas.PedersenHomomorphic` /
+`Lurk.Nova.Vesta.PedersenHomomorphic`) interface directly from the verified signed-bucket
+Pippenger MSM & Pedersen commitment proofs in `LurkProofs.Curve.MSM` and the Pasta curve
+instances in `LurkProofs.Nova.RelaxedR1CS`:
 
 - `Lurk.Nova.Pallas.mkPedersenHomomorphic` / `Lurk.Nova.Pallas.mkPedersenHomomorphic_of_valid`
 - `Lurk.Nova.Vesta.mkPedersenHomomorphic` / `Lurk.Nova.Vesta.mkPedersenHomomorphic_of_valid`
@@ -21,11 +21,6 @@ homomorphism proofs in `LurkProofs.Nova.NIFS`:
 - `Lurk.Nova.RecursiveSNARK.init_complete_exact_of_generators`,
   `Lurk.Nova.RecursiveSNARK.step_complete_exact_of_generators`, and
   `Lurk.Nova.RecursiveSNARK.proveSteps_complete_exact_of_generators` (`ExactHonestStep`, `D78`)
-
-Callers of Nova's `RecursiveSNARK` completeness theorems no longer need to supply abstract
-`PedersenHomomorphic` witnesses: concrete `GeneratorParams` validity (`isValidPackedBases`,
-on-curve generators, `gens.size * 64 < USize.size`) and the Pasta curve group-order identities
-suffice directly.
 -/
 
 @[expose] public section
@@ -33,6 +28,28 @@ suffice directly.
 namespace Lurk.Nova
 
 open Lurk
+
+/-- Convert a `Fin v.size` MSM sum into a `Finset.range v.size` sum over `getD`. -/
+private theorem msm_fin_sum_eq_range_getD {F Comm G : Type} [AddCommGroup G] [Zero F]
+    (toNat : F → Nat) (inf : Comm) (toG : Comm → G)
+    (v : Array F) (gens : Array Comm) (hlen : v.size ≤ gens.size)
+    (term : Fin v.size → G)
+    (hterm : ∀ i : Fin v.size,
+      term i = toNat v[i.val] • toG (gens[i.val]'(lt_of_lt_of_le i.isLt hlen))) :
+    (∑ i : Fin v.size, term i) =
+      ∑ i ∈ Finset.range v.size, toNat (v.getD i 0) • toG (gens.getD i inf) := by
+  let f : Nat → G := fun i =>
+    if hi : i < v.size then
+      toNat v[i] • toG (gens[i]'(lt_of_lt_of_le hi hlen))
+    else 0
+  have hfin : (∑ i : Fin v.size, term i) = ∑ i : Fin v.size, f i.val :=
+    Finset.sum_congr rfl fun i _ => by simp [f, i.isLt, hterm i]
+  rw [hfin, Fin.sum_univ_eq_sum_range]
+  refine Finset.sum_congr rfl fun i hi => ?_
+  have hilt : i < v.size := Finset.mem_range.mp hi
+  have hig : i < gens.size := lt_of_lt_of_le hilt hlen
+  simp only [f, hilt, ↓reduceDIte, Array.getD, hig]
+  rfl
 
 /-! ## Section 1: Pallas Pedersen Homomorphism Bridge -/
 
@@ -56,42 +73,26 @@ theorem mkPedersenHomomorphic_of_valid (ck : Lurk.Pallas.GeneratorParams)
     (hord : ∀ (P : Lurk.Pallas.Affine) (hP : P.isOnCurve = true),
       Pasta.q • P.toWeierstrass hP = 0) :
     PedersenHomomorphic ck where
-  toCurveHomomorphic := mkCurveHomomorphic (curveOrder_of_affine hord)
+  order_dvd := curveOrder_of_affine hord
   gens_onCurve := hv.1
   h_onCurve := hv.2.1
   commitBlindedAffine_isOnCurve := fun v r hlen =>
     Lurk.Pallas.commitBlindedAffine_isOnCurve ck v r hv hlen
       (lt_of_le_of_lt (Nat.mul_le_mul_right 64 hlen) hUS)
-  commitBlindedAffine_toMathlib := fun v r hlen => by
+  commitBlindedAffine_toG := fun v r hlen => by
     have hUSv : v.size * 64 < USize.size :=
       lt_of_le_of_lt (Nat.mul_le_mul_right 64 hlen) hUS
     have hon := Lurk.Pallas.commitBlindedAffine_isOnCurve ck v r hv hlen hUSv
+    change toMathlib (Lurk.Pallas.commitBlindedAffine ck v r) =
+      (∑ i ∈ Finset.range v.size,
+        (v.getD i 0).toNat • toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf)) +
+      r.toNat • toMathlib ck.h
     rw [toMathlib_eq_toWeierstrass hon,
       Lurk.Pallas.commitBlindedAffine_toWeierstrass ck v r hv hlen hUSv,
       toMathlib_eq_toWeierstrass hv.2.1]
     congr 1
-    let f : Nat → PallasCurve := fun i =>
-      if hi : i < v.size then
-        v[i].toNat •
-          (ck.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen))
-      else 0
-    have hfin :
-        (∑ i : Fin v.size,
-          v[i.val].toNat •
-            (ck.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-              (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) =
-        ∑ i : Fin v.size, f i.val :=
-      Finset.sum_congr rfl fun i _ => by simp [f, i.isLt]
-    rw [hfin, Fin.sum_univ_eq_sum_range]
-    apply Finset.sum_congr rfl
-    intro i hi
-    have hilt : i < v.size := Finset.mem_range.mp hi
-    have hig : i < ck.gens.size := lt_of_lt_of_le hilt hlen
-    have hvGet : v.getD i 0 = v[i] := by simp [Array.getD, hilt]
-    have hgGet : ck.gens.getD i Lurk.Pallas.Affine.inf = ck.gens[i] := by simp [Array.getD, hig]
-    simp only [f, hilt, ↓reduceDIte, hvGet, hgGet]
-    rw [toMathlib_eq_toWeierstrass (hv.1 i hig)]
+    exact msm_fin_sum_eq_range_getD VestaFp.toNat Lurk.Pallas.Affine.inf toMathlib v ck.gens hlen
+      _ fun i => by rw [toMathlib_eq_toWeierstrass (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))]
 
 /-- Discharge `Lurk.Nova.Pallas.PedersenHomomorphic ck` directly from `ck.isValidPackedBases = true`,
 on-curve generator checks, `ck.gens.size * 64 < USize.size`, and the Pallas curve group-order
@@ -159,42 +160,26 @@ theorem mkPedersenHomomorphic_of_valid (ck : Lurk.Vesta.GeneratorParams)
     (hord : ∀ (P : Lurk.Vesta.Affine) (hP : P.isOnCurve = true),
       Pasta.p • P.toWeierstrass hP = 0) :
     PedersenHomomorphic ck where
-  toCurveHomomorphic := mkCurveHomomorphic (curveOrder_of_affine hord)
+  order_dvd := curveOrder_of_affine hord
   gens_onCurve := hv.1
   h_onCurve := hv.2.1
   commitBlindedAffine_isOnCurve := fun v r hlen =>
     Lurk.Vesta.commitBlindedAffine_isOnCurve ck v r hv hlen
       (lt_of_le_of_lt (Nat.mul_le_mul_right 64 hlen) hUS)
-  commitBlindedAffine_toMathlib := fun v r hlen => by
+  commitBlindedAffine_toG := fun v r hlen => by
     have hUSv : v.size * 64 < USize.size :=
       lt_of_le_of_lt (Nat.mul_le_mul_right 64 hlen) hUS
     have hon := Lurk.Vesta.commitBlindedAffine_isOnCurve ck v r hv hlen hUSv
+    change toMathlib (Lurk.Vesta.commitBlindedAffine ck v r) =
+      (∑ i ∈ Finset.range v.size,
+        (v.getD i 0).toNat • toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf)) +
+      r.toNat • toMathlib ck.h
     rw [toMathlib_eq_toWeierstrass hon,
       Lurk.Vesta.commitBlindedAffine_toWeierstrass ck v r hv hlen hUSv,
       toMathlib_eq_toWeierstrass hv.2.1]
     congr 1
-    let f : Nat → VestaCurve := fun i =>
-      if hi : i < v.size then
-        v[i].toNat •
-          (ck.gens[i]'(lt_of_lt_of_le hi hlen)).toWeierstrass
-            (hv.1 i (lt_of_lt_of_le hi hlen))
-      else 0
-    have hfin :
-        (∑ i : Fin v.size,
-          v[i.val].toNat •
-            (ck.gens[i.val]'(lt_of_lt_of_le i.isLt hlen)).toWeierstrass
-              (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))) =
-        ∑ i : Fin v.size, f i.val :=
-      Finset.sum_congr rfl fun i _ => by simp [f, i.isLt]
-    rw [hfin, Fin.sum_univ_eq_sum_range]
-    apply Finset.sum_congr rfl
-    intro i hi
-    have hilt : i < v.size := Finset.mem_range.mp hi
-    have hig : i < ck.gens.size := lt_of_lt_of_le hilt hlen
-    have hvGet : v.getD i 0 = v[i] := by simp [Array.getD, hilt]
-    have hgGet : ck.gens.getD i Lurk.Vesta.Affine.inf = ck.gens[i] := by simp [Array.getD, hig]
-    simp only [f, hilt, ↓reduceDIte, hvGet, hgGet]
-    rw [toMathlib_eq_toWeierstrass (hv.1 i hig)]
+    exact msm_fin_sum_eq_range_getD PallasFp.toNat Lurk.Vesta.Affine.inf toMathlib v ck.gens hlen
+      _ fun i => by rw [toMathlib_eq_toWeierstrass (hv.1 i.val (lt_of_lt_of_le i.isLt hlen))]
 
 /-- Discharge `Lurk.Nova.Vesta.PedersenHomomorphic ck` directly from `ck.isValidPackedBases = true`,
 on-curve generator checks, `ck.gens.size * 64 < USize.size`, and the Vesta curve group-order
@@ -269,10 +254,10 @@ theorem init_complete_of_generators {arity : Nat} {UserH : Type}
     ∃ snark : RecursiveSNARK arity,
       init pp z0 userAdvice blinding = .ok snark ∧
       IVCInvariant stepSpec pp z0 1 snark := by
-  obtain ⟨_, _, _, _, _, _, _, hpb1, hpb2, _⟩ := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
+  have hv := (PublicParams.isValid_iff pp).mp hComp.valid
   exact init_complete hComp hStep hDet
-    (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
-    (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
+    (Pallas.mkPedersenHomomorphic pp.ckPrimary hv.ckPrimary_packed hGens1 hH1 hUS1 hOrd1)
+    (Vesta.mkPedersenHomomorphic pp.ckSecondary hv.ckSecondary_packed hGens2 hH2 hUS2 hOrd2)
     z0 userAdvice hPre hAdv blinding
 
 /-- Recursive-step (`k → k + 1`) completeness of `RecursiveSNARK.step` instantiated directly from
@@ -302,10 +287,10 @@ theorem step_complete_of_generators {arity : Nat} {UserH : Type}
     ∃ snark' : RecursiveSNARK arity,
       RecursiveSNARK.step pp snark userAdvice blinding = .ok snark' ∧
       IVCInvariant stepSpec pp z0 (k + 1) snark' := by
-  obtain ⟨_, _, _, _, _, _, _, hpb1, hpb2, _⟩ := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
+  have hv := (PublicParams.isValid_iff pp).mp hComp.valid
   exact step_complete hComp hStep hDet
-    (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
-    (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
+    (Pallas.mkPedersenHomomorphic pp.ckPrimary hv.ckPrimary_packed hGens1 hH1 hUS1 hOrd1)
+    (Vesta.mkPedersenHomomorphic pp.ckSecondary hv.ckSecondary_packed hGens2 hH2 hUS2 hOrd2)
     hinv hNoWrapNext userAdvice hPre hAdv blinding
 
 /-- **End-to-end multi-step `RecursiveSNARK` completeness without abstract `PedersenHomomorphic`**:
@@ -340,10 +325,10 @@ theorem proveSteps_complete_of_generators {arity : Nat} {UserH : Type}
       IVCInvariant stepSpec pp z0 (extraSteps + 1) snark ∧
       verify pp snark (extraSteps + 1) z0 = .ok snark.zi ∧
       verifyChecked pp snark (extraSteps + 1) z0 = .ok snark.zi := by
-  obtain ⟨_, _, _, _, _, _, _, hpb1, hpb2, _⟩ := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
+  have hv := (PublicParams.isValid_iff pp).mp hComp.valid
   exact proveSteps_complete hComp hStep hDet
-    (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
-    (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
+    (Pallas.mkPedersenHomomorphic pp.ckPrimary hv.ckPrimary_packed hGens1 hH1 hUS1 hOrd1)
+    (Vesta.mkPedersenHomomorphic pp.ckSecondary hv.ckSecondary_packed hGens2 hH2 hUS2 hOrd2)
     z0 advs blinds hPre0 hPrePres hAdvs extraSteps hNoWrap
 
 /-- Base-step (`0 → 1`) completeness of `RecursiveSNARK.init` under `ExactHonestStep` (`D78`),
@@ -372,10 +357,10 @@ theorem init_complete_exact_of_generators {arity : Nat} {UserH : Type}
       init pp z0 userAdvice blinding = .ok snark ∧
       snark.zi = z1 ∧
       IVCInvariant stepSpec pp z0 1 snark := by
-  obtain ⟨_, _, _, _, _, _, _, hpb1, hpb2, _⟩ := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
+  have hv := (PublicParams.isValid_iff pp).mp hComp.valid
   exact init_complete_exact hComp hStep
-    (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
-    (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
+    (Pallas.mkPedersenHomomorphic pp.ckPrimary hv.ckPrimary_packed hGens1 hH1 hUS1 hOrd1)
+    (Vesta.mkPedersenHomomorphic pp.ckSecondary hv.ckSecondary_packed hGens2 hH2 hUS2 hOrd2)
     z0 z1 userAdvice hPre hExact blinding
 
 /-- Recursive-step (`k → k + 1`) completeness of `RecursiveSNARK.step` under `ExactHonestStep`
@@ -407,10 +392,10 @@ theorem step_complete_exact_of_generators {arity : Nat} {UserH : Type}
       RecursiveSNARK.step pp snark userAdvice blinding = .ok snark' ∧
       snark'.zi = zNext ∧
       IVCInvariant stepSpec pp z0 (k + 1) snark' := by
-  obtain ⟨_, _, _, _, _, _, _, hpb1, hpb2, _⟩ := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
+  have hv := (PublicParams.isValid_iff pp).mp hComp.valid
   exact step_complete_exact hComp hStep
-    (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
-    (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
+    (Pallas.mkPedersenHomomorphic pp.ckPrimary hv.ckPrimary_packed hGens1 hH1 hUS1 hOrd1)
+    (Vesta.mkPedersenHomomorphic pp.ckSecondary hv.ckSecondary_packed hGens2 hH2 hUS2 hOrd2)
     hinv hNoWrapNext userAdvice hPre hExact blinding
 
 /-- **End-to-end multi-step `RecursiveSNARK` completeness under `ExactHonestStep` without abstract
@@ -444,10 +429,10 @@ theorem proveSteps_complete_exact_of_generators {arity : Nat} {UserH : Type}
       IVCInvariant stepSpec pp (traj 0) (extraSteps + 1) snark ∧
       verify pp snark (extraSteps + 1) (traj 0) = .ok (traj (extraSteps + 1)) ∧
       verifyChecked pp snark (extraSteps + 1) (traj 0) = .ok (traj (extraSteps + 1)) := by
-  obtain ⟨_, _, _, _, _, _, _, hpb1, hpb2, _⟩ := (PublicParams.isValid_eq_true_iff pp).mp hComp.valid
+  have hv := (PublicParams.isValid_iff pp).mp hComp.valid
   exact proveSteps_complete_exact hComp hStep
-    (Pallas.mkPedersenHomomorphic pp.ckPrimary hpb1 hGens1 hH1 hUS1 hOrd1)
-    (Vesta.mkPedersenHomomorphic pp.ckSecondary hpb2 hGens2 hH2 hUS2 hOrd2)
+    (Pallas.mkPedersenHomomorphic pp.ckPrimary hv.ckPrimary_packed hGens1 hH1 hUS1 hOrd1)
+    (Vesta.mkPedersenHomomorphic pp.ckSecondary hv.ckSecondary_packed hGens2 hH2 hUS2 hOrd2)
     traj advs blinds extraSteps hPre hExact hNoWrap
 
 end RecursiveSNARK

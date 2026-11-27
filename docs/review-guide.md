@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-163] Modernize Nova runtime helpers and proofs via LawfulCommitmentCurve and Std.WP vcgen (G2c) (2026-11-26)
+
+- **Unified curve-cycle & padded/unpadded commitment model (`proofs/LurkProofs/Nova/CommitmentModel.lean`, `proofs/LurkProofs.lean`)**:
+  Verify `LawfulCommitmentCurve`, `LawfulCommitmentKey`, and `(wLen, eLen)`-parameterized `SatAt` / `SatRelaxedAt` (checking R1CS constraints on `W.extract 0 shape.numAux` and `E.extract 0 shape.numCons`) accurately capture both unpadded IVC `(numAux, numCons)` and padded `CompressedSNARK` `(ipaKeySize, ipaKeySize)` openings (`AUD-40` / `D87`), and verify `except_eq_ok_iff_of_triples` soundly bridges `Std.WP.Triple` (`⊤`/`⊥`) to `Except.ok`.
+- **Runtime `initTranscript` helpers & `Lurk.Util.Parallel` adoption (`Lurk/Nova/{IPA,RelaxedNIFS,Spartan,RelaxedR1CS}.lean`)**:
+  Verify `IPACore.initTranscript`, `RelaxedNIFSCore.initTranscript`, and `SpartanCore.initTranscript` preserve the exact Fiat-Shamir byte stream and that `Lurk.Util.Parallel` adoption leaves hot inner loops (`evalRow{Vesta,Pallas}Loop`, `evalRowDual{Vesta,Pallas}Loop`, `computeCrossTermAndSatFast`) untouched with zero Mathlib or `@[extern]` additions.
+- **Named `Prop` spec structures & `Except` `vcgen` (`proofs/LurkProofs/Nova/{IVC,IPA,CompressedSNARK}.lean`)**:
+  Verify `PublicParams.Valid`, `PublicParams.ValidForCompression`, `IVCVerifyProp`, `IPAVerifySpec`, `IVCHeaderProp`, `CompressedVerifyProp`, and `SpartanVerifySpec` discharged via `Std.WP` `vcgen`, backwards-compatible `*_iff` corollaries, and `unwindIVCGeneric` unifying unpadded & padded IVC soundness unwinding.
+- **Generic curve-cycle theorem specializations (`proofs/LurkProofs/Nova/{RelaxedR1CS,NIFS,RelaxedNIFS,IPA,CompressedSNARK,PedersenBridge,MLE,Sumcheck}.lean`)**:
+  Verify Pallas/Vesta `LawfulCommitmentCurve` instances and `PedersenBridge.lean` `LawfulCommitmentKey` discharge specialize folding, 3-challenge Vandermonde extraction, OTP bijection, blinded Schnorr ZK-IPA, and Spartan completeness with standard Lean axioms only and zero downstream breakage.
+
 ## [RG-162] Add 4-mode Circuit WPMonad, LawfulShape, and SymM verification tactics (2026-11-26)
 
 - **4-mode `Circuit` WP semantics & `RelocVerified` specs (`proofs/LurkProofs/CircuitWP.lean`, `proofs/LurkProofs.lean`)**:

@@ -945,15 +945,6 @@ end MLEProofs
 
 section SparseMatrixProofs
 
-private theorem nextPow2_ge (n : Nat) : n ≤ nextPow2 n := by
-  unfold nextPow2
-  split_ifs with h
-  · exact h
-  · have hlt : n - 1 < 2 ^ (Nat.log2 (n - 1) + 1) := by
-      rw [Nat.log2_eq_log_two]
-      exact Nat.lt_pow_succ_log_self (by decide) (n - 1)
-    omega
-
 private theorem nextPow2_eq_two_pow_log2Pow2 (n : Nat) :
     nextPow2 n = 2 ^ log2Pow2 (nextPow2 n) := by
   unfold nextPow2 log2Pow2
@@ -963,10 +954,8 @@ private theorem nextPow2_eq_two_pow_log2Pow2 (n : Nat) :
 
 /-- `shape.paddedCons = 2 ^ shape.numRoundsX` and `shape.numCons ≤ shape.paddedCons`. -/
 theorem R1CSShape.paddedCons_eq_pow2 {F : Type} (shape : R1CSShape F) :
-    shape.paddedCons = 2 ^ shape.numRoundsX ∧ shape.numCons ≤ shape.paddedCons ∧ 2 ≤ shape.paddedCons := by
-  refine ⟨nextPow2_eq_two_pow_log2Pow2 _, ?_, ?_⟩
-  · exact le_trans (le_max_left _ _) (nextPow2_ge _)
-  · exact le_trans (le_max_right _ _) (nextPow2_ge _)
+    shape.paddedCons = 2 ^ shape.numRoundsX ∧ shape.numCons ≤ shape.paddedCons ∧ 2 ≤ shape.paddedCons :=
+  ⟨nextPow2_eq_two_pow_log2Pow2 _, ArrayLemmas.numCons_le_paddedCons shape, ArrayLemmas.two_le_paddedCons shape⟩
 
 /-- `shape.paddedVarsHalf = 2 ^ shape.numRoundsW`, with `shape.numAux ≤ paddedVarsHalf` and
 `1 + shape.numPub ≤ paddedVarsHalf`. -/
@@ -974,11 +963,9 @@ theorem R1CSShape.paddedVarsHalf_eq_pow2 {F : Type} (shape : R1CSShape F) :
     shape.paddedVarsHalf = 2 ^ shape.numRoundsW ∧
     shape.numAux ≤ shape.paddedVarsHalf ∧
     1 + shape.numPub ≤ shape.paddedVarsHalf ∧
-    2 ≤ shape.paddedVarsHalf := by
-  refine ⟨nextPow2_eq_two_pow_log2Pow2 _, ?_, ?_, ?_⟩
-  · exact le_trans (le_max_left _ _) (nextPow2_ge _)
-  · exact le_trans (le_trans (le_max_left _ _) (le_max_right _ _)) (nextPow2_ge _)
-  · exact le_trans (le_trans (le_max_right _ _) (le_max_right _ _)) (nextPow2_ge _)
+    2 ≤ shape.paddedVarsHalf :=
+  ⟨nextPow2_eq_two_pow_log2Pow2 _, ArrayLemmas.numAux_le_paddedVarsHalf shape,
+    ArrayLemmas.one_add_numPub_le_paddedVarsHalf shape, ArrayLemmas.two_le_paddedVarsHalf shape⟩
 
 /-- `2 * shape.paddedVarsHalf = 2 ^ shape.numRoundsY`. -/
 theorem R1CSShape.two_paddedVarsHalf_eq_pow2 {F : Type} (shape : R1CSShape F) :

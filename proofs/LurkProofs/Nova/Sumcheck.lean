@@ -35,8 +35,6 @@ open Polynomial
 
 section LawfulTF
 
-set_option linter.overlappingInstances false
-
 /-- Bridges a runtime `[TranscriptField F]` instance with `[FieldModel F]`, certifying that
 `inv2`, `inv6` are exact multiplicative inverses of `2` and `6` in `F`. -/
 class LawfulTranscriptField (F : Type) [FieldModel F] [tf : TranscriptField F] : Prop where
@@ -87,8 +85,6 @@ end LawfulTF
 /-! ## Section 2: `UniPolyDeg2` & `UniPolyDeg3` Interpolation & Polynomial Bridges -/
 
 section UniPolyProofs
-
-set_option linter.overlappingInstances false
 
 variable {F : Type} [FieldModel F] [tf : TranscriptField F] [hLaw : LawfulTranscriptField F]
 
@@ -156,8 +152,6 @@ theorem UniPolyDeg3.fromEvals_spec (y0 y1 y2 y3 : F) :
 end UniPolyProofs
 
 section PolynomialBridges
-
-set_option linter.overlappingInstances false
 
 variable {F : Type} [FieldModel F]
 
@@ -1026,8 +1020,6 @@ namespace Sumcheck
 
 section GenericProveVerify
 
-set_option linter.overlappingInstances false
-
 variable {F : Type} [FieldModel F] [tf : TranscriptField F]
 
 /-- Shared completeness and verifier-replay invariant for `Sumcheck.proveRoundsAux`. -/
@@ -1157,8 +1149,6 @@ private theorem proveRoundsAux_complete_aux {P S : Type}
 end GenericProveVerify
 
 section ProverCompleteness
-
-set_option linter.overlappingInstances false
 
 variable {F : Type} [FieldModel F] [tf : TranscriptField F] [hLaw : LawfulTranscriptField F]
 
@@ -1569,8 +1559,6 @@ end ProverCompleteness
 /-! ## Section 6: Soundness Step Disjuncts (Deg-2 & Deg-3, Abstract & Concrete) -/
 
 section Soundness
-
-set_option linter.overlappingInstances false
 
 variable {F : Type} [FieldModel F] [tf : TranscriptField F]
 

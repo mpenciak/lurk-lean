@@ -2,6 +2,7 @@ module
 
 public import Lurk.Nova.RelaxedR1CS
 public import Lurk.Nova.Transcript
+public import Lurk.Util.Parallel
 
 /-!
 # Zero-Knowledge General Relaxed+Relaxed NIFS Folding (`Pallas.RelaxedNIFS` & `Vesta.RelaxedNIFS`)
@@ -75,31 +76,9 @@ structure RelaxedNIFSProof (Inst Point : Type) where
 /-! ## Shared Parallel Row Helper & Generic RelaxedNIFS Core -/
 
 /-- Execute a row-wise function `f : Nat → α` across `[0, m)`, parallelizing across up to 16 chunks
-via `Task.spawn` when `m ≥ 512`. -/
-@[inline] def parallelRows {α : Type} (m : Nat) (f : Nat → α) : Array α := Id.run do
-  let computeRange := fun (lo hi : Nat) => Id.run do
-    let mut chunk := Array.emptyWithCapacity (hi - lo)
-    for i in [lo:hi] do
-      chunk := chunk.push (f i)
-    return chunk
-  if m < 512 then
-    return computeRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task (Array α)) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let lastChunk := computeRange lastLo lastHi
-  let mut out := Array.emptyWithCapacity m
-  for task in tasks do
-    out := out ++ task.get
-  out := out ++ lastChunk
-  return out
+via `Lurk.Util.parallelMap` when `m ≥ 512`. -/
+@[inline] def parallelRows {α : Type} (m : Nat) (f : Nat → α) : Array α :=
+  Lurk.Util.parallelMap m 512 16 256 f
 
 /-- Curve/transcript/commit operations dictionary shared by `Pallas.RelaxedNIFS` and
 `Vesta.RelaxedNIFS`. -/
@@ -178,11 +157,11 @@ namespace RelaxedNIFSCore
       rW := W1.rW + rho * W2.rW
       rE := W1.rE + rho * rT + rho2 * W2.rE }
 
-/-- Derive the non-zero general RelaxedNIFS folding challenge `rho` by absorbing `U1`, `U2`, and
-`commT` into `tr` (`docs/compressed-snark-design.md` §5.2). -/
-@[inline] def challenge {Scalar Affine Jacobian GeneratorParams Inst : Type}
+/-- Absorb `U1`, `U2`, and `commT` into `tr` before squeezing the folding challenge `rho`
+(`docs/compressed-snark-design.md` §5.2). -/
+@[inline] def initTranscript {Scalar Affine Jacobian GeneratorParams Inst : Type}
     (ops : RelaxedNIFSOps Scalar Affine Jacobian GeneratorParams Inst)
-    (tr : ByteTranscript) (U1 U2 : Inst) (commT : Affine) : Scalar × ByteTranscript :=
+    (tr : ByteTranscript) (U1 U2 : Inst) (commT : Affine) : ByteTranscript :=
   let tr1 := ops.absorbPoint tr "rnifs_U1_commW" (ops.instCommW U1)
   let tr2 := ops.absorbPoint tr1 "rnifs_U1_commE" (ops.instCommE U1)
   let tr3 := ops.absorbScalar tr2 "rnifs_U1_u" (ops.instU U1)
@@ -191,8 +170,14 @@ namespace RelaxedNIFSCore
   let tr6 := ops.absorbPoint tr5 "rnifs_U2_commE" (ops.instCommE U2)
   let tr7 := ops.absorbScalar tr6 "rnifs_U2_u" (ops.instU U2)
   let tr8 := ops.absorbScalarArray tr7 "rnifs_U2_x" (ops.instX U2)
-  let tr9 := ops.absorbPoint tr8 "rnifs_commT" commT
-  ops.squeezeNonZero tr9 "rnifs_rho"
+  ops.absorbPoint tr8 "rnifs_commT" commT
+
+/-- Derive the non-zero general RelaxedNIFS folding challenge `rho` by absorbing `U1`, `U2`, and
+`commT` into `tr` (`docs/compressed-snark-design.md` §5.2). -/
+@[inline] def challenge {Scalar Affine Jacobian GeneratorParams Inst : Type}
+    (ops : RelaxedNIFSOps Scalar Affine Jacobian GeneratorParams Inst)
+    (tr : ByteTranscript) (U1 U2 : Inst) (commT : Affine) : Scalar × ByteTranscript :=
+  ops.squeezeNonZero (initTranscript ops tr U1 U2 commT) "rnifs_rho"
 
 /-- Sample a satisfying `(U_rand, W_rand)` pair from `rnd` (`docs/compressed-snark-design.md` §5.1).
 Fast-paths `RandomRelaxedSeed.zero` (`W = #[], x = #[], u = rW = rE = rT = 0`) and explicitly sized

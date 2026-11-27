@@ -4,6 +4,7 @@ public import Lurk.Nova.MLE
 public import Lurk.Nova.Transcript
 public import Lurk.Curve.Pedersen
 public import Lurk.Gadgets.DomainTag
+public import Lurk.Util.Parallel
 
 /-!
 # Blinded Schnorr Zero-Knowledge Inner-Product Argument (`Pallas.IPA` and `Vesta.IPA`)
@@ -176,30 +177,29 @@ namespace IPACore
     cL * left[i.val]'(by omega) + cR * right[i.val]'(by omega)
 
 /-- Fold two equal-length affine generator halves into Jacobian then batch-convert to affine
-(`(gL[i].scalarMul uInv).add (gR[i].scalarMul u)`), parallelized via `Task.spawn` for `m ≥ 64`. -/
+(`(gL[i].scalarMul uInv).add (gR[i].scalarMul u)`), parallelized via `Lurk.Util.parallelMap`
+for `m ≥ 64`. -/
 @[specialize] def foldGenHalves {Affine Jacobian Scalar : Type}
     (ops : IPACurveOps Affine Jacobian Scalar)
     (gL gR : Array Affine) (uInv u : Scalar) : Array Affine :=
   let m := min gL.size gR.size
-  let foldRange := fun (lo hi : Nat) => Id.run do
-    let mut chunk := Array.emptyWithCapacity (hi - lo)
-    for i in [lo:hi] do
-      if h : i < gL.size ∧ i < gR.size then
-        chunk := chunk.push
-          (ops.jacAdd (ops.affineScalarMul gL[i] uInv) (ops.affineScalarMul gR[i] u))
-    return chunk
-  let jacPts :=
-    if m < 64 then
-      foldRange 0 m
+  let jacPts := Lurk.Util.parallelMap m 64 16 16 fun i =>
+    if h : i < gL.size ∧ i < gR.size then
+      ops.jacAdd (ops.affineScalarMul gL[i] uInv) (ops.affineScalarMul gR[i] u)
     else
-      let numChunks := min 16 ((m + 15) / 16)
-      let chunkSize := (m + numChunks - 1) / numChunks
-      let tasks := Array.ofFn (n := numChunks) fun t : Fin numChunks =>
-        let lo := t.val * chunkSize
-        let hi := min m (lo + chunkSize)
-        Task.spawn fun _ => if lo < hi then foldRange lo hi else #[]
-      tasks.foldl (init := Array.emptyWithCapacity m) fun acc task => acc ++ task.get
+      ops.affineToJac ops.affineInf
   ops.batchToAffine jacPts
+
+/-- Absorb `U`, `C`, `rPoint`, and `vEval` into `tr` before squeezing the generator scaling
+challenge `w`. Shared by `proveWith` and `replayVerifyTranscript`. -/
+@[inline] def initTranscript {Affine Scalar : Type} [PrimeField Scalar] [TranscriptField Scalar]
+    (absorbPoint : ByteTranscript → String → Affine → ByteTranscript)
+    (tr : ByteTranscript) (U C : Affine) (rPoint : Array Scalar) (vEval : Scalar) :
+    ByteTranscript :=
+  let tr1 := absorbPoint tr "ipa_U" U
+  let tr2 := absorbPoint tr1 "ipa_C" C
+  let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
+  TranscriptField.absorb tr3 "ipa_v" vEval
 
 /-- Execute the `k` IPA halving rounds recursively from round `j` to `k - 1`. -/
 @[specialize] def proveRoundsLoop {Affine Jacobian Scalar : Type} [PrimeField Scalar] [TranscriptField Scalar]
@@ -275,10 +275,7 @@ termination_by k - j
     | throw s!"{side}.IPA.prove: failed to derive U_ipa"
   if !ops.affineIsOnCurve ckH then
     throw s!"{side}.IPA.prove: ck.h is not on curve"
-  let tr1 := ops.absorbPoint tr "ipa_U" U
-  let tr2 := ops.absorbPoint tr1 "ipa_C" C
-  let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
-  let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+  let tr4 := initTranscript ops.absorbPoint tr U C rPoint vEval
   let (w, tr5) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
   if w == 0 then
     throw s!"{side}.IPA.prove: squeezed zero generator scaling w"
@@ -335,10 +332,7 @@ termination_by ls.size - j
     (side : String) (tr : ByteTranscript) (U C : Affine) (rPoint : Array Scalar) (vEval : Scalar)
     (proof : IPAProof Affine Scalar) :
     Except String (Scalar × Array Scalar × Scalar × ByteTranscript) := do
-  let tr1 := absorbPoint tr "ipa_U" U
-  let tr2 := absorbPoint tr1 "ipa_C" C
-  let tr3 := TranscriptField.absorbArray tr2 "ipa_r" rPoint
-  let tr4 := TranscriptField.absorb tr3 "ipa_v" vEval
+  let tr4 := initTranscript absorbPoint tr U C rPoint vEval
   let (w, tr5) := TranscriptField.squeezeNonZero tr4 "ipa_u_scale"
   if w == 0 then
     throw s!"{side}.IPA.verify: squeezed zero generator scaling w"

@@ -4,6 +4,9 @@ public import Lurk.Nova.RelaxedR1CS
 public import LurkProofs.PastaField
 public import LurkProofs.Compiler
 public import LurkProofs.Gadgets.CurveGroup
+public import LurkProofs.Curve.Pasta
+public import LurkProofs.Curve.MSM
+public import LurkProofs.Nova.CommitmentModel
 
 /-!
 # Formal Verification of Native Relaxed R1CS (`Lurk/Nova/RelaxedR1CS.lean`)
@@ -50,40 +53,15 @@ private theorem range_size_step_one (lo hi : Nat) :
     ([lo:hi] : Std.Legacy.Range).size = hi - lo := by
   simp [Std.Legacy.Range.size]
 
-private theorem foldl_push_toList {α β : Type} (l : List α) (init : Array β) (f : α → β) :
-    (l.foldl (fun acc x => acc.push (f x)) init).toList = init.toList ++ l.map f := by
-  induction l generalizing init with
-  | nil => simp
-  | cons x xs ih =>
-      simp only [List.foldl_cons, List.map_cons]
-      rw [ih (init.push (f x)), Array.toList_push, List.append_assoc, List.singleton_append]
-
 private theorem ite_yield {β : Type} (c : Prop) [Decidable c] (a b : β) :
     (@ite (Id (ForInStep β)) c _ (ForInStep.yield a) (ForInStep.yield b)) =
       (ForInStep.yield (if c then a else b) : Id (ForInStep β)) := by
-  split_ifs <;> rfl
-
-private theorem dite_yield {β : Type} (c : Prop) [Decidable c] (a : c → β) (b : ¬ c → β) :
-    (@dite (Id (ForInStep β)) c _ (fun h => ForInStep.yield (a h)) (fun h => ForInStep.yield (b h))) =
-      (ForInStep.yield (if h : c then a h else b h) : Id (ForInStep β)) := by
   split_ifs <;> rfl
 
 private theorem list_forIn_id_yield {α β : Type} (l : List α) (init : β) (f : α → β → β) :
     forIn (m := Id) l init (fun a b => ForInStep.yield (f a b)) =
       l.foldl (fun b a => f a b) init := by
   simpa [pure] using (List.forIn_pure_yield_eq_foldl (m := Id) (l := l) f init)
-
-private theorem range_push_toList {α : Type} (lo hi : Nat) (f : Nat → α) :
-    (Id.run do
-      let mut chunk := Array.emptyWithCapacity (hi - lo)
-      for i in [lo:hi] do
-        chunk := chunk.push (f i)
-      return chunk).toList = (List.range' lo (hi - lo)).map f := by
-  dsimp only [bind, pure, Id.run]
-  rw [Std.Legacy.Range.forIn_eq_forIn_range', list_forIn_id_yield]
-  simp only [range_size_step_one]
-  rw [foldl_push_toList]
-  simp
 
 private theorem forIn_list_early_false {α : Type} (l : List α) (p : α → Bool) :
     (forIn (m := Id) l ((none : Option Bool), ()) fun x _ =>
@@ -102,26 +80,6 @@ private theorem forIn_list_early_false {α : Type} (l : List α) (p : α → Boo
         split_ifs with h
         · exact absurd (h x (List.mem_cons_self ..)) hx
         · rfl
-
-private theorem range_early_false (lo hi : Nat) (p : Nat → Bool) :
-    (Id.run do
-      for i in [lo:hi] do
-        if !p i then return false
-      return true) = true ↔ ∀ i, lo ≤ i → i < hi → p i = true := by
-  dsimp only [bind, pure, Id.run]
-  rw [Std.Legacy.Range.forIn_eq_forIn_range', range_size_step_one]
-  dsimp only
-  rw [forIn_list_early_false]
-  split_ifs with h
-  · simp only [true_iff]
-    intro i hlo hhi
-    exact h i (List.mem_range'_1.mpr ⟨hlo, by omega⟩)
-  · simp only [false_iff]
-    intro hall
-    apply h
-    intro i hi_mem
-    have ⟨h1, h2⟩ := List.mem_range'_1.mp hi_mem
-    exact hall i h1 (by omega)
 
 private theorem range_push_and_bool {α : Type} (lo hi : Nat) (f : Nat → α) (p : Nat → Bool) :
     let res := Id.run do
@@ -195,198 +153,6 @@ private theorem ceil_div_mul_ge (m k : Nat) (hk : 1 ≤ k) :
 private theorem not_lt_min_add_eq (m lo cs : Nat) (h : ¬ lo < min m (lo + cs)) :
     min m lo = min m (lo + cs) := by
   omega
-
-private theorem foldl_append_task_toList {α : Type} (l : List (Task (Array α))) (init : Array α) :
-    (l.foldl (fun out (task : Task (Array α)) => out ++ task.get) init).toList =
-      init.toList ++ l.flatMap (fun task => task.get.toList) := by
-  induction l generalizing init with
-  | nil => simp
-  | cons t ts ih =>
-      simp only [List.foldl_cons, List.flatMap_cons]
-      rw [ih (init ++ t.get), Array.toList_append, List.append_assoc]
-
-private theorem parallelChunkMap_toList {α : Type} (m numTasks : Nat) (hnt : 1 ≤ numTasks)
-    (g : Nat → Nat → Array α) (f : Nat → α)
-    (hg : ∀ lo hi, hi ≤ m → (g lo hi).toList = (List.range' lo (hi - lo)).map f) :
-    (Id.run do
-      let chunkSize := (m + numTasks - 1) / numTasks
-      let mut tasks : Array (Task (Array α)) := Array.emptyWithCapacity (numTasks - 1)
-      for t in [:numTasks - 1] do
-        let lo := t * chunkSize
-        let hi := min m (lo + chunkSize)
-        if lo < hi then
-          tasks := tasks.push (Task.spawn fun _ => g lo hi)
-      let lastLo := (numTasks - 1) * chunkSize
-      let lastHi := min m (lastLo + chunkSize)
-      let lastChunk := g lastLo lastHi
-      let mut out := Array.emptyWithCapacity m
-      for task in tasks do
-        out := out ++ task.get
-      out := out ++ lastChunk
-      return out).toList = (List.range' 0 m).map f := by
-  set chunkSize := (m + numTasks - 1) / numTasks
-  have htasks_flat : ∀ (k : Nat),
-      ((List.range' 0 k).foldl
-        (fun (tasks : Array (Task (Array α))) t =>
-          if t * chunkSize < min m (t * chunkSize + chunkSize) then
-            tasks.push (Task.spawn fun _ => g (t * chunkSize) (min m (t * chunkSize + chunkSize)))
-          else tasks)
-        (Array.emptyWithCapacity (numTasks - 1))).toList.flatMap (fun task => task.get.toList) =
-        (List.range' 0 (min m (k * chunkSize))).map f := by
-    intro k
-    induction k with
-    | zero => simp
-    | succ k ih =>
-        rw [show List.range' 0 (k + 1) = List.range' 0 k ++ [k] from by
-          rw [← List.range'_append]; simp]
-        rw [List.foldl_append, List.foldl_cons, List.foldl_nil]
-        set lo := k * chunkSize
-        set hi := min m (lo + chunkSize)
-        have hmul_succ : (k + 1) * chunkSize = lo + chunkSize := by
-          simp only [lo, Nat.add_mul, Nat.one_mul]
-        by_cases hlt : lo < hi
-        · simp only [hlt, ↓reduceIte, Array.toList_push, List.flatMap_append, List.flatMap_cons,
-            List.flatMap_nil, List.append_nil]
-          rw [ih]
-          have hget : (Task.spawn fun _ => g lo hi).get = g lo hi := rfl
-          rw [hget, hg lo hi (Nat.min_le_left _ _)]
-          have hmin_lo : min m lo = lo := by omega
-          rw [← List.map_append, hmul_succ]
-          congr 1
-          have h1 := range'_append_min m 0 lo (lo + chunkSize) (Nat.zero_le _) (Nat.le_add_right _ _)
-          simpa [hmin_lo, hi] using h1
-        · simp only [hlt, ↓reduceIte]
-          rw [ih, hmul_succ, not_lt_min_add_eq m lo chunkSize hlt]
-  dsimp only [bind, pure, Id.run]
-  simp_rw [ite_yield]
-  rw [Std.Legacy.Range.forIn_eq_forIn_range', list_forIn_id_yield]
-  simp only [range_size_step_one, Nat.sub_zero]
-  rw [← Array.forIn_toList, list_forIn_id_yield]
-  simp only [Array.toList_append]
-  rw [foldl_append_task_toList]
-  have hempty : (Array.emptyWithCapacity (α := α) m).toList = [] := by simp
-  rw [hempty, List.nil_append]
-  rw [htasks_flat (numTasks - 1)]
-  set lastLo := (numTasks - 1) * chunkSize
-  set lastHi := min m (lastLo + chunkSize)
-  rw [hg lastLo lastHi (Nat.min_le_left _ _)]
-  have hcover : m ≤ lastLo + chunkSize := by
-    have hmul : lastLo + chunkSize = numTasks * chunkSize := by
-      simp only [lastLo]
-      have : numTasks = (numTasks - 1) + 1 := by omega
-      conv_rhs => rw [this, Nat.add_mul, Nat.one_mul]
-    rw [hmul]
-    exact ceil_div_mul_ge m numTasks hnt
-  have hlastHi : lastHi = m := Nat.min_eq_left hcover
-  rw [← List.map_append]
-  congr 1
-  by_cases hlt : lastLo < m
-  · have hmin_lo : min m lastLo = lastLo := Nat.min_eq_right (Nat.le_of_lt hlt)
-    rw [hmin_lo, hlastHi]
-    have h := List.range'_append (s := 0) (m := lastLo) (n := m - lastLo) (step := 1)
-    simp only [Nat.zero_add, Nat.one_mul] at h
-    rw [h, Nat.add_sub_cancel' (Nat.le_of_lt hlt)]
-  · have hmin_lo : min m lastLo = m := Nat.min_eq_left (Nat.le_of_not_lt hlt)
-    have hsub : lastHi - lastLo = 0 := by omega
-    rw [hmin_lo, hsub]
-    simp
-
-private theorem parallelChunkAll_eq_true_iff (m numTasks : Nat) (hnt : 1 ≤ numTasks)
-    (g : Nat → Nat → Bool) (p : Nat → Bool)
-    (hg : ∀ lo hi, hi ≤ m → (g lo hi = true ↔ ∀ i, lo ≤ i → i < hi → p i = true)) :
-    (Id.run do
-      let chunkSize := (m + numTasks - 1) / numTasks
-      let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
-      for t in [:numTasks - 1] do
-        let lo := t * chunkSize
-        let hi := min m (lo + chunkSize)
-        if lo < hi then
-          tasks := tasks.push (Task.spawn fun _ => g lo hi)
-      let lastLo := (numTasks - 1) * chunkSize
-      let lastHi := min m (lastLo + chunkSize)
-      let mut ok := g lastLo lastHi
-      for task in tasks do
-        if !task.get then ok := false
-      return ok) = true ↔ ∀ i < m, p i = true := by
-  set chunkSize := (m + numTasks - 1) / numTasks
-  have hfold_ok : ∀ (l : List (Task Bool)) (init : Bool),
-      l.foldl (fun ok (task : Task Bool) => if (!task.get) = true then false else ok) init = true ↔
-        init = true ∧ ∀ t ∈ l, t.get = true := by
-    intro l
-    induction l with
-    | nil => intro init; simp
-    | cons t ts ih =>
-        intro init
-        simp only [List.foldl_cons, List.mem_cons, forall_eq_or_imp]
-        rw [ih]
-        cases ht : t.get <;> cases init <;> simp
-  have htasks_all : ∀ (k : Nat),
-      (∀ task ∈ ((List.range' 0 k).foldl
-        (fun (tasks : Array (Task Bool)) t =>
-          if t * chunkSize < min m (t * chunkSize + chunkSize) then
-            tasks.push (Task.spawn fun _ => g (t * chunkSize) (min m (t * chunkSize + chunkSize)))
-          else tasks)
-        (Array.emptyWithCapacity (numTasks - 1))).toList, task.get = true) ↔
-        ∀ i < min m (k * chunkSize), p i = true := by
-    intro k
-    induction k with
-    | zero => simp
-    | succ k ih =>
-        rw [show List.range' 0 (k + 1) = List.range' 0 k ++ [k] from by
-          rw [← List.range'_append]; simp]
-        rw [List.foldl_append, List.foldl_cons, List.foldl_nil]
-        set lo := k * chunkSize
-        set hi := min m (lo + chunkSize)
-        have hmul_succ : (k + 1) * chunkSize = lo + chunkSize := by
-          simp only [lo, Nat.add_mul, Nat.one_mul]
-        by_cases hlt : lo < hi
-        · simp only [hlt, ↓reduceIte, Array.toList_push, List.mem_append, List.mem_singleton]
-          have hiff : ∀ (l : List (Task Bool)) (t0 : Task Bool),
-              (∀ task : Task Bool, (task ∈ l ∨ task = t0) → task.get = true) ↔
-              (∀ task ∈ l, task.get = true) ∧ t0.get = true := by
-            intro l t0
-            constructor
-            · intro h; exact ⟨fun t ht => h t (Or.inl ht), h _ (Or.inr rfl)⟩
-            · rintro ⟨h1, h2⟩ t (ht | rfl); exact h1 t ht; exact h2
-          rw [hiff, ih]
-          have hget : (Task.spawn fun _ => g lo hi).get = g lo hi := rfl
-          rw [hget, hg lo hi (Nat.min_le_left _ _), hmul_succ]
-          have hmin_lo : min m lo = lo := by omega
-          rw [hmin_lo]
-          constructor
-          · rintro ⟨h1, h2⟩ i hi_lt
-            by_cases h : i < lo
-            · exact h1 i h
-            · exact h2 i (by omega) hi_lt
-          · intro hall
-            exact ⟨fun i hi_lt => hall i (by omega), fun i h1 h2 => hall i h2⟩
-        · simp only [hlt, ↓reduceIte]
-          rw [ih, hmul_succ, not_lt_min_add_eq m lo chunkSize hlt]
-  dsimp only [bind, pure, Id.run]
-  simp_rw [ite_yield]
-  rw [Std.Legacy.Range.forIn_eq_forIn_range', list_forIn_id_yield]
-  simp only [range_size_step_one, Nat.sub_zero]
-  rw [← Array.forIn_toList, list_forIn_id_yield]
-  rw [hfold_ok, htasks_all (numTasks - 1)]
-  set lastLo := (numTasks - 1) * chunkSize
-  set lastHi := min m (lastLo + chunkSize)
-  rw [hg lastLo lastHi (Nat.min_le_left _ _)]
-  have hcover : m ≤ lastLo + chunkSize := by
-    have hmul : lastLo + chunkSize = numTasks * chunkSize := by
-      simp only [lastLo]
-      have : numTasks = (numTasks - 1) + 1 := by omega
-      conv_rhs => rw [this, Nat.add_mul, Nat.one_mul]
-    rw [hmul]
-    exact ceil_div_mul_ge m numTasks hnt
-  have hlastHi : lastHi = m := Nat.min_eq_left hcover
-  rw [hlastHi]
-  constructor
-  · rintro ⟨hlast, hprev⟩ i hi
-    by_cases h : i < lastLo
-    · exact hprev i (by omega)
-    · exact hlast i (by omega) hi
-  · intro hall
-    exact ⟨fun i _ hhi => hall i hhi, fun i hi => hall i (by omega)⟩
 
 private theorem parallelChunkMapAll_spec {α : Type} (m numTasks : Nat) (hnt : 1 ≤ numTasks)
     (g : Nat → Nat → Array α × Bool) (f : Nat → α) (p : Nat → Bool)
@@ -755,11 +521,6 @@ theorem R1CSShape.ofCompiled_isWellFormed {F H : Type} [PrimeField F]
 theorem R1CSShape.assemble_eq_r1cs_assemble {F : Type} [PrimeField F] (W X : Array F) :
     R1CSShape.assemble W X = R1CS.assemble W X := rfl
 
-/-- Total length of `R1CSShape.assembleRelaxed W u X`. -/
-@[simp] theorem R1CSShape.assembleRelaxed_size {F : Type} (W : Array F) (u : F) (X : Array F) :
-    (R1CSShape.assembleRelaxed W u X).size = W.size + 1 + X.size := by
-  simp [R1CSShape.assembleRelaxed]
-
 /-- Bijection between the logical wire namespace `(Fin numAux ⊕ Unit ⊕ Fin numPub)` (aux wires,
 the relaxation/constant wire `oneCol`, and public inputs) and Nova's column indices
 `Fin (numAux + 1 + numPub)` matching `Compile.lean`'s `Var.col` and `oneCol`. -/
@@ -866,182 +627,13 @@ section LinearAlgebra
 
 variable {F : Type} [FieldModel F]
 
-/-- List specification of `vecAddScaled a b r` (covering both sequential and parallel branches). -/
-theorem vecAddScaled_toList (a b : Array F) (r : F) :
+private theorem vecAddScaled_toList (a b : Array F) (r : F) :
     (vecAddScaled a b r).toList =
       (List.range' 0 (max a.size b.size)).map fun i => a.getD i 0 + r * b.getD i 0 := by
-  have hstep : ∀ i,
-      (let ai := if ha : i < a.size then a[i] else 0
-       let bi := if hb : i < b.size then b[i] else 0
-       if (bi == 0) = true then ai else ai + r * bi) =
-      a.getD i 0 + r * b.getD i 0 := by
-    intro i
-    dsimp only
-    have hai : (if ha : i < a.size then a[i] else 0) = a.getD i 0 := by simp [Array.getD]
-    have hbi : (if hb : i < b.size then b[i] else 0) = b.getD i 0 := by simp [Array.getD]
-    rw [hai, hbi]
-    by_cases hb : b.getD i 0 = 0
-    · simp only [hb, beq_self_eq_true, ↓reduceIte, mul_zero, add_zero]
-    · have hne : (b.getD i 0 == 0) = false := beq_false_of_ne hb
-      simp only [hne, Bool.false_eq_true, ↓reduceIte]
-  have hrange : ∀ lo hi,
-      (Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let ai := if ha : i < a.size then a[i] else 0
-          let bi := if hb : i < b.size then b[i] else 0
-          chunk := chunk.push (if bi == 0 then ai else ai + r * bi)
-        return chunk).toList =
-      (List.range' lo (hi - lo)).map fun i => a.getD i 0 + r * b.getD i 0 := by
-    intro lo hi
-    rw [range_push_toList]
-    exact List.map_congr_left fun i _ => hstep i
-  unfold vecAddScaled
-  dsimp only [Id.run, pure]
-  split_ifs with hlt
-  · exact hrange 0 (max a.size b.size)
-  · exact parallelChunkMap_toList (max a.size b.size) 4 (by omega)
-      (fun lo hi => Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let ai := if ha : i < a.size then a[i] else 0
-          let bi := if hb : i < b.size then b[i] else 0
-          chunk := chunk.push (if bi == 0 then ai else ai + r * bi)
-        return chunk)
-      (fun i => a.getD i 0 + r * b.getD i 0)
-      (fun lo hi _ => hrange lo hi)
-
-@[simp] theorem vecAddScaled_size (a b : Array F) (r : F) :
-    (vecAddScaled a b r).size = max a.size b.size := by
-  have h := congrArg List.length (vecAddScaled_toList a b r)
-  simpa using h
-
-theorem vecAddScaled_getElem (a b : Array F) (r : F) {i : Nat}
-    (hi : i < (vecAddScaled a b r).size) :
-    (vecAddScaled a b r)[i] = a.getD i 0 + r * b.getD i 0 := by
-  have hi' : i < max a.size b.size := by simpa using hi
-  have hlist := vecAddScaled_toList a b r
-  have hget : (vecAddScaled a b r).toList[i]'(by simpa using hi) =
-      ((List.range' 0 (max a.size b.size)).map fun i => a.getD i 0 + r * b.getD i 0)[i]'(by simpa using hi') := by
-    simp [hlist]
-  simpa [Array.getElem_toList] using hget
-
-@[simp] theorem vecAddScaled_getD (a b : Array F) (r : F) (i : Nat) :
-    (vecAddScaled a b r).getD i 0 = a.getD i 0 + r * b.getD i 0 := by
-  by_cases hi : i < (vecAddScaled a b r).size
-  · unfold Array.getD
-    simp only [hi, ↓reduceDIte]
-    exact vecAddScaled_getElem a b r hi
-  · have hge : max a.size b.size ≤ i := by
-      rw [vecAddScaled_size] at hi; omega
-    have ha : ¬ i < a.size := by omega
-    have hb : ¬ i < b.size := by omega
-    unfold Array.getD
-    simp only [hi, ha, hb, ↓reduceDIte, mul_zero, add_zero]
-
-/-- `vecAddScaledChecked a b r` succeeds iff `a.size = b.size`, returning `vecAddScaled a b r`. -/
-theorem vecAddScaledChecked_eq_ok_iff (a b : Array F) (r : F) (v : Array F) :
-    vecAddScaledChecked a b r = .ok v ↔ a.size = b.size ∧ v = vecAddScaled a b r := by
-  unfold vecAddScaledChecked
-  by_cases h : a.size = b.size
-  · simp [h, pure, Except.pure, eq_comm]
-  · have hne : (a.size != b.size) = true := bne_iff_ne.mpr h
-    simp [hne, h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-
-/-- `assembleRelaxed` commutes with `vecAddScaled` when witness and public-input lengths match. -/
-theorem R1CSShape.assembleRelaxed_vecAddScaled {W1 W2 X1 X2 : Array F} (u1 u2 r : F)
-    (hW : W1.size = W2.size) (hX : X1.size = X2.size) :
-    R1CSShape.assembleRelaxed (vecAddScaled W1 W2 r) (u1 + r * u2) (vecAddScaled X1 X2 r) =
-      vecAddScaled (R1CSShape.assembleRelaxed W1 u1 X1) (R1CSShape.assembleRelaxed W2 u2 X2) r := by
-  apply Array.ext
-  · simp [hW, hX]
-  · intro i hi1 hi2
-    have hsz : i < W1.size + 1 + X1.size := by simpa [hW, hX] using hi1
-    rw [vecAddScaled_getElem]
-    by_cases h1 : i < W1.size
-    · have hW2 : i < W2.size := hW ▸ h1
-      have h1' : i < (vecAddScaled W1 W2 r).size := by rw [vecAddScaled_size, ← hW]; omega
-      have hLHS : (R1CSShape.assembleRelaxed (vecAddScaled W1 W2 r) (u1 + r * u2) (vecAddScaled X1 X2 r))[i]'hi1 =
-          (vecAddScaled W1 W2 r)[i]'h1' := by
-        unfold R1CSShape.assembleRelaxed at hi1 ⊢
-        rw [Array.getElem_append_left (by simp only [Array.size_push]; omega), Array.getElem_push_lt h1']
-      rw [hLHS, vecAddScaled_getElem]
-      have g1 := R1CSShape.assembleRelaxed_getD_aux W1 u1 X1 h1
-      have g2 := R1CSShape.assembleRelaxed_getD_aux W2 u2 X2 hW2
-      simp only [Var.col] at g1 g2
-      rw [g1, g2]
-    · by_cases h2 : i = W1.size
-      · subst h2
-        have hszW : (vecAddScaled W1 W2 r).size = W1.size := by rw [vecAddScaled_size, ← hW]; omega
-        have hLHS : (R1CSShape.assembleRelaxed (vecAddScaled W1 W2 r) (u1 + r * u2) (vecAddScaled X1 X2 r))[W1.size]'hi1 =
-            u1 + r * u2 := by
-          unfold R1CSShape.assembleRelaxed at hi1 ⊢
-          rw [Array.getElem_append_left (by simp only [Array.size_push, hszW]; omega)]
-          simp only [Array.getElem_push, hszW, lt_irrefl, ↓reduceDIte]
-        rw [hLHS]
-        have g1 := R1CSShape.assembleRelaxed_getD_one W1 u1 X1
-        have g2 := R1CSShape.assembleRelaxed_getD_one W2 u2 X2
-        simp only [oneCol] at g1 g2
-        rw [g1, hW, g2]
-      · set j := i - (W1.size + 1)
-        have hj : i = W1.size + 1 + j := by omega
-        have hjX1 : j < X1.size := by omega
-        have hjX2 : j < X2.size := hX ▸ hjX1
-        have hszW : (vecAddScaled W1 W2 r).size = W1.size := by rw [vecAddScaled_size, ← hW]; omega
-        have hjX' : j < (vecAddScaled X1 X2 r).size := by rw [vecAddScaled_size, ← hX]; omega
-        have hLHS : (R1CSShape.assembleRelaxed (vecAddScaled W1 W2 r) (u1 + r * u2) (vecAddScaled X1 X2 r))[i]'hi1 =
-            (vecAddScaled X1 X2 r)[j]'hjX' := by
-          unfold R1CSShape.assembleRelaxed at hi1 ⊢
-          rw [Array.getElem_append_right (by simp only [Array.size_push, hszW]; omega)]
-          simp only [Array.size_push, hszW, j]
-        rw [hLHS, vecAddScaled_getElem]
-        have g1 := R1CSShape.assembleRelaxed_getD_pub W1 u1 X1 j
-        have g2 := R1CSShape.assembleRelaxed_getD_pub W2 u2 X2 j
-        simp only [Var.col] at g1 g2
-        rw [hj, g1, hW, g2]
-
-/-- Specialized `assembleRelaxed_vecAddScaled` for folding a fresh standard instance (`u2 = 1`). -/
-theorem R1CSShape.assembleRelaxed_vecAddScaled_one {W1 W2 X1 X2 : Array F} (u1 r : F)
-    (hW : W1.size = W2.size) (hX : X1.size = X2.size) :
-    R1CSShape.assembleRelaxed (vecAddScaled W1 W2 r) (u1 + r) (vecAddScaled X1 X2 r) =
-      vecAddScaled (R1CSShape.assembleRelaxed W1 u1 X1) (R1CSShape.assemble W2 X2) r := by
-  simpa [R1CSShape.assemble, mul_one] using
-    R1CSShape.assembleRelaxed_vecAddScaled (W1 := W1) (W2 := W2) (X1 := X1) (X2 := X2) u1 1 r hW hX
-
-private theorem rowListEval_vecAddScaled (l : List (Nat × F)) (z1 z2 : Array F) (r : F) :
-    rowListEval l (vecAddScaled z1 z2 r) = rowListEval l z1 + r * rowListEval l z2 := by
-  induction l with
-  | nil => simp
-  | cons p tl ih =>
-      simp only [rowListEval_cons, vecAddScaled_getD, ih]
-      ring
-
-/-- Linearity of `Row.eval` under `vecAddScaled z1 z2 r`:
-`row · (z1 + r · z2) = row · z1 + r · (row · z2)`. -/
-theorem Row.eval_vecAddScaled (row : Row F) (z1 z2 : Array F) (r : F) :
-    row.eval (vecAddScaled z1 z2 r) = row.eval z1 + r * row.eval z2 := by
-  rw [Row.eval_eq_list, Row.eval_eq_list, Row.eval_eq_list]
-  exact rowListEval_vecAddScaled row.toList z1 z2 r
-
-private theorem rowListEval_zero_of_forall (l : List (Nat × F)) {z : Array F}
-    (hz : ∀ j (hj : j < z.size), z[j] = 0) :
-    rowListEval l z = 0 := by
-  induction l with
-  | nil => simp
-  | cons p tl ih =>
-      simp only [rowListEval_cons, ih, add_zero]
-      have hget : z.getD p.1 0 = 0 := by
-        by_cases h : p.1 < z.size
-        · simp [Array.getD, h, hz p.1 h]
-        · simp [Array.getD, h]
-      rw [hget, mul_zero]
-
-/-- Evaluating any sparse row against an all-zero variable vector yields `0`. -/
-theorem Row.eval_zero_of_forall (row : Row F) {z : Array F}
-    (hz : ∀ j (hj : j < z.size), z[j] = 0) :
-    row.eval z = 0 := by
-  rw [Row.eval_eq_list]
-  exact rowListEval_zero_of_forall row.toList hz
+  rw [vecAddScaled_eq_ofFn, Array.toList_ofFn]
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2; simp
 
 /-- Evaluating any sparse row against `Array.replicate n 0` yields `0`. -/
 @[simp] theorem Row.eval_replicate_zero (row : Row F) (n : Nat) :
@@ -1168,80 +760,15 @@ theorem R1CSShape.evalRowDualFast_eq_eval (row : Row F) (z1 z2 : Array F) :
 theorem R1CSShape.mulVec_toList (M : Array (Row F)) (z : Array F) :
     (R1CSShape.mulVec M z).toList =
       (List.range' 0 M.size).map fun i => (M.getD i #[]).eval z := by
-  have hrange : ∀ lo hi, hi ≤ M.size →
-      (Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          if hiM : i < M.size then
-            chunk := chunk.push (R1CSShape.evalRowFast M[i] z)
-        return chunk).toList =
-      (List.range' lo (hi - lo)).map fun i => (M.getD i #[]).eval z := by
-    intro lo hi hhi
-    dsimp only [bind, pure, Id.run]
-    simp_rw [dite_yield]
-    rw [Std.Legacy.Range.forIn_eq_forIn_range', list_forIn_id_yield]
-    simp only [range_size_step_one]
-    have hfold : ∀ (l : List Nat) (init : Array F),
-        (∀ i ∈ l, i < M.size) →
-        (l.foldl (fun chunk i =>
-          if hiM : i < M.size then chunk.push (R1CSShape.evalRowFast M[i] z) else chunk) init).toList =
-        init.toList ++ l.map (fun i => (M.getD i #[]).eval z) := by
-      intro l
-      induction l with
-      | nil => intro init _; simp
-      | cons x xs ih =>
-          intro init hall
-          have hx : x < M.size := hall x (List.mem_cons_self ..)
-          simp only [List.foldl_cons, List.map_cons, hx, ↓reduceDIte]
-          rw [ih _ (fun i hi => hall i (List.mem_cons_of_mem _ hi)),
-            Array.toList_push, R1CSShape.evalRowFast_eq_eval]
-          simp [Array.getD, hx, List.append_assoc]
-    have hmem : ∀ i ∈ List.range' lo (hi - lo), i < M.size := by
-      intro i hi_mem
-      have ⟨_, h2⟩ := List.mem_range'_1.mp hi_mem
-      omega
-    have hres := hfold (List.range' lo (hi - lo)) (Array.emptyWithCapacity (hi - lo)) hmem
-    have hempty : (Array.emptyWithCapacity (α := F) (hi - lo)).toList = [] := by simp
-    simpa [hempty] using hres
   unfold R1CSShape.mulVec
-  dsimp only [Id.run, pure]
-  split_ifs with hlt
-  · dsimp only [bind, pure]
-    rw [Std.Legacy.Range.forIn'_eq_forIn'_range']
-    simp only [range_size_step_one, Nat.sub_zero]
-    have hfold' : ∀ (l : List Nat) (hl : ∀ i ∈ l, i ∈ [:M.size]) (init : Array F),
-        (forIn' (m := Id) l init fun i h chunk =>
-          ForInStep.yield (chunk.push (R1CSShape.evalRowFast (M[i]'(by
-            have hm := hl i h; exact hm.2.1)) z))).toList =
-        init.toList ++ l.map (fun i => (M.getD i #[]).eval z) := by
-      intro l
-      induction l with
-      | nil => intro _ init; simp [pure]
-      | cons x xs ih =>
-          intro hl init
-          have hx : x < M.size := (hl x (List.mem_cons_self ..)).2.1
-          simp only [List.forIn'_cons, bind, List.map_cons]
-          rw [ih (fun i hi => hl i (List.mem_cons_of_mem _ hi)) _,
-            Array.toList_push, R1CSShape.evalRowFast_eq_eval]
-          simp [Array.getD, hx, List.append_assoc]
-    have hmem : ∀ i ∈ List.range' 0 M.size, i ∈ [:M.size] := by
-      intro i hi_mem
-      have ⟨h1, h2⟩ := List.mem_range'_1.mp hi_mem
-      refine ⟨by dsimp; omega, by dsimp; omega, by dsimp; omega⟩
-    have hres := hfold' (List.range' 0 M.size) hmem (Array.emptyWithCapacity M.size)
-    have hempty : (Array.emptyWithCapacity (α := F) M.size).toList = [] := by simp
-    simpa [hempty] using hres
-  · have hm : 512 ≤ M.size := Nat.le_of_not_lt hlt
-    have hnt : 1 ≤ min 16 ((M.size + 255) / 256) := by omega
-    exact parallelChunkMap_toList M.size (min 16 ((M.size + 255) / 256)) hnt
-      (fun lo hi => Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          if hiM : i < M.size then
-            chunk := chunk.push (R1CSShape.evalRowFast M[i] z)
-        return chunk)
-      (fun i => (M.getD i #[]).eval z)
-      hrange
+  rw [Lurk.Util.parallelMap_eq_ofFn, Array.toList_ofFn]
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2
+    have hi : i < M.size := by simpa using h1
+    simp only [List.getElem_ofFn, List.getElem_map, List.getElem_range', Nat.zero_add, Nat.one_mul,
+      hi, ↓reduceDIte, R1CSShape.evalRowFast_eq_eval]
+    simp [Array.getD, hi]
 
 @[simp] theorem R1CSShape.mulVec_size (M : Array (Row F)) (z : Array F) :
     (R1CSShape.mulVec M z).size = M.size := by
@@ -1270,128 +797,39 @@ section PolymorphicAlgebra
 
 variable {F : Type} [FieldModel F]
 
-/-- Row-`i` standard R1CS constraint `(A z)[i] * (B z)[i] = (C z)[i]`. -/
-def R1CSShape.RowSat (shape : R1CSShape F) (z : Array F) (i : Nat) : Prop :=
-  (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z =
-    (shape.r1cs.c.getD i #[]).eval z
-
 instance (shape : R1CSShape F) (z : Array F) (i : Nat) : Decidable (shape.RowSat z i) :=
   inferInstanceAs (Decidable (_ = _))
-
-/-- Row-`i` relaxed R1CS constraint `(A z)[i] * (B z)[i] = u * (C z)[i] + E[i]`. -/
-def R1CSShape.RowSatRelaxed (shape : R1CSShape F) (z E : Array F) (u : F) (i : Nat) : Prop :=
-  (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z =
-    u * (shape.r1cs.c.getD i #[]).eval z + E.getD i 0
 
 instance (shape : R1CSShape F) (z E : Array F) (u : F) (i : Nat) :
     Decidable (shape.RowSatRelaxed z E u i) :=
   inferInstanceAs (Decidable (_ = _))
 
-/-- Row-`i` Nova cross-term `(A z1)[i] * (B z2)[i] + (A z2)[i] * (B z1)[i] - u1 * (C z2)[i] - u2 * (C z1)[i]`. -/
-def R1CSShape.CrossTermAt (shape : R1CSShape F) (u1 u2 : F) (z1 z2 : Array F) (i : Nat) : F :=
-  (shape.r1cs.a.getD i #[]).eval z1 * (shape.r1cs.b.getD i #[]).eval z2 +
-    (shape.r1cs.a.getD i #[]).eval z2 * (shape.r1cs.b.getD i #[]).eval z1 -
-    u1 * (shape.r1cs.c.getD i #[]).eval z2 -
-    u2 * (shape.r1cs.c.getD i #[]).eval z1
-
-/-- Algebraic standard R1CS constraint satisfaction predicate for `R1CSShape`. -/
-def R1CSShape.SatConstraints (shape : R1CSShape F) (W X : Array F) : Prop :=
-  shape.isWellFormed = true ∧
-  W.size = shape.numAux ∧
-  X.size = shape.numPub ∧
-  ∀ i < shape.numCons, shape.RowSat (R1CSShape.assemble W X) i
-
-/-- Algebraic relaxed R1CS constraint satisfaction predicate for `R1CSShape`. -/
-def R1CSShape.SatRelaxedConstraints (shape : R1CSShape F) (W E : Array F) (u : F) (X : Array F) :
-    Prop :=
-  shape.isWellFormed = true ∧
-  W.size = shape.numAux ∧
-  E.size = shape.numCons ∧
-  X.size = shape.numPub ∧
-  ∀ i < shape.numCons, shape.RowSatRelaxed (R1CSShape.assembleRelaxed W u X) E u i
-
 /-- Exact equivalence between parallel `isSatConstraints` and algebraic `SatConstraints`. -/
 theorem isSatConstraints_eq_true_iff (shape : R1CSShape F) (W X : Array F) :
     isSatConstraints shape W X = true ↔ shape.SatConstraints W X := by
   unfold isSatConstraints R1CSShape.SatConstraints
-  dsimp only [Id.run, pure]
   by_cases hwf : shape.isWellFormed = true
   · simp only [hwf, Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
     by_cases hsz : W.size = shape.numAux ∧ X.size = shape.numPub
-    · have hszb : (W.size != shape.numAux || X.size != shape.numPub) = false := by
-        simp [hsz.1, hsz.2]
-      rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hszb]))]
-      have hrhs : (W.size = shape.numAux ∧ X.size = shape.numPub ∧
-          ∀ i < shape.numCons, shape.RowSat (R1CSShape.assemble W X) i) ↔
-          ∀ i < shape.numCons, shape.RowSat (R1CSShape.assemble W X) i := by
-        simp [hsz.1, hsz.2]
-      rw [hrhs]
-      set z := R1CSShape.assemble W X
-      have hpred : ∀ i,
-          (let aVal := if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] z else 0
-           let bVal := if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] z else 0
-           let cVal := if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] z else 0
-           (aVal * bVal != cVal)) =
-          !decide (shape.RowSat z i) := by
-        intro i
-        dsimp only
-        have ha : (if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] z else 0) =
-            (shape.r1cs.a.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.a.size <;>
-            simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
-        have hb : (if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] z else 0) =
-            (shape.r1cs.b.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.b.size <;>
-            simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
-        have hc : (if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] z else 0) =
-            (shape.r1cs.c.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.c.size <;>
-            simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
-        rw [ha, hb, hc]
-        by_cases heq : shape.RowSat z i
-        · have heq' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z =
-              (shape.r1cs.c.getD i #[]).eval z := heq
-          simp only [heq', bne_self_eq_false, decide_eq_true heq, Bool.not_true]
-        · have hne' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z ≠
-              (shape.r1cs.c.getD i #[]).eval z := heq
-          simp only [bne_iff_ne.mpr hne', decide_eq_false heq, Bool.not_false]
-      have hcheck : ∀ lo hi,
-          (Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] z else 0
-              let bVal := if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] z else 0
-              let cVal := if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] z else 0
-              if aVal * bVal != cVal then return false
-            return true) = true ↔ ∀ i, lo ≤ i → i < hi → decide (shape.RowSat z i) = true := by
-        intro lo hi
-        dsimp only [bind, pure, Id.run]
-        simp_rw [hpred]
-        exact range_early_false lo hi (fun i => decide (shape.RowSat z i))
-      split_ifs with hlt
-      · refine (hcheck 0 shape.numCons).trans ?_
-        simp only [decide_eq_true_eq, Nat.zero_le, forall_true_left]
-      · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-        have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-        refine (parallelChunkAll_eq_true_iff shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-          (fun lo hi => Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] z else 0
-              let bVal := if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] z else 0
-              let cVal := if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] z else 0
-              if aVal * bVal != cVal then return false
-            return true)
-          (fun i => decide (shape.RowSat z i))
-          (fun lo hi _ => hcheck lo hi)).trans ?_
-        simp only [decide_eq_true_eq]
+    · simp only [hsz.1, hsz.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
+        true_and, Lurk.Util.parallelAll_eq_true_iff]
+      refine forall₂_congr fun i _ => ?_
+      have ha : (if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] (R1CSShape.assemble W X) else 0) =
+          (shape.r1cs.a.getD i #[]).eval (R1CSShape.assemble W X) := by
+        by_cases h : i < shape.r1cs.a.size <;> simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
+      have hb : (if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] (R1CSShape.assemble W X) else 0) =
+          (shape.r1cs.b.getD i #[]).eval (R1CSShape.assemble W X) := by
+        by_cases h : i < shape.r1cs.b.size <;> simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
+      have hc : (if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] (R1CSShape.assemble W X) else 0) =
+          (shape.r1cs.c.getD i #[]).eval (R1CSShape.assemble W X) := by
+        by_cases h : i < shape.r1cs.c.size <;> simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
+      simp only [ha, hb, hc, beq_iff_eq]; rfl
     · have hszb : (W.size != shape.numAux || X.size != shape.numPub) = true := by
         by_cases hW : W.size = shape.numAux
-        · have hX : X.size ≠ shape.numPub := fun h => hsz ⟨hW, h⟩
-          simp [hW, bne_iff_ne.mpr hX]
+        · simp [hW, bne_iff_ne.mpr (fun h => hsz ⟨hW, h⟩)]
         · simp [bne_iff_ne.mpr hW]
-      rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hszb]))]
-      simp only [Bool.false_eq_true, false_iff]
-      rintro ⟨h1, h2, _⟩
-      exact hsz ⟨h1, h2⟩
+      simp only [hszb, ↓reduceIte, Bool.false_eq_true, false_iff]
+      rintro ⟨h1, h2, _⟩; exact hsz ⟨h1, h2⟩
   · simp [hwf]
 
 /-- Direct bridge between `Lurk.Nova.isSatConstraints` and `Compile.lean`'s `R1CS.isSat`. -/
@@ -1410,106 +848,46 @@ theorem isSatRelaxedConstraints_eq_true_iff (shape : R1CSShape F) (W E : Array F
     (X : Array F) :
     isSatRelaxedConstraints shape W E u X = true ↔ shape.SatRelaxedConstraints W E u X := by
   unfold isSatRelaxedConstraints R1CSShape.SatRelaxedConstraints
-  dsimp only [Id.run, pure]
   by_cases hwf : shape.isWellFormed = true
   · simp only [hwf, Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
     by_cases hsz : W.size = shape.numAux ∧ E.size = shape.numCons ∧ X.size = shape.numPub
-    · have hszb : (W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub) = false := by
-        simp [hsz.1, hsz.2.1, hsz.2.2]
-      rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hszb]))]
-      have hrhs : (W.size = shape.numAux ∧ E.size = shape.numCons ∧ X.size = shape.numPub ∧
-          ∀ i < shape.numCons, shape.RowSatRelaxed (R1CSShape.assembleRelaxed W u X) E u i) ↔
-          ∀ i < shape.numCons, shape.RowSatRelaxed (R1CSShape.assembleRelaxed W u X) E u i := by
-        simp [hsz.1, hsz.2.1, hsz.2.2]
-      rw [hrhs]
-      set z := R1CSShape.assembleRelaxed W u X
-      have hpred : ∀ i,
-          (let aVal := if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] z else 0
-           let bVal := if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] z else 0
-           let cVal := if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] z else 0
-           let eVal := if he : i < E.size then E[i] else 0
-           (aVal * bVal != u * cVal + eVal)) =
-          !decide (shape.RowSatRelaxed z E u i) := by
-        intro i
-        dsimp only
-        have ha : (if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] z else 0) =
-            (shape.r1cs.a.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.a.size <;>
-            simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
-        have hb : (if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] z else 0) =
-            (shape.r1cs.b.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.b.size <;>
-            simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
-        have hc : (if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] z else 0) =
-            (shape.r1cs.c.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.c.size <;>
-            simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
-        have he : (if he : i < E.size then E[i] else 0) = E.getD i 0 := by simp [Array.getD]
-        rw [ha, hb, hc, he]
-        by_cases heq : shape.RowSatRelaxed z E u i
-        · have heq' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z =
-              u * (shape.r1cs.c.getD i #[]).eval z + E.getD i 0 := heq
-          simp only [heq', bne_self_eq_false, decide_eq_true heq, Bool.not_true]
-        · have hne' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z ≠
-              u * (shape.r1cs.c.getD i #[]).eval z + E.getD i 0 := heq
-          simp only [bne_iff_ne.mpr hne', decide_eq_false heq, Bool.not_false]
-      have hcheck : ∀ lo hi,
-          (Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] z else 0
-              let bVal := if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] z else 0
-              let cVal := if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] z else 0
-              let eVal := if he : i < E.size then E[i] else 0
-              if aVal * bVal != u * cVal + eVal then return false
-            return true) = true ↔ ∀ i, lo ≤ i → i < hi → decide (shape.RowSatRelaxed z E u i) = true := by
-        intro lo hi
-        dsimp only [bind, pure, Id.run]
-        simp_rw [hpred]
-        exact range_early_false lo hi (fun i => decide (shape.RowSatRelaxed z E u i))
-      split_ifs with hlt
-      · refine (hcheck 0 shape.numCons).trans ?_
-        simp only [decide_eq_true_eq, Nat.zero_le, forall_true_left]
-      · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-        have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-        refine (parallelChunkAll_eq_true_iff shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-          (fun lo hi => Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] z else 0
-              let bVal := if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] z else 0
-              let cVal := if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] z else 0
-              let eVal := if he : i < E.size then E[i] else 0
-              if aVal * bVal != u * cVal + eVal then return false
-            return true)
-          (fun i => decide (shape.RowSatRelaxed z E u i))
-          (fun lo hi _ => hcheck lo hi)).trans ?_
-        simp only [decide_eq_true_eq]
+    · simp only [hsz.1, hsz.2.1, hsz.2.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true,
+        ↓reduceIte, true_and, Lurk.Util.parallelAll_eq_true_iff]
+      refine forall₂_congr fun i _ => ?_
+      have ha : (if ha : i < shape.r1cs.a.size then R1CSShape.evalRowFast shape.r1cs.a[i] (R1CSShape.assembleRelaxed W u X) else 0) =
+          (shape.r1cs.a.getD i #[]).eval (R1CSShape.assembleRelaxed W u X) := by
+        by_cases h : i < shape.r1cs.a.size <;> simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
+      have hb : (if hb : i < shape.r1cs.b.size then R1CSShape.evalRowFast shape.r1cs.b[i] (R1CSShape.assembleRelaxed W u X) else 0) =
+          (shape.r1cs.b.getD i #[]).eval (R1CSShape.assembleRelaxed W u X) := by
+        by_cases h : i < shape.r1cs.b.size <;> simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
+      have hc : (if hc : i < shape.r1cs.c.size then R1CSShape.evalRowFast shape.r1cs.c[i] (R1CSShape.assembleRelaxed W u X) else 0) =
+          (shape.r1cs.c.getD i #[]).eval (R1CSShape.assembleRelaxed W u X) := by
+        by_cases h : i < shape.r1cs.c.size <;> simp [Array.getD, h, R1CSShape.evalRowFast_eq_eval]
+      have he : (if he : i < shape.numCons then E[i]'(hsz.2.1.symm ▸ he) else 0) = E.getD i 0 := by
+        by_cases h : i < shape.numCons
+        · simp [Array.getD, h, hsz.2.1]
+        · simp [Array.getD, h, hsz.2.1]
+      simp only [ha, hb, hc, he, beq_iff_eq]; rfl
     · have hszb : (W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub) = true := by
         by_cases hW : W.size = shape.numAux
         · by_cases hE : E.size = shape.numCons
-          · have hX : X.size ≠ shape.numPub := fun h => hsz ⟨hW, hE, h⟩
-            simp [hW, hE, bne_iff_ne.mpr hX]
+          · simp [hW, hE, bne_iff_ne.mpr (fun h => hsz ⟨hW, hE, h⟩)]
           · simp [hW, bne_iff_ne.mpr hE]
         · simp [bne_iff_ne.mpr hW]
-      rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hszb]))]
-      simp only [Bool.false_eq_true, false_iff]
-      rintro ⟨h1, h2, h3, _⟩
-      exact hsz ⟨h1, h2, h3⟩
+      simp only [hszb, ↓reduceIte, Bool.false_eq_true, false_iff]
+      rintro ⟨h1, h2, h3, _⟩; exact hsz ⟨h1, h2, h3⟩
   · simp [hwf]
 
 /-- Exact list specification of parallel `computeCrossTermGeneral`. -/
 theorem computeCrossTermGeneral_toList (shape : R1CSShape F) (u1 u2 : F) (z1 z2 : Array F) :
     (computeCrossTermGeneral shape u1 u2 z1 z2).toList =
       (List.range' 0 shape.numCons).map (shape.CrossTermAt u1 u2 z1 z2) := by
-  have hrow : ∀ i,
-      (let (az1, az2) :=
-          if ha : i < shape.r1cs.a.size then R1CSShape.evalRowDualFast shape.r1cs.a[i] z1 z2 else (0, 0)
-       let (bz1, bz2) :=
-          if hb : i < shape.r1cs.b.size then R1CSShape.evalRowDualFast shape.r1cs.b[i] z1 z2 else (0, 0)
-       let (cz1, cz2) :=
-          if hc : i < shape.r1cs.c.size then R1CSShape.evalRowDualFast shape.r1cs.c[i] z1 z2 else (0, 0)
-       az1 * bz2 + az2 * bz1 - u1 * cz2 - u2 * cz1) =
-      shape.CrossTermAt u1 u2 z1 z2 i := by
-    intro i
+  unfold computeCrossTermGeneral
+  rw [Lurk.Util.parallelMap_eq_ofFn, Array.toList_ofFn]
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2
+    simp only [List.getElem_ofFn, List.getElem_map, List.getElem_range', Nat.zero_add, Nat.one_mul]
     have ha : (if ha : i < shape.r1cs.a.size then R1CSShape.evalRowDualFast shape.r1cs.a[i] z1 z2 else (0, 0)) =
         ((shape.r1cs.a.getD i #[]).eval z1, (shape.r1cs.a.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.a.size <;> simp [Array.getD, h, R1CSShape.evalRowDualFast_eq_eval]
@@ -1519,62 +897,18 @@ theorem computeCrossTermGeneral_toList (shape : R1CSShape F) (u1 u2 : F) (z1 z2 
     have hc : (if hc : i < shape.r1cs.c.size then R1CSShape.evalRowDualFast shape.r1cs.c[i] z1 z2 else (0, 0)) =
         ((shape.r1cs.c.getD i #[]).eval z1, (shape.r1cs.c.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.c.size <;> simp [Array.getD, h, R1CSShape.evalRowDualFast_eq_eval]
-    dsimp only
-    rw [ha, hb, hc]
-    rfl
-  have hrange : ∀ lo hi,
-      (Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let (az1, az2) :=
-            if ha : i < shape.r1cs.a.size then R1CSShape.evalRowDualFast shape.r1cs.a[i] z1 z2 else (0, 0)
-          let (bz1, bz2) :=
-            if hb : i < shape.r1cs.b.size then R1CSShape.evalRowDualFast shape.r1cs.b[i] z1 z2 else (0, 0)
-          let (cz1, cz2) :=
-            if hc : i < shape.r1cs.c.size then R1CSShape.evalRowDualFast shape.r1cs.c[i] z1 z2 else (0, 0)
-          let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - u2 * cz1
-          chunk := chunk.push term
-        return chunk).toList =
-      (List.range' lo (hi - lo)).map (shape.CrossTermAt u1 u2 z1 z2) := by
-    intro lo hi
-    rw [range_push_toList]
-    exact List.map_congr_left fun i _ => hrow i
-  unfold computeCrossTermGeneral
-  dsimp only [Id.run, pure]
-  split_ifs with hlt
-  · exact hrange 0 shape.numCons
-  · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-    have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-    exact parallelChunkMap_toList shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-      (fun lo hi => Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let (az1, az2) :=
-            if ha : i < shape.r1cs.a.size then R1CSShape.evalRowDualFast shape.r1cs.a[i] z1 z2 else (0, 0)
-          let (bz1, bz2) :=
-            if hb : i < shape.r1cs.b.size then R1CSShape.evalRowDualFast shape.r1cs.b[i] z1 z2 else (0, 0)
-          let (cz1, cz2) :=
-            if hc : i < shape.r1cs.c.size then R1CSShape.evalRowDualFast shape.r1cs.c[i] z1 z2 else (0, 0)
-          let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - u2 * cz1
-          chunk := chunk.push term
-        return chunk)
-      (shape.CrossTermAt u1 u2 z1 z2)
-      (fun lo hi _ => hrange lo hi)
+    rw [ha, hb, hc]; rfl
 
 /-- Exact list specification of parallel `computeCrossTerm`. -/
 theorem computeCrossTerm_toList (shape : R1CSShape F) (u1 : F) (z1 z2 : Array F) :
     (computeCrossTerm shape u1 z1 z2).toList =
       (List.range' 0 shape.numCons).map (shape.CrossTermAt u1 1 z1 z2) := by
-  have hrow : ∀ i,
-      (let (az1, az2) :=
-          if ha : i < shape.r1cs.a.size then R1CSShape.evalRowDualFast shape.r1cs.a[i] z1 z2 else (0, 0)
-       let (bz1, bz2) :=
-          if hb : i < shape.r1cs.b.size then R1CSShape.evalRowDualFast shape.r1cs.b[i] z1 z2 else (0, 0)
-       let (cz1, cz2) :=
-          if hc : i < shape.r1cs.c.size then R1CSShape.evalRowDualFast shape.r1cs.c[i] z1 z2 else (0, 0)
-       az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1) =
-      shape.CrossTermAt u1 1 z1 z2 i := by
-    intro i
+  unfold computeCrossTerm
+  rw [Lurk.Util.parallelMap_eq_ofFn, Array.toList_ofFn]
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2
+    simp only [List.getElem_ofFn, List.getElem_map, List.getElem_range', Nat.zero_add, Nat.one_mul]
     have ha : (if ha : i < shape.r1cs.a.size then R1CSShape.evalRowDualFast shape.r1cs.a[i] z1 z2 else (0, 0)) =
         ((shape.r1cs.a.getD i #[]).eval z1, (shape.r1cs.a.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.a.size <;> simp [Array.getD, h, R1CSShape.evalRowDualFast_eq_eval]
@@ -1584,47 +918,7 @@ theorem computeCrossTerm_toList (shape : R1CSShape F) (u1 : F) (z1 z2 : Array F)
     have hc : (if hc : i < shape.r1cs.c.size then R1CSShape.evalRowDualFast shape.r1cs.c[i] z1 z2 else (0, 0)) =
         ((shape.r1cs.c.getD i #[]).eval z1, (shape.r1cs.c.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.c.size <;> simp [Array.getD, h, R1CSShape.evalRowDualFast_eq_eval]
-    dsimp only
-    rw [ha, hb, hc]
-    simp [R1CSShape.CrossTermAt]
-  have hrange : ∀ lo hi,
-      (Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let (az1, az2) :=
-            if ha : i < shape.r1cs.a.size then R1CSShape.evalRowDualFast shape.r1cs.a[i] z1 z2 else (0, 0)
-          let (bz1, bz2) :=
-            if hb : i < shape.r1cs.b.size then R1CSShape.evalRowDualFast shape.r1cs.b[i] z1 z2 else (0, 0)
-          let (cz1, cz2) :=
-            if hc : i < shape.r1cs.c.size then R1CSShape.evalRowDualFast shape.r1cs.c[i] z1 z2 else (0, 0)
-          let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
-          chunk := chunk.push term
-        return chunk).toList =
-      (List.range' lo (hi - lo)).map (shape.CrossTermAt u1 1 z1 z2) := by
-    intro lo hi
-    rw [range_push_toList]
-    exact List.map_congr_left fun i _ => hrow i
-  unfold computeCrossTerm
-  dsimp only [Id.run, pure]
-  split_ifs with hlt
-  · exact hrange 0 shape.numCons
-  · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-    have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-    exact parallelChunkMap_toList shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-      (fun lo hi => Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let (az1, az2) :=
-            if ha : i < shape.r1cs.a.size then R1CSShape.evalRowDualFast shape.r1cs.a[i] z1 z2 else (0, 0)
-          let (bz1, bz2) :=
-            if hb : i < shape.r1cs.b.size then R1CSShape.evalRowDualFast shape.r1cs.b[i] z1 z2 else (0, 0)
-          let (cz1, cz2) :=
-            if hc : i < shape.r1cs.c.size then R1CSShape.evalRowDualFast shape.r1cs.c[i] z1 z2 else (0, 0)
-          let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
-          chunk := chunk.push term
-        return chunk)
-      (shape.CrossTermAt u1 1 z1 z2)
-      (fun lo hi _ => hrange lo hi)
+    rw [ha, hb, hc]; simp [R1CSShape.CrossTermAt]
 
 theorem computeCrossTerm_eq_general (shape : R1CSShape F) (u1 : F) (z1 z2 : Array F) :
     computeCrossTerm shape u1 z1 z2 = computeCrossTermGeneral shape u1 1 z1 z2 :=
@@ -2070,7 +1364,7 @@ theorem evalRowVestaLoop_eq (row : Row VestaFp) (z : Array VestaFp) (k : Nat) (a
                     c.val.l2 == (-VestaFp.one).val.l2 && c.val.l3 == (-VestaFp.one).val.l3)
                 · rfl
                 · exact absurd (VestaFp.ext ((limbs4_eq_bool_iff c.val (-VestaFp.one).val).mp hb2)) hcm1
-              rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hb2f]))]
+              rw [ite_eq_right_of_eq_false _ _ (eq_false (by rw [hb2f]; decide))]
               by_cases hv : v = 0
               · have hvf : ((v.val.l0 ||| v.val.l1 ||| v.val.l2 ||| v.val.l3) != 0) = false := by
                   have hvv : v.val = Limbs4.zero := by rw [hv]; rfl
@@ -2187,7 +1481,7 @@ theorem evalRowDualVestaLoop_eq (row : Row VestaFp) (z1 z2 : Array VestaFp) (k :
                 c.val.l2 == (-VestaFp.one).val.l2 && c.val.l3 == (-VestaFp.one).val.l3)
             · rfl
             · exact absurd (VestaFp.ext ((limbs4_eq_bool_iff c.val (-VestaFp.one).val).mp hb2)) hcm1
-          rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hb2f]))]
+          rw [ite_eq_right_of_eq_false _ _ (eq_false (by rw [hb2f]; decide))]
           rw [hstepc z1 acc1, hstepc z2 acc2, ih (k + 1) _ _ (by omega)]
           simp only [add_assoc]
 
@@ -2206,96 +1500,35 @@ theorem computeCrossTermFast_eq (shape : R1CSShape VestaFp) (u1 : VestaFp)
     computeCrossTermFast shape u1 z1 z2 = computeCrossTerm shape u1 z1 z2 := by
   apply Array.toList_inj.mp
   rw [computeCrossTerm_toList]
-  have hrow : ∀ i,
-      (let (az1, az2) :=
-          if ha : i < shape.r1cs.a.size then
-            evalRowDualVestaLoop shape.r1cs.a[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
-          else (VestaFp.zero, VestaFp.zero)
-       let (bz1, bz2) :=
-          if hb : i < shape.r1cs.b.size then
-            evalRowDualVestaLoop shape.r1cs.b[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
-          else (VestaFp.zero, VestaFp.zero)
-       let (cz1, cz2) :=
-          if hc : i < shape.r1cs.c.size then
-            evalRowDualVestaLoop shape.r1cs.c[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
-          else (VestaFp.zero, VestaFp.zero)
-       az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1) =
-      shape.CrossTermAt u1 1 z1 z2 i := by
-    intro i
+  unfold computeCrossTermFast
+  rw [Lurk.Util.parallelMap_eq_ofFn, Array.toList_ofFn]
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2
+    simp only [List.getElem_ofFn, List.getElem_map, List.getElem_range', Nat.zero_add, Nat.one_mul]
     have ha : (if ha : i < shape.r1cs.a.size then
           evalRowDualVestaLoop shape.r1cs.a[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
         else (VestaFp.zero, VestaFp.zero)) =
         ((shape.r1cs.a.getD i #[]).eval z1, (shape.r1cs.a.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.a.size
-      · simp [Array.getD, h, evalRowDualVestaLoop_zero_eq_eval]
-      · simp [Array.getD, h]; rfl
+      · simp only [Array.getD, h, ↓reduceDIte, evalRowDualVestaLoop_zero_eq_eval]; rfl
+      · simp [Array.getD, h]
     have hb : (if hb : i < shape.r1cs.b.size then
           evalRowDualVestaLoop shape.r1cs.b[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
         else (VestaFp.zero, VestaFp.zero)) =
         ((shape.r1cs.b.getD i #[]).eval z1, (shape.r1cs.b.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.b.size
-      · simp [Array.getD, h, evalRowDualVestaLoop_zero_eq_eval]
-      · simp [Array.getD, h]; rfl
+      · simp only [Array.getD, h, ↓reduceDIte, evalRowDualVestaLoop_zero_eq_eval]; rfl
+      · simp [Array.getD, h]
     have hc : (if hc : i < shape.r1cs.c.size then
           evalRowDualVestaLoop shape.r1cs.c[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
         else (VestaFp.zero, VestaFp.zero)) =
         ((shape.r1cs.c.getD i #[]).eval z1, (shape.r1cs.c.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.c.size
-      · simp [Array.getD, h, evalRowDualVestaLoop_zero_eq_eval]
-      · simp [Array.getD, h]; rfl
-    dsimp only
+      · simp only [Array.getD, h, ↓reduceDIte, evalRowDualVestaLoop_zero_eq_eval]; rfl
+      · simp [Array.getD, h]
     rw [ha, hb, hc]
     simp [R1CSShape.CrossTermAt]
-  have hrange : ∀ lo hi,
-      (Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let (az1, az2) :=
-            if ha : i < shape.r1cs.a.size then
-              evalRowDualVestaLoop shape.r1cs.a[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
-            else (VestaFp.zero, VestaFp.zero)
-          let (bz1, bz2) :=
-            if hb : i < shape.r1cs.b.size then
-              evalRowDualVestaLoop shape.r1cs.b[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
-            else (VestaFp.zero, VestaFp.zero)
-          let (cz1, cz2) :=
-            if hc : i < shape.r1cs.c.size then
-              evalRowDualVestaLoop shape.r1cs.c[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
-            else (VestaFp.zero, VestaFp.zero)
-          let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
-          chunk := chunk.push term
-        return chunk).toList =
-      (List.range' lo (hi - lo)).map (shape.CrossTermAt u1 1 z1 z2) := by
-    intro lo hi
-    rw [range_push_toList]
-    exact List.map_congr_left fun i _ => hrow i
-  unfold computeCrossTermFast
-  dsimp only [Id.run, pure]
-  split_ifs with hlt
-  · exact hrange 0 shape.numCons
-  · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-    have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-    exact parallelChunkMap_toList shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-      (fun lo hi => Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let (az1, az2) :=
-            if ha : i < shape.r1cs.a.size then
-              evalRowDualVestaLoop shape.r1cs.a[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
-            else (VestaFp.zero, VestaFp.zero)
-          let (bz1, bz2) :=
-            if hb : i < shape.r1cs.b.size then
-              evalRowDualVestaLoop shape.r1cs.b[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
-            else (VestaFp.zero, VestaFp.zero)
-          let (cz1, cz2) :=
-            if hc : i < shape.r1cs.c.size then
-              evalRowDualVestaLoop shape.r1cs.c[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
-            else (VestaFp.zero, VestaFp.zero)
-          let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
-          chunk := chunk.push term
-        return chunk)
-      (shape.CrossTermAt u1 1 z1 z2)
-      (fun lo hi _ => hrange lo hi)
 
 /-- Fused `Pallas.computeCrossTermAndSatFast` returns `(computeCrossTerm shape u1 z1 z2, isSat2)`
 where `isSat2 = true ↔ ∀ i < shape.numCons, shape.RowSat z2 i`. -/
@@ -2325,22 +1558,22 @@ theorem computeCrossTermAndSatFast_spec (shape : R1CSShape VestaFp) (u1 : VestaF
         else (VestaFp.zero, VestaFp.zero)) =
         ((shape.r1cs.a.getD i #[]).eval z1, (shape.r1cs.a.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.a.size
-      · simp [Array.getD, h, evalRowDualVestaLoop_zero_eq_eval]
-      · simp [Array.getD, h]; rfl
+      · simp only [Array.getD, h, ↓reduceDIte, evalRowDualVestaLoop_zero_eq_eval]; rfl
+      · simp [Array.getD, h]
     have hb : (if hb : i < shape.r1cs.b.size then
           evalRowDualVestaLoop shape.r1cs.b[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
         else (VestaFp.zero, VestaFp.zero)) =
         ((shape.r1cs.b.getD i #[]).eval z1, (shape.r1cs.b.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.b.size
-      · simp [Array.getD, h, evalRowDualVestaLoop_zero_eq_eval]
-      · simp [Array.getD, h]; rfl
+      · simp only [Array.getD, h, ↓reduceDIte, evalRowDualVestaLoop_zero_eq_eval]; rfl
+      · simp [Array.getD, h]
     have hc : (if hc : i < shape.r1cs.c.size then
           evalRowDualVestaLoop shape.r1cs.c[i] z1 z2 (-VestaFp.one).val 0 0 0 0 0 0 0 0 0
         else (VestaFp.zero, VestaFp.zero)) =
         ((shape.r1cs.c.getD i #[]).eval z1, (shape.r1cs.c.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.c.size
-      · simp [Array.getD, h, evalRowDualVestaLoop_zero_eq_eval]
-      · simp [Array.getD, h]; rfl
+      · simp only [Array.getD, h, ↓reduceDIte, evalRowDualVestaLoop_zero_eq_eval]; rfl
+      · simp [Array.getD, h]
     dsimp only
     rw [ha, hb, hc]
     refine Prod.ext (by simp [R1CSShape.CrossTermAt]) ?_
@@ -2451,90 +1684,35 @@ theorem isSatConstraintsFast_eq (shape : R1CSShape VestaFp) (W X : Array VestaFp
   apply Bool.eq_iff_iff.mpr
   rw [isSatConstraints_eq_true_iff]
   unfold isSatConstraintsFast R1CSShape.SatConstraints
-  dsimp only [Id.run, pure]
   by_cases hwf : shape.isWellFormed = true
   · simp only [hwf, Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
     by_cases hsz : W.size = shape.numAux ∧ X.size = shape.numPub
     · have hszb : (W.size != shape.numAux || X.size != shape.numPub) = false := by
         simp [hsz.1, hsz.2]
       rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hszb]))]
-      have hrhs : (W.size = shape.numAux ∧ X.size = shape.numPub ∧
-          ∀ i < shape.numCons, shape.RowSat (R1CSShape.assemble W X) i) ↔
-          ∀ i < shape.numCons, shape.RowSat (R1CSShape.assemble W X) i := by
-        simp [hsz.1, hsz.2]
-      rw [hrhs]
+      simp only [hsz.1, hsz.2, true_and]
+      rw [Lurk.Util.parallelAll_eq_true_iff]
+      refine forall_congr' fun i => imp_congr_right fun _ => ?_
       set z := R1CSShape.assemble W X
-      have hpred : ∀ i,
-          (let aVal := if ha : i < shape.r1cs.a.size then
-              evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-           let bVal := if hb : i < shape.r1cs.b.size then
-              evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-           let cVal := if hc : i < shape.r1cs.c.size then
-              evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-           (aVal * bVal != cVal)) =
-          !decide (shape.RowSat z i) := by
-        intro i
-        dsimp only
-        have ha : (if ha : i < shape.r1cs.a.size then
-              evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
-            (shape.r1cs.a.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.a.size
-          · simp [Array.getD, h, evalRowVestaLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have hb : (if hb : i < shape.r1cs.b.size then
-              evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
-            (shape.r1cs.b.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.b.size
-          · simp [Array.getD, h, evalRowVestaLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have hc : (if hc : i < shape.r1cs.c.size then
-              evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
-            (shape.r1cs.c.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.c.size
-          · simp [Array.getD, h, evalRowVestaLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        rw [ha, hb, hc]
-        by_cases heq : shape.RowSat z i
-        · have heq' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z =
-              (shape.r1cs.c.getD i #[]).eval z := heq
-          simp only [heq', bne_self_eq_false, decide_eq_true heq, Bool.not_true]
-        · have hne' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z ≠
-              (shape.r1cs.c.getD i #[]).eval z := heq
-          simp only [bne_iff_ne.mpr hne', decide_eq_false heq, Bool.not_false]
-      have hcheck : ∀ lo hi,
-          (Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then
-                evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let bVal := if hb : i < shape.r1cs.b.size then
-                evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let cVal := if hc : i < shape.r1cs.c.size then
-                evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              if aVal * bVal != cVal then return false
-            return true) = true ↔ ∀ i, lo ≤ i → i < hi → decide (shape.RowSat z i) = true := by
-        intro lo hi
-        dsimp only [bind, pure, Id.run]
-        simp_rw [hpred]
-        exact range_early_false lo hi (fun i => decide (shape.RowSat z i))
-      split_ifs with hlt
-      · refine (hcheck 0 shape.numCons).trans ?_
-        simp only [decide_eq_true_eq, Nat.zero_le, forall_true_left]
-      · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-        have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-        refine (parallelChunkAll_eq_true_iff shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-          (fun lo hi => Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then
-                evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let bVal := if hb : i < shape.r1cs.b.size then
-                evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let cVal := if hc : i < shape.r1cs.c.size then
-                evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              if aVal * bVal != cVal then return false
-            return true)
-          (fun i => decide (shape.RowSat z i))
-          (fun lo hi _ => hcheck lo hi)).trans ?_
-        simp only [decide_eq_true_eq]
+      have ha : (if ha : i < shape.r1cs.a.size then
+            evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
+          (shape.r1cs.a.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.a.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowVestaLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have hb : (if hb : i < shape.r1cs.b.size then
+            evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
+          (shape.r1cs.b.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.b.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowVestaLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have hc : (if hc : i < shape.r1cs.c.size then
+            evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
+          (shape.r1cs.c.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.c.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowVestaLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      rw [ha, hb, hc, beq_iff_eq]; rfl
     · have hszb : (W.size != shape.numAux || X.size != shape.numPub) = true := by
         by_cases hW : W.size = shape.numAux
         · have hX : X.size ≠ shape.numPub := fun h => hsz ⟨hW, h⟩
@@ -2542,8 +1720,7 @@ theorem isSatConstraintsFast_eq (shape : R1CSShape VestaFp) (W X : Array VestaFp
         · simp [bne_iff_ne.mpr hW]
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hszb]))]
       simp only [Bool.false_eq_true, false_iff]
-      rintro ⟨h1, h2, _⟩
-      exact hsz ⟨h1, h2⟩
+      rintro ⟨h1, h2, _⟩; exact hsz ⟨h1, h2⟩
   · simp [hwf]
 
 /-- `Pallas.isSatRelaxedConstraintsFast` agrees identically with `isSatRelaxedConstraints`. -/
@@ -2553,95 +1730,39 @@ theorem isSatRelaxedConstraintsFast_eq (shape : R1CSShape VestaFp) (W E : Array 
   apply Bool.eq_iff_iff.mpr
   rw [isSatRelaxedConstraints_eq_true_iff]
   unfold isSatRelaxedConstraintsFast R1CSShape.SatRelaxedConstraints
-  dsimp only [Id.run, pure]
   by_cases hwf : shape.isWellFormed = true
   · simp only [hwf, Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
     by_cases hsz : W.size = shape.numAux ∧ E.size = shape.numCons ∧ X.size = shape.numPub
     · have hszb : (W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub) = false := by
         simp [hsz.1, hsz.2.1, hsz.2.2]
       rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hszb]))]
-      have hrhs : (W.size = shape.numAux ∧ E.size = shape.numCons ∧ X.size = shape.numPub ∧
-          ∀ i < shape.numCons, shape.RowSatRelaxed (R1CSShape.assembleRelaxed W u X) E u i) ↔
-          ∀ i < shape.numCons, shape.RowSatRelaxed (R1CSShape.assembleRelaxed W u X) E u i := by
-        simp [hsz.1, hsz.2.1, hsz.2.2]
-      rw [hrhs]
+      simp only [hsz.1, hsz.2.1, hsz.2.2, true_and]
+      rw [Lurk.Util.parallelAll_eq_true_iff]
+      refine forall_congr' fun i => imp_congr_right fun _ => ?_
       set z := R1CSShape.assembleRelaxed W u X
-      have hpred : ∀ i,
-          (let aVal := if ha : i < shape.r1cs.a.size then
-              evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-           let bVal := if hb : i < shape.r1cs.b.size then
-              evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-           let cVal := if hc : i < shape.r1cs.c.size then
-              evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-           let eVal := if he : i < E.size then E[i] else VestaFp.zero
-           (aVal * bVal != u * cVal + eVal)) =
-          !decide (shape.RowSatRelaxed z E u i) := by
-        intro i
-        dsimp only
-        have ha : (if ha : i < shape.r1cs.a.size then
-              evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
-            (shape.r1cs.a.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.a.size
-          · simp [Array.getD, h, evalRowVestaLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have hb : (if hb : i < shape.r1cs.b.size then
-              evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
-            (shape.r1cs.b.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.b.size
-          · simp [Array.getD, h, evalRowVestaLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have hc : (if hc : i < shape.r1cs.c.size then
-              evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
-            (shape.r1cs.c.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.c.size
-          · simp [Array.getD, h, evalRowVestaLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have he : (if he : i < E.size then E[i] else VestaFp.zero) = E.getD i 0 := by
-          by_cases h : i < E.size <;> simp [Array.getD, h]; rfl
-        rw [ha, hb, hc, he]
-        by_cases heq : shape.RowSatRelaxed z E u i
-        · have heq' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z =
-              u * (shape.r1cs.c.getD i #[]).eval z + E.getD i 0 := heq
-          simp only [heq', bne_self_eq_false, decide_eq_true heq, Bool.not_true]
-        · have hne' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z ≠
-              u * (shape.r1cs.c.getD i #[]).eval z + E.getD i 0 := heq
-          simp only [bne_iff_ne.mpr hne', decide_eq_false heq, Bool.not_false]
-      have hcheck : ∀ lo hi,
-          (Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then
-                evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let bVal := if hb : i < shape.r1cs.b.size then
-                evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let cVal := if hc : i < shape.r1cs.c.size then
-                evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let eVal := if he : i < E.size then E[i] else VestaFp.zero
-              if aVal * bVal != u * cVal + eVal then return false
-            return true) = true ↔ ∀ i, lo ≤ i → i < hi → decide (shape.RowSatRelaxed z E u i) = true := by
-        intro lo hi
-        dsimp only [bind, pure, Id.run]
-        simp_rw [hpred]
-        exact range_early_false lo hi (fun i => decide (shape.RowSatRelaxed z E u i))
-      split_ifs with hlt
-      · refine (hcheck 0 shape.numCons).trans ?_
-        simp only [decide_eq_true_eq, Nat.zero_le, forall_true_left]
-      · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-        have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-        refine (parallelChunkAll_eq_true_iff shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-          (fun lo hi => Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then
-                evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let bVal := if hb : i < shape.r1cs.b.size then
-                evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let cVal := if hc : i < shape.r1cs.c.size then
-                evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero
-              let eVal := if he : i < E.size then E[i] else VestaFp.zero
-              if aVal * bVal != u * cVal + eVal then return false
-            return true)
-          (fun i => decide (shape.RowSatRelaxed z E u i))
-          (fun lo hi _ => hcheck lo hi)).trans ?_
-        simp only [decide_eq_true_eq]
+      have ha : (if ha : i < shape.r1cs.a.size then
+            evalRowVestaLoop shape.r1cs.a[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
+          (shape.r1cs.a.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.a.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowVestaLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have hb : (if hb : i < shape.r1cs.b.size then
+            evalRowVestaLoop shape.r1cs.b[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
+          (shape.r1cs.b.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.b.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowVestaLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have hc : (if hc : i < shape.r1cs.c.size then
+            evalRowVestaLoop shape.r1cs.c[i] z (-VestaFp.one).val 0 0 0 0 0 else VestaFp.zero) =
+          (shape.r1cs.c.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.c.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowVestaLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have he : (if he : i < shape.numCons then E[i]'(hsz.2.1.symm ▸ he) else VestaFp.zero) = E.getD i 0 := by
+        by_cases h : i < shape.numCons
+        · simp [Array.getD, h, hsz.2.1]
+        · simp [Array.getD, h, hsz.2.1]
+      rw [ha, hb, hc, he, beq_iff_eq]; rfl
     · have hszb : (W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub) = true := by
         by_cases hW : W.size = shape.numAux
         · by_cases hE : E.size = shape.numCons
@@ -2651,8 +1772,7 @@ theorem isSatRelaxedConstraintsFast_eq (shape : R1CSShape VestaFp) (W E : Array 
         · simp [bne_iff_ne.mpr hW]
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hszb]))]
       simp only [Bool.false_eq_true, false_iff]
-      rintro ⟨h1, h2, h3, _⟩
-      exact hsz ⟨h1, h2, h3⟩
+      rintro ⟨h1, h2, h3, _⟩; exact hsz ⟨h1, h2, h3⟩
   · simp [hwf]
 
 end Pallas
@@ -2745,7 +1865,7 @@ theorem evalRowPallasLoop_eq (row : Row PallasFp) (z : Array PallasFp) (k : Nat)
                     c.val.l2 == (-PallasFp.one).val.l2 && c.val.l3 == (-PallasFp.one).val.l3)
                 · rfl
                 · exact absurd (PallasFp.ext ((limbs4_eq_bool_iff c.val (-PallasFp.one).val).mp hb2)) hcm1
-              rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hb2f]))]
+              rw [ite_eq_right_of_eq_false _ _ (eq_false (by rw [hb2f]; decide))]
               by_cases hv : v = 0
               · have hvf : ((v.val.l0 ||| v.val.l1 ||| v.val.l2 ||| v.val.l3) != 0) = false := by
                   have hvv : v.val = Limbs4.zero := by rw [hv]; rfl
@@ -2862,7 +1982,7 @@ theorem evalRowDualPallasLoop_eq (row : Row PallasFp) (z1 z2 : Array PallasFp) (
                 c.val.l2 == (-PallasFp.one).val.l2 && c.val.l3 == (-PallasFp.one).val.l3)
             · rfl
             · exact absurd (PallasFp.ext ((limbs4_eq_bool_iff c.val (-PallasFp.one).val).mp hb2)) hcm1
-          rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hb2f]))]
+          rw [ite_eq_right_of_eq_false _ _ (eq_false (by rw [hb2f]; decide))]
           rw [hstepc z1 acc1, hstepc z2 acc2, ih (k + 1) _ _ (by omega)]
           simp only [add_assoc]
 
@@ -2881,96 +2001,35 @@ theorem computeCrossTermFast_eq (shape : R1CSShape PallasFp) (u1 : PallasFp)
     computeCrossTermFast shape u1 z1 z2 = computeCrossTerm shape u1 z1 z2 := by
   apply Array.toList_inj.mp
   rw [computeCrossTerm_toList]
-  have hrow : ∀ i,
-      (let (az1, az2) :=
-          if ha : i < shape.r1cs.a.size then
-            evalRowDualPallasLoop shape.r1cs.a[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
-          else (PallasFp.zero, PallasFp.zero)
-       let (bz1, bz2) :=
-          if hb : i < shape.r1cs.b.size then
-            evalRowDualPallasLoop shape.r1cs.b[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
-          else (PallasFp.zero, PallasFp.zero)
-       let (cz1, cz2) :=
-          if hc : i < shape.r1cs.c.size then
-            evalRowDualPallasLoop shape.r1cs.c[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
-          else (PallasFp.zero, PallasFp.zero)
-       az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1) =
-      shape.CrossTermAt u1 1 z1 z2 i := by
-    intro i
+  unfold computeCrossTermFast
+  rw [Lurk.Util.parallelMap_eq_ofFn, Array.toList_ofFn]
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2
+    simp only [List.getElem_ofFn, List.getElem_map, List.getElem_range', Nat.zero_add, Nat.one_mul]
     have ha : (if ha : i < shape.r1cs.a.size then
           evalRowDualPallasLoop shape.r1cs.a[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
         else (PallasFp.zero, PallasFp.zero)) =
         ((shape.r1cs.a.getD i #[]).eval z1, (shape.r1cs.a.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.a.size
-      · simp [Array.getD, h, evalRowDualPallasLoop_zero_eq_eval]
-      · simp [Array.getD, h]; rfl
+      · simp only [Array.getD, h, ↓reduceDIte, evalRowDualPallasLoop_zero_eq_eval]; rfl
+      · simp [Array.getD, h]
     have hb : (if hb : i < shape.r1cs.b.size then
           evalRowDualPallasLoop shape.r1cs.b[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
         else (PallasFp.zero, PallasFp.zero)) =
         ((shape.r1cs.b.getD i #[]).eval z1, (shape.r1cs.b.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.b.size
-      · simp [Array.getD, h, evalRowDualPallasLoop_zero_eq_eval]
-      · simp [Array.getD, h]; rfl
+      · simp only [Array.getD, h, ↓reduceDIte, evalRowDualPallasLoop_zero_eq_eval]; rfl
+      · simp [Array.getD, h]
     have hc : (if hc : i < shape.r1cs.c.size then
           evalRowDualPallasLoop shape.r1cs.c[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
         else (PallasFp.zero, PallasFp.zero)) =
         ((shape.r1cs.c.getD i #[]).eval z1, (shape.r1cs.c.getD i #[]).eval z2) := by
       by_cases h : i < shape.r1cs.c.size
-      · simp [Array.getD, h, evalRowDualPallasLoop_zero_eq_eval]
-      · simp [Array.getD, h]; rfl
-    dsimp only
+      · simp only [Array.getD, h, ↓reduceDIte, evalRowDualPallasLoop_zero_eq_eval]; rfl
+      · simp [Array.getD, h]
     rw [ha, hb, hc]
     simp [R1CSShape.CrossTermAt]
-  have hrange : ∀ lo hi,
-      (Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let (az1, az2) :=
-            if ha : i < shape.r1cs.a.size then
-              evalRowDualPallasLoop shape.r1cs.a[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
-            else (PallasFp.zero, PallasFp.zero)
-          let (bz1, bz2) :=
-            if hb : i < shape.r1cs.b.size then
-              evalRowDualPallasLoop shape.r1cs.b[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
-            else (PallasFp.zero, PallasFp.zero)
-          let (cz1, cz2) :=
-            if hc : i < shape.r1cs.c.size then
-              evalRowDualPallasLoop shape.r1cs.c[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
-            else (PallasFp.zero, PallasFp.zero)
-          let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
-          chunk := chunk.push term
-        return chunk).toList =
-      (List.range' lo (hi - lo)).map (shape.CrossTermAt u1 1 z1 z2) := by
-    intro lo hi
-    rw [range_push_toList]
-    exact List.map_congr_left fun i _ => hrow i
-  unfold computeCrossTermFast
-  dsimp only [Id.run, pure]
-  split_ifs with hlt
-  · exact hrange 0 shape.numCons
-  · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-    have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-    exact parallelChunkMap_toList shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-      (fun lo hi => Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          let (az1, az2) :=
-            if ha : i < shape.r1cs.a.size then
-              evalRowDualPallasLoop shape.r1cs.a[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
-            else (PallasFp.zero, PallasFp.zero)
-          let (bz1, bz2) :=
-            if hb : i < shape.r1cs.b.size then
-              evalRowDualPallasLoop shape.r1cs.b[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
-            else (PallasFp.zero, PallasFp.zero)
-          let (cz1, cz2) :=
-            if hc : i < shape.r1cs.c.size then
-              evalRowDualPallasLoop shape.r1cs.c[i] z1 z2 (-PallasFp.one).val 0 0 0 0 0 0 0 0 0
-            else (PallasFp.zero, PallasFp.zero)
-          let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
-          chunk := chunk.push term
-        return chunk)
-      (shape.CrossTermAt u1 1 z1 z2)
-      (fun lo hi _ => hrange lo hi)
 
 /-- `Vesta.isSatConstraintsFast` agrees identically with `isSatConstraints`. -/
 theorem isSatConstraintsFast_eq (shape : R1CSShape PallasFp) (W X : Array PallasFp) :
@@ -2978,90 +2037,35 @@ theorem isSatConstraintsFast_eq (shape : R1CSShape PallasFp) (W X : Array Pallas
   apply Bool.eq_iff_iff.mpr
   rw [isSatConstraints_eq_true_iff]
   unfold isSatConstraintsFast R1CSShape.SatConstraints
-  dsimp only [Id.run, pure]
   by_cases hwf : shape.isWellFormed = true
   · simp only [hwf, Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
     by_cases hsz : W.size = shape.numAux ∧ X.size = shape.numPub
     · have hszb : (W.size != shape.numAux || X.size != shape.numPub) = false := by
         simp [hsz.1, hsz.2]
       rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hszb]))]
-      have hrhs : (W.size = shape.numAux ∧ X.size = shape.numPub ∧
-          ∀ i < shape.numCons, shape.RowSat (R1CSShape.assemble W X) i) ↔
-          ∀ i < shape.numCons, shape.RowSat (R1CSShape.assemble W X) i := by
-        simp [hsz.1, hsz.2]
-      rw [hrhs]
+      simp only [hsz.1, hsz.2, true_and]
+      rw [Lurk.Util.parallelAll_eq_true_iff]
+      refine forall_congr' fun i => imp_congr_right fun _ => ?_
       set z := R1CSShape.assemble W X
-      have hpred : ∀ i,
-          (let aVal := if ha : i < shape.r1cs.a.size then
-              evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-           let bVal := if hb : i < shape.r1cs.b.size then
-              evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-           let cVal := if hc : i < shape.r1cs.c.size then
-              evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-           (aVal * bVal != cVal)) =
-          !decide (shape.RowSat z i) := by
-        intro i
-        dsimp only
-        have ha : (if ha : i < shape.r1cs.a.size then
-              evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
-            (shape.r1cs.a.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.a.size
-          · simp [Array.getD, h, evalRowPallasLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have hb : (if hb : i < shape.r1cs.b.size then
-              evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
-            (shape.r1cs.b.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.b.size
-          · simp [Array.getD, h, evalRowPallasLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have hc : (if hc : i < shape.r1cs.c.size then
-              evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
-            (shape.r1cs.c.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.c.size
-          · simp [Array.getD, h, evalRowPallasLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        rw [ha, hb, hc]
-        by_cases heq : shape.RowSat z i
-        · have heq' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z =
-              (shape.r1cs.c.getD i #[]).eval z := heq
-          simp only [heq', bne_self_eq_false, decide_eq_true heq, Bool.not_true]
-        · have hne' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z ≠
-              (shape.r1cs.c.getD i #[]).eval z := heq
-          simp only [bne_iff_ne.mpr hne', decide_eq_false heq, Bool.not_false]
-      have hcheck : ∀ lo hi,
-          (Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then
-                evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let bVal := if hb : i < shape.r1cs.b.size then
-                evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let cVal := if hc : i < shape.r1cs.c.size then
-                evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              if aVal * bVal != cVal then return false
-            return true) = true ↔ ∀ i, lo ≤ i → i < hi → decide (shape.RowSat z i) = true := by
-        intro lo hi
-        dsimp only [bind, pure, Id.run]
-        simp_rw [hpred]
-        exact range_early_false lo hi (fun i => decide (shape.RowSat z i))
-      split_ifs with hlt
-      · refine (hcheck 0 shape.numCons).trans ?_
-        simp only [decide_eq_true_eq, Nat.zero_le, forall_true_left]
-      · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-        have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-        refine (parallelChunkAll_eq_true_iff shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-          (fun lo hi => Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then
-                evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let bVal := if hb : i < shape.r1cs.b.size then
-                evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let cVal := if hc : i < shape.r1cs.c.size then
-                evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              if aVal * bVal != cVal then return false
-            return true)
-          (fun i => decide (shape.RowSat z i))
-          (fun lo hi _ => hcheck lo hi)).trans ?_
-        simp only [decide_eq_true_eq]
+      have ha : (if ha : i < shape.r1cs.a.size then
+            evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
+          (shape.r1cs.a.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.a.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowPallasLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have hb : (if hb : i < shape.r1cs.b.size then
+            evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
+          (shape.r1cs.b.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.b.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowPallasLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have hc : (if hc : i < shape.r1cs.c.size then
+            evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
+          (shape.r1cs.c.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.c.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowPallasLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      rw [ha, hb, hc, beq_iff_eq]; rfl
     · have hszb : (W.size != shape.numAux || X.size != shape.numPub) = true := by
         by_cases hW : W.size = shape.numAux
         · have hX : X.size ≠ shape.numPub := fun h => hsz ⟨hW, h⟩
@@ -3069,8 +2073,7 @@ theorem isSatConstraintsFast_eq (shape : R1CSShape PallasFp) (W X : Array Pallas
         · simp [bne_iff_ne.mpr hW]
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hszb]))]
       simp only [Bool.false_eq_true, false_iff]
-      rintro ⟨h1, h2, _⟩
-      exact hsz ⟨h1, h2⟩
+      rintro ⟨h1, h2, _⟩; exact hsz ⟨h1, h2⟩
   · simp [hwf]
 
 /-- `Vesta.isSatRelaxedConstraintsFast` agrees identically with `isSatRelaxedConstraints`. -/
@@ -3080,95 +2083,39 @@ theorem isSatRelaxedConstraintsFast_eq (shape : R1CSShape PallasFp) (W E : Array
   apply Bool.eq_iff_iff.mpr
   rw [isSatRelaxedConstraints_eq_true_iff]
   unfold isSatRelaxedConstraintsFast R1CSShape.SatRelaxedConstraints
-  dsimp only [Id.run, pure]
   by_cases hwf : shape.isWellFormed = true
   · simp only [hwf, Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
     by_cases hsz : W.size = shape.numAux ∧ E.size = shape.numCons ∧ X.size = shape.numPub
     · have hszb : (W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub) = false := by
         simp [hsz.1, hsz.2.1, hsz.2.2]
       rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [hszb]))]
-      have hrhs : (W.size = shape.numAux ∧ E.size = shape.numCons ∧ X.size = shape.numPub ∧
-          ∀ i < shape.numCons, shape.RowSatRelaxed (R1CSShape.assembleRelaxed W u X) E u i) ↔
-          ∀ i < shape.numCons, shape.RowSatRelaxed (R1CSShape.assembleRelaxed W u X) E u i := by
-        simp [hsz.1, hsz.2.1, hsz.2.2]
-      rw [hrhs]
+      simp only [hsz.1, hsz.2.1, hsz.2.2, true_and]
+      rw [Lurk.Util.parallelAll_eq_true_iff]
+      refine forall_congr' fun i => imp_congr_right fun _ => ?_
       set z := R1CSShape.assembleRelaxed W u X
-      have hpred : ∀ i,
-          (let aVal := if ha : i < shape.r1cs.a.size then
-              evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-           let bVal := if hb : i < shape.r1cs.b.size then
-              evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-           let cVal := if hc : i < shape.r1cs.c.size then
-              evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-           let eVal := if he : i < E.size then E[i] else PallasFp.zero
-           (aVal * bVal != u * cVal + eVal)) =
-          !decide (shape.RowSatRelaxed z E u i) := by
-        intro i
-        dsimp only
-        have ha : (if ha : i < shape.r1cs.a.size then
-              evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
-            (shape.r1cs.a.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.a.size
-          · simp [Array.getD, h, evalRowPallasLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have hb : (if hb : i < shape.r1cs.b.size then
-              evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
-            (shape.r1cs.b.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.b.size
-          · simp [Array.getD, h, evalRowPallasLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have hc : (if hc : i < shape.r1cs.c.size then
-              evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
-            (shape.r1cs.c.getD i #[]).eval z := by
-          by_cases h : i < shape.r1cs.c.size
-          · simp [Array.getD, h, evalRowPallasLoop_zero_eq_eval]
-          · simp [Array.getD, h]; rfl
-        have he : (if he : i < E.size then E[i] else PallasFp.zero) = E.getD i 0 := by
-          by_cases h : i < E.size <;> simp [Array.getD, h]; rfl
-        rw [ha, hb, hc, he]
-        by_cases heq : shape.RowSatRelaxed z E u i
-        · have heq' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z =
-              u * (shape.r1cs.c.getD i #[]).eval z + E.getD i 0 := heq
-          simp only [heq', bne_self_eq_false, decide_eq_true heq, Bool.not_true]
-        · have hne' : (shape.r1cs.a.getD i #[]).eval z * (shape.r1cs.b.getD i #[]).eval z ≠
-              u * (shape.r1cs.c.getD i #[]).eval z + E.getD i 0 := heq
-          simp only [bne_iff_ne.mpr hne', decide_eq_false heq, Bool.not_false]
-      have hcheck : ∀ lo hi,
-          (Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then
-                evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let bVal := if hb : i < shape.r1cs.b.size then
-                evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let cVal := if hc : i < shape.r1cs.c.size then
-                evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let eVal := if he : i < E.size then E[i] else PallasFp.zero
-              if aVal * bVal != u * cVal + eVal then return false
-            return true) = true ↔ ∀ i, lo ≤ i → i < hi → decide (shape.RowSatRelaxed z E u i) = true := by
-        intro lo hi
-        dsimp only [bind, pure, Id.run]
-        simp_rw [hpred]
-        exact range_early_false lo hi (fun i => decide (shape.RowSatRelaxed z E u i))
-      split_ifs with hlt
-      · refine (hcheck 0 shape.numCons).trans ?_
-        simp only [decide_eq_true_eq, Nat.zero_le, forall_true_left]
-      · have hm : 512 ≤ shape.numCons := Nat.le_of_not_lt hlt
-        have hnt : 1 ≤ min 16 ((shape.numCons + 255) / 256) := by omega
-        refine (parallelChunkAll_eq_true_iff shape.numCons (min 16 ((shape.numCons + 255) / 256)) hnt
-          (fun lo hi => Id.run do
-            for i in [lo:hi] do
-              let aVal := if ha : i < shape.r1cs.a.size then
-                evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let bVal := if hb : i < shape.r1cs.b.size then
-                evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let cVal := if hc : i < shape.r1cs.c.size then
-                evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero
-              let eVal := if he : i < E.size then E[i] else PallasFp.zero
-              if aVal * bVal != u * cVal + eVal then return false
-            return true)
-          (fun i => decide (shape.RowSatRelaxed z E u i))
-          (fun lo hi _ => hcheck lo hi)).trans ?_
-        simp only [decide_eq_true_eq]
+      have ha : (if ha : i < shape.r1cs.a.size then
+            evalRowPallasLoop shape.r1cs.a[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
+          (shape.r1cs.a.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.a.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowPallasLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have hb : (if hb : i < shape.r1cs.b.size then
+            evalRowPallasLoop shape.r1cs.b[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
+          (shape.r1cs.b.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.b.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowPallasLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have hc : (if hc : i < shape.r1cs.c.size then
+            evalRowPallasLoop shape.r1cs.c[i] z (-PallasFp.one).val 0 0 0 0 0 else PallasFp.zero) =
+          (shape.r1cs.c.getD i #[]).eval z := by
+        by_cases h : i < shape.r1cs.c.size
+        · simp only [Array.getD, h, ↓reduceDIte, evalRowPallasLoop_zero_eq_eval]; rfl
+        · simp [Array.getD, h]
+      have he : (if he : i < shape.numCons then E[i]'(hsz.2.1.symm ▸ he) else PallasFp.zero) = E.getD i 0 := by
+        by_cases h : i < shape.numCons
+        · simp [Array.getD, h, hsz.2.1]
+        · simp [Array.getD, h, hsz.2.1]
+      rw [ha, hb, hc, he, beq_iff_eq]; rfl
     · have hszb : (W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub) = true := by
         by_cases hW : W.size = shape.numAux
         · by_cases hE : E.size = shape.numCons
@@ -3178,112 +2125,361 @@ theorem isSatRelaxedConstraintsFast_eq (shape : R1CSShape PallasFp) (W E : Array
         · simp [bne_iff_ne.mpr hW]
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hszb]))]
       simp only [Bool.false_eq_true, false_iff]
-      rintro ⟨h1, h2, h3, _⟩
-      exact hsz ⟨h1, h2, h3⟩
+      rintro ⟨h1, h2, h3, _⟩; exact hsz ⟨h1, h2, h3⟩
   · simp [hwf]
 
 end Vesta
 
 end ConcreteFastPaths
 
-/-! ## Section 5: Commitment-Homomorphism Preservation & Full Committed Folding (`Pallas` & `Vesta`) -/
+/-! ## Section 5: Pasta Transcript, `deriveU?`, & `LawfulCommitmentCurve` Instances -/
 
-section PrimeOrderGroup
+section PastaTranscriptAndDeriveU
 
-variable {F G : Type} [FieldModel F] [AddCommGroup G]
+private theorem vestaOfCanonicalLimbs4_ne_zero {l : Limbs4}
+    (hlt : l.toNat < Pasta.q) (hnz : l ≠ Limbs4.zero) :
+    vestaOfCanonicalLimbs4 l ≠ 0 := by
+  intro h
+  have hz : (vestaOfCanonicalLimbs4 l).toZMod = 0 := by rw [h]; exact VestaFp.toZMod_zero
+  have hzm : (vestaOfCanonicalLimbs4 l).toZMod = (l.toNat : ZMod Pasta.q) := by
+    rw [VestaFp.toZMod_eq]
+    change (Limbs4.montMul Pasta.qLimbs Pasta.qNegInv l Pasta.qR2Mod).toNat *
+      (2 ^ 256 : ZMod Pasta.q)⁻¹ = _
+    have hneg : Pasta.qNegInv.toNat * Pasta.qLimbs.l0.toNat % 2 ^ 64 = 2 ^ 64 - 1 := by decide
+    have hmul := Limbs4.montMul_toZMod Pasta.qLimbs_lt
+      (Pasta.qLimbs_toNat ▸ Pasta.qR2Mod_lt) hneg (a := l)
+    rw [Pasta.qLimbs_toNat] at hmul
+    have hq2 : 2 < Pasta.q := Pasta.two_lt_q_fact.out
+    have hR : (2 ^ 256 : ZMod Pasta.q) ≠ 0 := by
+      apply pow_ne_zero
+      intro h2
+      have hdvd : Pasta.q ∣ 2 := (ZMod.natCast_eq_zero_iff 2 Pasta.q).mp (by simpa using h2)
+      have := Nat.le_of_dvd (by decide) hdvd
+      omega
+    have hr2 : (Pasta.qR2Mod.toNat : ZMod Pasta.q) =
+        (2 ^ 256 : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q) := by
+      rw [Pasta.qR2Mod_toNat, ZMod.natCast_mod, Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat]
+    calc
+      ((Limbs4.montMul Pasta.qLimbs Pasta.qNegInv l Pasta.qR2Mod).toNat : ZMod Pasta.q) *
+        (2 ^ 256 : ZMod Pasta.q)⁻¹
+          = (((Limbs4.montMul Pasta.qLimbs Pasta.qNegInv l Pasta.qR2Mod).toNat : ZMod Pasta.q) *
+              (2 ^ 256 : ZMod Pasta.q)) *
+              ((2 ^ 256 : ZMod Pasta.q)⁻¹ * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by
+            rw [mul_assoc, ← mul_assoc (2 ^ 256 : ZMod Pasta.q), mul_inv_cancel₀ hR, one_mul]
+      _ = (l.toNat : ZMod Pasta.q) * (Pasta.qR2Mod.toNat : ZMod Pasta.q) *
+            ((2 ^ 256 : ZMod Pasta.q)⁻¹ * (2 ^ 256 : ZMod Pasta.q)⁻¹) := by rw [hmul]
+      _ = (l.toNat : ZMod Pasta.q) *
+            (((2 ^ 256 : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹) *
+              ((2 ^ 256 : ZMod Pasta.q) * (2 ^ 256 : ZMod Pasta.q)⁻¹)) := by rw [hr2]; ring
+      _ = (l.toNat : ZMod Pasta.q) := by rw [mul_inv_cancel₀ hR, one_mul, mul_one]
+  rw [hzm] at hz
+  have hdvd : Pasta.q ∣ l.toNat := (ZMod.natCast_eq_zero_iff l.toNat Pasta.q).mp hz
+  have hl0 : l.toNat = 0 := Nat.eq_zero_of_dvd_of_lt hdvd hlt
+  exact hnz (Limbs4.toNat_injective (by simpa [Limbs4.toNat_zero] using hl0))
 
-private theorem smul_mod_eq {P : G} (hord : FieldModel.modulus F • P = 0) (n : Nat) :
-    (n % FieldModel.modulus F) • P = n • P := by
-  have hdiv : FieldModel.modulus F * (n / FieldModel.modulus F) + n % FieldModel.modulus F = n :=
-    Nat.div_add_mod n (FieldModel.modulus F)
-  conv_rhs => rw [← hdiv]
-  rw [add_nsmul, mul_nsmul, hord, smul_zero, zero_add]
+private theorem pallasOfCanonicalLimbs4_ne_zero {l : Limbs4}
+    (hlt : l.toNat < Pasta.p) (hnz : l ≠ Limbs4.zero) :
+    pallasOfCanonicalLimbs4 l ≠ 0 := by
+  intro h
+  have hz : (pallasOfCanonicalLimbs4 l).toZMod = 0 := by rw [h]; exact PallasFp.toZMod_zero
+  have hzm : (pallasOfCanonicalLimbs4 l).toZMod = (l.toNat : ZMod Pasta.p) := by
+    rw [PallasFp.toZMod_eq]
+    change (Limbs4.montMul Pasta.pLimbs Pasta.pNegInv l Pasta.pR2Mod).toNat *
+      (2 ^ 256 : ZMod Pasta.p)⁻¹ = _
+    have hneg : Pasta.pNegInv.toNat * Pasta.pLimbs.l0.toNat % 2 ^ 64 = 2 ^ 64 - 1 := by decide
+    have hmul := Limbs4.montMul_toZMod Pasta.pLimbs_lt
+      (Pasta.pLimbs_toNat ▸ Pasta.pR2Mod_lt) hneg (a := l)
+    rw [Pasta.pLimbs_toNat] at hmul
+    have hp2 : 2 < Pasta.p := Pasta.two_lt_p_fact.out
+    have hR : (2 ^ 256 : ZMod Pasta.p) ≠ 0 := by
+      apply pow_ne_zero
+      intro h2
+      have hdvd : Pasta.p ∣ 2 := (ZMod.natCast_eq_zero_iff 2 Pasta.p).mp (by simpa using h2)
+      have := Nat.le_of_dvd (by decide) hdvd
+      omega
+    have hr2 : (Pasta.pR2Mod.toNat : ZMod Pasta.p) =
+        (2 ^ 256 : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p) := by
+      rw [Pasta.pR2Mod_toNat, ZMod.natCast_mod, Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat]
+    calc
+      ((Limbs4.montMul Pasta.pLimbs Pasta.pNegInv l Pasta.pR2Mod).toNat : ZMod Pasta.p) *
+        (2 ^ 256 : ZMod Pasta.p)⁻¹
+          = (((Limbs4.montMul Pasta.pLimbs Pasta.pNegInv l Pasta.pR2Mod).toNat : ZMod Pasta.p) *
+              (2 ^ 256 : ZMod Pasta.p)) *
+              ((2 ^ 256 : ZMod Pasta.p)⁻¹ * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by
+            rw [mul_assoc, ← mul_assoc (2 ^ 256 : ZMod Pasta.p), mul_inv_cancel₀ hR, one_mul]
+      _ = (l.toNat : ZMod Pasta.p) * (Pasta.pR2Mod.toNat : ZMod Pasta.p) *
+            ((2 ^ 256 : ZMod Pasta.p)⁻¹ * (2 ^ 256 : ZMod Pasta.p)⁻¹) := by rw [hmul]
+      _ = (l.toNat : ZMod Pasta.p) *
+            (((2 ^ 256 : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹) *
+              ((2 ^ 256 : ZMod Pasta.p) * (2 ^ 256 : ZMod Pasta.p)⁻¹)) := by rw [hr2]; ring
+      _ = (l.toNat : ZMod Pasta.p) := by rw [mul_inv_cancel₀ hR, one_mul, mul_one]
+  rw [hzm] at hz
+  have hdvd : Pasta.p ∣ l.toNat := (ZMod.natCast_eq_zero_iff l.toNat Pasta.p).mp hz
+  have hl0 : l.toNat = 0 := Nat.eq_zero_of_dvd_of_lt hdvd hlt
+  exact hnz (Limbs4.toNat_injective (by simpa [Limbs4.toNat_zero] using hl0))
 
-private theorem toNat_add_smul {P : G} (hord : FieldModel.modulus F • P = 0) (a b : F) :
-    (FieldModel.toNat (a + b)) • P = (FieldModel.toNat a) • P + (FieldModel.toNat b) • P := by
-  rw [FieldModel.toNat_add, smul_mod_eq hord, add_nsmul]
+private theorem limbs4IsZero_of_eq_zero {l : Limbs4} (h : l = Limbs4.zero) :
+    limbs4IsZero l = true := by
+  rw [h]; decide
 
-private theorem toNat_mul_smul {P : G} (hord : FieldModel.modulus F • P = 0) (a b : F) :
-    (FieldModel.toNat (a * b)) • P = (FieldModel.toNat a) • ((FieldModel.toNat b) • P) := by
-  rw [FieldModel.toNat_mul, smul_mod_eq hord, mul_comm, mul_nsmul]
+private theorem sampleFromBase_nonZero_ne_zero {F : Type} [Zero F]
+    (modLimbs : Limbs4) (ofCanonical : Limbs4 → F) (fallback : F) (hfb : fallback ≠ 0)
+    (hof : ∀ l, Limbs4.lt l modLimbs = true → limbs4IsZero l = false → ofCanonical l ≠ 0)
+    (baseSt : Sha256.State) (ctr : UInt64) (rem : Nat) :
+    (sampleFromBase modLimbs ofCanonical fallback true baseSt ctr rem).1 ≠ 0 := by
+  induction rem generalizing ctr with
+  | zero => exact hfb
+  | succ rem ih =>
+      unfold sampleFromBase
+      dsimp only
+      split_ifs with h
+      · simp only [Bool.and_eq_true, Bool.not_true, Bool.false_or, Bool.not_eq_true'] at h
+        exact hof _ h.1 h.2
+      · exact ih (ctr + 1)
 
-private theorem toNat_sub_smul {P : G} (hord : FieldModel.modulus F • P = 0) (a b : F) :
-    (FieldModel.toNat (a - b)) • P = (FieldModel.toNat a) • P - (FieldModel.toNat b) • P := by
-  have h : (FieldModel.toNat (a - b)) • P + (FieldModel.toNat b) • P = (FieldModel.toNat a) • P := by
-    rw [← toNat_add_smul hord, sub_add_cancel]
-  exact eq_sub_of_add_eq h
+theorem squeezeNonZeroVesta_ne_zero (tr : ByteTranscript) (label : String) :
+    (ByteTranscript.squeezeNonZeroVesta tr label).1 ≠ 0 := by
+  unfold ByteTranscript.squeezeNonZeroVesta ByteTranscript.squeezeWith
+  dsimp only
+  refine sampleFromBase_nonZero_ne_zero Pasta.qLimbs vestaOfCanonicalLimbs4 VestaFp.one
+    (by decide) (fun l hlt hnz => ?_) _ 0 transcriptSqueezeMaxAttempts
+  have hltq : l.toNat < Pasta.q := Pasta.qLimbs_toNat ▸ (Limbs4.lt_iff l Pasta.qLimbs).mp hlt
+  have hlne : l ≠ Limbs4.zero := fun h => by
+    have := limbs4IsZero_of_eq_zero h; rw [this] at hnz; cases hnz
+  exact vestaOfCanonicalLimbs4_ne_zero hltq hlne
 
-private theorem toNat_smul_eq_zero_iff {P : G} (hord : FieldModel.modulus F • P = 0)
-    {s : F} (hs : s ≠ 0) :
-    (FieldModel.toNat s) • P = 0 ↔ P = 0 := by
-  constructor
-  · intro h
-    have h1 : (FieldModel.toNat (s⁻¹ * s)) • P = 0 := by
-      rw [toNat_mul_smul hord, h, smul_zero]
-    rw [inv_mul_cancel₀ hs, FieldModel.toNat_one, one_nsmul] at h1
-    exact h1
-  · intro h
-    rw [h, smul_zero]
+theorem squeezeNonZeroPallas_ne_zero (tr : ByteTranscript) (label : String) :
+    (ByteTranscript.squeezeNonZeroPallas tr label).1 ≠ 0 := by
+  unfold ByteTranscript.squeezeNonZeroPallas ByteTranscript.squeezeWith
+  dsimp only
+  refine sampleFromBase_nonZero_ne_zero Pasta.pLimbs pallasOfCanonicalLimbs4 PallasFp.one
+    (by decide) (fun l hlt hnz => ?_) _ 0 transcriptSqueezeMaxAttempts
+  have hltp : l.toNat < Pasta.p := Pasta.pLimbs_toNat ▸ (Limbs4.lt_iff l Pasta.pLimbs).mp hlt
+  have hlne : l ≠ Limbs4.zero := fun h => by
+    have := limbs4IsZero_of_eq_zero h; rw [this] at hnz; cases hnz
+  exact pallasOfCanonicalLimbs4_ne_zero hltp hlne
 
-private theorem pedersen_sum_vecAddScaled (gen : Nat → G) (H : G)
-    (hordG : ∀ i, FieldModel.modulus F • gen i = 0)
-    (hordH : FieldModel.modulus F • H = 0)
-    {a b : Array F} (hab : a.size = b.size) (rA rB r : F) :
-    (∑ i ∈ Finset.range (vecAddScaled a b r).size,
-        (FieldModel.toNat ((vecAddScaled a b r).getD i 0)) • gen i) +
-      (FieldModel.toNat (rA + r * rB)) • H =
-    ((∑ i ∈ Finset.range a.size, (FieldModel.toNat (a.getD i 0)) • gen i) +
-      (FieldModel.toNat rA) • H) +
-    (FieldModel.toNat r) •
-      ((∑ i ∈ Finset.range b.size, (FieldModel.toNat (b.getD i 0)) • gen i) +
-        (FieldModel.toNat rB) • H) := by
-  have hsz : (vecAddScaled a b r).size = a.size := by rw [vecAddScaled_size, ← hab, max_self]
-  rw [hsz, ← hab, smul_add, Finset.smul_sum, toNat_add_smul hordH, toNat_mul_smul hordH]
-  have hsum :
-      (∑ i ∈ Finset.range a.size, (FieldModel.toNat ((vecAddScaled a b r).getD i 0)) • gen i) =
-      (∑ i ∈ Finset.range a.size, (FieldModel.toNat (a.getD i 0)) • gen i) +
-      (∑ i ∈ Finset.range a.size, (FieldModel.toNat r) • ((FieldModel.toNat (b.getD i 0)) • gen i)) := by
-    rw [← Finset.sum_add_distrib]
-    refine Finset.sum_congr rfl fun i _ => ?_
-    rw [vecAddScaled_getD, toNat_add_smul (hordG i), toNat_mul_smul (hordG i)]
-  rw [hsum]
-  abel
+private theorem foldl_push_size_tr {α γ : Type} (l : List α) (init : Array γ × UInt64)
+    (step : Array γ × UInt64 → Array γ × UInt64)
+    (hstep : ∀ st, (step st).1.size = st.1.size + 1) :
+    (l.foldl (fun st _ => step st) init).1.size = init.1.size + l.length := by
+  induction l generalizing init with
+  | nil => simp
+  | cons _ tl ih =>
+    simp only [List.foldl_cons, List.length_cons]
+    rw [ih (step init), hstep init]; omega
 
-private theorem pedersen_extract_two_challenges
-    (hord : ∀ P : G, FieldModel.modulus F • P = 0)
-    {P1 Q1 P2 Q2 : G} {r1 r2 : F} (h12 : r1 ≠ r2)
-    (heq1 : P1 + (FieldModel.toNat r1) • Q1 = P2 + (FieldModel.toNat r1) • Q2)
-    (heq2 : P1 + (FieldModel.toNat r2) • Q1 = P2 + (FieldModel.toNat r2) • Q2) :
-    P1 = P2 ∧ Q1 = Q2 := by
-  have hdiff : (FieldModel.toNat (r2 - r1)) • (Q1 - Q2) = 0 := by
-    rw [toNat_sub_smul (hord _), smul_sub, smul_sub]
-    have hsub : (P1 + (FieldModel.toNat r2) • Q1) - (P1 + (FieldModel.toNat r1) • Q1) =
-        (P2 + (FieldModel.toNat r2) • Q2) - (P2 + (FieldModel.toNat r1) • Q2) := by
-      rw [heq1, heq2]
-    have hsimp : (FieldModel.toNat r2) • Q1 - (FieldModel.toNat r1) • Q1 =
-        (FieldModel.toNat r2) • Q2 - (FieldModel.toNat r1) • Q2 := by
-      have hl : (P1 + (FieldModel.toNat r2) • Q1) - (P1 + (FieldModel.toNat r1) • Q1) =
-          (FieldModel.toNat r2) • Q1 - (FieldModel.toNat r1) • Q1 := by abel
-      have hr : (P2 + (FieldModel.toNat r2) • Q2) - (P2 + (FieldModel.toNat r1) • Q2) =
-          (FieldModel.toNat r2) • Q2 - (FieldModel.toNat r1) • Q2 := by abel
-      rw [← hl, ← hr, hsub]
-    have hsub0 : ((FieldModel.toNat r2) • Q1 - (FieldModel.toNat r1) • Q1) -
-        ((FieldModel.toNat r2) • Q2 - (FieldModel.toNat r1) • Q2) = 0 := sub_eq_zero.mpr hsimp
-    have hrearr : (FieldModel.toNat r2) • Q1 - (FieldModel.toNat r2) • Q2 -
-        ((FieldModel.toNat r1) • Q1 - (FieldModel.toNat r1) • Q2) =
-        ((FieldModel.toNat r2) • Q1 - (FieldModel.toNat r1) • Q1) -
-        ((FieldModel.toNat r2) • Q2 - (FieldModel.toNat r1) • Q2) := by abel
-    rw [hrearr, hsub0]
-  have hQ : Q1 = Q2 :=
-    sub_eq_zero.mp ((toNat_smul_eq_zero_iff (hord _) (sub_ne_zero.mpr h12.symm)).mp hdiff)
-  subst hQ
-  have hP : P1 = P2 := add_right_cancel heq1
-  exact ⟨hP, rfl⟩
+/-- `sampleArrayFromBase` always returns an array of size `n`. -/
+theorem sampleArrayFromBase_size {F : Type}
+    (modLimbs : Limbs4) (ofCanonical : Limbs4 → F) (fallback : F)
+    (baseSt : Sha256.State) (initCtr : UInt64) (n : Nat) :
+    (sampleArrayFromBase modLimbs ofCanonical fallback baseSt initCtr n).1.size = n := by
+  unfold sampleArrayFromBase
+  dsimp only [Id.run]
+  let step : Array F × UInt64 → Array F × UInt64 := fun st =>
+    let r := sampleFromBase modLimbs ofCanonical fallback false baseSt st.2
+      transcriptSqueezeMaxAttempts
+    (st.1.push r.1, r.2)
+  have hfor :
+      forIn (m := Id) [:n] (Array.mkEmpty n, initCtr)
+        (fun _ st => pure (ForInStep.yield (step st))) =
+      pure ((List.range' 0 n).foldl (fun st _ => step st) (Array.mkEmpty n, initCtr)) := by
+    rw [Std.Legacy.Range.forIn_eq_forIn_range']
+    simp [Std.Legacy.Range.size]
+  change
+    ((do
+      let __s ← forIn (m := Id) [:n] (Array.mkEmpty n, initCtr)
+        (fun _ st => pure (ForInStep.yield (step st)))
+      pure (__s.1, __s.2)).1.size = n)
+  rw [hfor]
+  change ((List.range' 0 n).foldl (fun st _ => step st) (Array.mkEmpty n, initCtr)).1.size = n
+  rw [foldl_push_size_tr (List.range' 0 n) (Array.mkEmpty n, initCtr) step (fun st => by simp [step])]
+  simp
 
-private theorem array_all_beq_zero_iff {α : Type} [Zero α] [BEq α] [LawfulBEq α] (a : Array α) :
-    a.all (· == 0) = true ↔ ∀ i (hi : i < a.size), a[i] = 0 := by
-  rw [Array.all_eq_true]
-  simp only [beq_iff_eq]
+/-- `ByteTranscript.squeezeArrayWith` always returns an array of length `n`. -/
+theorem ByteTranscript.squeezeArrayWith_size {F : Type}
+    (modLimbs : Limbs4) (ofCanonical : Limbs4 → F) (fallback : F)
+    (tr : ByteTranscript) (label : String) (n : Nat) :
+    (ByteTranscript.squeezeArrayWith modLimbs ofCanonical fallback tr label n).1.size = n := by
+  unfold ByteTranscript.squeezeArrayWith
+  exact sampleArrayFromBase_size modLimbs ofCanonical fallback _ 0 n
+
+/-- `ByteTranscript.squeezeVestaArray` always returns an array of length `n`. -/
+theorem ByteTranscript.squeezeVestaArray_size (tr : ByteTranscript) (label : String) (n : Nat) :
+    (ByteTranscript.squeezeVestaArray tr label n).1.size = n :=
+  ByteTranscript.squeezeArrayWith_size _ _ _ tr label n
+
+/-- `ByteTranscript.squeezePallasArray` always returns an array of length `n`. -/
+theorem ByteTranscript.squeezePallasArray_size (tr : ByteTranscript) (label : String) (n : Nat) :
+    (ByteTranscript.squeezePallasArray tr label n).1.size = n :=
+  ByteTranscript.squeezeArrayWith_size _ _ _ tr label n
+
+private theorem forIn_option_early_prop {α : Type} (l : List Nat) (P : α → Prop)
+    (step : Nat → Option (Option α) × Unit → Id (ForInStep (Option (Option α) × Unit)))
+    (hstep : ∀ i ∈ l, ∀ s r, step i s = .done (some (some r), ()) → P r)
+    (hnoNone : ∀ i ∈ l, ∀ s, step i s ≠ .done (some none, ()))
+    (hnoYield : ∀ i ∈ l, ∀ s x, step i s ≠ .yield (some x, ())) :
+    ∀ p,
+      (forIn (m := Id) l ((none : Option (Option α)), ()) step).1 = some (some p) →
+      P p := by
+  induction l with
+  | nil => intro p hp; simp at hp
+  | cons i is ih =>
+      intro p hp
+      rw [List.forIn_cons] at hp
+      cases hs : step i ((none : Option (Option α)), ()) with
+      | done st =>
+          rcases st with ⟨o, _⟩
+          rcases o with _ | (_ | q)
+          · simp [hs, bind] at hp
+          · exact absurd hs (hnoNone i (List.mem_cons_self ..) _)
+          · simp only [hs, bind] at hp; cases hp
+            exact hstep i (List.mem_cons_self ..) _ _ hs
+      | yield st =>
+          rcases st with ⟨o, _⟩
+          rcases o with _ | x
+          · simp only [hs, bind] at hp
+            exact ih (fun j hj => hstep j (List.mem_cons_of_mem _ hj))
+              (fun j hj => hnoNone j (List.mem_cons_of_mem _ hj))
+              (fun j hj => hnoYield j (List.mem_cons_of_mem _ hj)) p hp
+          · exact absurd hs (hnoYield i (List.mem_cons_self ..) _ x)
+
+private theorem forIn_let2_early_prop {α A B : Type} (a : A) (b : B)
+    (r : Std.Legacy.Range) (P : α → Prop)
+    (step : A → B → Nat → Option (Option α) × Unit → Id (ForInStep (Option (Option α) × Unit)))
+    (g : Option (Option α) × Unit → Option α)
+    (p : α)
+    (hg : ∀ st q, g st = some q → st.1 = some (some q))
+    (hstep : ∀ i s q, step a b i s = .done (some (some q), ()) → P q)
+    (hnoNone : ∀ i s, step a b i s ≠ .done (some none, ()))
+    (hnoYield : ∀ i s x, step a b i s ≠ .yield (some x, ()))
+    (h : (let x := a; let y := b;
+          have __r := forIn (m := Id) r ((none : Option (Option α)), ()) (step x y);
+          g __r) = some p) :
+    P p := by
+  dsimp only at h
+  have h1 := hg _ p h
+  rw [Std.Legacy.Range.forIn_eq_forIn_range'] at h1
+  exact forIn_option_early_prop _ P (step a b)
+    (fun i _ s q hq => hstep i s q hq)
+    (fun i _ s => hnoNone i s)
+    (fun i _ s x => hnoYield i s x) p h1
+
+section HashToCurveMeta
+open Lean Elab Tactic Meta
+
+local elab "apply_forIn_let2 " hId:ident Pterm:term : tactic => withMainContext do
+  let decl ← getLocalDeclFromUserName hId.getId
+  let some (_, lhs, rhs) := decl.type.eq? | throwError "expected equality"
+  let some (_, pTerm) := rhs.app2? ``Option.some | throwError "expected some p"
+  let .letE n1 t1 a body1 _ := lhs | throwError "expected let1"
+  let .letE n2 t2 b body2 _ := body1 | throwError "expected let2"
+  let .letE n3 t3 forInExpr matchBody _ := body2 | throwError "expected let3"
+  let stepBody := forInExpr.appArg!
+  let rExpr := forInExpr.appFn!.appFn!.appArg!
+  let stepFn := Expr.lam n1 t1 (Expr.lam n2 t2 stepBody .default) .default
+  let gFn := Expr.lam n3 t3 matchBody .default
+  let PExpr ← elabTerm Pterm none
+  let pf ← mkAppM ``forIn_let2_early_prop #[a, b, rExpr, PExpr, stepFn, gFn, pTerm]
+  let mvar ← getMainGoal
+  let mvars ← mvar.apply pf
+  let mh := mvars.getLast!
+  mh.withContext do
+    if ← isDefEq decl.type (← mh.getType) then
+      mh.assign decl.toExpr
+    else
+      throwError "hash loop hypothesis type mismatch"
+  replaceMainGoal mvars.dropLast
+
+theorem pallas_hashToCurveWithParams_isOnCurve (params : PoseidonParams PallasFp 3) (tag idx : Nat)
+    {p : Lurk.Pallas.Affine} (h : Lurk.Pallas.hashToCurveWithParams params tag idx = some p) :
+    p.isOnCurve = true := by
+  unfold Lurk.Pallas.hashToCurveWithParams at h
+  simp (config := { zeta := false }) only [Id.run, bind] at h
+  apply_forIn_let2 h (fun q : Lurk.Pallas.Affine => q.isOnCurve = true)
+  · intro st q hst
+    rcases st with ⟨_ | _ | r, _⟩
+    · simp [pure] at hst
+    · simp [pure] at hst
+    · simp [pure] at hst; exact congrArg (fun x => some (some x)) hst
+  · intro i _ q hq
+    extract_lets x rhs at hq; clear_value x rhs
+    split at hq
+    · extract_lets p' at hq; clear_value p'
+      split_ifs at hq with hon
+      · simp only [pure] at hq
+        injection hq with hq; injection hq with hq _; injection hq with hq; injection hq with hq
+        rw [← hq]; exact hon
+    · simp only [pure] at hq; cases hq
+  · intro i _ hcon
+    extract_lets x rhs at hcon; clear_value x rhs
+    split at hcon
+    · extract_lets p' at hcon; clear_value p'
+      split_ifs at hcon; simp only [pure] at hcon; cases hcon
+    · simp only [pure] at hcon; cases hcon
+  · intro i _ x hcon
+    extract_lets x' rhs at hcon; clear_value x' rhs
+    split at hcon
+    · extract_lets p' at hcon; clear_value p'
+      split_ifs at hcon; simp only [pure] at hcon; cases hcon
+    · simp only [pure] at hcon; cases hcon
+
+theorem vesta_hashToCurveWithParams_isOnCurve (params : PoseidonParams VestaFp 3) (tag idx : Nat)
+    {p : Lurk.Vesta.Affine} (h : Lurk.Vesta.hashToCurveWithParams params tag idx = some p) :
+    p.isOnCurve = true := by
+  unfold Lurk.Vesta.hashToCurveWithParams at h
+  simp (config := { zeta := false }) only [Id.run, bind] at h
+  apply_forIn_let2 h (fun q : Lurk.Vesta.Affine => q.isOnCurve = true)
+  · intro st q hst
+    rcases st with ⟨_ | _ | r, _⟩
+    · simp [pure] at hst
+    · simp [pure] at hst
+    · simp [pure] at hst; exact congrArg (fun x => some (some x)) hst
+  · intro i _ q hq
+    extract_lets x rhs at hq; clear_value x rhs
+    split at hq
+    · extract_lets p' at hq; clear_value p'
+      split_ifs at hq with hon
+      · simp only [pure] at hq
+        injection hq with hq; injection hq with hq _; injection hq with hq; injection hq with hq
+        rw [← hq]; exact hon
+    · simp only [pure] at hq; cases hq
+  · intro i _ hcon
+    extract_lets x rhs at hcon; clear_value x rhs
+    split at hcon
+    · extract_lets p' at hcon; clear_value p'
+      split_ifs at hcon; simp only [pure] at hcon; cases hcon
+    · simp only [pure] at hcon; cases hcon
+  · intro i _ x hcon
+    extract_lets x' rhs at hcon; clear_value x' rhs
+    split at hcon
+    · extract_lets p' at hcon; clear_value p'
+      split_ifs at hcon; simp only [pure] at hcon; cases hcon
+    · simp only [pure] at hcon; cases hcon
+
+end HashToCurveMeta
+
+theorem Pallas.IPA.deriveU_isOnCurve_of_isSome (h : Pallas.IPA.deriveU?.isSome = true) :
+    Pallas.IPA.deriveU? = some Pallas.IPA.deriveU ∧ Pallas.IPA.deriveU.isOnCurve = true := by
+  obtain ⟨U, hd⟩ := Option.isSome_iff_exists.mp h
+  have hu : Pallas.IPA.deriveU = U := by rw [Pallas.IPA.deriveU, hd]; rfl
+  rw [hu]
+  exact ⟨hd, pallas_hashToCurveWithParams_isOnCurve _ _ _ hd⟩
+
+theorem Vesta.IPA.deriveU_isOnCurve_of_isSome (h : Vesta.IPA.deriveU?.isSome = true) :
+    Vesta.IPA.deriveU? = some Vesta.IPA.deriveU ∧ Vesta.IPA.deriveU.isOnCurve = true := by
+  obtain ⟨U, hd⟩ := Option.isSome_iff_exists.mp h
+  have hu : Vesta.IPA.deriveU = U := by rw [Vesta.IPA.deriveU, hd]; rfl
+  rw [hu]
+  exact ⟨hd, vesta_hashToCurveWithParams_isOnCurve _ _ _ hd⟩
+
+private theorem onCurve_affine_of_eq {F : Type} [FieldModel F] {b x y : F}
+    (h : y * y = x * x * x + b) :
+    onCurve b (⟨x, y, 0⟩ : CurvePoint F) :=
+  ⟨Or.inl rfl, fun _ => h, fun h1 => absurd h1 zero_ne_one⟩
+
+private theorem fieldModel_zero_ne_one {F : Type} [FieldModel F] : (0 : F) ≠ 1 :=
+  zero_ne_one
 
 private theorem assembleRelaxed_all_zero_of {F : Type} [FieldModel F]
     {W X : Array F} {u : F}
@@ -3305,43 +2501,18 @@ private theorem assembleRelaxed_all_zero_of {F : Type} [FieldModel F]
       simp only [Array.size_push]
       exact hX (j - (W.size + 1)) (by simp only [Array.size_append, Array.size_push] at hj; omega)
 
-/-- Mathlib short Weierstrass group `Y² = X³ + b` using the canonical `[FieldModel F]` `Zero`
-instance (matching `toWeierstrassPoint` definitionally without concrete diamond unfolding). -/
-abbrev ShortWeierstrassPoint {F : Type} [FieldModel F] (b : F) :=
-  (shortWeierstrass b).toAffine.Point
+theorem R1CSShape.numAux_le_ipaKeySize {F : Type} (shape : R1CSShape F) :
+    shape.numAux ≤ shape.ipaKeySize := ArrayLemmas.numAux_le_ipaKeySize shape
 
-/-- Polymorphic helper mapping a `CurvePoint F` with a boolean `onC` guard into
-`ShortWeierstrassPoint b` (mapping off-curve points to `.zero`). -/
-noncomputable def toWeierstrassOrZero {F : Type} [FieldModel F] {b : F}
-    (h3 : 3 < FieldModel.modulus F) (hb : b ≠ 0)
-    (p : CurvePoint F) (onC : Bool) (hon : onC = true → onCurve b p) :
-    ShortWeierstrassPoint b :=
-  if h : onC = true then toWeierstrassPoint h3 hb p (hon h) else .zero
+theorem R1CSShape.numCons_le_ipaKeySize {F : Type} (shape : R1CSShape F) :
+    shape.numCons ≤ shape.ipaKeySize := ArrayLemmas.numCons_le_ipaKeySize shape
 
-/-- Polymorphic helper avoiding concrete field typeclass diamonds when building `onCurve` for
-finite affine points. -/
-private theorem onCurve_affine_of_eq {F : Type} [FieldModel F] {b x y : F}
-    (h : y * y = x * x * x + b) :
-    onCurve b (⟨x, y, 0⟩ : CurvePoint F) :=
-  ⟨Or.inl rfl, fun _ => h, fun h1 => absurd h1 zero_ne_one⟩
+theorem R1CSShape.minGenerators_le_ipaKeySize {F : Type} (shape : R1CSShape F) :
+    shape.minGenerators ≤ shape.ipaKeySize := ArrayLemmas.minGenerators_le_ipaKeySize shape
 
-/-- Polymorphic helper avoiding concrete field typeclass diamonds for `0 ≠ 1`. -/
-private theorem fieldModel_zero_ne_one {F : Type} [FieldModel F] : (0 : F) ≠ 1 :=
-  zero_ne_one
+end PastaTranscriptAndDeriveU
 
-/-- Polymorphic helper: `toWeierstrassOrZero` on a verified point equals `toWeierstrassPoint`. -/
-private theorem toWeierstrassOrZero_of_true {F : Type} [FieldModel F] {b : F}
-    (h3 : 3 < FieldModel.modulus F) (hb : b ≠ 0)
-    (p : CurvePoint F) {onC : Bool} (hon : onC = true → onCurve b p) (h : onC = true) :
-    toWeierstrassOrZero h3 hb p onC hon = toWeierstrassPoint h3 hb p (hon h) := by
-  simp only [toWeierstrassOrZero, h, ↓reduceDIte]
-
-private theorem except_error_bind {ε α β : Type} (e : ε) (f : α → Except ε β) :
-    (Except.error e >>= f) = Except.error e := rfl
-
-end PrimeOrderGroup
-
-/-! ### `Lurk.Nova.Pallas` Commitment Homomorphism, Completeness, and Committed 3-Challenge Extraction -/
+/-! ### `Lurk.Nova.Pallas` `LawfulCommitmentCurve` Instance & Thin Specializations -/
 
 namespace Pallas
 
@@ -3349,8 +2520,7 @@ namespace Pallas
 abbrev PallasCurve := ShortWeierstrassPoint Lurk.Pallas.b
 
 theorem pallas_three_lt_p : 3 < FieldModel.modulus PallasFp := by
-  change 3 < Pasta.p
-  norm_num [Pasta.p]
+  change 3 < Pasta.p; norm_num [Pasta.p]
 
 theorem pallas_b_ne_zero : Lurk.Pallas.b ≠ (0 : PallasFp) := by
   intro h
@@ -3363,8 +2533,7 @@ theorem pallas_b_ne_zero : Lurk.Pallas.b ≠ (0 : PallasFp) := by
 private theorem pallasFp_sqr_eq_mul (x : PallasFp) : x.sqr = x * x :=
   PallasFp.toZMod_injective (by rw [PallasFp.toZMod_sqr, PallasFp.toZMod_mul, sq])
 
-/-- Any `Lurk.Pallas.Affine` point passing `isOnCurve` satisfies the canonical in-circuit
-`onCurve Lurk.Pallas.b` predicate after `toCurvePoint`. -/
+/-- Any `Lurk.Pallas.Affine` point passing `isOnCurve` satisfies `onCurve Lurk.Pallas.b`. -/
 theorem onCurve_toCurvePoint {p : Lurk.Pallas.Affine} (h : p.isOnCurve = true) :
     onCurve Lurk.Pallas.b p.toCurvePoint := by
   unfold Lurk.Pallas.Affine.isOnCurve at h
@@ -3374,89 +2543,45 @@ theorem onCurve_toCurvePoint {p : Lurk.Pallas.Affine} (h : p.isOnCurve = true) :
     have heq : p.y.sqr = p.x.sqr * p.x + Lurk.Pallas.b := beq_iff_eq.mp h
     rw [pallasFp_sqr_eq_mul, pallasFp_sqr_eq_mul] at heq
     exact onCurve_affine_of_eq heq
-  · simp only [↓reduceIte]
-    exact onCurve_inf Lurk.Pallas.b
+  · simp only [↓reduceIte]; exact onCurve_inf Lurk.Pallas.b
 
-/-- Canonical embedding of `Lurk.Pallas.Affine` into Mathlib's `PallasCurve`
-(mapping off-curve points to `0`). -/
+/-- Canonical embedding of `Lurk.Pallas.Affine` into Mathlib's `PallasCurve`. -/
 noncomputable def toMathlib (p : Lurk.Pallas.Affine) : PallasCurve :=
   toWeierstrassOrZero pallas_three_lt_p pallas_b_ne_zero p.toCurvePoint p.isOnCurve
     onCurve_toCurvePoint
+
+/-- `Pallas.toMathlib` agrees with `Lurk.Pallas.Affine.toWeierstrass` on every on-curve point. -/
+theorem toMathlib_eq_toWeierstrass {p : Lurk.Pallas.Affine} (hp : p.isOnCurve = true) :
+    toMathlib p = p.toWeierstrass hp := by
+  unfold toMathlib toWeierstrassOrZero Lurk.Pallas.Affine.toWeierstrass
+  simp only [hp, ↓reduceDIte]
 
 @[simp] theorem isOnCurve_inf : Lurk.Pallas.Affine.inf.isOnCurve = true := by
   simp [Lurk.Pallas.Affine.isOnCurve, Lurk.Pallas.Affine.inf]
 
 @[simp] theorem toMathlib_inf : toMathlib Lurk.Pallas.Affine.inf = 0 := by
-  unfold toMathlib
-  rw [toWeierstrassOrZero_of_true _ _ _ _ isOnCurve_inf]
-  simp [Lurk.Pallas.Affine.toCurvePoint, Lurk.Pallas.Affine.inf]
+  rw [toMathlib_eq_toWeierstrass isOnCurve_inf, Lurk.Pallas.Affine.toWeierstrass_inf]
 
 /-- `toMathlib` is injective on canonical on-curve `Lurk.Pallas.Affine` points. -/
 theorem toMathlib_injective {p q : Lurk.Pallas.Affine}
     (hp : p.isOnCurve = true) (hq : q.isOnCurve = true)
     (h : toMathlib p = toMathlib q) : p = q := by
-  unfold toMathlib at h
-  rw [toWeierstrassOrZero_of_true _ _ _ _ hp, toWeierstrassOrZero_of_true _ _ _ _ hq] at h
-  have hcp := toWeierstrassPoint_injective pallas_three_lt_p pallas_b_ne_zero
-    (onCurve_toCurvePoint hp) (onCurve_toCurvePoint hq) h
-  cases p with | mk px py pinf =>
-  cases q with | mk qx qy qinf =>
-  unfold Lurk.Pallas.Affine.isOnCurve at hp hq
-  unfold Lurk.Pallas.Affine.toCurvePoint at hcp
-  cases pinf <;> cases qinf
-  · simp only [Bool.false_eq_true, ↓reduceIte] at hcp
-    cases hcp
-    rfl
-  · simp only [Bool.false_eq_true, ↓reduceIte, CurvePoint.inf] at hcp
-    have h01 : (0 : PallasFp) = 1 := congrArg CurvePoint.isInf hcp
-    exact absurd h01 fieldModel_zero_ne_one
-  · simp only [Bool.false_eq_true, ↓reduceIte, CurvePoint.inf] at hcp
-    have h10 : (1 : PallasFp) = 0 := congrArg CurvePoint.isInf hcp
-    exact absurd h10.symm fieldModel_zero_ne_one
-  · simp only [↓reduceIte, Bool.and_eq_true, beq_iff_eq] at hp hq
-    rcases hp with ⟨rfl, rfl⟩
-    rcases hq with ⟨rfl, rfl⟩
-    rfl
+  rw [toMathlib_eq_toWeierstrass hp, toMathlib_eq_toWeierstrass hq] at h
+  exact Lurk.Pallas.Affine.toWeierstrass_injective hp hq h
 
-/-- Abstract soundness interface for native Pallas curve operations used by Relaxed R1CS folding
-and zero-vector commitment fast paths (discharged by `LurkProofs.Curve.Pasta`). -/
-structure CurveHomomorphic : Prop where
-  /-- Pallas has prime group order `Pasta.q` (`VestaFp`'s modulus). -/
-  order_dvd : ∀ P : PallasCurve, Pasta.q • P = 0
-  /-- `Affine.scalarMul` followed by `toAffine` stays on curve. -/
-  scalarMul_isOnCurve : ∀ (P : Lurk.Pallas.Affine) (r : VestaFp),
-    P.isOnCurve = true → (P.scalarMul r).toAffine.isOnCurve = true
-  /-- `Affine.scalarMul` followed by `toAffine` computes `r.toNat • toMathlib P`. -/
-  scalarMul_toMathlib : ∀ (P : Lurk.Pallas.Affine) (r : VestaFp),
-    P.isOnCurve = true → toMathlib (P.scalarMul r).toAffine = r.toNat • toMathlib P
-  /-- `batchToAffine` on a 2-element Jacobian folding pair computes affine `P_k + r • Q_k`. -/
-  foldPair_spec : ∀ (P1 Q1 P2 Q2 : Lurk.Pallas.Affine) (r : VestaFp),
-    P1.isOnCurve = true → Q1.isOnCurve = true → P2.isOnCurve = true → Q2.isOnCurve = true →
-    let j1 := if r == VestaFp.zero then P1.toJacobian else P1.toJacobian.add (Q1.scalarMul r)
-    let j2 := if r == VestaFp.zero then P2.toJacobian else P2.toJacobian.add (Q2.scalarMul r)
-    let aff := Lurk.Pallas.batchToAffine #[j1, j2]
-    (aff.getD 0 Lurk.Pallas.Affine.inf).isOnCurve = true ∧
-    (aff.getD 1 Lurk.Pallas.Affine.inf).isOnCurve = true ∧
-    toMathlib (aff.getD 0 Lurk.Pallas.Affine.inf) = toMathlib P1 + r.toNat • toMathlib Q1 ∧
-    toMathlib (aff.getD 1 Lurk.Pallas.Affine.inf) = toMathlib P2 + r.toNat • toMathlib Q2
+/-- `Lurk.Pallas.Affine.scalarMul` followed by `toAffine` stays on curve. -/
+theorem scalarMul_toAffine_isOnCurve (P : Lurk.Pallas.Affine) (r : VestaFp)
+    (hP : P.isOnCurve = true) : (P.scalarMul r).toAffine.isOnCurve = true :=
+  Lurk.Pallas.Jacobian.isOnCurve_toAffine (Lurk.Pallas.Affine.isOnCurve_scalarMul hP r)
 
-/-- Abstract Pedersen commitment homomorphism hypothesis for a Pallas commitment key `ck`
-(matching `toMathlib (commitBlindedAffine ck v r) = ∑ i, v[i] • G_i + r • H`). -/
-structure PedersenHomomorphic (ck : Lurk.Pallas.GeneratorParams) : Prop extends CurveHomomorphic where
-  /-- Every message generator `G_i` lies on Pallas. -/
-  gens_onCurve : ∀ i (hi : i < ck.gens.size), ck.gens[i].isOnCurve = true
-  /-- Blinding generator `H` lies on Pallas. -/
-  h_onCurve : ck.h.isOnCurve = true
-  /-- Blinded Pedersen commitments lie on Pallas whenever `v.size ≤ ck.gens.size`. -/
-  commitBlindedAffine_isOnCurve : ∀ (v : Array VestaFp) (r : VestaFp),
-    v.size ≤ ck.gens.size → (Lurk.Pallas.commitBlindedAffine ck v r).isOnCurve = true
-  /-- Homomorphic expansion of `commitBlindedAffine ck v r` in `PallasCurve`. -/
-  commitBlindedAffine_toMathlib : ∀ (v : Array VestaFp) (r : VestaFp),
-    v.size ≤ ck.gens.size →
-    toMathlib (Lurk.Pallas.commitBlindedAffine ck v r) =
-      (∑ i ∈ Finset.range v.size,
-        (v.getD i 0).toNat • toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf)) +
-      r.toNat • toMathlib ck.h
+/-- `Lurk.Pallas.Affine.scalarMul` followed by `toAffine` computes `r.toNat • toMathlib P`. -/
+theorem scalarMul_toAffine_toMathlib (P : Lurk.Pallas.Affine) (r : VestaFp)
+    (hP : P.isOnCurve = true) :
+    toMathlib (P.scalarMul r).toAffine = r.toNat • toMathlib P := by
+  have hjac := Lurk.Pallas.Affine.isOnCurve_scalarMul hP r
+  rw [toMathlib_eq_toWeierstrass (Lurk.Pallas.Jacobian.isOnCurve_toAffine hjac),
+      toMathlib_eq_toWeierstrass hP, Lurk.Pallas.Jacobian.toWeierstrass_toAffine _ hjac]
+  exact Lurk.Pallas.Affine.toWeierstrass_scalarMul hP r
 
 /-- Checked Pallas blinded Pedersen commitment succeeds iff `v.size ≤ ck.gens.size`, returning
 `commitBlindedAffine ck v r`. -/
@@ -3474,8 +2599,7 @@ theorem commitBlindedAffineChecked_eq_ok_iff (ck : Lurk.Pallas.GeneratorParams)
     · have hpackb : (ck.packedBases.size == ck.gens.size * 64) = true := beq_iff_eq.mpr hpack
       simp only [hpackb, ↓reduceIte]
       unfold Lurk.Pallas.msmPrepackedChecked
-      have hmod : (ck.packedBases.size % 64 != 0) = false := by
-        rw [hpack, Nat.mul_mod_left]; rfl
+      have hmod : (ck.packedBases.size % 64 != 0) = false := by rw [hpack, Nat.mul_mod_left]; rfl
       have hdiv : ¬ v.size > ck.packedBases.size / 64 := by
         rw [hpack, Nat.mul_div_cancel _ (by omega)]; omega
       simp only [hmod, Bool.false_eq_true, ↓reduceIte, hdiv, pure, Except.pure, bind, Except.bind,
@@ -3490,225 +2614,41 @@ theorem commitBlindedAffineChecked_eq_ok_iff (ck : Lurk.Pallas.GeneratorParams)
     simp only [hgt, ↓reduceIte, hle, false_and, throw, throwThe, MonadExceptOf.throw, bind,
       Except.bind, reduceCtorEq]
 
-/-- `Pallas.commitWitnessChecked` succeeds iff `w.W.size ≤ ck.gens.size`, returning
-`Pallas.commitWitness ck w x`. -/
-theorem commitWitnessChecked_eq_ok_iff (ck : Lurk.Pallas.GeneratorParams)
-    (w : R1CSWitness VestaFp) (x : Array VestaFp) (inst : R1CSInstance) :
-    commitWitnessChecked ck w x = .ok inst ↔
-      w.W.size ≤ ck.gens.size ∧ inst = commitWitness ck w x := by
-  unfold commitWitnessChecked commitWitness
-  cases h : Lurk.Pallas.commitBlindedAffineChecked ck w.W w.rW with
-  | error e =>
-      have hnot : ¬ w.W.size ≤ ck.gens.size := by
-        intro hle
-        have hok := (commitBlindedAffineChecked_eq_ok_iff ck w.W w.rW
-          (Lurk.Pallas.commitBlindedAffine ck w.W w.rW)).mpr ⟨hle, rfl⟩
-        rw [h] at hok; cases hok
-      simp [bind, Except.bind, hnot]
-  | ok c =>
-      have ⟨hle, hc⟩ := (commitBlindedAffineChecked_eq_ok_iff ck w.W w.rW c).mp h
-      subst hc
-      simp [bind, Except.bind, pure, Except.pure, hle, eq_comm]
+theorem commitChecked_eq_commit_of_le (ck : Lurk.Pallas.GeneratorParams)
+    (vals : Array VestaFp) (hlen : vals.size ≤ ck.gens.size) :
+    Lurk.Pallas.commitChecked ck vals = .ok (Lurk.Pallas.commit ck vals) := by
+  unfold Lurk.Pallas.commitChecked Lurk.Pallas.commit
+  have hgt : ¬ vals.size > ck.gens.size := by omega
+  simp only [hgt, ↓reduceIte]
+  by_cases hpack : ck.packedBases.size = ck.gens.size * 64
+  · simp only [beq_iff_eq.mpr hpack, ↓reduceIte]
+    unfold Lurk.Pallas.msmPrepackedChecked
+    have hmod : (ck.packedBases.size % 64 != 0) = false := by rw [hpack, Nat.mul_mod_left]; rfl
+    have hdiv : ¬ vals.size > ck.packedBases.size / 64 := by
+      rw [hpack, Nat.mul_div_cancel _ (by omega)]; omega
+    simp [hmod, hdiv]; rfl
+  · simp only [beq_false_of_ne hpack, Bool.false_eq_true, ↓reduceIte]
+    unfold Lurk.Pallas.msmChecked
+    simp [hgt]; rfl
 
-/-- `Pallas.commitRelaxedWitnessChecked` succeeds iff `w.W.size ≤ ck.gens.size` and
-`w.E.size ≤ ck.gens.size`, returning `Pallas.commitRelaxedWitness ck w u x`. -/
-theorem commitRelaxedWitnessChecked_eq_ok_iff (ck : Lurk.Pallas.GeneratorParams)
-    (w : RelaxedR1CSWitness VestaFp) (u : VestaFp) (x : Array VestaFp)
-    (inst : RelaxedR1CSInstance) :
-    commitRelaxedWitnessChecked ck w u x = .ok inst ↔
-      w.W.size ≤ ck.gens.size ∧ w.E.size ≤ ck.gens.size ∧
-      inst = commitRelaxedWitness ck w u x := by
-  unfold commitRelaxedWitnessChecked commitRelaxedWitness
-  cases hW : Lurk.Pallas.commitBlindedAffineChecked ck w.W w.rW with
-  | error e =>
-      have hnot : ¬ w.W.size ≤ ck.gens.size := by
-        intro hle
-        have hok := (commitBlindedAffineChecked_eq_ok_iff ck w.W w.rW
-          (Lurk.Pallas.commitBlindedAffine ck w.W w.rW)).mpr ⟨hle, rfl⟩
-        rw [hW] at hok; cases hok
-      simp [bind, Except.bind, hnot]
-  | ok cW =>
-      have ⟨hleW, hcW⟩ := (commitBlindedAffineChecked_eq_ok_iff ck w.W w.rW cW).mp hW
-      subst hcW
-      cases hE : Lurk.Pallas.commitBlindedAffineChecked ck w.E w.rE with
-      | error e =>
-          have hnot : ¬ w.E.size ≤ ck.gens.size := by
-            intro hle
-            have hok := (commitBlindedAffineChecked_eq_ok_iff ck w.E w.rE
-              (Lurk.Pallas.commitBlindedAffine ck w.E w.rE)).mpr ⟨hle, rfl⟩
-            rw [hE] at hok; cases hok
-          simp [bind, Except.bind, hleW, hnot]
-      | ok cE =>
-          have ⟨hleE, hcE⟩ := (commitBlindedAffineChecked_eq_ok_iff ck w.E w.rE cE).mp hE
-          subst hcE
-          simp [bind, Except.bind, pure, Except.pure, hleW, hleE, eq_comm]
-
-/-- `Pallas.RelaxedR1CSInstance.foldChecked` succeeds iff `U1.x.size = u2.x.size`, returning
-`U1.fold u2 commT r`. -/
-theorem RelaxedR1CSInstance.foldChecked_eq_ok_iff (U1 : RelaxedR1CSInstance)
-    (u2 : R1CSInstance) (commT : Lurk.Pallas.Affine) (r : VestaFp)
-    (res : RelaxedR1CSInstance) :
-    U1.foldChecked u2 commT r = .ok res ↔
-      U1.x.size = u2.x.size ∧ res = U1.fold u2 commT r := by
-  unfold RelaxedR1CSInstance.foldChecked
-  by_cases h : U1.x.size = u2.x.size
-  · simp [h, pure, Except.pure, eq_comm]
-  · simp [bne_iff_ne.mpr h, h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-
-/-- Commitment to an all-zero vector collapses to `(ck.h.scalarMul r).toAffine` (justifying the
-zero-`U1` fast path in `commitT` and the zero-`E` fast path in `isSatRelaxed`). -/
-theorem commitBlindedAffine_all_zero {ck : Lurk.Pallas.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) {v : Array VestaFp} (r : VestaFp)
-    (hle : v.size ≤ ck.gens.size) (hz : v.all (· == VestaFp.zero) = true) :
-    Lurk.Pallas.commitBlindedAffine ck v r = (ck.h.scalarMul r).toAffine := by
-  have hall : ∀ i (hi : i < v.size), v[i] = 0 :=
-    (array_all_beq_zero_iff v).mp hz
-  apply toMathlib_injective
-    (hPed.commitBlindedAffine_isOnCurve v r hle)
-    (hPed.scalarMul_isOnCurve ck.h r hPed.h_onCurve)
-  rw [hPed.commitBlindedAffine_toMathlib v r hle,
-    hPed.scalarMul_toMathlib ck.h r hPed.h_onCurve]
-  have hsum : (∑ i ∈ Finset.range v.size,
-      (v.getD i 0).toNat • toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf)) = 0 := by
-    refine Finset.sum_eq_zero fun i hi => ?_
-    have hi' : i < v.size := Finset.mem_range.mp hi
-    rw [getD_of_lt v 0 hi', hall i hi']
-    have hz0 : (0 : VestaFp).toNat = 0 := FieldModel.toNat_zero (F := VestaFp)
-    rw [hz0, zero_nsmul]
-  rw [hsum, zero_add]
-
-/-- Commitment to an all-zero vector with zero blinding equals `Lurk.Pallas.Affine.inf`. -/
-theorem commitBlindedAffine_replicate_zero_zero {ck : Lurk.Pallas.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) {n : Nat} (hle : n ≤ ck.gens.size) :
-    Lurk.Pallas.commitBlindedAffine ck (Array.replicate n VestaFp.zero) VestaFp.zero =
-      Lurk.Pallas.Affine.inf := by
-  have hsz : (Array.replicate n VestaFp.zero).size ≤ ck.gens.size := by simpa using hle
-  have hz0 : (0 : VestaFp).toNat = 0 := FieldModel.toNat_zero (F := VestaFp)
-  apply toMathlib_injective (hPed.commitBlindedAffine_isOnCurve _ _ hsz) isOnCurve_inf
-  rw [hPed.commitBlindedAffine_toMathlib _ _ hsz, toMathlib_inf]
-  have hsum : (∑ i ∈ Finset.range (Array.replicate n VestaFp.zero).size,
-      ((Array.replicate n VestaFp.zero).getD i 0).toNat •
-        toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf)) = 0 := by
-    refine Finset.sum_eq_zero fun i hi => ?_
-    have hi' : i < (Array.replicate n VestaFp.zero).size := Finset.mem_range.mp hi
-    rw [getD_of_lt _ 0 hi', Array.getElem_replicate]
-    change (0 : VestaFp).toNat • _ = 0
-    rw [hz0, zero_nsmul]
-  rw [hsum, zero_add]
-  change (0 : VestaFp).toNat • _ = 0
-  rw [hz0, zero_nsmul]
-
-/-- Homomorphic linearity of `commitBlindedAffine` under `vecAddScaled` in `PallasCurve`. -/
-theorem commitBlindedAffine_vecAddScaled_toMathlib {ck : Lurk.Pallas.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) {a b : Array VestaFp} (rA rB r : VestaFp)
-    (hab : a.size = b.size) (hle : a.size ≤ ck.gens.size) :
-    toMathlib (Lurk.Pallas.commitBlindedAffine ck (vecAddScaled a b r) (rA + r * rB)) =
-      toMathlib (Lurk.Pallas.commitBlindedAffine ck a rA) +
-        r.toNat • toMathlib (Lurk.Pallas.commitBlindedAffine ck b rB) := by
-  have hle' : (vecAddScaled a b r).size ≤ ck.gens.size := by
-    rw [vecAddScaled_size, ← hab, max_self]; exact hle
-  have hleB : b.size ≤ ck.gens.size := hab ▸ hle
-  rw [hPed.commitBlindedAffine_toMathlib _ _ hle',
-    hPed.commitBlindedAffine_toMathlib _ _ hle,
-    hPed.commitBlindedAffine_toMathlib _ _ hleB]
-  have hord : ∀ P : PallasCurve, FieldModel.modulus VestaFp • P = 0 := hPed.order_dvd
-  exact pedersen_sum_vecAddScaled (F := VestaFp) (G := PallasCurve)
-    (fun i => toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf))
-    (toMathlib ck.h)
-    (fun i => hord _)
-    (hord _)
-    hab rA rB r
-
-/-- Exact specification of `Pallas.commitT` (including its zero-`U1` fast path):
-for well-sized inputs and `shape.numCons ≤ ck.gens.size`, `commitT` always returns
-`T = computeCrossTerm shape U1.u z1 z2` and `commT = commitBlindedAffine ck T rT`. -/
-theorem commitT_eq_spec {ck : Lurk.Pallas.GeneratorParams} (hPed : PedersenHomomorphic ck)
-    (shape : R1CSShape VestaFp)
-    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness VestaFp)
-    (U2 : R1CSInstance) (W2 : R1CSWitness VestaFp) (rT : VestaFp)
-    (hck : shape.numCons ≤ ck.gens.size) :
-    let res := commitT shape ck U1 W1 U2 W2 rT
-    let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
-    let z2 := R1CSShape.assemble W2.W U2.x
-    res.1 = computeCrossTerm shape U1.u z1 z2 ∧
-    res.2 = Lurk.Pallas.commitBlindedAffine ck res.1 rT := by
-  unfold commitT
-  by_cases hzero : (U1.u == VestaFp.zero && U1.x.all (· == VestaFp.zero) &&
-      W1.W.all (· == VestaFp.zero)) = true
-  · simp only [hzero, ↓reduceIte]
-    simp only [Bool.and_eq_true, beq_iff_eq] at hzero
-    obtain ⟨⟨hu, hX⟩, hW⟩ := hzero
-    have hu0 : U1.u = 0 := hu
-    have hz1 : ∀ j (hj : j < (R1CSShape.assembleRelaxed W1.W U1.u U1.x).size),
-        (R1CSShape.assembleRelaxed W1.W U1.u U1.x)[j] = 0 :=
-      assembleRelaxed_all_zero_of hu0
-        ((array_all_beq_zero_iff U1.x).mp hX)
-        ((array_all_beq_zero_iff W1.W).mp hW)
-    have hT : Array.replicate shape.numCons VestaFp.zero =
-        computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
-          (R1CSShape.assemble W2.W U2.x) := by
-      rw [hu0] at hz1 ⊢
-      exact (computeCrossTerm_zero_left shape (R1CSShape.assemble W2.W U2.x) hz1).symm
-    have hAllZero : (Array.replicate shape.numCons VestaFp.zero).all (· == VestaFp.zero) = true :=
-      (array_all_beq_zero_iff _).mpr fun _ _ => by rw [Array.getElem_replicate]; rfl
-    have hComm := (commitBlindedAffine_all_zero hPed rT (by simpa using hck) hAllZero).symm
-    exact ⟨hT, hComm⟩
-  · simp only [hzero]
-    exact ⟨computeCrossTermFast_eq shape U1.u _ _, rfl⟩
-
-/-- `Pallas.commitTChecked` succeeds iff all shape/key/length checks pass, agreeing with `commitT`. -/
-theorem commitTChecked_eq_ok_iff (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
-    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness VestaFp)
-    (U2 : R1CSInstance) (W2 : R1CSWitness VestaFp) (rT : VestaFp)
-    (res : Array VestaFp × Lurk.Pallas.Affine) :
-    commitTChecked shape ck U1 W1 U2 W2 rT = .ok res ↔
-      shape.isWellFormed = true ∧ shape.numCons ≤ ck.gens.size ∧
-      W1.W.size = shape.numAux ∧ W2.W.size = shape.numAux ∧
-      U1.x.size = shape.numPub ∧ U2.x.size = shape.numPub ∧
-      res = commitT shape ck U1 W1 U2 W2 rT := by
-  unfold commitTChecked commitT
-  cases hwf : shape.isWellFormed
-  · simp only [Bool.not_false, ↓reduceIte, Bool.false_eq_true, false_and,
-      throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-  · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
-    by_cases hck : shape.numCons ≤ ck.gens.size
-    · have hckf : ¬ shape.numCons > ck.gens.size := by omega
-      simp only [hckf, ↓reduceIte, hck, true_and]
-      by_cases hW1 : W1.W.size = shape.numAux
-      · simp only [hW1, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
-        by_cases hW2 : W2.W.size = shape.numAux
-        · simp only [hW2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
-          by_cases hX1 : U1.x.size = shape.numPub
-          · simp only [hX1, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
-            by_cases hX2 : U2.x.size = shape.numPub
-            · simp only [hX2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
-              split_ifs
-              · simp only [pure, Except.pure, Except.ok.injEq]
-                exact eq_comm
-              · have hTsz : (computeCrossTermFast shape U1.u
-                    (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
-                    (R1CSShape.assemble W2.W U2.x)).size ≤ ck.gens.size := by
-                  rw [computeCrossTermFast_eq, computeCrossTerm_size]; exact hck
-                have hok := (commitBlindedAffineChecked_eq_ok_iff ck
-                  (computeCrossTermFast shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
-                    (R1CSShape.assemble W2.W U2.x)) rT
-                  (Lurk.Pallas.commitBlindedAffine ck
-                    (computeCrossTermFast shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
-                      (R1CSShape.assemble W2.W U2.x)) rT)).mpr ⟨hTsz, rfl⟩
-                rw [hok]
-                simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq]
-                exact eq_comm
-            · simp only [bne_iff_ne.mpr hX2, ↓reduceIte, hX2, false_and,
-                throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-          · simp only [bne_iff_ne.mpr hX1, ↓reduceIte, hX1, false_and,
-              throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-        · simp only [bne_iff_ne.mpr hW2, ↓reduceIte, hW2, false_and,
-            throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-      · simp only [bne_iff_ne.mpr hW1, ↓reduceIte, hW1, false_and,
-          throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-    · have hckt : shape.numCons > ck.gens.size := by omega
-      simp only [hckt, ↓reduceIte, hck, false_and,
-        throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
+theorem commitBlindedAffine_zero_eq (ck : Lurk.Pallas.GeneratorParams)
+    (vals : Array VestaFp) (hh : ck.h.isOnCurve = true) :
+    Lurk.Pallas.commitBlindedAffine ck vals 0 = (Lurk.Pallas.commit ck vals).toAffine := by
+  have hinf : (ck.h.scalarMul 0).isInf = true := by
+    have hjon := Lurk.Pallas.Affine.isOnCurve_scalarMul hh 0
+    have haon := Lurk.Pallas.Jacobian.isOnCurve_toAffine hjon
+    have haff : (ck.h.scalarMul 0).toAffine = Lurk.Pallas.Affine.inf := by
+      apply toMathlib_injective haon isOnCurve_inf
+      rw [scalarMul_toAffine_toMathlib ck.h 0 hh, toMathlib_inf]
+      have hz : (0 : VestaFp).toNat = 0 := FieldModel.toNat_zero (F := VestaFp)
+      rw [hz, zero_smul]
+    have hi : (ck.h.scalarMul 0).toAffine.isInf = true := by rw [haff]; rfl
+    unfold Lurk.Pallas.Jacobian.toAffine at hi
+    by_cases h : (ck.h.scalarMul 0).isInf = true
+    · exact h
+    · simp [h] at hi
+  unfold Lurk.Pallas.commitBlindedAffine Lurk.Pallas.commitBlinded Lurk.Pallas.Jacobian.add
+  simp [hinf]
 
 /-- Full algebraic + commitment specification of `Pallas.isSat`. -/
 theorem isSat_eq_true_iff (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
@@ -3725,56 +2665,37 @@ theorem isSat_eq_true_iff (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.Generato
         isSatConstraintsFast shape wit.W inst.x := rfl
     rw [hget, isSatConstraintsFast_eq]
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpre ⊢
-    rw [isSatConstraints_eq_true_iff]
-    tauto
+    rw [isSatConstraints_eq_true_iff]; tauto
   · have hpref : (!(shape.numAux ≤ ck.gens.size && shape.isWellFormed &&
         wit.W.size == shape.numAux && inst.x.size == shape.numPub)) = true := by
       cases h : (shape.numAux ≤ ck.gens.size && shape.isWellFormed &&
         wit.W.size == shape.numAux && inst.x.size == shape.numPub) <;> simp_all
     rw [ite_eq_left_of_eq_true _ _ (eq_true hpref)]
     simp only [Bool.false_eq_true, false_iff]
-    rintro ⟨hck, ⟨hwf, hW, hX, _⟩, _⟩
-    apply hpre
-    simp [hck, hwf, hW, hX]
+    rintro ⟨hck, ⟨hwf, hW, hX, _⟩, _⟩; apply hpre; simp [hck, hwf, hW, hX]
 
-/-- Full algebraic + commitment specification of `Pallas.isSatRelaxed` (including its zero-`E`
-fast path under `PedersenHomomorphic ck`). -/
-theorem isSatRelaxed_eq_true_iff {ck : Lurk.Pallas.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
-    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness VestaFp) :
+theorem isSatRelaxed_eq_true_iff_raw (shape : R1CSShape VestaFp)
+    (ck : Lurk.Pallas.GeneratorParams) (inst : RelaxedR1CSInstance)
+    (wit : RelaxedR1CSWitness VestaFp) :
     isSatRelaxed shape ck inst wit = true ↔
       shape.minGenerators ≤ ck.gens.size ∧
       shape.SatRelaxedConstraints wit.W wit.E inst.u inst.x ∧
       inst.commW = Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW ∧
-      inst.commE = Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE := by
+      inst.commE =
+        (if wit.E.all (· == 0) then (ck.h.scalarMul wit.rE).toAffine
+         else Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE) := by
   unfold isSatRelaxed
   by_cases hpre : (shape.minGenerators ≤ ck.gens.size && shape.isWellFormed &&
       wit.W.size == shape.numAux && wit.E.size == shape.numCons &&
       inst.x.size == shape.numPub) = true
   · simp only [hpre, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    have hpre' : shape.minGenerators ≤ ck.gens.size ∧ shape.isWellFormed = true ∧
-        wit.W.size = shape.numAux ∧ wit.E.size = shape.numCons ∧ inst.x.size = shape.numPub := by
-      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpre
-      tauto
-    have hE_le : wit.E.size ≤ ck.gens.size := by
-      have hm : shape.numCons ≤ shape.minGenerators := Nat.le_max_right _ _
-      omega
-    have hcommE :
-        (if wit.E.all (· == VestaFp.zero) = true then (ck.h.scalarMul wit.rE).toAffine
-         else Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE) =
-        Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE := by
-      by_cases hz : wit.E.all (· == VestaFp.zero) = true
-      · rw [ite_eq_left_of_eq_true _ _ (eq_true hz)]
-        exact (commitBlindedAffine_all_zero hPed wit.rE hE_le hz).symm
-      · rw [ite_eq_right_of_eq_false _ _ (eq_false hz)]
     have hget1 : (Task.spawn fun _ => isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x).get =
         isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x := rfl
     have hget2 : (Task.spawn fun _ => inst.commW == Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW).get =
         (inst.commW == Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW) := rfl
-    rw [hget1, hget2, hcommE, isSatRelaxedConstraintsFast_eq]
-    simp only [Bool.and_eq_true, beq_iff_eq]
-    rw [isSatRelaxedConstraints_eq_true_iff]
-    tauto
+    rw [hget1, hget2, isSatRelaxedConstraintsFast_eq]
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpre ⊢
+    rw [isSatRelaxedConstraints_eq_true_iff]; tauto
   · have hpref : (!(shape.minGenerators ≤ ck.gens.size && shape.isWellFormed &&
         wit.W.size == shape.numAux && wit.E.size == shape.numCons &&
         inst.x.size == shape.numPub)) = true := by
@@ -3783,40 +2704,307 @@ theorem isSatRelaxed_eq_true_iff {ck : Lurk.Pallas.GeneratorParams}
         inst.x.size == shape.numPub) <;> simp_all
     rw [ite_eq_left_of_eq_true _ _ (eq_true hpref)]
     simp only [Bool.false_eq_true, false_iff]
-    rintro ⟨hck, ⟨hwf, hW, hE, hX, _⟩, _, _⟩
-    apply hpre
-    simp [hck, hwf, hW, hE, hX]
+    rintro ⟨hck, ⟨hwf, hW, hE, hX, _⟩, _, _⟩; apply hpre; simp [hck, hwf, hW, hE, hX]
 
-/-- `Pallas.RelaxedR1CSInstance.default` and `RelaxedR1CSWitness.default` satisfy `Pallas.isSatRelaxed`. -/
+/-- Unconditional `LawfulCommitmentCurve` instance for Pallas (`VestaFp`, `PallasCurve`). -/
+noncomputable instance instLawfulCommitmentCurvePallas :
+    LawfulCommitmentCurve VestaFp Lurk.Pallas.Affine Lurk.Pallas.Jacobian
+      Lurk.Pallas.GeneratorParams R1CSInstance RelaxedR1CSInstance PallasCurve where
+  side := "Pallas"
+  ipaOps := Pallas.IPA.ops
+  rnifsOps := Pallas.relaxedNIFSOps
+  spartanOps := Pallas.RelaxedR1CSSNARK.ops
+  spartanOps_ipaOps := rfl
+  rnifsOps_affineInf := rfl
+  rnifsOps_affineIsOnCurve := rfl
+  rnifsOps_affineToJac := rfl
+  rnifsOps_affineScalarMul := rfl
+  rnifsOps_jacAdd := rfl
+  rnifsOps_jacToAffine := rfl
+  rnifsOps_batchToAffine := rfl
+  rnifsOps_absorbScalar := rfl
+  rnifsOps_absorbScalarArray := rfl
+  rnifsOps_absorbPoint := rfl
+  rnifsOps_squeezeNonZero := rfl
+  spartanOps_instCommW := rfl
+  spartanOps_instCommE := rfl
+  spartanOps_instU := rfl
+  spartanOps_instX := rfl
+  spartanOps_ckGensSize := rfl
+  ckGens := fun ck => ck.gens
+  ckGens_size := fun _ => rfl
+  ckH := fun ck => ck.h
+  rnifsOps_ckH := rfl
+  commit := Lurk.Pallas.commit
+  commitChecked := Lurk.Pallas.commitChecked
+  commitBlindedAffine := Lurk.Pallas.commitBlindedAffine
+  commitBlindedAffineChecked_iff := commitBlindedAffineChecked_eq_ok_iff
+  commitChecked_eq_commit := commitChecked_eq_commit_of_le
+  commitBlindedAffine_zero_eq := commitBlindedAffine_zero_eq
+  stdCommW := R1CSInstance.commW
+  stdX := R1CSInstance.x
+  mkStdInst := R1CSInstance.mk
+  stdInst_ext := fun {a b} h1 h2 => by cases a; cases b; cases h1; cases h2; rfl
+  stdCommW_mk := fun _ _ => rfl
+  stdX_mk := fun _ _ => rfl
+  relInst_ext := fun {a b} h1 h2 h3 h4 => by cases a; cases b; cases h1; cases h2; cases h3; cases h4; rfl
+  relCommW_mk := fun _ _ _ _ => rfl
+  relCommE_mk := fun _ _ _ _ => rfl
+  relU_mk := fun _ _ _ _ => rfl
+  relX_mk := fun _ _ _ _ => rfl
+  defaultInst_eq := fun _ => rfl
+  relFromR1CS := RelaxedR1CSInstance.fromR1CS
+  relFromR1CS_eq := fun _ => rfl
+  relFold := RelaxedR1CSInstance.fold
+  relFold_eq := fun _ _ _ _ => rfl
+  isSat := isSat
+  isSat_iff_constraints := isSat_eq_true_iff
+  isSatRelaxed := isSatRelaxed
+  isSatRelaxed_iff_raw := isSatRelaxed_eq_true_iff_raw
+  isOnJac := fun J => J.isOnCurve = true
+  toG := toMathlib
+  toGJ := fun J => toMathlib J.toAffine
+  inf_onCurve := isOnCurve_inf
+  inf_toG := toMathlib_inf
+  toG_injective := toMathlib_injective
+  isOnJac_iff_toAffine := fun J => by
+    constructor
+    · exact Lurk.Pallas.Jacobian.isOnCurve_toAffine
+    · intro ha
+      have hc := (Lurk.Pallas.Affine.isOnCurve_iff_onCurve J.toAffine).mp ha
+      rw [Lurk.Pallas.Jacobian.toCurvePoint_toAffine] at hc
+      exact (Lurk.Pallas.Jacobian.isOnCurve_iff J).mpr (Lurk.jacOnCurve_iff_onCurve_toCurvePoint.mpr hc.2)
+  affineToJac_onCurve := fun _ hP => Lurk.Pallas.Jacobian.isOnCurve_ofAffine hP
+  affineToJac_toAffine := fun _ hP => Lurk.Pallas.Jacobian.toAffine_ofAffine hP
+  affineToJac_toG := fun P hP => by
+    change toMathlib P.toJacobian.toAffine = toMathlib P
+    rw [Lurk.Pallas.Jacobian.toAffine_ofAffine hP]
+  jacToAffine_onCurve := fun _ hJ => Lurk.Pallas.Jacobian.isOnCurve_toAffine hJ
+  jacToAffine_toG := fun _ _ => rfl
+  jacAdd_onCurve := fun _ _ h1 h2 => Lurk.Pallas.Jacobian.isOnCurve_add h1 h2
+  jacAdd_toG := fun J1 J2 h1 h2 => by
+    change toMathlib (J1.add J2).toAffine = toMathlib J1.toAffine + toMathlib J2.toAffine
+    have h12 := Lurk.Pallas.Jacobian.isOnCurve_add h1 h2
+    rw [toMathlib_eq_toWeierstrass (Lurk.Pallas.Jacobian.isOnCurve_toAffine h12),
+        toMathlib_eq_toWeierstrass (Lurk.Pallas.Jacobian.isOnCurve_toAffine h1),
+        toMathlib_eq_toWeierstrass (Lurk.Pallas.Jacobian.isOnCurve_toAffine h2),
+        Lurk.Pallas.Jacobian.toWeierstrass_toAffine _ h12,
+        Lurk.Pallas.Jacobian.toWeierstrass_toAffine _ h1,
+        Lurk.Pallas.Jacobian.toWeierstrass_toAffine _ h2,
+        Lurk.Pallas.Jacobian.toWeierstrass_add h1 h2]
+  jacEq_iff := fun J1 J2 h1 h2 => by
+    change J1.eq J2 = true ↔ toMathlib J1.toAffine = toMathlib J2.toAffine
+    rw [Lurk.Pallas.Jacobian.eq_iff_toWeierstrass h1 h2,
+        toMathlib_eq_toWeierstrass (Lurk.Pallas.Jacobian.isOnCurve_toAffine h1),
+        toMathlib_eq_toWeierstrass (Lurk.Pallas.Jacobian.isOnCurve_toAffine h2),
+        Lurk.Pallas.Jacobian.toWeierstrass_toAffine _ h1,
+        Lurk.Pallas.Jacobian.toWeierstrass_toAffine _ h2]
+  affineScalarMul_onCurve := fun _ s hP => Lurk.Pallas.Affine.isOnCurve_scalarMul hP s
+  affineScalarMul_toG := fun P s hP => scalarMul_toAffine_toMathlib P s hP
+  batchToAffine_size := Lurk.Pallas.batchToAffine_size
+  batchToAffine_getElem := Lurk.Pallas.batchToAffine_getElem
+  msm_onCurve := Lurk.Pallas.msm_isOnCurve
+  msm_toG := fun bs ss hUS hb => by
+    change toMathlib (Lurk.Pallas.msm bs ss).toAffine = _
+    have hm := Lurk.Pallas.msm_isOnCurve bs ss hUS hb
+    rw [toMathlib_eq_toWeierstrass (Lurk.Pallas.Jacobian.isOnCurve_toAffine hm),
+        Lurk.Pallas.Jacobian.toWeierstrass_toAffine _ hm,
+        Lurk.Pallas.msm_toWeierstrass bs ss hUS hb]
+    dsimp only [Lurk.Pallas.msmSpecSum]
+    refine Finset.sum_congr rfl fun i _ => ?_
+    rw [toMathlib_eq_toWeierstrass (hb i.val (lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))]
+    rfl
+  squeezeNonZero_ne_zero := squeezeNonZeroVesta_ne_zero
+  squeezeArray_size := ByteTranscript.squeezeVestaArray_size
+  deriveU? := Pallas.IPA.deriveU?
+  deriveU_onCurve := fun U h => pallas_hashToCurveWithParams_isOnCurve _ _ _ h
+  spartanOps_ipaProve := rfl
+  spartanOps_ipaVerify := rfl
+
+/-- Pallas Pedersen commitment homomorphism & prime group-order bundle (specialization of
+`LawfulCommitmentKey`). -/
+abbrev PedersenHomomorphic (ck : Lurk.Pallas.GeneratorParams) : Prop :=
+  LawfulCommitmentKey (C := instLawfulCommitmentCurvePallas) ck
+
+/-- Padded standard R1CS satisfaction on Pallas (`AUD-40`): `CommitmentModel.SatAt shape.ipaKeySize`. -/
+abbrev isSatPadded (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
+    (inst : R1CSInstance) (wit : R1CSWitness VestaFp) : Prop :=
+  CommitmentModel.SatAt (C := instLawfulCommitmentCurvePallas) shape.ipaKeySize shape ck inst wit
+
+/-- Padded relaxed R1CS satisfaction on Pallas (`AUD-40`):
+`CommitmentModel.SatRelaxedAt shape.ipaKeySize shape.ipaKeySize`. -/
+abbrev isSatRelaxedPadded (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
+    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness VestaFp) : Prop :=
+  CommitmentModel.SatRelaxedAt (C := instLawfulCommitmentCurvePallas)
+    shape.ipaKeySize shape.ipaKeySize shape ck inst wit
+
+theorem commitWitnessChecked_eq_ok_iff (ck : Lurk.Pallas.GeneratorParams)
+    (w : R1CSWitness VestaFp) (x : Array VestaFp) (inst : R1CSInstance) :
+    commitWitnessChecked ck w x = .ok inst ↔
+      w.W.size ≤ ck.gens.size ∧ inst = commitWitness ck w x := by
+  unfold commitWitnessChecked commitWitness
+  rw [except_bind_eq_ok_iff]
+  simp only [commitBlindedAffineChecked_eq_ok_iff, pure, Except.pure, Except.ok.injEq]
+  constructor
+  · rintro ⟨c, ⟨hle, rfl⟩, rfl⟩; exact ⟨hle, rfl⟩
+  · rintro ⟨hle, rfl⟩; exact ⟨_, ⟨hle, rfl⟩, rfl⟩
+
+theorem commitRelaxedWitnessChecked_eq_ok_iff (ck : Lurk.Pallas.GeneratorParams)
+    (w : RelaxedR1CSWitness VestaFp) (u : VestaFp) (x : Array VestaFp)
+    (inst : RelaxedR1CSInstance) :
+    commitRelaxedWitnessChecked ck w u x = .ok inst ↔
+      w.W.size ≤ ck.gens.size ∧ w.E.size ≤ ck.gens.size ∧
+      inst = commitRelaxedWitness ck w u x := by
+  unfold commitRelaxedWitnessChecked commitRelaxedWitness
+  rw [except_bind_eq_ok_iff]
+  simp only [except_bind_eq_ok_iff, commitBlindedAffineChecked_eq_ok_iff, pure, Except.pure, Except.ok.injEq]
+  constructor
+  · rintro ⟨cW, ⟨hleW, rfl⟩, cE, ⟨hleE, rfl⟩, rfl⟩; exact ⟨hleW, hleE, rfl⟩
+  · rintro ⟨hleW, hleE, rfl⟩; exact ⟨_, ⟨hleW, rfl⟩, _, ⟨hleE, rfl⟩, rfl⟩
+
+theorem RelaxedR1CSInstance.foldChecked_eq_ok_iff (U1 : RelaxedR1CSInstance)
+    (u2 : R1CSInstance) (commT : Lurk.Pallas.Affine) (r : VestaFp)
+    (res : RelaxedR1CSInstance) :
+    U1.foldChecked u2 commT r = .ok res ↔
+      U1.x.size = u2.x.size ∧ res = U1.fold u2 commT r := by
+  unfold RelaxedR1CSInstance.foldChecked
+  by_cases h : U1.x.size = u2.x.size
+  · simp [h, pure, Except.pure, eq_comm]
+  · simp [bne_iff_ne.mpr h, h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+
+theorem commitBlindedAffine_all_zero {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) {v : Array VestaFp} (r : VestaFp)
+    (hle : v.size ≤ ck.gens.size) (hz : v.all (· == VestaFp.zero) = true) :
+    Lurk.Pallas.commitBlindedAffine ck v r = (ck.h.scalarMul r).toAffine :=
+  CommitmentModel.commitBlindedAffine_all_zero hPed r hle ((array_all_beq_zero_iff v).mp hz)
+
+theorem commitBlindedAffine_replicate_zero_zero {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) {n : Nat} (hle : n ≤ ck.gens.size) :
+    Lurk.Pallas.commitBlindedAffine ck (Array.replicate n VestaFp.zero) VestaFp.zero =
+      Lurk.Pallas.Affine.inf :=
+  CommitmentModel.commitBlindedAffine_replicate_zero_zero hPed hle
+
+theorem commitBlindedAffine_vecAddScaled_toMathlib {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) {a b : Array VestaFp} (rA rB r : VestaFp)
+    (hab : a.size = b.size) (hle : a.size ≤ ck.gens.size) :
+    toMathlib (Lurk.Pallas.commitBlindedAffine ck (vecAddScaled a b r) (rA + r * rB)) =
+      toMathlib (Lurk.Pallas.commitBlindedAffine ck a rA) +
+        r.toNat • toMathlib (Lurk.Pallas.commitBlindedAffine ck b rB) :=
+  CommitmentModel.commitBlindedAffine_vecAddScaled_toG hPed rA rB r hab hle
+
+theorem commitBlindedAffine_append_replicate_zero {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (v : Array VestaFp) (pad : Nat) (r : VestaFp)
+    (hle : v.size + pad ≤ ck.gens.size) :
+    Lurk.Pallas.commitBlindedAffine ck (v ++ Array.replicate pad 0) r =
+      Lurk.Pallas.commitBlindedAffine ck v r :=
+  CommitmentModel.commitBlindedAffine_append_replicate_zero hPed v pad r hle
+
+theorem commitT_eq_spec {ck : Lurk.Pallas.GeneratorParams} (hPed : PedersenHomomorphic ck)
+    (shape : R1CSShape VestaFp)
+    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness VestaFp)
+    (U2 : R1CSInstance) (W2 : R1CSWitness VestaFp) (rT : VestaFp)
+    (hck : shape.numCons ≤ ck.gens.size) :
+    let res := commitT shape ck U1 W1 U2 W2 rT
+    let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
+    let z2 := R1CSShape.assemble W2.W U2.x
+    res.1 = computeCrossTerm shape U1.u z1 z2 ∧
+    res.2 = Lurk.Pallas.commitBlindedAffine ck res.1 rT := by
+  unfold commitT
+  by_cases hzero : (U1.u == VestaFp.zero && U1.x.all (· == VestaFp.zero) &&
+      W1.W.all (· == VestaFp.zero)) = true
+  · simp only [hzero, ↓reduceIte]
+    simp only [Bool.and_eq_true, beq_iff_eq] at hzero
+    obtain ⟨⟨hu, hX⟩, hW⟩ := hzero
+    have hz1 := assembleRelaxed_all_zero_of hu
+      ((array_all_beq_zero_iff U1.x).mp hX) ((array_all_beq_zero_iff W1.W).mp hW)
+    have hT : Array.replicate shape.numCons VestaFp.zero =
+        computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
+          (R1CSShape.assemble W2.W U2.x) := by
+      rw [hu] at hz1 ⊢
+      exact (computeCrossTerm_zero_left shape (R1CSShape.assemble W2.W U2.x) hz1).symm
+    have hAllZero : (Array.replicate shape.numCons VestaFp.zero).all (· == VestaFp.zero) = true :=
+      (array_all_beq_zero_iff _).mpr fun _ _ => by rw [Array.getElem_replicate]; rfl
+    exact ⟨hT, (commitBlindedAffine_all_zero hPed rT (by simpa using hck) hAllZero).symm⟩
+  · simp only [hzero]; exact ⟨computeCrossTermFast_eq shape U1.u _ _, rfl⟩
+
+theorem commitTChecked_eq_ok_iff (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
+    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness VestaFp)
+    (U2 : R1CSInstance) (W2 : R1CSWitness VestaFp) (rT : VestaFp)
+    (res : Array VestaFp × Lurk.Pallas.Affine) :
+    commitTChecked shape ck U1 W1 U2 W2 rT = .ok res ↔
+      shape.isWellFormed = true ∧ shape.numCons ≤ ck.gens.size ∧
+      W1.W.size = shape.numAux ∧ W2.W.size = shape.numAux ∧
+      U1.x.size = shape.numPub ∧ U2.x.size = shape.numPub ∧
+      res = commitT shape ck U1 W1 U2 W2 rT := by
+  unfold commitTChecked commitT
+  cases hwf : shape.isWellFormed
+  · simp [throw, throwThe, MonadExceptOf.throw, except_error_bind]
+  · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
+    by_cases hck : shape.numCons ≤ ck.gens.size
+    · simp only [show ¬ shape.numCons > ck.gens.size by omega, ↓reduceIte, hck, true_and]
+      by_cases hW1 : W1.W.size = shape.numAux
+      · simp only [hW1, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
+        by_cases hW2 : W2.W.size = shape.numAux
+        · simp only [hW2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
+          by_cases hX1 : U1.x.size = shape.numPub
+          · simp only [hX1, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
+            by_cases hX2 : U2.x.size = shape.numPub
+            · simp only [hX2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
+              split_ifs
+              · simp [pure, Except.pure, eq_comm]
+              · have hTsz : (computeCrossTermFast shape U1.u
+                    (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
+                    (R1CSShape.assemble W2.W U2.x)).size ≤ ck.gens.size := by
+                  rw [computeCrossTermFast_eq, computeCrossTerm_size]; exact hck
+                rw [(commitBlindedAffineChecked_eq_ok_iff ..).mpr ⟨hTsz, rfl⟩]
+                simp [bind, Except.bind, pure, Except.pure, eq_comm]
+            · simp [bne_iff_ne.mpr hX2, hX2, throw, throwThe, MonadExceptOf.throw, except_error_bind]
+          · simp [bne_iff_ne.mpr hX1, hX1, throw, throwThe, MonadExceptOf.throw, except_error_bind]
+        · simp [bne_iff_ne.mpr hW2, hW2, throw, throwThe, MonadExceptOf.throw, except_error_bind]
+      · simp [bne_iff_ne.mpr hW1, hW1, throw, throwThe, MonadExceptOf.throw, except_error_bind]
+    · simp [show shape.numCons > ck.gens.size by omega, hck,
+        throw, throwThe, MonadExceptOf.throw, except_error_bind]
+
+theorem isSatRelaxed_eq_true_iff {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
+    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness VestaFp) :
+    isSatRelaxed shape ck inst wit = true ↔
+      shape.minGenerators ≤ ck.gens.size ∧
+      shape.SatRelaxedConstraints wit.W wit.E inst.u inst.x ∧
+      inst.commW = Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW ∧
+      inst.commE = Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE := by
+  have hsat := CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed shape inst wit
+  change isSatRelaxed shape ck inst wit = true ↔ _ at hsat
+  rw [hsat]
+  unfold CommitmentModel.SatRelaxedAt
+  constructor
+  · rintro ⟨hck, _, _, hW, hE, hsat, hcw, hce⟩
+    rw [extract_zero_of_size_eq wit.W hW, extract_zero_of_size_eq wit.E hE] at hsat
+    exact ⟨hck, hsat, hcw, hce⟩
+  · rintro ⟨hck, hsat, hcw, hce⟩
+    have hW := hsat.2.1; have hE := hsat.2.2.1
+    refine ⟨hck, le_refl _, le_refl _, hW, hE, ?_, hcw, hce⟩
+    rw [extract_zero_of_size_eq wit.W hW, extract_zero_of_size_eq wit.E hE]; exact hsat
+
 theorem isSatRelaxed_default {ck : Lurk.Pallas.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
     (hwf : shape.isWellFormed = true) (hck : shape.minGenerators ≤ ck.gens.size) :
     isSatRelaxed shape ck (RelaxedR1CSInstance.default shape.numPub)
-      (RelaxedR1CSWitness.default shape) = true := by
-  rw [isSatRelaxed_eq_true_iff hPed]
-  have hAux : shape.numAux ≤ ck.gens.size := le_trans (Nat.le_max_left _ _) hck
-  have hCons : shape.numCons ≤ ck.gens.size := le_trans (Nat.le_max_right _ _) hck
-  refine ⟨hck, satRelaxedConstraints_default shape hwf, ?_, ?_⟩
-  · exact (commitBlindedAffine_replicate_zero_zero hPed hAux).symm
-  · exact (commitBlindedAffine_replicate_zero_zero hPed hCons).symm
+      (RelaxedR1CSWitness.default shape) = true :=
+  (CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mpr
+    (CommitmentModel.SatRelaxedAt.default hPed shape hwf hck)
 
-/-- Lifting a satisfying standard Pallas R1CS pair via `fromR1CS` satisfies `Pallas.isSatRelaxed`. -/
 theorem isSatRelaxed_fromR1CS {ck : Lurk.Pallas.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
     {inst : R1CSInstance} {wit : R1CSWitness VestaFp}
     (hck : shape.minGenerators ≤ ck.gens.size)
     (hsat : isSat shape ck inst wit = true) :
     isSatRelaxed shape ck (RelaxedR1CSInstance.fromR1CS inst)
-      (RelaxedR1CSWitness.fromR1CS shape wit) = true := by
-  rw [isSat_eq_true_iff] at hsat
-  rw [isSatRelaxed_eq_true_iff hPed]
-  have hCons : shape.numCons ≤ ck.gens.size := le_trans (Nat.le_max_right _ _) hck
-  refine ⟨hck, (satRelaxedConstraints_fromR1CS_iff shape wit.W inst.x).mp hsat.2.1, hsat.2.2, ?_⟩
-  exact (commitBlindedAffine_replicate_zero_zero hPed hCons).symm
+      (RelaxedR1CSWitness.fromR1CS shape wit) = true :=
+  (CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mpr
+    (CommitmentModel.SatRelaxedAt.fromR1CS hPed shape
+      ((CommitmentModel.isSat_iff_satAt (C := instLawfulCommitmentCurvePallas) ..).mp hsat) hck)
 
-/-- **Commitment-homomorphism preservation under `Pallas.RelaxedR1CSInstance.fold` and
-`RelaxedR1CSWitness.fold`**: if `U1`, `u2`, and `commT` are valid blinded Pedersen commitments to
-`W1`, `W2`, and `T`, then `U1.fold u2 commT r` commits to `W1.fold W2 T rT r`. -/
 theorem fold_preserves_commitments {ck : Lurk.Pallas.GeneratorParams}
     (hPed : PedersenHomomorphic ck)
     {U1 : RelaxedR1CSInstance} {W1 : RelaxedR1CSWitness VestaFp}
@@ -3831,28 +3019,9 @@ theorem fold_preserves_commitments {ck : Lurk.Pallas.GeneratorParams}
     let U' := U1.fold u2 commT r
     let W' := W1.fold W2 T rT r
     U'.commW = Lurk.Pallas.commitBlindedAffine ck W'.W W'.rW ∧
-    U'.commE = Lurk.Pallas.commitBlindedAffine ck W'.E W'.rE := by
-  have hW2le : W2.W.size ≤ ck.gens.size := hW ▸ hWle
-  have hTle : T.size ≤ ck.gens.size := hE ▸ hEle
-  have hW'le : (vecAddScaled W1.W W2.W r).size ≤ ck.gens.size := by
-    rw [vecAddScaled_size, ← hW, max_self]; exact hWle
-  have hE'le : (vecAddScaled W1.E T r).size ≤ ck.gens.size := by
-    rw [vecAddScaled_size, ← hE, max_self]; exact hEle
-  have hpW1 : U1.commW.isOnCurve = true := hcW1 ▸ hPed.commitBlindedAffine_isOnCurve W1.W W1.rW hWle
-  have hpW2 : u2.commW.isOnCurve = true := hcW2 ▸ hPed.commitBlindedAffine_isOnCurve W2.W W2.rW hW2le
-  have hpE1 : U1.commE.isOnCurve = true := hcE1 ▸ hPed.commitBlindedAffine_isOnCurve W1.E W1.rE hEle
-  have hpT : commT.isOnCurve = true := hcT ▸ hPed.commitBlindedAffine_isOnCurve T rT hTle
-  obtain ⟨honW', honE', hmathW', hmathE'⟩ :=
-    hPed.foldPair_spec U1.commW u2.commW U1.commE commT r hpW1 hpW2 hpE1 hpT
-  dsimp only [RelaxedR1CSInstance.fold]
-  rw [RelaxedR1CSWitness.fold_eq]
-  refine ⟨?_, ?_⟩
-  · apply toMathlib_injective honW' (hPed.commitBlindedAffine_isOnCurve _ _ hW'le)
-    rw [hmathW', hcW1, hcW2, commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rW W2.rW r hW hWle]
-  · apply toMathlib_injective honE' (hPed.commitBlindedAffine_isOnCurve _ _ hE'le)
-    rw [hmathE', hcE1, hcT, commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rE rT r hE hEle]
+    U'.commE = Lurk.Pallas.commitBlindedAffine ck W'.E W'.rE :=
+  CommitmentModel.fold_preserves_commitments hPed hW hE hWle hEle hcW1 hcE1 hcW2 hcT
 
-/-- Direct folding homomorphism on `commitRelaxedWitness` and `commitWitness`. -/
 theorem fold_commitRelaxedWitness_commitWitness {ck : Lurk.Pallas.GeneratorParams}
     (hPed : PedersenHomomorphic ck)
     (W1 : RelaxedR1CSWitness VestaFp) (u1 : VestaFp) (X1 : Array VestaFp)
@@ -3876,18 +3045,13 @@ theorem fold_commitRelaxedWitness_commitWitness {ck : Lurk.Pallas.GeneratorParam
       have hcE' : cE = Lurk.Pallas.commitBlindedAffine ck (W1.fold W2 T rT r).E (W1.fold W2 T rT r).rE := by
         simpa [hLHS] using hcE
       have hu' : u = u1 + r := by
-        have := congrArg RelaxedR1CSInstance.u hLHS; simpa [RelaxedR1CSInstance.fold, commitRelaxedWitness] using this.symm
+        have := congrArg RelaxedR1CSInstance.u hLHS
+        simpa [RelaxedR1CSInstance.fold, commitRelaxedWitness] using this.symm
       have hx' : x = vecAddScaled X1 X2 r := by
-        have := congrArg RelaxedR1CSInstance.x hLHS; simpa [RelaxedR1CSInstance.fold, commitRelaxedWitness, commitWitness] using this.symm
-      subst hcW'; subst hcE'; subst hu'; subst hx'
-      rfl
+        have := congrArg RelaxedR1CSInstance.x hLHS
+        simpa [RelaxedR1CSInstance.fold, commitRelaxedWitness, commitWitness] using this.symm
+      subst hcW'; subst hcE'; subst hu'; subst hx'; rfl
 
-/-- **Full Pallas folding completeness (constraints + commitments + checked entrypoints)**:
-if `(U1, W1)` satisfies `Pallas.isSatRelaxed` and `(u2, W2)` satisfies `Pallas.isSat`, and
-`(T, commT) = Pallas.commitT shape ck U1 W1 u2 W2 rT`, then for ANY scalar `r : VestaFp`:
-1. `Pallas.commitTChecked` succeeds and agrees with `commitT`,
-2. `RelaxedR1CSInstance.foldChecked` and `RelaxedR1CSWitness.foldChecked` succeed and agree,
-3. `(U1.fold u2 commT r, W1.fold W2 T rT r)` satisfies `Pallas.isSatRelaxed`. -/
 theorem isSatRelaxed_fold {ck : Lurk.Pallas.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
     {U1 : RelaxedR1CSInstance} {W1 : RelaxedR1CSWitness VestaFp}
@@ -3912,34 +3076,21 @@ theorem isSatRelaxed_fold {ck : Lurk.Pallas.GeneratorParams}
   dsimp only
   set T := (commitT shape ck U1 W1 u2 W2 rT).1
   set commT := (commitT shape ck U1 W1 u2 W2 rT).2
-  have hT_eq : T = computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
+  have hT1 : T = computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
       (R1CSShape.assemble W2.W u2.x) := hTspec.1
-  have hcommT_eq : commT = Lurk.Pallas.commitBlindedAffine ck T rT := hTspec.2
-  have hT_sz : T.size = shape.numCons := by rw [hT_eq, computeCrossTerm_size]
-  have hW : W1.W.size = W2.W.size := hW1.trans hW2.symm
-  have hE : W1.E.size = T.size := hE1.trans hT_sz.symm
-  have hX : U1.x.size = u2.x.size := hX1.trans hX2.symm
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · exact (commitTChecked_eq_ok_iff ..).mpr ⟨hwf, hCons, hW1, hW2, hX1, hX2, rfl⟩
-  · exact (RelaxedR1CSInstance.foldChecked_eq_ok_iff ..).mpr ⟨hX, rfl⟩
-  · exact (RelaxedR1CSWitness.foldChecked_eq_ok_iff ..).mpr ⟨hW, hE, rfl⟩
-  · rw [isSatRelaxed_eq_true_iff hPed]
-    have hcomms := fold_preserves_commitments hPed (r := r) hW hE (hW1 ▸ hAux) (hE1 ▸ hCons)
-      hcW1 hcE1 hcW2 hcommT_eq
-    refine ⟨hck, ?_, hcomms.1, hcomms.2⟩
-    rw [RelaxedR1CSWitness.fold_eq]
-    dsimp only [RelaxedR1CSInstance.fold]
-    rw [hT_eq]
-    exact satRelaxedConstraints_fold shape hsat1 hsat2 r
+  have hT2 : commT = Lurk.Pallas.commitBlindedAffine ck T rT := hTspec.2
+  have hT_sz : T.size = shape.numCons := by rw [hT1, computeCrossTerm_size]
+  refine ⟨(commitTChecked_eq_ok_iff ..).mpr ⟨hwf, hCons, hW1, hW2, hX1, hX2, rfl⟩,
+    (RelaxedR1CSInstance.foldChecked_eq_ok_iff ..).mpr ⟨hX1.trans hX2.symm, rfl⟩,
+    (RelaxedR1CSWitness.foldChecked_eq_ok_iff ..).mpr ⟨hW1.trans hW2.symm, hE1.trans hT_sz.symm, rfl⟩,
+    ?_⟩
+  rw [isSatRelaxed_eq_true_iff hPed]
+  have hcomms := fold_preserves_commitments hPed (r := r) (hW1.trans hW2.symm)
+    (hE1.trans hT_sz.symm) (hW1 ▸ hAux) (hE1 ▸ hCons) hcW1 hcE1 hcW2 hT2
+  refine ⟨hck, ?_, hcomms.1, hcomms.2⟩
+  rw [RelaxedR1CSWitness.fold_eq]; dsimp only [RelaxedR1CSInstance.fold]; rw [hT1]
+  exact satRelaxedConstraints_fold shape hsat1 hsat2 r
 
-/-- **Full committed 3-challenge Vandermonde extraction soundness on Pallas**:
-given 3 pairwise distinct challenges `r1, r2, r3 : VestaFp` for which the folded pair
-`(U1.fold u2 commT r_k, W1.fold W2 T rT r_k)` satisfies `Pallas.isSatRelaxed` (with on-curve
-instance commitments and well-sized vectors), extracts:
-1. `Pallas.isSatRelaxed shape ck U1 W1 = true`,
-2. `Pallas.isSat shape ck u2 W2 = true`,
-3. `T = computeCrossTerm shape U1.u (assembleRelaxed W1.W U1.u U1.x) (assemble W2.W u2.x)`,
-4. `commT = Lurk.Pallas.commitBlindedAffine ck T rT`. -/
 theorem extract_of_three_challenges {ck : Lurk.Pallas.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
     {U1 : RelaxedR1CSInstance} {W1 : RelaxedR1CSWitness VestaFp}
@@ -3959,56 +3110,67 @@ theorem extract_of_three_challenges {ck : Lurk.Pallas.GeneratorParams}
     T = computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
           (R1CSShape.assemble W2.W u2.x) ∧
     commT = Lurk.Pallas.commitBlindedAffine ck T rT := by
-  rw [isSatRelaxed_eq_true_iff hPed] at hsat1 hsat2 hsat3
-  obtain ⟨hck, hc1, hcommW1, hcommE1⟩ := hsat1
-  obtain ⟨_, hc2, hcommW2, hcommE2⟩ := hsat2
-  obtain ⟨_, hc3, _, _⟩ := hsat3
-  rw [RelaxedR1CSWitness.fold_eq] at hc1 hc2 hc3 hcommW1 hcommE1 hcommW2 hcommE2
-  dsimp only [RelaxedR1CSInstance.fold] at hc1 hc2 hc3
-  obtain ⟨hSat1, hSat2, hTeq⟩ := Lurk.Nova.extract_of_three_challenges shape
-    hW1 hW2 hE1 hT hX1 hX2 h12 h13 h23 hc1 hc2 hc3
-  have hAux : shape.numAux ≤ ck.gens.size := le_trans (Nat.le_max_left _ _) hck
-  have hCons : shape.numCons ≤ ck.gens.size := le_trans (Nat.le_max_right _ _) hck
-  have hW : W1.W.size = W2.W.size := hW1.trans hW2.symm
-  have hE : W1.E.size = T.size := hE1.trans hT.symm
-  obtain ⟨_, _, hmathW1, hmathE1⟩ := hPed.foldPair_spec U1.commW u2.commW U1.commE commT r1 hpW1 hpW2 hpE1 hpT
-  obtain ⟨_, _, hmathW2, hmathE2⟩ := hPed.foldPair_spec U1.commW u2.commW U1.commE commT r2 hpW1 hpW2 hpE1 hpT
-  have hW_eq1 : toMathlib U1.commW + r1.toNat • toMathlib u2.commW =
-      toMathlib (Lurk.Pallas.commitBlindedAffine ck W1.W W1.rW) +
-        r1.toNat • toMathlib (Lurk.Pallas.commitBlindedAffine ck W2.W W2.rW) := by
-    rw [← hmathW1, ← commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rW W2.rW r1 hW (hW1 ▸ hAux)]
-    exact congrArg toMathlib hcommW1
-  have hW_eq2 : toMathlib U1.commW + r2.toNat • toMathlib u2.commW =
-      toMathlib (Lurk.Pallas.commitBlindedAffine ck W1.W W1.rW) +
-        r2.toNat • toMathlib (Lurk.Pallas.commitBlindedAffine ck W2.W W2.rW) := by
-    rw [← hmathW2, ← commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rW W2.rW r2 hW (hW1 ▸ hAux)]
-    exact congrArg toMathlib hcommW2
-  have hE_eq1 : toMathlib U1.commE + r1.toNat • toMathlib commT =
-      toMathlib (Lurk.Pallas.commitBlindedAffine ck W1.E W1.rE) +
-        r1.toNat • toMathlib (Lurk.Pallas.commitBlindedAffine ck T rT) := by
-    rw [← hmathE1, ← commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rE rT r1 hE (hE1 ▸ hCons)]
-    exact congrArg toMathlib hcommE1
-  have hE_eq2 : toMathlib U1.commE + r2.toNat • toMathlib commT =
-      toMathlib (Lurk.Pallas.commitBlindedAffine ck W1.E W1.rE) +
-        r2.toNat • toMathlib (Lurk.Pallas.commitBlindedAffine ck T rT) := by
-    rw [← hmathE2, ← commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rE rT r2 hE (hE1 ▸ hCons)]
-    exact congrArg toMathlib hcommE2
-  obtain ⟨hmW1, hmW2⟩ := pedersen_extract_two_challenges (F := VestaFp) hPed.order_dvd h12 hW_eq1 hW_eq2
-  obtain ⟨hmE1, hmT⟩ := pedersen_extract_two_challenges (F := VestaFp) hPed.order_dvd h12 hE_eq1 hE_eq2
-  have hcW1 : U1.commW = Lurk.Pallas.commitBlindedAffine ck W1.W W1.rW :=
-    toMathlib_injective hpW1 (hPed.commitBlindedAffine_isOnCurve W1.W W1.rW (hW1 ▸ hAux)) hmW1
-  have hcW2 : u2.commW = Lurk.Pallas.commitBlindedAffine ck W2.W W2.rW :=
-    toMathlib_injective hpW2 (hPed.commitBlindedAffine_isOnCurve W2.W W2.rW (hW2 ▸ hAux)) hmW2
-  have hcE1 : U1.commE = Lurk.Pallas.commitBlindedAffine ck W1.E W1.rE :=
-    toMathlib_injective hpE1 (hPed.commitBlindedAffine_isOnCurve W1.E W1.rE (hE1 ▸ hCons)) hmE1
-  have hcT : commT = Lurk.Pallas.commitBlindedAffine ck T rT :=
-    toMathlib_injective hpT (hPed.commitBlindedAffine_isOnCurve T rT (hT ▸ hCons)) hmT
-  refine ⟨(isSatRelaxed_eq_true_iff hPed ..).mpr ⟨hck, hSat1, hcW1, hcE1⟩,
-    (isSat_eq_true_iff ..).mpr ⟨hAux, hSat2, hcW2⟩, hTeq, hcT⟩
+  obtain ⟨hs1, hs2, hTrows, hcT⟩ := CommitmentModel.extract_std_of_three_challenges_folded hPed
+    shape shape.numAux shape.numCons hpW1 hpE1 hpW2 hpT hW1 hW2 hE1 hT hX1 hX2 h12 h13 h23
+    ((CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mp hsat1)
+    ((CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mp hsat2)
+    ((CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mp hsat3)
+  refine ⟨(CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mpr hs1,
+    (CommitmentModel.isSat_iff_satAt (C := instLawfulCommitmentCurvePallas) ..).mpr hs2, ?_, hcT⟩
+  apply Array.ext
+  · rw [hT, computeCrossTerm_size]
+  · intro i hi1 hi2
+    have hi : i < shape.numCons := hT ▸ hi1
+    have hr := hTrows i hi
+    rw [extract_zero_of_size_eq T hT, extract_zero_of_size_eq W1.W hW1,
+        extract_zero_of_size_eq W2.W hW2, ArrayLemmas.array_getD_eq_getElem T i 0 hi1] at hr
+    rw [hr, computeCrossTerm_getElem shape U1.u _ _ hi2]; rfl
+
+theorem isSat_to_isSatPadded {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
+    (hck : shape.ipaKeySize ≤ ck.gens.size)
+    {inst : R1CSInstance} {wit : R1CSWitness VestaFp}
+    (hsat : isSat shape ck inst wit = true) :
+    isSatPadded shape ck inst
+      { W := wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0, rW := wit.rW } := by
+  have h1 := (CommitmentModel.isSat_iff_satAt (C := instLawfulCommitmentCurvePallas) ..).mp hsat
+  have hW : wit.W.size = shape.numAux := h1.2.2.1
+  simpa [hW] using CommitmentModel.SatAt.lift hPed h1 shape.numAux_le_ipaKeySize hck
+
+theorem isSatRelaxed_to_isSatRelaxedPadded {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
+    (hck : shape.ipaKeySize ≤ ck.gens.size)
+    {inst : RelaxedR1CSInstance} {wit : RelaxedR1CSWitness VestaFp}
+    (hsat : isSatRelaxed shape ck inst wit = true) :
+    isSatRelaxedPadded shape ck inst
+      { W := wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0
+        E := wit.E ++ Array.replicate (shape.ipaKeySize - wit.E.size) 0
+        rW := wit.rW
+        rE := wit.rE } := by
+  have h1 := (CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mp hsat
+  have hW : wit.W.size = shape.numAux := h1.2.2.2.1
+  have hE : wit.E.size = shape.numCons := h1.2.2.2.2.1
+  simpa [hW, hE] using CommitmentModel.SatRelaxedAt.lift hPed h1
+    shape.numAux_le_ipaKeySize shape.numCons_le_ipaKeySize (by rw [max_self]; exact hck)
+
+theorem isSatRelaxedPadded_slack_nonvacuous {ck : Lurk.Pallas.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
+    (hwf : shape.isWellFormed = true) (hPub : shape.numPub = 2)
+    (hSlack : shape.numAux < shape.ipaKeySize)
+    (hck : shape.ipaKeySize ≤ ck.gens.size) :
+    let U_slack : RelaxedR1CSInstance :=
+      { commW := ck.gens[shape.numAux]'(lt_of_lt_of_le hSlack hck)
+        commE := Lurk.Pallas.Affine.inf
+        u := 0
+        x := #[0, 0] }
+    ∃ W_slack : RelaxedR1CSWitness VestaFp,
+      isSatRelaxedPadded shape ck U_slack W_slack :=
+  CommitmentModel.SatRelaxedAt.slack_nonvacuous hPed shape shape.ipaKeySize shape.ipaKeySize
+    hwf hPub hSlack shape.numCons_le_ipaKeySize (by rw [max_self]; exact hck)
 
 end Pallas
 
-/-! ### `Lurk.Nova.Vesta` Commitment Homomorphism, Completeness, and Committed 3-Challenge Extraction -/
+/-! ### `Lurk.Nova.Vesta` `LawfulCommitmentCurve` Instance & Thin Specializations -/
 
 namespace Vesta
 
@@ -4016,8 +3178,7 @@ namespace Vesta
 abbrev VestaCurve := ShortWeierstrassPoint Lurk.Vesta.b
 
 theorem vesta_three_lt_q : 3 < FieldModel.modulus VestaFp := by
-  change 3 < Pasta.q
-  norm_num [Pasta.q]
+  change 3 < Pasta.q; norm_num [Pasta.q]
 
 theorem vesta_b_ne_zero : Lurk.Vesta.b ≠ (0 : VestaFp) := by
   intro h
@@ -4030,8 +3191,7 @@ theorem vesta_b_ne_zero : Lurk.Vesta.b ≠ (0 : VestaFp) := by
 private theorem vestaFp_sqr_eq_mul (x : VestaFp) : x.sqr = x * x :=
   VestaFp.toZMod_injective (by rw [VestaFp.toZMod_sqr, VestaFp.toZMod_mul, sq])
 
-/-- Any `Lurk.Vesta.Affine` point passing `isOnCurve` satisfies the canonical in-circuit
-`onCurve Lurk.Vesta.b` predicate after `toCurvePoint`. -/
+/-- Any `Lurk.Vesta.Affine` point passing `isOnCurve` satisfies `onCurve Lurk.Vesta.b`. -/
 theorem onCurve_toCurvePoint {p : Lurk.Vesta.Affine} (h : p.isOnCurve = true) :
     onCurve Lurk.Vesta.b p.toCurvePoint := by
   unfold Lurk.Vesta.Affine.isOnCurve at h
@@ -4041,89 +3201,45 @@ theorem onCurve_toCurvePoint {p : Lurk.Vesta.Affine} (h : p.isOnCurve = true) :
     have heq : p.y.sqr = p.x.sqr * p.x + Lurk.Vesta.b := beq_iff_eq.mp h
     rw [vestaFp_sqr_eq_mul, vestaFp_sqr_eq_mul] at heq
     exact onCurve_affine_of_eq heq
-  · simp only [↓reduceIte]
-    exact onCurve_inf Lurk.Vesta.b
+  · simp only [↓reduceIte]; exact onCurve_inf Lurk.Vesta.b
 
-/-- Canonical embedding of `Lurk.Vesta.Affine` into Mathlib's `VestaCurve`
-(mapping off-curve points to `0`). -/
+/-- Canonical embedding of `Lurk.Vesta.Affine` into Mathlib's `VestaCurve`. -/
 noncomputable def toMathlib (p : Lurk.Vesta.Affine) : VestaCurve :=
   toWeierstrassOrZero vesta_three_lt_q vesta_b_ne_zero p.toCurvePoint p.isOnCurve
     onCurve_toCurvePoint
+
+/-- `Vesta.toMathlib` agrees with `Lurk.Vesta.Affine.toWeierstrass` on every on-curve point. -/
+theorem toMathlib_eq_toWeierstrass {p : Lurk.Vesta.Affine} (hp : p.isOnCurve = true) :
+    toMathlib p = p.toWeierstrass hp := by
+  unfold toMathlib toWeierstrassOrZero Lurk.Vesta.Affine.toWeierstrass
+  simp only [hp, ↓reduceDIte]
 
 @[simp] theorem isOnCurve_inf : Lurk.Vesta.Affine.inf.isOnCurve = true := by
   simp [Lurk.Vesta.Affine.isOnCurve, Lurk.Vesta.Affine.inf]
 
 @[simp] theorem toMathlib_inf : toMathlib Lurk.Vesta.Affine.inf = 0 := by
-  unfold toMathlib
-  rw [toWeierstrassOrZero_of_true _ _ _ _ isOnCurve_inf]
-  simp [Lurk.Vesta.Affine.toCurvePoint, Lurk.Vesta.Affine.inf]
+  rw [toMathlib_eq_toWeierstrass isOnCurve_inf, Lurk.Vesta.Affine.toWeierstrass_inf]
 
 /-- `toMathlib` is injective on canonical on-curve `Lurk.Vesta.Affine` points. -/
 theorem toMathlib_injective {p q : Lurk.Vesta.Affine}
     (hp : p.isOnCurve = true) (hq : q.isOnCurve = true)
     (h : toMathlib p = toMathlib q) : p = q := by
-  unfold toMathlib at h
-  rw [toWeierstrassOrZero_of_true _ _ _ _ hp, toWeierstrassOrZero_of_true _ _ _ _ hq] at h
-  have hcp := toWeierstrassPoint_injective vesta_three_lt_q vesta_b_ne_zero
-    (onCurve_toCurvePoint hp) (onCurve_toCurvePoint hq) h
-  cases p with | mk px py pinf =>
-  cases q with | mk qx qy qinf =>
-  unfold Lurk.Vesta.Affine.isOnCurve at hp hq
-  unfold Lurk.Vesta.Affine.toCurvePoint at hcp
-  cases pinf <;> cases qinf
-  · simp only [Bool.false_eq_true, ↓reduceIte] at hcp
-    cases hcp
-    rfl
-  · simp only [Bool.false_eq_true, ↓reduceIte, CurvePoint.inf] at hcp
-    have h01 : (0 : VestaFp) = 1 := congrArg CurvePoint.isInf hcp
-    exact absurd h01 fieldModel_zero_ne_one
-  · simp only [Bool.false_eq_true, ↓reduceIte, CurvePoint.inf] at hcp
-    have h10 : (1 : VestaFp) = 0 := congrArg CurvePoint.isInf hcp
-    exact absurd h10.symm fieldModel_zero_ne_one
-  · simp only [↓reduceIte, Bool.and_eq_true, beq_iff_eq] at hp hq
-    rcases hp with ⟨rfl, rfl⟩
-    rcases hq with ⟨rfl, rfl⟩
-    rfl
+  rw [toMathlib_eq_toWeierstrass hp, toMathlib_eq_toWeierstrass hq] at h
+  exact Lurk.Vesta.Affine.toWeierstrass_injective hp hq h
 
-/-- Abstract soundness interface for native Vesta curve operations used by Relaxed R1CS folding
-and zero-vector commitment fast paths (discharged by `LurkProofs.Curve.Pasta`). -/
-structure CurveHomomorphic : Prop where
-  /-- Vesta has prime group order `Pasta.p` (`PallasFp`'s modulus). -/
-  order_dvd : ∀ P : VestaCurve, Pasta.p • P = 0
-  /-- `Affine.scalarMul` followed by `toAffine` stays on curve. -/
-  scalarMul_isOnCurve : ∀ (P : Lurk.Vesta.Affine) (r : PallasFp),
-    P.isOnCurve = true → (P.scalarMul r).toAffine.isOnCurve = true
-  /-- `Affine.scalarMul` followed by `toAffine` computes `r.toNat • toMathlib P`. -/
-  scalarMul_toMathlib : ∀ (P : Lurk.Vesta.Affine) (r : PallasFp),
-    P.isOnCurve = true → toMathlib (P.scalarMul r).toAffine = r.toNat • toMathlib P
-  /-- `batchToAffine` on a 2-element Jacobian folding pair computes affine `P_k + r • Q_k`. -/
-  foldPair_spec : ∀ (P1 Q1 P2 Q2 : Lurk.Vesta.Affine) (r : PallasFp),
-    P1.isOnCurve = true → Q1.isOnCurve = true → P2.isOnCurve = true → Q2.isOnCurve = true →
-    let j1 := if r == PallasFp.zero then P1.toJacobian else P1.toJacobian.add (Q1.scalarMul r)
-    let j2 := if r == PallasFp.zero then P2.toJacobian else P2.toJacobian.add (Q2.scalarMul r)
-    let aff := Lurk.Vesta.batchToAffine #[j1, j2]
-    (aff.getD 0 Lurk.Vesta.Affine.inf).isOnCurve = true ∧
-    (aff.getD 1 Lurk.Vesta.Affine.inf).isOnCurve = true ∧
-    toMathlib (aff.getD 0 Lurk.Vesta.Affine.inf) = toMathlib P1 + r.toNat • toMathlib Q1 ∧
-    toMathlib (aff.getD 1 Lurk.Vesta.Affine.inf) = toMathlib P2 + r.toNat • toMathlib Q2
+/-- `Lurk.Vesta.Affine.scalarMul` followed by `toAffine` stays on curve. -/
+theorem scalarMul_toAffine_isOnCurve (P : Lurk.Vesta.Affine) (r : PallasFp)
+    (hP : P.isOnCurve = true) : (P.scalarMul r).toAffine.isOnCurve = true :=
+  Lurk.Vesta.Jacobian.isOnCurve_toAffine (Lurk.Vesta.Affine.isOnCurve_scalarMul hP r)
 
-/-- Abstract Pedersen commitment homomorphism hypothesis for a Vesta commitment key `ck`
-(matching `toMathlib (commitBlindedAffine ck v r) = ∑ i, v[i] • G_i + r • H`). -/
-structure PedersenHomomorphic (ck : Lurk.Vesta.GeneratorParams) : Prop extends CurveHomomorphic where
-  /-- Every message generator `G_i` lies on Vesta. -/
-  gens_onCurve : ∀ i (hi : i < ck.gens.size), ck.gens[i].isOnCurve = true
-  /-- Blinding generator `H` lies on Vesta. -/
-  h_onCurve : ck.h.isOnCurve = true
-  /-- Blinded Pedersen commitments lie on Vesta whenever `v.size ≤ ck.gens.size`. -/
-  commitBlindedAffine_isOnCurve : ∀ (v : Array PallasFp) (r : PallasFp),
-    v.size ≤ ck.gens.size → (Lurk.Vesta.commitBlindedAffine ck v r).isOnCurve = true
-  /-- Homomorphic expansion of `commitBlindedAffine ck v r` in `VestaCurve`. -/
-  commitBlindedAffine_toMathlib : ∀ (v : Array PallasFp) (r : PallasFp),
-    v.size ≤ ck.gens.size →
-    toMathlib (Lurk.Vesta.commitBlindedAffine ck v r) =
-      (∑ i ∈ Finset.range v.size,
-        (v.getD i 0).toNat • toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf)) +
-      r.toNat • toMathlib ck.h
+/-- `Lurk.Vesta.Affine.scalarMul` followed by `toAffine` computes `r.toNat • toMathlib P`. -/
+theorem scalarMul_toAffine_toMathlib (P : Lurk.Vesta.Affine) (r : PallasFp)
+    (hP : P.isOnCurve = true) :
+    toMathlib (P.scalarMul r).toAffine = r.toNat • toMathlib P := by
+  have hjac := Lurk.Vesta.Affine.isOnCurve_scalarMul hP r
+  rw [toMathlib_eq_toWeierstrass (Lurk.Vesta.Jacobian.isOnCurve_toAffine hjac),
+      toMathlib_eq_toWeierstrass hP, Lurk.Vesta.Jacobian.toWeierstrass_toAffine _ hjac]
+  exact Lurk.Vesta.Affine.toWeierstrass_scalarMul hP r
 
 /-- Checked Vesta blinded Pedersen commitment succeeds iff `v.size ≤ ck.gens.size`, returning
 `commitBlindedAffine ck v r`. -/
@@ -4141,8 +3257,7 @@ theorem commitBlindedAffineChecked_eq_ok_iff (ck : Lurk.Vesta.GeneratorParams)
     · have hpackb : (ck.packedBases.size == ck.gens.size * 64) = true := beq_iff_eq.mpr hpack
       simp only [hpackb, ↓reduceIte]
       unfold Lurk.Vesta.msmPrepackedChecked
-      have hmod : (ck.packedBases.size % 64 != 0) = false := by
-        rw [hpack, Nat.mul_mod_left]; rfl
+      have hmod : (ck.packedBases.size % 64 != 0) = false := by rw [hpack, Nat.mul_mod_left]; rfl
       have hdiv : ¬ v.size > ck.packedBases.size / 64 := by
         rw [hpack, Nat.mul_div_cancel _ (by omega)]; omega
       simp only [hmod, Bool.false_eq_true, ↓reduceIte, hdiv, pure, Except.pure, bind, Except.bind,
@@ -4157,225 +3272,41 @@ theorem commitBlindedAffineChecked_eq_ok_iff (ck : Lurk.Vesta.GeneratorParams)
     simp only [hgt, ↓reduceIte, hle, false_and, throw, throwThe, MonadExceptOf.throw, bind,
       Except.bind, reduceCtorEq]
 
-/-- `Vesta.commitWitnessChecked` succeeds iff `w.W.size ≤ ck.gens.size`, returning
-`Vesta.commitWitness ck w x`. -/
-theorem commitWitnessChecked_eq_ok_iff (ck : Lurk.Vesta.GeneratorParams)
-    (w : R1CSWitness PallasFp) (x : Array PallasFp) (inst : R1CSInstance) :
-    commitWitnessChecked ck w x = .ok inst ↔
-      w.W.size ≤ ck.gens.size ∧ inst = commitWitness ck w x := by
-  unfold commitWitnessChecked commitWitness
-  cases h : Lurk.Vesta.commitBlindedAffineChecked ck w.W w.rW with
-  | error e =>
-      have hnot : ¬ w.W.size ≤ ck.gens.size := by
-        intro hle
-        have hok := (commitBlindedAffineChecked_eq_ok_iff ck w.W w.rW
-          (Lurk.Vesta.commitBlindedAffine ck w.W w.rW)).mpr ⟨hle, rfl⟩
-        rw [h] at hok; cases hok
-      simp [bind, Except.bind, hnot]
-  | ok c =>
-      have ⟨hle, hc⟩ := (commitBlindedAffineChecked_eq_ok_iff ck w.W w.rW c).mp h
-      subst hc
-      simp [bind, Except.bind, pure, Except.pure, hle, eq_comm]
+theorem commitChecked_eq_commit_of_le (ck : Lurk.Vesta.GeneratorParams)
+    (vals : Array PallasFp) (hlen : vals.size ≤ ck.gens.size) :
+    Lurk.Vesta.commitChecked ck vals = .ok (Lurk.Vesta.commit ck vals) := by
+  unfold Lurk.Vesta.commitChecked Lurk.Vesta.commit
+  have hgt : ¬ vals.size > ck.gens.size := by omega
+  simp only [hgt, ↓reduceIte]
+  by_cases hpack : ck.packedBases.size = ck.gens.size * 64
+  · simp only [beq_iff_eq.mpr hpack, ↓reduceIte]
+    unfold Lurk.Vesta.msmPrepackedChecked
+    have hmod : (ck.packedBases.size % 64 != 0) = false := by rw [hpack, Nat.mul_mod_left]; rfl
+    have hdiv : ¬ vals.size > ck.packedBases.size / 64 := by
+      rw [hpack, Nat.mul_div_cancel _ (by omega)]; omega
+    simp [hmod, hdiv]; rfl
+  · simp only [beq_false_of_ne hpack, Bool.false_eq_true, ↓reduceIte]
+    unfold Lurk.Vesta.msmChecked
+    simp [hgt]; rfl
 
-/-- `Vesta.commitRelaxedWitnessChecked` succeeds iff `w.W.size ≤ ck.gens.size` and
-`w.E.size ≤ ck.gens.size`, returning `Vesta.commitRelaxedWitness ck w u x`. -/
-theorem commitRelaxedWitnessChecked_eq_ok_iff (ck : Lurk.Vesta.GeneratorParams)
-    (w : RelaxedR1CSWitness PallasFp) (u : PallasFp) (x : Array PallasFp)
-    (inst : RelaxedR1CSInstance) :
-    commitRelaxedWitnessChecked ck w u x = .ok inst ↔
-      w.W.size ≤ ck.gens.size ∧ w.E.size ≤ ck.gens.size ∧
-      inst = commitRelaxedWitness ck w u x := by
-  unfold commitRelaxedWitnessChecked commitRelaxedWitness
-  cases hW : Lurk.Vesta.commitBlindedAffineChecked ck w.W w.rW with
-  | error e =>
-      have hnot : ¬ w.W.size ≤ ck.gens.size := by
-        intro hle
-        have hok := (commitBlindedAffineChecked_eq_ok_iff ck w.W w.rW
-          (Lurk.Vesta.commitBlindedAffine ck w.W w.rW)).mpr ⟨hle, rfl⟩
-        rw [hW] at hok; cases hok
-      simp [bind, Except.bind, hnot]
-  | ok cW =>
-      have ⟨hleW, hcW⟩ := (commitBlindedAffineChecked_eq_ok_iff ck w.W w.rW cW).mp hW
-      subst hcW
-      cases hE : Lurk.Vesta.commitBlindedAffineChecked ck w.E w.rE with
-      | error e =>
-          have hnot : ¬ w.E.size ≤ ck.gens.size := by
-            intro hle
-            have hok := (commitBlindedAffineChecked_eq_ok_iff ck w.E w.rE
-              (Lurk.Vesta.commitBlindedAffine ck w.E w.rE)).mpr ⟨hle, rfl⟩
-            rw [hE] at hok; cases hok
-          simp [bind, Except.bind, hleW, hnot]
-      | ok cE =>
-          have ⟨hleE, hcE⟩ := (commitBlindedAffineChecked_eq_ok_iff ck w.E w.rE cE).mp hE
-          subst hcE
-          simp [bind, Except.bind, pure, Except.pure, hleW, hleE, eq_comm]
-
-/-- `Vesta.RelaxedR1CSInstance.foldChecked` succeeds iff `U1.x.size = u2.x.size`, returning
-`U1.fold u2 commT r`. -/
-theorem RelaxedR1CSInstance.foldChecked_eq_ok_iff (U1 : RelaxedR1CSInstance)
-    (u2 : R1CSInstance) (commT : Lurk.Vesta.Affine) (r : PallasFp)
-    (res : RelaxedR1CSInstance) :
-    U1.foldChecked u2 commT r = .ok res ↔
-      U1.x.size = u2.x.size ∧ res = U1.fold u2 commT r := by
-  unfold RelaxedR1CSInstance.foldChecked
-  by_cases h : U1.x.size = u2.x.size
-  · simp [h, pure, Except.pure, eq_comm]
-  · simp [bne_iff_ne.mpr h, h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-
-/-- Commitment to an all-zero vector collapses to `(ck.h.scalarMul r).toAffine` (justifying the
-zero-`U1` fast path in `commitT` and the zero-`E` fast path in `isSatRelaxed`). -/
-theorem commitBlindedAffine_all_zero {ck : Lurk.Vesta.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) {v : Array PallasFp} (r : PallasFp)
-    (hle : v.size ≤ ck.gens.size) (hz : v.all (· == PallasFp.zero) = true) :
-    Lurk.Vesta.commitBlindedAffine ck v r = (ck.h.scalarMul r).toAffine := by
-  have hall : ∀ i (hi : i < v.size), v[i] = 0 :=
-    (array_all_beq_zero_iff v).mp hz
-  apply toMathlib_injective
-    (hPed.commitBlindedAffine_isOnCurve v r hle)
-    (hPed.scalarMul_isOnCurve ck.h r hPed.h_onCurve)
-  rw [hPed.commitBlindedAffine_toMathlib v r hle,
-    hPed.scalarMul_toMathlib ck.h r hPed.h_onCurve]
-  have hsum : (∑ i ∈ Finset.range v.size,
-      (v.getD i 0).toNat • toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf)) = 0 := by
-    refine Finset.sum_eq_zero fun i hi => ?_
-    have hi' : i < v.size := Finset.mem_range.mp hi
-    rw [getD_of_lt v 0 hi', hall i hi']
-    have hz0 : (0 : PallasFp).toNat = 0 := FieldModel.toNat_zero (F := PallasFp)
-    rw [hz0, zero_nsmul]
-  rw [hsum, zero_add]
-
-/-- Commitment to an all-zero vector with zero blinding equals `Lurk.Vesta.Affine.inf`. -/
-theorem commitBlindedAffine_replicate_zero_zero {ck : Lurk.Vesta.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) {n : Nat} (hle : n ≤ ck.gens.size) :
-    Lurk.Vesta.commitBlindedAffine ck (Array.replicate n PallasFp.zero) PallasFp.zero =
-      Lurk.Vesta.Affine.inf := by
-  have hsz : (Array.replicate n PallasFp.zero).size ≤ ck.gens.size := by simpa using hle
-  have hz0 : (0 : PallasFp).toNat = 0 := FieldModel.toNat_zero (F := PallasFp)
-  apply toMathlib_injective (hPed.commitBlindedAffine_isOnCurve _ _ hsz) isOnCurve_inf
-  rw [hPed.commitBlindedAffine_toMathlib _ _ hsz, toMathlib_inf]
-  have hsum : (∑ i ∈ Finset.range (Array.replicate n PallasFp.zero).size,
-      ((Array.replicate n PallasFp.zero).getD i 0).toNat •
-        toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf)) = 0 := by
-    refine Finset.sum_eq_zero fun i hi => ?_
-    have hi' : i < (Array.replicate n PallasFp.zero).size := Finset.mem_range.mp hi
-    rw [getD_of_lt _ 0 hi', Array.getElem_replicate]
-    change (0 : PallasFp).toNat • _ = 0
-    rw [hz0, zero_nsmul]
-  rw [hsum, zero_add]
-  change (0 : PallasFp).toNat • _ = 0
-  rw [hz0, zero_nsmul]
-
-/-- Homomorphic linearity of `commitBlindedAffine` under `vecAddScaled` in `VestaCurve`. -/
-theorem commitBlindedAffine_vecAddScaled_toMathlib {ck : Lurk.Vesta.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) {a b : Array PallasFp} (rA rB r : PallasFp)
-    (hab : a.size = b.size) (hle : a.size ≤ ck.gens.size) :
-    toMathlib (Lurk.Vesta.commitBlindedAffine ck (vecAddScaled a b r) (rA + r * rB)) =
-      toMathlib (Lurk.Vesta.commitBlindedAffine ck a rA) +
-        r.toNat • toMathlib (Lurk.Vesta.commitBlindedAffine ck b rB) := by
-  have hle' : (vecAddScaled a b r).size ≤ ck.gens.size := by
-    rw [vecAddScaled_size, ← hab, max_self]; exact hle
-  have hleB : b.size ≤ ck.gens.size := hab ▸ hle
-  rw [hPed.commitBlindedAffine_toMathlib _ _ hle',
-    hPed.commitBlindedAffine_toMathlib _ _ hle,
-    hPed.commitBlindedAffine_toMathlib _ _ hleB]
-  have hord : ∀ P : VestaCurve, FieldModel.modulus PallasFp • P = 0 := hPed.order_dvd
-  exact pedersen_sum_vecAddScaled (F := PallasFp) (G := VestaCurve)
-    (fun i => toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf))
-    (toMathlib ck.h)
-    (fun i => hord _)
-    (hord _)
-    hab rA rB r
-
-/-- Exact specification of `Vesta.commitT` (including its zero-`U1` fast path):
-for well-sized inputs and `shape.numCons ≤ ck.gens.size`, `commitT` always returns
-`T = computeCrossTerm shape U1.u z1 z2` and `commT = commitBlindedAffine ck T rT`. -/
-theorem commitT_eq_spec {ck : Lurk.Vesta.GeneratorParams} (hPed : PedersenHomomorphic ck)
-    (shape : R1CSShape PallasFp)
-    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness PallasFp)
-    (U2 : R1CSInstance) (W2 : R1CSWitness PallasFp) (rT : PallasFp)
-    (hck : shape.numCons ≤ ck.gens.size) :
-    let res := commitT shape ck U1 W1 U2 W2 rT
-    let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
-    let z2 := R1CSShape.assemble W2.W U2.x
-    res.1 = computeCrossTerm shape U1.u z1 z2 ∧
-    res.2 = Lurk.Vesta.commitBlindedAffine ck res.1 rT := by
-  unfold commitT
-  by_cases hzero : (U1.u == PallasFp.zero && U1.x.all (· == PallasFp.zero) &&
-      W1.W.all (· == PallasFp.zero)) = true
-  · simp only [hzero, ↓reduceIte]
-    simp only [Bool.and_eq_true, beq_iff_eq] at hzero
-    obtain ⟨⟨hu, hX⟩, hW⟩ := hzero
-    have hu0 : U1.u = 0 := hu
-    have hz1 : ∀ j (hj : j < (R1CSShape.assembleRelaxed W1.W U1.u U1.x).size),
-        (R1CSShape.assembleRelaxed W1.W U1.u U1.x)[j] = 0 :=
-      assembleRelaxed_all_zero_of hu0
-        ((array_all_beq_zero_iff U1.x).mp hX)
-        ((array_all_beq_zero_iff W1.W).mp hW)
-    have hT : Array.replicate shape.numCons PallasFp.zero =
-        computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
-          (R1CSShape.assemble W2.W U2.x) := by
-      rw [hu0] at hz1 ⊢
-      exact (computeCrossTerm_zero_left shape (R1CSShape.assemble W2.W U2.x) hz1).symm
-    have hAllZero : (Array.replicate shape.numCons PallasFp.zero).all (· == PallasFp.zero) = true :=
-      (array_all_beq_zero_iff _).mpr fun _ _ => by rw [Array.getElem_replicate]; rfl
-    have hComm := (commitBlindedAffine_all_zero hPed rT (by simpa using hck) hAllZero).symm
-    exact ⟨hT, hComm⟩
-  · simp only [hzero]
-    exact ⟨computeCrossTermFast_eq shape U1.u _ _, rfl⟩
-
-/-- `Vesta.commitTChecked` succeeds iff all shape/key/length checks pass, agreeing with `commitT`. -/
-theorem commitTChecked_eq_ok_iff (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
-    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness PallasFp)
-    (U2 : R1CSInstance) (W2 : R1CSWitness PallasFp) (rT : PallasFp)
-    (res : Array PallasFp × Lurk.Vesta.Affine) :
-    commitTChecked shape ck U1 W1 U2 W2 rT = .ok res ↔
-      shape.isWellFormed = true ∧ shape.numCons ≤ ck.gens.size ∧
-      W1.W.size = shape.numAux ∧ W2.W.size = shape.numAux ∧
-      U1.x.size = shape.numPub ∧ U2.x.size = shape.numPub ∧
-      res = commitT shape ck U1 W1 U2 W2 rT := by
-  unfold commitTChecked commitT
-  cases hwf : shape.isWellFormed
-  · simp only [Bool.not_false, ↓reduceIte, Bool.false_eq_true, false_and,
-      throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-  · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
-    by_cases hck : shape.numCons ≤ ck.gens.size
-    · have hckf : ¬ shape.numCons > ck.gens.size := by omega
-      simp only [hckf, ↓reduceIte, hck, true_and]
-      by_cases hW1 : W1.W.size = shape.numAux
-      · simp only [hW1, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
-        by_cases hW2 : W2.W.size = shape.numAux
-        · simp only [hW2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
-          by_cases hX1 : U1.x.size = shape.numPub
-          · simp only [hX1, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
-            by_cases hX2 : U2.x.size = shape.numPub
-            · simp only [hX2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
-              split_ifs
-              · simp only [pure, Except.pure, Except.ok.injEq]
-                exact eq_comm
-              · have hTsz : (computeCrossTermFast shape U1.u
-                    (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
-                    (R1CSShape.assemble W2.W U2.x)).size ≤ ck.gens.size := by
-                  rw [computeCrossTermFast_eq, computeCrossTerm_size]; exact hck
-                have hok := (commitBlindedAffineChecked_eq_ok_iff ck
-                  (computeCrossTermFast shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
-                    (R1CSShape.assemble W2.W U2.x)) rT
-                  (Lurk.Vesta.commitBlindedAffine ck
-                    (computeCrossTermFast shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
-                      (R1CSShape.assemble W2.W U2.x)) rT)).mpr ⟨hTsz, rfl⟩
-                rw [hok]
-                simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq]
-                exact eq_comm
-            · simp only [bne_iff_ne.mpr hX2, ↓reduceIte, hX2, false_and,
-                throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-          · simp only [bne_iff_ne.mpr hX1, ↓reduceIte, hX1, false_and,
-              throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-        · simp only [bne_iff_ne.mpr hW2, ↓reduceIte, hW2, false_and,
-            throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-      · simp only [bne_iff_ne.mpr hW1, ↓reduceIte, hW1, false_and,
-          throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
-    · have hckt : shape.numCons > ck.gens.size := by omega
-      simp only [hckt, ↓reduceIte, hck, false_and,
-        throw, throwThe, MonadExceptOf.throw, except_error_bind, reduceCtorEq]
+theorem commitBlindedAffine_zero_eq (ck : Lurk.Vesta.GeneratorParams)
+    (vals : Array PallasFp) (hh : ck.h.isOnCurve = true) :
+    Lurk.Vesta.commitBlindedAffine ck vals 0 = (Lurk.Vesta.commit ck vals).toAffine := by
+  have hinf : (ck.h.scalarMul 0).isInf = true := by
+    have hjon := Lurk.Vesta.Affine.isOnCurve_scalarMul hh 0
+    have haon := Lurk.Vesta.Jacobian.isOnCurve_toAffine hjon
+    have haff : (ck.h.scalarMul 0).toAffine = Lurk.Vesta.Affine.inf := by
+      apply toMathlib_injective haon isOnCurve_inf
+      rw [scalarMul_toAffine_toMathlib ck.h 0 hh, toMathlib_inf]
+      have hz : (0 : PallasFp).toNat = 0 := FieldModel.toNat_zero (F := PallasFp)
+      rw [hz, zero_smul]
+    have hi : (ck.h.scalarMul 0).toAffine.isInf = true := by rw [haff]; rfl
+    unfold Lurk.Vesta.Jacobian.toAffine at hi
+    by_cases h : (ck.h.scalarMul 0).isInf = true
+    · exact h
+    · simp [h] at hi
+  unfold Lurk.Vesta.commitBlindedAffine Lurk.Vesta.commitBlinded Lurk.Vesta.Jacobian.add
+  simp [hinf]
 
 /-- Full algebraic + commitment specification of `Vesta.isSat`. -/
 theorem isSat_eq_true_iff (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
@@ -4392,56 +3323,37 @@ theorem isSat_eq_true_iff (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.Generato
         isSatConstraintsFast shape wit.W inst.x := rfl
     rw [hget, isSatConstraintsFast_eq]
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpre ⊢
-    rw [isSatConstraints_eq_true_iff]
-    tauto
+    rw [isSatConstraints_eq_true_iff]; tauto
   · have hpref : (!(shape.numAux ≤ ck.gens.size && shape.isWellFormed &&
         wit.W.size == shape.numAux && inst.x.size == shape.numPub)) = true := by
       cases h : (shape.numAux ≤ ck.gens.size && shape.isWellFormed &&
         wit.W.size == shape.numAux && inst.x.size == shape.numPub) <;> simp_all
     rw [ite_eq_left_of_eq_true _ _ (eq_true hpref)]
     simp only [Bool.false_eq_true, false_iff]
-    rintro ⟨hck, ⟨hwf, hW, hX, _⟩, _⟩
-    apply hpre
-    simp [hck, hwf, hW, hX]
+    rintro ⟨hck, ⟨hwf, hW, hX, _⟩, _⟩; apply hpre; simp [hck, hwf, hW, hX]
 
-/-- Full algebraic + commitment specification of `Vesta.isSatRelaxed` (including its zero-`E`
-fast path under `PedersenHomomorphic ck`). -/
-theorem isSatRelaxed_eq_true_iff {ck : Lurk.Vesta.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
-    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness PallasFp) :
+theorem isSatRelaxed_eq_true_iff_raw (shape : R1CSShape PallasFp)
+    (ck : Lurk.Vesta.GeneratorParams) (inst : RelaxedR1CSInstance)
+    (wit : RelaxedR1CSWitness PallasFp) :
     isSatRelaxed shape ck inst wit = true ↔
       shape.minGenerators ≤ ck.gens.size ∧
       shape.SatRelaxedConstraints wit.W wit.E inst.u inst.x ∧
       inst.commW = Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW ∧
-      inst.commE = Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE := by
+      inst.commE =
+        (if wit.E.all (· == 0) then (ck.h.scalarMul wit.rE).toAffine
+         else Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE) := by
   unfold isSatRelaxed
   by_cases hpre : (shape.minGenerators ≤ ck.gens.size && shape.isWellFormed &&
       wit.W.size == shape.numAux && wit.E.size == shape.numCons &&
       inst.x.size == shape.numPub) = true
   · simp only [hpre, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    have hpre' : shape.minGenerators ≤ ck.gens.size ∧ shape.isWellFormed = true ∧
-        wit.W.size = shape.numAux ∧ wit.E.size = shape.numCons ∧ inst.x.size = shape.numPub := by
-      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpre
-      tauto
-    have hE_le : wit.E.size ≤ ck.gens.size := by
-      have hm : shape.numCons ≤ shape.minGenerators := Nat.le_max_right _ _
-      omega
-    have hcommE :
-        (if wit.E.all (· == PallasFp.zero) = true then (ck.h.scalarMul wit.rE).toAffine
-         else Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE) =
-        Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE := by
-      by_cases hz : wit.E.all (· == PallasFp.zero) = true
-      · rw [ite_eq_left_of_eq_true _ _ (eq_true hz)]
-        exact (commitBlindedAffine_all_zero hPed wit.rE hE_le hz).symm
-      · rw [ite_eq_right_of_eq_false _ _ (eq_false hz)]
     have hget1 : (Task.spawn fun _ => isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x).get =
         isSatRelaxedConstraintsFast shape wit.W wit.E inst.u inst.x := rfl
     have hget2 : (Task.spawn fun _ => inst.commW == Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW).get =
         (inst.commW == Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW) := rfl
-    rw [hget1, hget2, hcommE, isSatRelaxedConstraintsFast_eq]
-    simp only [Bool.and_eq_true, beq_iff_eq]
-    rw [isSatRelaxedConstraints_eq_true_iff]
-    tauto
+    rw [hget1, hget2, isSatRelaxedConstraintsFast_eq]
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpre ⊢
+    rw [isSatRelaxedConstraints_eq_true_iff]; tauto
   · have hpref : (!(shape.minGenerators ≤ ck.gens.size && shape.isWellFormed &&
         wit.W.size == shape.numAux && wit.E.size == shape.numCons &&
         inst.x.size == shape.numPub)) = true := by
@@ -4450,40 +3362,307 @@ theorem isSatRelaxed_eq_true_iff {ck : Lurk.Vesta.GeneratorParams}
         inst.x.size == shape.numPub) <;> simp_all
     rw [ite_eq_left_of_eq_true _ _ (eq_true hpref)]
     simp only [Bool.false_eq_true, false_iff]
-    rintro ⟨hck, ⟨hwf, hW, hE, hX, _⟩, _, _⟩
-    apply hpre
-    simp [hck, hwf, hW, hE, hX]
+    rintro ⟨hck, ⟨hwf, hW, hE, hX, _⟩, _, _⟩; apply hpre; simp [hck, hwf, hW, hE, hX]
 
-/-- `Vesta.RelaxedR1CSInstance.default` and `RelaxedR1CSWitness.default` satisfy `Vesta.isSatRelaxed`. -/
+/-- Unconditional `LawfulCommitmentCurve` instance for Vesta (`PallasFp`, `VestaCurve`). -/
+noncomputable instance instLawfulCommitmentCurveVesta :
+    LawfulCommitmentCurve PallasFp Lurk.Vesta.Affine Lurk.Vesta.Jacobian
+      Lurk.Vesta.GeneratorParams R1CSInstance RelaxedR1CSInstance VestaCurve where
+  side := "Vesta"
+  ipaOps := Vesta.IPA.ops
+  rnifsOps := Vesta.relaxedNIFSOps
+  spartanOps := Vesta.RelaxedR1CSSNARK.ops
+  spartanOps_ipaOps := rfl
+  rnifsOps_affineInf := rfl
+  rnifsOps_affineIsOnCurve := rfl
+  rnifsOps_affineToJac := rfl
+  rnifsOps_affineScalarMul := rfl
+  rnifsOps_jacAdd := rfl
+  rnifsOps_jacToAffine := rfl
+  rnifsOps_batchToAffine := rfl
+  rnifsOps_absorbScalar := rfl
+  rnifsOps_absorbScalarArray := rfl
+  rnifsOps_absorbPoint := rfl
+  rnifsOps_squeezeNonZero := rfl
+  spartanOps_instCommW := rfl
+  spartanOps_instCommE := rfl
+  spartanOps_instU := rfl
+  spartanOps_instX := rfl
+  spartanOps_ckGensSize := rfl
+  ckGens := fun ck => ck.gens
+  ckGens_size := fun _ => rfl
+  ckH := fun ck => ck.h
+  rnifsOps_ckH := rfl
+  commit := Lurk.Vesta.commit
+  commitChecked := Lurk.Vesta.commitChecked
+  commitBlindedAffine := Lurk.Vesta.commitBlindedAffine
+  commitBlindedAffineChecked_iff := commitBlindedAffineChecked_eq_ok_iff
+  commitChecked_eq_commit := commitChecked_eq_commit_of_le
+  commitBlindedAffine_zero_eq := commitBlindedAffine_zero_eq
+  stdCommW := R1CSInstance.commW
+  stdX := R1CSInstance.x
+  mkStdInst := R1CSInstance.mk
+  stdInst_ext := fun {a b} h1 h2 => by cases a; cases b; cases h1; cases h2; rfl
+  stdCommW_mk := fun _ _ => rfl
+  stdX_mk := fun _ _ => rfl
+  relInst_ext := fun {a b} h1 h2 h3 h4 => by cases a; cases b; cases h1; cases h2; cases h3; cases h4; rfl
+  relCommW_mk := fun _ _ _ _ => rfl
+  relCommE_mk := fun _ _ _ _ => rfl
+  relU_mk := fun _ _ _ _ => rfl
+  relX_mk := fun _ _ _ _ => rfl
+  defaultInst_eq := fun _ => rfl
+  relFromR1CS := RelaxedR1CSInstance.fromR1CS
+  relFromR1CS_eq := fun _ => rfl
+  relFold := RelaxedR1CSInstance.fold
+  relFold_eq := fun _ _ _ _ => rfl
+  isSat := isSat
+  isSat_iff_constraints := isSat_eq_true_iff
+  isSatRelaxed := isSatRelaxed
+  isSatRelaxed_iff_raw := isSatRelaxed_eq_true_iff_raw
+  isOnJac := fun J => J.isOnCurve = true
+  toG := toMathlib
+  toGJ := fun J => toMathlib J.toAffine
+  inf_onCurve := isOnCurve_inf
+  inf_toG := toMathlib_inf
+  toG_injective := toMathlib_injective
+  isOnJac_iff_toAffine := fun J => by
+    constructor
+    · exact Lurk.Vesta.Jacobian.isOnCurve_toAffine
+    · intro ha
+      have hc := (Lurk.Vesta.Affine.isOnCurve_iff_onCurve J.toAffine).mp ha
+      rw [Lurk.Vesta.Jacobian.toCurvePoint_toAffine] at hc
+      exact (Lurk.Vesta.Jacobian.isOnCurve_iff J).mpr (Lurk.jacOnCurve_iff_onCurve_toCurvePoint.mpr hc.2)
+  affineToJac_onCurve := fun _ hP => Lurk.Vesta.Jacobian.isOnCurve_ofAffine hP
+  affineToJac_toAffine := fun _ hP => Lurk.Vesta.Jacobian.toAffine_ofAffine hP
+  affineToJac_toG := fun P hP => by
+    change toMathlib P.toJacobian.toAffine = toMathlib P
+    rw [Lurk.Vesta.Jacobian.toAffine_ofAffine hP]
+  jacToAffine_onCurve := fun _ hJ => Lurk.Vesta.Jacobian.isOnCurve_toAffine hJ
+  jacToAffine_toG := fun _ _ => rfl
+  jacAdd_onCurve := fun _ _ h1 h2 => Lurk.Vesta.Jacobian.isOnCurve_add h1 h2
+  jacAdd_toG := fun J1 J2 h1 h2 => by
+    change toMathlib (J1.add J2).toAffine = toMathlib J1.toAffine + toMathlib J2.toAffine
+    have h12 := Lurk.Vesta.Jacobian.isOnCurve_add h1 h2
+    rw [toMathlib_eq_toWeierstrass (Lurk.Vesta.Jacobian.isOnCurve_toAffine h12),
+        toMathlib_eq_toWeierstrass (Lurk.Vesta.Jacobian.isOnCurve_toAffine h1),
+        toMathlib_eq_toWeierstrass (Lurk.Vesta.Jacobian.isOnCurve_toAffine h2),
+        Lurk.Vesta.Jacobian.toWeierstrass_toAffine _ h12,
+        Lurk.Vesta.Jacobian.toWeierstrass_toAffine _ h1,
+        Lurk.Vesta.Jacobian.toWeierstrass_toAffine _ h2,
+        Lurk.Vesta.Jacobian.toWeierstrass_add h1 h2]
+  jacEq_iff := fun J1 J2 h1 h2 => by
+    change J1.eq J2 = true ↔ toMathlib J1.toAffine = toMathlib J2.toAffine
+    rw [Lurk.Vesta.Jacobian.eq_iff_toWeierstrass h1 h2,
+        toMathlib_eq_toWeierstrass (Lurk.Vesta.Jacobian.isOnCurve_toAffine h1),
+        toMathlib_eq_toWeierstrass (Lurk.Vesta.Jacobian.isOnCurve_toAffine h2),
+        Lurk.Vesta.Jacobian.toWeierstrass_toAffine _ h1,
+        Lurk.Vesta.Jacobian.toWeierstrass_toAffine _ h2]
+  affineScalarMul_onCurve := fun _ s hP => Lurk.Vesta.Affine.isOnCurve_scalarMul hP s
+  affineScalarMul_toG := fun P s hP => scalarMul_toAffine_toMathlib P s hP
+  batchToAffine_size := Lurk.Vesta.batchToAffine_size
+  batchToAffine_getElem := Lurk.Vesta.batchToAffine_getElem
+  msm_onCurve := Lurk.Vesta.msm_isOnCurve
+  msm_toG := fun bs ss hUS hb => by
+    change toMathlib (Lurk.Vesta.msm bs ss).toAffine = _
+    have hm := Lurk.Vesta.msm_isOnCurve bs ss hUS hb
+    rw [toMathlib_eq_toWeierstrass (Lurk.Vesta.Jacobian.isOnCurve_toAffine hm),
+        Lurk.Vesta.Jacobian.toWeierstrass_toAffine _ hm,
+        Lurk.Vesta.msm_toWeierstrass bs ss hUS hb]
+    dsimp only [Lurk.Vesta.msmSpecSum]
+    refine Finset.sum_congr rfl fun i _ => ?_
+    rw [toMathlib_eq_toWeierstrass (hb i.val (lt_of_lt_of_le i.isLt (Nat.min_le_left _ _)))]
+    rfl
+  squeezeNonZero_ne_zero := squeezeNonZeroPallas_ne_zero
+  squeezeArray_size := ByteTranscript.squeezePallasArray_size
+  deriveU? := Vesta.IPA.deriveU?
+  deriveU_onCurve := fun U h => vesta_hashToCurveWithParams_isOnCurve _ _ _ h
+  spartanOps_ipaProve := rfl
+  spartanOps_ipaVerify := rfl
+
+/-- Vesta Pedersen commitment homomorphism & prime group-order bundle (specialization of
+`LawfulCommitmentKey`). -/
+abbrev PedersenHomomorphic (ck : Lurk.Vesta.GeneratorParams) : Prop :=
+  LawfulCommitmentKey (C := instLawfulCommitmentCurveVesta) ck
+
+/-- Padded standard R1CS satisfaction on Vesta (`AUD-40`): `CommitmentModel.SatAt shape.ipaKeySize`. -/
+abbrev isSatPadded (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
+    (inst : R1CSInstance) (wit : R1CSWitness PallasFp) : Prop :=
+  CommitmentModel.SatAt (C := instLawfulCommitmentCurveVesta) shape.ipaKeySize shape ck inst wit
+
+/-- Padded relaxed R1CS satisfaction on Vesta (`AUD-40`):
+`CommitmentModel.SatRelaxedAt shape.ipaKeySize shape.ipaKeySize`. -/
+abbrev isSatRelaxedPadded (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
+    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness PallasFp) : Prop :=
+  CommitmentModel.SatRelaxedAt (C := instLawfulCommitmentCurveVesta)
+    shape.ipaKeySize shape.ipaKeySize shape ck inst wit
+
+theorem commitWitnessChecked_eq_ok_iff (ck : Lurk.Vesta.GeneratorParams)
+    (w : R1CSWitness PallasFp) (x : Array PallasFp) (inst : R1CSInstance) :
+    commitWitnessChecked ck w x = .ok inst ↔
+      w.W.size ≤ ck.gens.size ∧ inst = commitWitness ck w x := by
+  unfold commitWitnessChecked commitWitness
+  rw [except_bind_eq_ok_iff]
+  simp only [commitBlindedAffineChecked_eq_ok_iff, pure, Except.pure, Except.ok.injEq]
+  constructor
+  · rintro ⟨c, ⟨hle, rfl⟩, rfl⟩; exact ⟨hle, rfl⟩
+  · rintro ⟨hle, rfl⟩; exact ⟨_, ⟨hle, rfl⟩, rfl⟩
+
+theorem commitRelaxedWitnessChecked_eq_ok_iff (ck : Lurk.Vesta.GeneratorParams)
+    (w : RelaxedR1CSWitness PallasFp) (u : PallasFp) (x : Array PallasFp)
+    (inst : RelaxedR1CSInstance) :
+    commitRelaxedWitnessChecked ck w u x = .ok inst ↔
+      w.W.size ≤ ck.gens.size ∧ w.E.size ≤ ck.gens.size ∧
+      inst = commitRelaxedWitness ck w u x := by
+  unfold commitRelaxedWitnessChecked commitRelaxedWitness
+  rw [except_bind_eq_ok_iff]
+  simp only [except_bind_eq_ok_iff, commitBlindedAffineChecked_eq_ok_iff, pure, Except.pure, Except.ok.injEq]
+  constructor
+  · rintro ⟨cW, ⟨hleW, rfl⟩, cE, ⟨hleE, rfl⟩, rfl⟩; exact ⟨hleW, hleE, rfl⟩
+  · rintro ⟨hleW, hleE, rfl⟩; exact ⟨_, ⟨hleW, rfl⟩, _, ⟨hleE, rfl⟩, rfl⟩
+
+theorem RelaxedR1CSInstance.foldChecked_eq_ok_iff (U1 : RelaxedR1CSInstance)
+    (u2 : R1CSInstance) (commT : Lurk.Vesta.Affine) (r : PallasFp)
+    (res : RelaxedR1CSInstance) :
+    U1.foldChecked u2 commT r = .ok res ↔
+      U1.x.size = u2.x.size ∧ res = U1.fold u2 commT r := by
+  unfold RelaxedR1CSInstance.foldChecked
+  by_cases h : U1.x.size = u2.x.size
+  · simp [h, pure, Except.pure, eq_comm]
+  · simp [bne_iff_ne.mpr h, h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+
+theorem commitBlindedAffine_all_zero {ck : Lurk.Vesta.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) {v : Array PallasFp} (r : PallasFp)
+    (hle : v.size ≤ ck.gens.size) (hz : v.all (· == PallasFp.zero) = true) :
+    Lurk.Vesta.commitBlindedAffine ck v r = (ck.h.scalarMul r).toAffine :=
+  CommitmentModel.commitBlindedAffine_all_zero hPed r hle ((array_all_beq_zero_iff v).mp hz)
+
+theorem commitBlindedAffine_replicate_zero_zero {ck : Lurk.Vesta.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) {n : Nat} (hle : n ≤ ck.gens.size) :
+    Lurk.Vesta.commitBlindedAffine ck (Array.replicate n PallasFp.zero) PallasFp.zero =
+      Lurk.Vesta.Affine.inf :=
+  CommitmentModel.commitBlindedAffine_replicate_zero_zero hPed hle
+
+theorem commitBlindedAffine_vecAddScaled_toMathlib {ck : Lurk.Vesta.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) {a b : Array PallasFp} (rA rB r : PallasFp)
+    (hab : a.size = b.size) (hle : a.size ≤ ck.gens.size) :
+    toMathlib (Lurk.Vesta.commitBlindedAffine ck (vecAddScaled a b r) (rA + r * rB)) =
+      toMathlib (Lurk.Vesta.commitBlindedAffine ck a rA) +
+        r.toNat • toMathlib (Lurk.Vesta.commitBlindedAffine ck b rB) :=
+  CommitmentModel.commitBlindedAffine_vecAddScaled_toG hPed rA rB r hab hle
+
+theorem commitBlindedAffine_append_replicate_zero {ck : Lurk.Vesta.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (v : Array PallasFp) (pad : Nat) (r : PallasFp)
+    (hle : v.size + pad ≤ ck.gens.size) :
+    Lurk.Vesta.commitBlindedAffine ck (v ++ Array.replicate pad 0) r =
+      Lurk.Vesta.commitBlindedAffine ck v r :=
+  CommitmentModel.commitBlindedAffine_append_replicate_zero hPed v pad r hle
+
+theorem commitT_eq_spec {ck : Lurk.Vesta.GeneratorParams} (hPed : PedersenHomomorphic ck)
+    (shape : R1CSShape PallasFp)
+    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness PallasFp)
+    (U2 : R1CSInstance) (W2 : R1CSWitness PallasFp) (rT : PallasFp)
+    (hck : shape.numCons ≤ ck.gens.size) :
+    let res := commitT shape ck U1 W1 U2 W2 rT
+    let z1 := R1CSShape.assembleRelaxed W1.W U1.u U1.x
+    let z2 := R1CSShape.assemble W2.W U2.x
+    res.1 = computeCrossTerm shape U1.u z1 z2 ∧
+    res.2 = Lurk.Vesta.commitBlindedAffine ck res.1 rT := by
+  unfold commitT
+  by_cases hzero : (U1.u == PallasFp.zero && U1.x.all (· == PallasFp.zero) &&
+      W1.W.all (· == PallasFp.zero)) = true
+  · simp only [hzero, ↓reduceIte]
+    simp only [Bool.and_eq_true, beq_iff_eq] at hzero
+    obtain ⟨⟨hu, hX⟩, hW⟩ := hzero
+    have hz1 := assembleRelaxed_all_zero_of hu
+      ((array_all_beq_zero_iff U1.x).mp hX) ((array_all_beq_zero_iff W1.W).mp hW)
+    have hT : Array.replicate shape.numCons PallasFp.zero =
+        computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
+          (R1CSShape.assemble W2.W U2.x) := by
+      rw [hu] at hz1 ⊢
+      exact (computeCrossTerm_zero_left shape (R1CSShape.assemble W2.W U2.x) hz1).symm
+    have hAllZero : (Array.replicate shape.numCons PallasFp.zero).all (· == PallasFp.zero) = true :=
+      (array_all_beq_zero_iff _).mpr fun _ _ => by rw [Array.getElem_replicate]; rfl
+    exact ⟨hT, (commitBlindedAffine_all_zero hPed rT (by simpa using hck) hAllZero).symm⟩
+  · simp only [hzero]; exact ⟨computeCrossTermFast_eq shape U1.u _ _, rfl⟩
+
+theorem commitTChecked_eq_ok_iff (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
+    (U1 : RelaxedR1CSInstance) (W1 : RelaxedR1CSWitness PallasFp)
+    (U2 : R1CSInstance) (W2 : R1CSWitness PallasFp) (rT : PallasFp)
+    (res : Array PallasFp × Lurk.Vesta.Affine) :
+    commitTChecked shape ck U1 W1 U2 W2 rT = .ok res ↔
+      shape.isWellFormed = true ∧ shape.numCons ≤ ck.gens.size ∧
+      W1.W.size = shape.numAux ∧ W2.W.size = shape.numAux ∧
+      U1.x.size = shape.numPub ∧ U2.x.size = shape.numPub ∧
+      res = commitT shape ck U1 W1 U2 W2 rT := by
+  unfold commitTChecked commitT
+  cases hwf : shape.isWellFormed
+  · simp [throw, throwThe, MonadExceptOf.throw, except_error_bind]
+  · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, true_and]
+    by_cases hck : shape.numCons ≤ ck.gens.size
+    · simp only [show ¬ shape.numCons > ck.gens.size by omega, ↓reduceIte, hck, true_and]
+      by_cases hW1 : W1.W.size = shape.numAux
+      · simp only [hW1, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
+        by_cases hW2 : W2.W.size = shape.numAux
+        · simp only [hW2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
+          by_cases hX1 : U1.x.size = shape.numPub
+          · simp only [hX1, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
+            by_cases hX2 : U2.x.size = shape.numPub
+            · simp only [hX2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, true_and]
+              split_ifs
+              · simp [pure, Except.pure, eq_comm]
+              · have hTsz : (computeCrossTermFast shape U1.u
+                    (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
+                    (R1CSShape.assemble W2.W U2.x)).size ≤ ck.gens.size := by
+                  rw [computeCrossTermFast_eq, computeCrossTerm_size]; exact hck
+                rw [(commitBlindedAffineChecked_eq_ok_iff ..).mpr ⟨hTsz, rfl⟩]
+                simp [bind, Except.bind, pure, Except.pure, eq_comm]
+            · simp [bne_iff_ne.mpr hX2, hX2, throw, throwThe, MonadExceptOf.throw, except_error_bind]
+          · simp [bne_iff_ne.mpr hX1, hX1, throw, throwThe, MonadExceptOf.throw, except_error_bind]
+        · simp [bne_iff_ne.mpr hW2, hW2, throw, throwThe, MonadExceptOf.throw, except_error_bind]
+      · simp [bne_iff_ne.mpr hW1, hW1, throw, throwThe, MonadExceptOf.throw, except_error_bind]
+    · simp [show shape.numCons > ck.gens.size by omega, hck,
+        throw, throwThe, MonadExceptOf.throw, except_error_bind]
+
+theorem isSatRelaxed_eq_true_iff {ck : Lurk.Vesta.GeneratorParams}
+    (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
+    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness PallasFp) :
+    isSatRelaxed shape ck inst wit = true ↔
+      shape.minGenerators ≤ ck.gens.size ∧
+      shape.SatRelaxedConstraints wit.W wit.E inst.u inst.x ∧
+      inst.commW = Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW ∧
+      inst.commE = Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE := by
+  have hsat := CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed shape inst wit
+  change isSatRelaxed shape ck inst wit = true ↔ _ at hsat
+  rw [hsat]
+  unfold CommitmentModel.SatRelaxedAt
+  constructor
+  · rintro ⟨hck, _, _, hW, hE, hsat, hcw, hce⟩
+    rw [extract_zero_of_size_eq wit.W hW, extract_zero_of_size_eq wit.E hE] at hsat
+    exact ⟨hck, hsat, hcw, hce⟩
+  · rintro ⟨hck, hsat, hcw, hce⟩
+    have hW := hsat.2.1; have hE := hsat.2.2.1
+    refine ⟨hck, le_refl _, le_refl _, hW, hE, ?_, hcw, hce⟩
+    rw [extract_zero_of_size_eq wit.W hW, extract_zero_of_size_eq wit.E hE]; exact hsat
+
 theorem isSatRelaxed_default {ck : Lurk.Vesta.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
     (hwf : shape.isWellFormed = true) (hck : shape.minGenerators ≤ ck.gens.size) :
     isSatRelaxed shape ck (RelaxedR1CSInstance.default shape.numPub)
-      (RelaxedR1CSWitness.default shape) = true := by
-  rw [isSatRelaxed_eq_true_iff hPed]
-  have hAux : shape.numAux ≤ ck.gens.size := le_trans (Nat.le_max_left _ _) hck
-  have hCons : shape.numCons ≤ ck.gens.size := le_trans (Nat.le_max_right _ _) hck
-  refine ⟨hck, satRelaxedConstraints_default shape hwf, ?_, ?_⟩
-  · exact (commitBlindedAffine_replicate_zero_zero hPed hAux).symm
-  · exact (commitBlindedAffine_replicate_zero_zero hPed hCons).symm
+      (RelaxedR1CSWitness.default shape) = true :=
+  (CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mpr
+    (CommitmentModel.SatRelaxedAt.default hPed shape hwf hck)
 
-/-- Lifting a satisfying standard Vesta R1CS pair via `fromR1CS` satisfies `Vesta.isSatRelaxed`. -/
 theorem isSatRelaxed_fromR1CS {ck : Lurk.Vesta.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
     {inst : R1CSInstance} {wit : R1CSWitness PallasFp}
     (hck : shape.minGenerators ≤ ck.gens.size)
     (hsat : isSat shape ck inst wit = true) :
     isSatRelaxed shape ck (RelaxedR1CSInstance.fromR1CS inst)
-      (RelaxedR1CSWitness.fromR1CS shape wit) = true := by
-  rw [isSat_eq_true_iff] at hsat
-  rw [isSatRelaxed_eq_true_iff hPed]
-  have hCons : shape.numCons ≤ ck.gens.size := le_trans (Nat.le_max_right _ _) hck
-  refine ⟨hck, (satRelaxedConstraints_fromR1CS_iff shape wit.W inst.x).mp hsat.2.1, hsat.2.2, ?_⟩
-  exact (commitBlindedAffine_replicate_zero_zero hPed hCons).symm
+      (RelaxedR1CSWitness.fromR1CS shape wit) = true :=
+  (CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mpr
+    (CommitmentModel.SatRelaxedAt.fromR1CS hPed shape
+      ((CommitmentModel.isSat_iff_satAt (C := instLawfulCommitmentCurveVesta) ..).mp hsat) hck)
 
-/-- **Commitment-homomorphism preservation under `Vesta.RelaxedR1CSInstance.fold` and
-`RelaxedR1CSWitness.fold`**: if `U1`, `u2`, and `commT` are valid blinded Pedersen commitments to
-`W1`, `W2`, and `T`, then `U1.fold u2 commT r` commits to `W1.fold W2 T rT r`. -/
 theorem fold_preserves_commitments {ck : Lurk.Vesta.GeneratorParams}
     (hPed : PedersenHomomorphic ck)
     {U1 : RelaxedR1CSInstance} {W1 : RelaxedR1CSWitness PallasFp}
@@ -4498,28 +3677,9 @@ theorem fold_preserves_commitments {ck : Lurk.Vesta.GeneratorParams}
     let U' := U1.fold u2 commT r
     let W' := W1.fold W2 T rT r
     U'.commW = Lurk.Vesta.commitBlindedAffine ck W'.W W'.rW ∧
-    U'.commE = Lurk.Vesta.commitBlindedAffine ck W'.E W'.rE := by
-  have hW2le : W2.W.size ≤ ck.gens.size := hW ▸ hWle
-  have hTle : T.size ≤ ck.gens.size := hE ▸ hEle
-  have hW'le : (vecAddScaled W1.W W2.W r).size ≤ ck.gens.size := by
-    rw [vecAddScaled_size, ← hW, max_self]; exact hWle
-  have hE'le : (vecAddScaled W1.E T r).size ≤ ck.gens.size := by
-    rw [vecAddScaled_size, ← hE, max_self]; exact hEle
-  have hpW1 : U1.commW.isOnCurve = true := hcW1 ▸ hPed.commitBlindedAffine_isOnCurve W1.W W1.rW hWle
-  have hpW2 : u2.commW.isOnCurve = true := hcW2 ▸ hPed.commitBlindedAffine_isOnCurve W2.W W2.rW hW2le
-  have hpE1 : U1.commE.isOnCurve = true := hcE1 ▸ hPed.commitBlindedAffine_isOnCurve W1.E W1.rE hEle
-  have hpT : commT.isOnCurve = true := hcT ▸ hPed.commitBlindedAffine_isOnCurve T rT hTle
-  obtain ⟨honW', honE', hmathW', hmathE'⟩ :=
-    hPed.foldPair_spec U1.commW u2.commW U1.commE commT r hpW1 hpW2 hpE1 hpT
-  dsimp only [RelaxedR1CSInstance.fold]
-  rw [RelaxedR1CSWitness.fold_eq]
-  refine ⟨?_, ?_⟩
-  · apply toMathlib_injective honW' (hPed.commitBlindedAffine_isOnCurve _ _ hW'le)
-    rw [hmathW', hcW1, hcW2, commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rW W2.rW r hW hWle]
-  · apply toMathlib_injective honE' (hPed.commitBlindedAffine_isOnCurve _ _ hE'le)
-    rw [hmathE', hcE1, hcT, commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rE rT r hE hEle]
+    U'.commE = Lurk.Vesta.commitBlindedAffine ck W'.E W'.rE :=
+  CommitmentModel.fold_preserves_commitments hPed hW hE hWle hEle hcW1 hcE1 hcW2 hcT
 
-/-- Direct folding homomorphism on `commitRelaxedWitness` and `commitWitness`. -/
 theorem fold_commitRelaxedWitness_commitWitness {ck : Lurk.Vesta.GeneratorParams}
     (hPed : PedersenHomomorphic ck)
     (W1 : RelaxedR1CSWitness PallasFp) (u1 : PallasFp) (X1 : Array PallasFp)
@@ -4543,18 +3703,13 @@ theorem fold_commitRelaxedWitness_commitWitness {ck : Lurk.Vesta.GeneratorParams
       have hcE' : cE = Lurk.Vesta.commitBlindedAffine ck (W1.fold W2 T rT r).E (W1.fold W2 T rT r).rE := by
         simpa [hLHS] using hcE
       have hu' : u = u1 + r := by
-        have := congrArg RelaxedR1CSInstance.u hLHS; simpa [RelaxedR1CSInstance.fold, commitRelaxedWitness] using this.symm
+        have := congrArg RelaxedR1CSInstance.u hLHS
+        simpa [RelaxedR1CSInstance.fold, commitRelaxedWitness] using this.symm
       have hx' : x = vecAddScaled X1 X2 r := by
-        have := congrArg RelaxedR1CSInstance.x hLHS; simpa [RelaxedR1CSInstance.fold, commitRelaxedWitness, commitWitness] using this.symm
-      subst hcW'; subst hcE'; subst hu'; subst hx'
-      rfl
+        have := congrArg RelaxedR1CSInstance.x hLHS
+        simpa [RelaxedR1CSInstance.fold, commitRelaxedWitness, commitWitness] using this.symm
+      subst hcW'; subst hcE'; subst hu'; subst hx'; rfl
 
-/-- **Full Vesta folding completeness (constraints + commitments + checked entrypoints)**:
-if `(U1, W1)` satisfies `Vesta.isSatRelaxed` and `(u2, W2)` satisfies `Vesta.isSat`, and
-`(T, commT) = Vesta.commitT shape ck U1 W1 u2 W2 rT`, then for ANY scalar `r : PallasFp`:
-1. `Vesta.commitTChecked` succeeds and agrees with `commitT`,
-2. `RelaxedR1CSInstance.foldChecked` and `RelaxedR1CSWitness.foldChecked` succeed and agree,
-3. `(U1.fold u2 commT r, W1.fold W2 T rT r)` satisfies `Vesta.isSatRelaxed`. -/
 theorem isSatRelaxed_fold {ck : Lurk.Vesta.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
     {U1 : RelaxedR1CSInstance} {W1 : RelaxedR1CSWitness PallasFp}
@@ -4579,34 +3734,21 @@ theorem isSatRelaxed_fold {ck : Lurk.Vesta.GeneratorParams}
   dsimp only
   set T := (commitT shape ck U1 W1 u2 W2 rT).1
   set commT := (commitT shape ck U1 W1 u2 W2 rT).2
-  have hT_eq : T = computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
+  have hT1 : T = computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
       (R1CSShape.assemble W2.W u2.x) := hTspec.1
-  have hcommT_eq : commT = Lurk.Vesta.commitBlindedAffine ck T rT := hTspec.2
-  have hT_sz : T.size = shape.numCons := by rw [hT_eq, computeCrossTerm_size]
-  have hW : W1.W.size = W2.W.size := hW1.trans hW2.symm
-  have hE : W1.E.size = T.size := hE1.trans hT_sz.symm
-  have hX : U1.x.size = u2.x.size := hX1.trans hX2.symm
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · exact (commitTChecked_eq_ok_iff ..).mpr ⟨hwf, hCons, hW1, hW2, hX1, hX2, rfl⟩
-  · exact (RelaxedR1CSInstance.foldChecked_eq_ok_iff ..).mpr ⟨hX, rfl⟩
-  · exact (RelaxedR1CSWitness.foldChecked_eq_ok_iff ..).mpr ⟨hW, hE, rfl⟩
-  · rw [isSatRelaxed_eq_true_iff hPed]
-    have hcomms := fold_preserves_commitments hPed (r := r) hW hE (hW1 ▸ hAux) (hE1 ▸ hCons)
-      hcW1 hcE1 hcW2 hcommT_eq
-    refine ⟨hck, ?_, hcomms.1, hcomms.2⟩
-    rw [RelaxedR1CSWitness.fold_eq]
-    dsimp only [RelaxedR1CSInstance.fold]
-    rw [hT_eq]
-    exact satRelaxedConstraints_fold shape hsat1 hsat2 r
+  have hT2 : commT = Lurk.Vesta.commitBlindedAffine ck T rT := hTspec.2
+  have hT_sz : T.size = shape.numCons := by rw [hT1, computeCrossTerm_size]
+  refine ⟨(commitTChecked_eq_ok_iff ..).mpr ⟨hwf, hCons, hW1, hW2, hX1, hX2, rfl⟩,
+    (RelaxedR1CSInstance.foldChecked_eq_ok_iff ..).mpr ⟨hX1.trans hX2.symm, rfl⟩,
+    (RelaxedR1CSWitness.foldChecked_eq_ok_iff ..).mpr ⟨hW1.trans hW2.symm, hE1.trans hT_sz.symm, rfl⟩,
+    ?_⟩
+  rw [isSatRelaxed_eq_true_iff hPed]
+  have hcomms := fold_preserves_commitments hPed (r := r) (hW1.trans hW2.symm)
+    (hE1.trans hT_sz.symm) (hW1 ▸ hAux) (hE1 ▸ hCons) hcW1 hcE1 hcW2 hT2
+  refine ⟨hck, ?_, hcomms.1, hcomms.2⟩
+  rw [RelaxedR1CSWitness.fold_eq]; dsimp only [RelaxedR1CSInstance.fold]; rw [hT1]
+  exact satRelaxedConstraints_fold shape hsat1 hsat2 r
 
-/-- **Full committed 3-challenge Vandermonde extraction soundness on Vesta**:
-given 3 pairwise distinct challenges `r1, r2, r3 : PallasFp` for which the folded pair
-`(U1.fold u2 commT r_k, W1.fold W2 T rT r_k)` satisfies `Vesta.isSatRelaxed` (with on-curve
-instance commitments and well-sized vectors), extracts:
-1. `Vesta.isSatRelaxed shape ck U1 W1 = true`,
-2. `Vesta.isSat shape ck u2 W2 = true`,
-3. `T = computeCrossTerm shape U1.u (assembleRelaxed W1.W U1.u U1.x) (assemble W2.W u2.x)`,
-4. `commT = Lurk.Vesta.commitBlindedAffine ck T rT`. -/
 theorem extract_of_three_challenges {ck : Lurk.Vesta.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
     {U1 : RelaxedR1CSInstance} {W1 : RelaxedR1CSWitness PallasFp}
@@ -4626,362 +3768,22 @@ theorem extract_of_three_challenges {ck : Lurk.Vesta.GeneratorParams}
     T = computeCrossTerm shape U1.u (R1CSShape.assembleRelaxed W1.W U1.u U1.x)
           (R1CSShape.assemble W2.W u2.x) ∧
     commT = Lurk.Vesta.commitBlindedAffine ck T rT := by
-  rw [isSatRelaxed_eq_true_iff hPed] at hsat1 hsat2 hsat3
-  obtain ⟨hck, hc1, hcommW1, hcommE1⟩ := hsat1
-  obtain ⟨_, hc2, hcommW2, hcommE2⟩ := hsat2
-  obtain ⟨_, hc3, _, _⟩ := hsat3
-  rw [RelaxedR1CSWitness.fold_eq] at hc1 hc2 hc3 hcommW1 hcommE1 hcommW2 hcommE2
-  dsimp only [RelaxedR1CSInstance.fold] at hc1 hc2 hc3
-  obtain ⟨hSat1, hSat2, hTeq⟩ := Lurk.Nova.extract_of_three_challenges shape
-    hW1 hW2 hE1 hT hX1 hX2 h12 h13 h23 hc1 hc2 hc3
-  have hAux : shape.numAux ≤ ck.gens.size := le_trans (Nat.le_max_left _ _) hck
-  have hCons : shape.numCons ≤ ck.gens.size := le_trans (Nat.le_max_right _ _) hck
-  have hW : W1.W.size = W2.W.size := hW1.trans hW2.symm
-  have hE : W1.E.size = T.size := hE1.trans hT.symm
-  obtain ⟨_, _, hmathW1, hmathE1⟩ := hPed.foldPair_spec U1.commW u2.commW U1.commE commT r1 hpW1 hpW2 hpE1 hpT
-  obtain ⟨_, _, hmathW2, hmathE2⟩ := hPed.foldPair_spec U1.commW u2.commW U1.commE commT r2 hpW1 hpW2 hpE1 hpT
-  have hW_eq1 : toMathlib U1.commW + r1.toNat • toMathlib u2.commW =
-      toMathlib (Lurk.Vesta.commitBlindedAffine ck W1.W W1.rW) +
-        r1.toNat • toMathlib (Lurk.Vesta.commitBlindedAffine ck W2.W W2.rW) := by
-    rw [← hmathW1, ← commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rW W2.rW r1 hW (hW1 ▸ hAux)]
-    exact congrArg toMathlib hcommW1
-  have hW_eq2 : toMathlib U1.commW + r2.toNat • toMathlib u2.commW =
-      toMathlib (Lurk.Vesta.commitBlindedAffine ck W1.W W1.rW) +
-        r2.toNat • toMathlib (Lurk.Vesta.commitBlindedAffine ck W2.W W2.rW) := by
-    rw [← hmathW2, ← commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rW W2.rW r2 hW (hW1 ▸ hAux)]
-    exact congrArg toMathlib hcommW2
-  have hE_eq1 : toMathlib U1.commE + r1.toNat • toMathlib commT =
-      toMathlib (Lurk.Vesta.commitBlindedAffine ck W1.E W1.rE) +
-        r1.toNat • toMathlib (Lurk.Vesta.commitBlindedAffine ck T rT) := by
-    rw [← hmathE1, ← commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rE rT r1 hE (hE1 ▸ hCons)]
-    exact congrArg toMathlib hcommE1
-  have hE_eq2 : toMathlib U1.commE + r2.toNat • toMathlib commT =
-      toMathlib (Lurk.Vesta.commitBlindedAffine ck W1.E W1.rE) +
-        r2.toNat • toMathlib (Lurk.Vesta.commitBlindedAffine ck T rT) := by
-    rw [← hmathE2, ← commitBlindedAffine_vecAddScaled_toMathlib hPed W1.rE rT r2 hE (hE1 ▸ hCons)]
-    exact congrArg toMathlib hcommE2
-  obtain ⟨hmW1, hmW2⟩ := pedersen_extract_two_challenges (F := PallasFp) hPed.order_dvd h12 hW_eq1 hW_eq2
-  obtain ⟨hmE1, hmT⟩ := pedersen_extract_two_challenges (F := PallasFp) hPed.order_dvd h12 hE_eq1 hE_eq2
-  have hcW1 : U1.commW = Lurk.Vesta.commitBlindedAffine ck W1.W W1.rW :=
-    toMathlib_injective hpW1 (hPed.commitBlindedAffine_isOnCurve W1.W W1.rW (hW1 ▸ hAux)) hmW1
-  have hcW2 : u2.commW = Lurk.Vesta.commitBlindedAffine ck W2.W W2.rW :=
-    toMathlib_injective hpW2 (hPed.commitBlindedAffine_isOnCurve W2.W W2.rW (hW2 ▸ hAux)) hmW2
-  have hcE1 : U1.commE = Lurk.Vesta.commitBlindedAffine ck W1.E W1.rE :=
-    toMathlib_injective hpE1 (hPed.commitBlindedAffine_isOnCurve W1.E W1.rE (hE1 ▸ hCons)) hmE1
-  have hcT : commT = Lurk.Vesta.commitBlindedAffine ck T rT :=
-    toMathlib_injective hpT (hPed.commitBlindedAffine_isOnCurve T rT (hT ▸ hCons)) hmT
-  refine ⟨(isSatRelaxed_eq_true_iff hPed ..).mpr ⟨hck, hSat1, hcW1, hcE1⟩,
-    (isSat_eq_true_iff ..).mpr ⟨hAux, hSat2, hcW2⟩, hTeq, hcT⟩
-
-end Vesta
-
-/-! ## Section 5: Padded Satisfaction Predicates (`AUD-40`) & `U_slack` Non-Vacuity
-
-Spartan + ZK-IPA opens length-`shape.ipaKeySize` Pedersen commitments (`K = 2^k ≥ max numAux numCons`),
-leaving slack generators `ck.gens[numAux..K)` unconstrained by the R1CS matrices (mirroring
-`microsoft/Nova`'s `S.pad()`). The predicates `Pallas/Vesta.isSatPadded` and
-`Pallas/Vesta.isSatRelaxedPadded` formalize length-`ipaKeySize` commitment openings paired with
-`SatConstraints` / `SatRelaxedConstraints` on the `extract 0 shape.numAux` and
-`extract 0 shape.numCons` prefixes. -/
-
-section PaddedSatisfaction
-
-private theorem nextPow2_ge_r1cs (n : Nat) : n ≤ nextPow2 n := by
-  unfold nextPow2
-  split_ifs with h
-  · exact h
-  · have hlt : n - 1 < 2 ^ (Nat.log2 (n - 1) + 1) := by
-      rw [Nat.log2_eq_log_two]
-      exact Nat.lt_pow_succ_log_self (by decide) (n - 1)
-    omega
-
-/-- `shape.numAux ≤ shape.ipaKeySize` unconditionally. -/
-theorem R1CSShape.numAux_le_ipaKeySize {F : Type} (shape : R1CSShape F) :
-    shape.numAux ≤ shape.ipaKeySize := by
-  unfold R1CSShape.ipaKeySize R1CSShape.paddedVarsHalf
-  exact le_trans (le_trans (le_max_left _ _) (nextPow2_ge_r1cs _)) (le_max_right _ _)
-
-/-- `shape.numCons ≤ shape.ipaKeySize` unconditionally. -/
-theorem R1CSShape.numCons_le_ipaKeySize {F : Type} (shape : R1CSShape F) :
-    shape.numCons ≤ shape.ipaKeySize := by
-  unfold R1CSShape.ipaKeySize R1CSShape.paddedCons
-  exact le_trans (le_trans (le_max_left _ _) (nextPow2_ge_r1cs _)) (le_max_left _ _)
-
-/-- `shape.minGenerators ≤ shape.ipaKeySize` unconditionally. -/
-theorem R1CSShape.minGenerators_le_ipaKeySize {F : Type} (shape : R1CSShape F) :
-    shape.minGenerators ≤ shape.ipaKeySize :=
-  max_le shape.numAux_le_ipaKeySize shape.numCons_le_ipaKeySize
-
-/-- `vecAddScaled` commutes with taking a prefix `extract 0 n` when both inputs have size `≥ n`. -/
-theorem vecAddScaled_extract_zero {F : Type} [FieldModel F] (a b : Array F) (r : F) {n : Nat}
-    (ha : n ≤ a.size) (hb : n ≤ b.size) :
-    (vecAddScaled a b r).extract 0 n = vecAddScaled (a.extract 0 n) (b.extract 0 n) r := by
-  have hszL : ((vecAddScaled a b r).extract 0 n).size = n := by
-    simp only [Array.size_extract, vecAddScaled_size]; omega
-  have hszR : (vecAddScaled (a.extract 0 n) (b.extract 0 n) r).size = n := by
-    simp only [vecAddScaled_size, Array.size_extract]; omega
+  obtain ⟨hs1, hs2, hTrows, hcT⟩ := CommitmentModel.extract_std_of_three_challenges_folded hPed
+    shape shape.numAux shape.numCons hpW1 hpE1 hpW2 hpT hW1 hW2 hE1 hT hX1 hX2 h12 h13 h23
+    ((CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mp hsat1)
+    ((CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mp hsat2)
+    ((CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mp hsat3)
+  refine ⟨(CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mpr hs1,
+    (CommitmentModel.isSat_iff_satAt (C := instLawfulCommitmentCurveVesta) ..).mpr hs2, ?_, hcT⟩
   apply Array.ext
-  · rw [hszL, hszR]
+  · rw [hT, computeCrossTerm_size]
   · intro i hi1 hi2
-    have hi : i < n := hszL ▸ hi1
-    rw [Array.getElem_extract, vecAddScaled_getElem, vecAddScaled_getElem]
-    simp only [Nat.zero_add]
-    rw [getD_of_lt a 0 (by omega), getD_of_lt b 0 (by omega),
-      getD_of_lt (a.extract 0 n) 0 (by simp only [Array.size_extract]; omega),
-      getD_of_lt (b.extract 0 n) 0 (by simp only [Array.size_extract]; omega),
-      Array.getElem_extract, Array.getElem_extract]
-    simp only [Nat.zero_add]
+    have hi : i < shape.numCons := hT ▸ hi1
+    have hr := hTrows i hi
+    rw [extract_zero_of_size_eq T hT, extract_zero_of_size_eq W1.W hW1,
+        extract_zero_of_size_eq W2.W hW2, ArrayLemmas.array_getD_eq_getElem T i 0 hi1] at hr
+    rw [hr, computeCrossTerm_getElem shape U1.u _ _ hi2]; rfl
 
-private theorem extract_append_replicate_zero {F : Type} [Zero F] (v : Array F) (pad : Nat) :
-    (v ++ Array.replicate pad (0 : F)).extract 0 v.size = v := by
-  apply Array.ext
-  · simp only [Array.size_extract, Array.size_append, Array.size_replicate]; omega
-  · intro i hi1 hi2
-    rw [Array.getElem_extract]
-    simp only [Nat.zero_add]
-    rw [Array.getElem_append_left hi2]
-
-private theorem sum_range_append_replicate_zero {F G : Type} [FieldModel F] [AddCommMonoid G]
-    (gen : Nat → G) (v : Array F) (pad : Nat) :
-    ∑ i ∈ Finset.range (v ++ Array.replicate pad (0 : F)).size,
-      (FieldModel.toNat ((v ++ Array.replicate pad (0 : F)).getD i 0)) • gen i =
-    ∑ i ∈ Finset.range v.size, (FieldModel.toNat (v.getD i 0)) • gen i := by
-  rw [Array.size_append, Array.size_replicate, Finset.sum_range_add]
-  have hhead :
-      ∑ i ∈ Finset.range v.size,
-        (FieldModel.toNat ((v ++ Array.replicate pad (0 : F)).getD i 0)) • gen i =
-      ∑ i ∈ Finset.range v.size, (FieldModel.toNat (v.getD i 0)) • gen i := by
-    refine Finset.sum_congr rfl fun i hi => ?_
-    have hiv : i < v.size := Finset.mem_range.mp hi
-    rw [getD_of_lt _ 0 (by simp only [Array.size_append, Array.size_replicate]; omega),
-      getD_of_lt v 0 hiv, Array.getElem_append_left hiv]
-  have htail :
-      ∑ i ∈ Finset.range pad,
-        (FieldModel.toNat ((v ++ Array.replicate pad (0 : F)).getD (v.size + i) 0)) •
-          gen (v.size + i) = 0 := by
-    refine Finset.sum_eq_zero fun i hi => ?_
-    have hip : i < pad := Finset.mem_range.mp hi
-    rw [getD_of_lt _ 0 (by simp only [Array.size_append, Array.size_replicate]; omega),
-      Array.getElem_append_right (Nat.le_add_right _ _)]
-    have hsub : v.size + i - v.size = i := by omega
-    simp only [hsub, Array.getElem_replicate, FieldModel.toNat_zero, zero_smul]
-  rw [hhead, htail, add_zero]
-
-private theorem sum_range_single_one {F G : Type} [FieldModel F] [AddCommMonoid G]
-    (gen : Nat → G) (n k : Nat) (hk : k < n) :
-    let w : Array F := (Array.replicate n (0 : F)).set k 1 (by simp [hk])
-    ∑ i ∈ Finset.range w.size, (FieldModel.toNat (w.getD i 0)) • gen i = gen k := by
-  intro w
-  have hwsz : w.size = n := by simp [w]
-  rw [hwsz, Finset.sum_eq_single k]
-  · rw [getD_of_lt w 0 (hwsz.symm ▸ hk)]
-    simp only [w, Array.getElem_set_self, FieldModel.toNat_one, one_smul]
-  · intro i hi hne
-    have hin : i < n := Finset.mem_range.mp hi
-    rw [getD_of_lt w 0 (hwsz.symm ▸ hin)]
-    dsimp only [w]
-    rw [Array.getElem_set_ne (by simp; omega) (by simp; omega) (Ne.symm hne),
-      Array.getElem_replicate, FieldModel.toNat_zero, zero_smul]
-  · intro hnot
-    exact absurd (Finset.mem_range.mpr hk) hnot
-
-namespace Pallas
-
-/-- Padded standard R1CS satisfaction on Pallas (`AUD-40`): length-`shape.ipaKeySize` Pedersen
-opening `wit.W` whose `extract 0 shape.numAux` prefix satisfies `shape.SatConstraints`. -/
-def isSatPadded (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
-    (inst : R1CSInstance) (wit : R1CSWitness VestaFp) : Prop :=
-  shape.ipaKeySize ≤ ck.gens.size ∧
-  wit.W.size = shape.ipaKeySize ∧
-  shape.SatConstraints (wit.W.extract 0 shape.numAux) inst.x ∧
-  inst.commW = Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW
-
-/-- Padded relaxed R1CS satisfaction on Pallas (`AUD-40`): length-`shape.ipaKeySize` Pedersen
-openings `(wit.W, wit.E)` whose `extract 0 shape.numAux` and `extract 0 shape.numCons` prefixes
-satisfy `shape.SatRelaxedConstraints`. -/
-def isSatRelaxedPadded (shape : R1CSShape VestaFp) (ck : Lurk.Pallas.GeneratorParams)
-    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness VestaFp) : Prop :=
-  shape.ipaKeySize ≤ ck.gens.size ∧
-  wit.W.size = shape.ipaKeySize ∧
-  wit.E.size = shape.ipaKeySize ∧
-  shape.SatRelaxedConstraints (wit.W.extract 0 shape.numAux) (wit.E.extract 0 shape.numCons)
-    inst.u inst.x ∧
-  inst.commW = Lurk.Pallas.commitBlindedAffine ck wit.W wit.rW ∧
-  inst.commE = Lurk.Pallas.commitBlindedAffine ck wit.E wit.rE
-
-/-- Appending trailing zeros preserves `Lurk.Pallas.commitBlindedAffine`. -/
-theorem commitBlindedAffine_append_replicate_zero {ck : Lurk.Pallas.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) (v : Array VestaFp) (pad : Nat) (r : VestaFp)
-    (hle : v.size + pad ≤ ck.gens.size) :
-    Lurk.Pallas.commitBlindedAffine ck (v ++ Array.replicate pad 0) r =
-      Lurk.Pallas.commitBlindedAffine ck v r := by
-  have hsz : (v ++ Array.replicate pad 0).size ≤ ck.gens.size := by
-    simp only [Array.size_append, Array.size_replicate]; exact hle
-  have hvck : v.size ≤ ck.gens.size := le_trans (Nat.le_add_right _ _) hle
-  apply toMathlib_injective (hPed.commitBlindedAffine_isOnCurve _ r hsz)
-    (hPed.commitBlindedAffine_isOnCurve v r hvck)
-  rw [hPed.commitBlindedAffine_toMathlib _ r hsz, hPed.commitBlindedAffine_toMathlib v r hvck]
-  have hsum := sum_range_append_replicate_zero (F := VestaFp)
-    (fun i => toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf)) v pad
-  exact congrArg (· + r.toNat • toMathlib ck.h) hsum
-
-/-- Any unpadded satisfying Pallas R1CS witness lifts to a padded witness of length
-`shape.ipaKeySize` by appending trailing zeros. -/
-theorem isSat_to_isSatPadded {ck : Lurk.Pallas.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
-    (hck : shape.ipaKeySize ≤ ck.gens.size)
-    {inst : R1CSInstance} {wit : R1CSWitness VestaFp}
-    (hsat : isSat shape ck inst wit = true) :
-    isSatPadded shape ck inst
-      { W := wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0, rW := wit.rW } := by
-  obtain ⟨_, hsatC, hcw⟩ := (isSat_eq_true_iff shape ck inst wit).mp hsat
-  have hW : wit.W.size = shape.numAux := hsatC.2.1
-  have hWle : wit.W.size ≤ shape.ipaKeySize := hW ▸ shape.numAux_le_ipaKeySize
-  have hsz : (wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0).size = shape.ipaKeySize := by
-    simp only [Array.size_append, Array.size_replicate]; omega
-  refine ⟨hck, hsz, ?_, ?_⟩
-  · rw [← hW, extract_append_replicate_zero]
-    exact hsatC
-  · rw [commitBlindedAffine_append_replicate_zero hPed wit.W (shape.ipaKeySize - wit.W.size) wit.rW
-      (by omega)]
-    exact hcw
-
-/-- Any unpadded satisfying Pallas Relaxed R1CS witness lifts to a padded witness of length
-`shape.ipaKeySize` by appending trailing zeros to `W` and `E`. -/
-theorem isSatRelaxed_to_isSatRelaxedPadded {ck : Lurk.Pallas.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
-    (hck : shape.ipaKeySize ≤ ck.gens.size)
-    {inst : RelaxedR1CSInstance} {wit : RelaxedR1CSWitness VestaFp}
-    (hsat : isSatRelaxed shape ck inst wit = true) :
-    isSatRelaxedPadded shape ck inst
-      { W := wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0
-        E := wit.E ++ Array.replicate (shape.ipaKeySize - wit.E.size) 0
-        rW := wit.rW
-        rE := wit.rE } := by
-  obtain ⟨_, hsatC, hcw, hce⟩ := (isSatRelaxed_eq_true_iff hPed shape inst wit).mp hsat
-  have hW : wit.W.size = shape.numAux := hsatC.2.1
-  have hE : wit.E.size = shape.numCons := hsatC.2.2.1
-  have hWle : wit.W.size ≤ shape.ipaKeySize := hW ▸ shape.numAux_le_ipaKeySize
-  have hEle : wit.E.size ≤ shape.ipaKeySize := hE ▸ shape.numCons_le_ipaKeySize
-  have hWsz : (wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0).size = shape.ipaKeySize := by
-    simp only [Array.size_append, Array.size_replicate]; omega
-  have hEsz : (wit.E ++ Array.replicate (shape.ipaKeySize - wit.E.size) 0).size = shape.ipaKeySize := by
-    simp only [Array.size_append, Array.size_replicate]; omega
-  refine ⟨hck, hWsz, hEsz, ?_, ?_, ?_⟩
-  · rw [← hW, ← hE, extract_append_replicate_zero, extract_append_replicate_zero]
-    exact hsatC
-  · rw [commitBlindedAffine_append_replicate_zero hPed wit.W (shape.ipaKeySize - wit.W.size) wit.rW
-      (by omega)]
-    exact hcw
-  · rw [commitBlindedAffine_append_replicate_zero hPed wit.E (shape.ipaKeySize - wit.E.size) wit.rE
-      (by omega)]
-    exact hce
-
-/-- **Machine-checked non-vacuity lemma for `U_slack` on Pallas (`AUD-40`)**:
-whenever `shape.numAux < shape.ipaKeySize ≤ ck.gens.size`, `shape.isWellFormed = true`, and
-`shape.numPub = 2`, the slack instance `U_slack = { commW := ck.gens[shape.numAux], commE := .inf,
-u := 0, x := #[0, 0] }` admits a concrete `Pallas.isSatRelaxedPadded` witness (opening `commW` on
-slack generator `shape.numAux` with all-zero `numAux` prefix), whereas unpadded `Pallas.isSatRelaxed`
-cannot open `ck.gens[shape.numAux]` over `ck.gens[0..numAux)` without breaking discrete log. -/
-theorem isSatRelaxedPadded_slack_nonvacuous {ck : Lurk.Pallas.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) (shape : R1CSShape VestaFp)
-    (hwf : shape.isWellFormed = true) (hPub : shape.numPub = 2)
-    (hSlack : shape.numAux < shape.ipaKeySize)
-    (hck : shape.ipaKeySize ≤ ck.gens.size) :
-    let U_slack : RelaxedR1CSInstance :=
-      { commW := ck.gens[shape.numAux]'(lt_of_lt_of_le hSlack hck)
-        commE := Lurk.Pallas.Affine.inf
-        u := 0
-        x := #[0, 0] }
-    ∃ W_slack : RelaxedR1CSWitness VestaFp,
-      isSatRelaxedPadded shape ck U_slack W_slack := by
-  intro U_slack
-  let wPad : Array VestaFp :=
-    (Array.replicate shape.ipaKeySize (0 : VestaFp)).set shape.numAux 1 (by simp [hSlack])
-  let ePad : Array VestaFp := Array.replicate shape.ipaKeySize (0 : VestaFp)
-  refine ⟨{ W := wPad, E := ePad, rW := 0, rE := 0 }, hck, ?_, ?_, ?_, ?_, ?_⟩
-  · simp [wPad]
-  · simp [ePad]
-  · have hWext : wPad.extract 0 shape.numAux = Array.replicate shape.numAux (0 : VestaFp) := by
-      apply Array.ext
-      · simp [wPad, Nat.le_of_lt hSlack]
-      · intro i hi1 hi2
-        have hin : i < shape.numAux := by simpa using hi2
-        rw [Array.getElem_extract, Array.getElem_replicate]
-        simp only [Nat.zero_add, wPad]
-        rw [Array.getElem_set_ne (by simp [hSlack]) (by simp; omega) (by omega),
-          Array.getElem_replicate]
-    have hEext : ePad.extract 0 shape.numCons = Array.replicate shape.numCons (0 : VestaFp) := by
-      have hCle : shape.numCons ≤ shape.ipaKeySize := shape.numCons_le_ipaKeySize
-      apply Array.ext
-      · simp [ePad, hCle]
-      · intro i hi1 hi2
-        rw [Array.getElem_extract, Array.getElem_replicate]
-        simp
-    have hXrep : (#[(0 : VestaFp), 0]) = Array.replicate shape.numPub (0 : VestaFp) := by
-      rw [hPub]; rfl
-    dsimp only [U_slack]
-    rw [hWext, hEext, hXrep]
-    exact satRelaxedConstraints_default shape hwf
-  · have hwsz : wPad.size ≤ ck.gens.size := by simp [wPad, hck]
-    apply toMathlib_injective (hPed.gens_onCurve shape.numAux (lt_of_lt_of_le hSlack hck))
-      (hPed.commitBlindedAffine_isOnCurve wPad 0 hwsz)
-    rw [hPed.commitBlindedAffine_toMathlib wPad 0 hwsz]
-    have hsum := sum_range_single_one (F := VestaFp)
-      (fun i => toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf))
-      shape.ipaKeySize shape.numAux hSlack
-    have hz0 : (0 : VestaFp).toNat = 0 := FieldModel.toNat_zero (F := VestaFp)
-    change toMathlib (ck.gens[shape.numAux]'(lt_of_lt_of_le hSlack hck)) =
-      (∑ i ∈ Finset.range wPad.size,
-        (FieldModel.toNat (wPad.getD i 0)) • toMathlib (ck.gens.getD i Lurk.Pallas.Affine.inf)) +
-      (0 : VestaFp).toNat • toMathlib ck.h
-    rw [hsum, hz0, zero_nsmul, add_zero, getD_of_lt ck.gens _ (lt_of_lt_of_le hSlack hck)]
-  · exact (commitBlindedAffine_replicate_zero_zero hPed hck).symm
-
-end Pallas
-
-namespace Vesta
-
-/-- Padded standard R1CS satisfaction on Vesta (`AUD-40`): length-`shape.ipaKeySize` Pedersen
-opening `wit.W` whose `extract 0 shape.numAux` prefix satisfies `shape.SatConstraints`. -/
-def isSatPadded (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
-    (inst : R1CSInstance) (wit : R1CSWitness PallasFp) : Prop :=
-  shape.ipaKeySize ≤ ck.gens.size ∧
-  wit.W.size = shape.ipaKeySize ∧
-  shape.SatConstraints (wit.W.extract 0 shape.numAux) inst.x ∧
-  inst.commW = Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW
-
-/-- Padded relaxed R1CS satisfaction on Vesta (`AUD-40`): length-`shape.ipaKeySize` Pedersen
-openings `(wit.W, wit.E)` whose `extract 0 shape.numAux` and `extract 0 shape.numCons` prefixes
-satisfy `shape.SatRelaxedConstraints`. -/
-def isSatRelaxedPadded (shape : R1CSShape PallasFp) (ck : Lurk.Vesta.GeneratorParams)
-    (inst : RelaxedR1CSInstance) (wit : RelaxedR1CSWitness PallasFp) : Prop :=
-  shape.ipaKeySize ≤ ck.gens.size ∧
-  wit.W.size = shape.ipaKeySize ∧
-  wit.E.size = shape.ipaKeySize ∧
-  shape.SatRelaxedConstraints (wit.W.extract 0 shape.numAux) (wit.E.extract 0 shape.numCons)
-    inst.u inst.x ∧
-  inst.commW = Lurk.Vesta.commitBlindedAffine ck wit.W wit.rW ∧
-  inst.commE = Lurk.Vesta.commitBlindedAffine ck wit.E wit.rE
-
-/-- Appending trailing zeros preserves `Lurk.Vesta.commitBlindedAffine`. -/
-theorem commitBlindedAffine_append_replicate_zero {ck : Lurk.Vesta.GeneratorParams}
-    (hPed : PedersenHomomorphic ck) (v : Array PallasFp) (pad : Nat) (r : PallasFp)
-    (hle : v.size + pad ≤ ck.gens.size) :
-    Lurk.Vesta.commitBlindedAffine ck (v ++ Array.replicate pad 0) r =
-      Lurk.Vesta.commitBlindedAffine ck v r := by
-  have hsz : (v ++ Array.replicate pad 0).size ≤ ck.gens.size := by
-    simp only [Array.size_append, Array.size_replicate]; exact hle
-  have hvck : v.size ≤ ck.gens.size := le_trans (Nat.le_add_right _ _) hle
-  apply toMathlib_injective (hPed.commitBlindedAffine_isOnCurve _ r hsz)
-    (hPed.commitBlindedAffine_isOnCurve v r hvck)
-  rw [hPed.commitBlindedAffine_toMathlib _ r hsz, hPed.commitBlindedAffine_toMathlib v r hvck]
-  have hsum := sum_range_append_replicate_zero (F := PallasFp)
-    (fun i => toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf)) v pad
-  exact congrArg (· + r.toNat • toMathlib ck.h) hsum
-
-/-- Any unpadded satisfying Vesta R1CS witness lifts to a padded witness of length
-`shape.ipaKeySize` by appending trailing zeros. -/
 theorem isSat_to_isSatPadded {ck : Lurk.Vesta.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
     (hck : shape.ipaKeySize ≤ ck.gens.size)
@@ -4989,20 +3791,10 @@ theorem isSat_to_isSatPadded {ck : Lurk.Vesta.GeneratorParams}
     (hsat : isSat shape ck inst wit = true) :
     isSatPadded shape ck inst
       { W := wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0, rW := wit.rW } := by
-  obtain ⟨_, hsatC, hcw⟩ := (isSat_eq_true_iff shape ck inst wit).mp hsat
-  have hW : wit.W.size = shape.numAux := hsatC.2.1
-  have hWle : wit.W.size ≤ shape.ipaKeySize := hW ▸ shape.numAux_le_ipaKeySize
-  have hsz : (wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0).size = shape.ipaKeySize := by
-    simp only [Array.size_append, Array.size_replicate]; omega
-  refine ⟨hck, hsz, ?_, ?_⟩
-  · rw [← hW, extract_append_replicate_zero]
-    exact hsatC
-  · rw [commitBlindedAffine_append_replicate_zero hPed wit.W (shape.ipaKeySize - wit.W.size) wit.rW
-      (by omega)]
-    exact hcw
+  have h1 := (CommitmentModel.isSat_iff_satAt (C := instLawfulCommitmentCurveVesta) ..).mp hsat
+  have hW : wit.W.size = shape.numAux := h1.2.2.1
+  simpa [hW] using CommitmentModel.SatAt.lift hPed h1 shape.numAux_le_ipaKeySize hck
 
-/-- Any unpadded satisfying Vesta Relaxed R1CS witness lifts to a padded witness of length
-`shape.ipaKeySize` by appending trailing zeros to `W` and `E`. -/
 theorem isSatRelaxed_to_isSatRelaxedPadded {ck : Lurk.Vesta.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
     (hck : shape.ipaKeySize ≤ ck.gens.size)
@@ -5013,29 +3805,12 @@ theorem isSatRelaxed_to_isSatRelaxedPadded {ck : Lurk.Vesta.GeneratorParams}
         E := wit.E ++ Array.replicate (shape.ipaKeySize - wit.E.size) 0
         rW := wit.rW
         rE := wit.rE } := by
-  obtain ⟨_, hsatC, hcw, hce⟩ := (isSatRelaxed_eq_true_iff hPed shape inst wit).mp hsat
-  have hW : wit.W.size = shape.numAux := hsatC.2.1
-  have hE : wit.E.size = shape.numCons := hsatC.2.2.1
-  have hWle : wit.W.size ≤ shape.ipaKeySize := hW ▸ shape.numAux_le_ipaKeySize
-  have hEle : wit.E.size ≤ shape.ipaKeySize := hE ▸ shape.numCons_le_ipaKeySize
-  have hWsz : (wit.W ++ Array.replicate (shape.ipaKeySize - wit.W.size) 0).size = shape.ipaKeySize := by
-    simp only [Array.size_append, Array.size_replicate]; omega
-  have hEsz : (wit.E ++ Array.replicate (shape.ipaKeySize - wit.E.size) 0).size = shape.ipaKeySize := by
-    simp only [Array.size_append, Array.size_replicate]; omega
-  refine ⟨hck, hWsz, hEsz, ?_, ?_, ?_⟩
-  · rw [← hW, ← hE, extract_append_replicate_zero, extract_append_replicate_zero]
-    exact hsatC
-  · rw [commitBlindedAffine_append_replicate_zero hPed wit.W (shape.ipaKeySize - wit.W.size) wit.rW
-      (by omega)]
-    exact hcw
-  · rw [commitBlindedAffine_append_replicate_zero hPed wit.E (shape.ipaKeySize - wit.E.size) wit.rE
-      (by omega)]
-    exact hce
+  have h1 := (CommitmentModel.isSatRelaxed_iff_satRelaxedAt hPed ..).mp hsat
+  have hW : wit.W.size = shape.numAux := h1.2.2.2.1
+  have hE : wit.E.size = shape.numCons := h1.2.2.2.2.1
+  simpa [hW, hE] using CommitmentModel.SatRelaxedAt.lift hPed h1
+    shape.numAux_le_ipaKeySize shape.numCons_le_ipaKeySize (by rw [max_self]; exact hck)
 
-/-- **Machine-checked non-vacuity lemma for `U_slack` on Vesta (`AUD-40`)**:
-whenever `shape.numAux < shape.ipaKeySize ≤ ck.gens.size`, `shape.isWellFormed = true`, and
-`shape.numPub = 2`, the slack instance `U_slack = { commW := ck.gens[shape.numAux], commE := .inf,
-u := 0, x := #[0, 0] }` admits a concrete `Vesta.isSatRelaxedPadded` witness. -/
 theorem isSatRelaxedPadded_slack_nonvacuous {ck : Lurk.Vesta.GeneratorParams}
     (hPed : PedersenHomomorphic ck) (shape : R1CSShape PallasFp)
     (hwf : shape.isWellFormed = true) (hPub : shape.numPub = 2)
@@ -5047,52 +3822,10 @@ theorem isSatRelaxedPadded_slack_nonvacuous {ck : Lurk.Vesta.GeneratorParams}
         u := 0
         x := #[0, 0] }
     ∃ W_slack : RelaxedR1CSWitness PallasFp,
-      isSatRelaxedPadded shape ck U_slack W_slack := by
-  intro U_slack
-  let wPad : Array PallasFp :=
-    (Array.replicate shape.ipaKeySize (0 : PallasFp)).set shape.numAux 1 (by simp [hSlack])
-  let ePad : Array PallasFp := Array.replicate shape.ipaKeySize (0 : PallasFp)
-  refine ⟨{ W := wPad, E := ePad, rW := 0, rE := 0 }, hck, ?_, ?_, ?_, ?_, ?_⟩
-  · simp [wPad]
-  · simp [ePad]
-  · have hWext : wPad.extract 0 shape.numAux = Array.replicate shape.numAux (0 : PallasFp) := by
-      apply Array.ext
-      · simp [wPad, Nat.le_of_lt hSlack]
-      · intro i hi1 hi2
-        have hin : i < shape.numAux := by simpa using hi2
-        rw [Array.getElem_extract, Array.getElem_replicate]
-        simp only [Nat.zero_add, wPad]
-        rw [Array.getElem_set_ne (by simp [hSlack]) (by simp; omega) (by omega),
-          Array.getElem_replicate]
-    have hEext : ePad.extract 0 shape.numCons = Array.replicate shape.numCons (0 : PallasFp) := by
-      have hCle : shape.numCons ≤ shape.ipaKeySize := shape.numCons_le_ipaKeySize
-      apply Array.ext
-      · simp [ePad, hCle]
-      · intro i hi1 hi2
-        rw [Array.getElem_extract, Array.getElem_replicate]
-        simp
-    have hXrep : (#[(0 : PallasFp), 0]) = Array.replicate shape.numPub (0 : PallasFp) := by
-      rw [hPub]; rfl
-    dsimp only [U_slack]
-    rw [hWext, hEext, hXrep]
-    exact satRelaxedConstraints_default shape hwf
-  · have hwsz : wPad.size ≤ ck.gens.size := by simp [wPad, hck]
-    apply toMathlib_injective (hPed.gens_onCurve shape.numAux (lt_of_lt_of_le hSlack hck))
-      (hPed.commitBlindedAffine_isOnCurve wPad 0 hwsz)
-    rw [hPed.commitBlindedAffine_toMathlib wPad 0 hwsz]
-    have hsum := sum_range_single_one (F := PallasFp)
-      (fun i => toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf))
-      shape.ipaKeySize shape.numAux hSlack
-    have hz0 : (0 : PallasFp).toNat = 0 := FieldModel.toNat_zero (F := PallasFp)
-    change toMathlib (ck.gens[shape.numAux]'(lt_of_lt_of_le hSlack hck)) =
-      (∑ i ∈ Finset.range wPad.size,
-        (FieldModel.toNat (wPad.getD i 0)) • toMathlib (ck.gens.getD i Lurk.Vesta.Affine.inf)) +
-      (0 : PallasFp).toNat • toMathlib ck.h
-    rw [hsum, hz0, zero_nsmul, add_zero, getD_of_lt ck.gens _ (lt_of_lt_of_le hSlack hck)]
-  · exact (commitBlindedAffine_replicate_zero_zero hPed hck).symm
+      isSatRelaxedPadded shape ck U_slack W_slack :=
+  CommitmentModel.SatRelaxedAt.slack_nonvacuous hPed shape shape.ipaKeySize shape.ipaKeySize
+    hwf hPub hSlack shape.numCons_le_ipaKeySize (by rw [max_self]; exact hck)
 
 end Vesta
-
-end PaddedSatisfaction
 
 end Lurk.Nova

@@ -118,7 +118,7 @@ namespace SpartanCore
 
 /-- Absorb O(1) R1CS shape dimensions and public Relaxed R1CS instance `U` into `tr` before
 squeezing `tau`, binding standalone Spartan proofs to `(shape, U)`. -/
-@[inline] def absorbStatement {Affine Jacobian Scalar CK Inst : Type} [PrimeField Scalar] [TranscriptField Scalar]
+@[inline] def initTranscript {Affine Jacobian Scalar CK Inst : Type} [PrimeField Scalar] [TranscriptField Scalar]
     (ops : SpartanOps Affine Jacobian Scalar CK Inst)
     (shape : R1CSShape Scalar) (tr : ByteTranscript) (U : Inst) : ByteTranscript :=
   let tr1 := tr.absorbU64 "spartan_numCons" shape.numCons.toUInt64
@@ -128,6 +128,12 @@ squeezing `tau`, binding standalone Spartan proofs to `(shape, U)`. -/
   let tr5 := ops.ipaOps.absorbPoint tr4 "spartan_U_commE" (ops.instCommE U)
   let tr6 := TranscriptField.absorb tr5 "spartan_U_u" (ops.instU U)
   TranscriptField.absorbArray tr6 "spartan_U_x" (ops.instX U)
+
+/-- Alias for `initTranscript` kept for backwards compatibility with existing callers/tests. -/
+@[inline] abbrev absorbStatement {Affine Jacobian Scalar CK Inst : Type} [PrimeField Scalar] [TranscriptField Scalar]
+    (ops : SpartanOps Affine Jacobian Scalar CK Inst)
+    (shape : R1CSShape Scalar) (tr : ByteTranscript) (U : Inst) : ByteTranscript :=
+  initTranscript ops shape tr U
 
 /-- Stage 1 verifier: replay the outer degree-3 sumcheck and check `eOuter` against `eq~(tau, r_x)`. -/
 @[specialize] def verifyOuterStage {Affine Jacobian Scalar CK Inst : Type} [PrimeField Scalar] [TranscriptField Scalar]
@@ -216,7 +222,7 @@ and check `eBatch` against `wU * eq~(rHatW, r_u) + beta * eU * eq~(rHatE, r_u)`.
   let x := ops.instX U
 
   -- Bind O(1) shape dimensions and public instance U before squeezing tau
-  let tr0 := absorbStatement ops shape tr U
+  let tr0 := initTranscript ops shape tr U
 
   -- Stage 1: Outer degree-3 sumcheck (s_x rounds)
   let (tau, tr1) := ops.squeezeArray tr0 "outer_tau" sX
@@ -278,7 +284,7 @@ and check `eBatch` against `wU * eq~(rHatW, r_u) + beta * eU * eq~(rHatE, r_u)`.
     (U : Inst) (proof : RelaxedR1CSSNARK Affine Scalar) :
     Except String ByteTranscript := do
   checkVerifyInputs ops side shape ck U
-  let tr0 := absorbStatement ops shape tr U
+  let tr0 := initTranscript ops shape tr U
   let u := ops.instU U
   let x := ops.instX U
   let (rX, tr2') ← verifyOuterStage ops side shape tr0 u proof

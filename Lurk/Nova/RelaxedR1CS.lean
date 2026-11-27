@@ -3,6 +3,7 @@ module
 public import Lurk.Circuit.Compile
 public import Lurk.Curve.Pedersen
 public import Lurk.Gadgets.NovaFold
+public import Lurk.Util.Parallel
 
 /-!
 # Native Relaxed R1CS for Nova on the Pallas/Vesta Cycle
@@ -202,40 +203,10 @@ halving sparse matrix memory traffic and amortizing coefficient classification a
     (z1 z2 : Array F) : F × F :=
   evalRowDualLoop row z1 z2 (-(1 : F)) 0 0 0
 
-/-- Sparse matrix-vector product `M · z`, parallelized over row chunks via `Task.spawn`. -/
-@[specialize] def mulVec [PrimeField F] (M : Array (Row F)) (z : Array F) : Array F := Id.run do
-  let m := M.size
-  if m < 512 then
-    let mut out := Array.emptyWithCapacity m
-    for h : i in [:m] do
-      out := out.push (evalRowFast M[i] z)
-    return out
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task (Array F)) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => Id.run do
-        let mut chunk := Array.emptyWithCapacity (hi - lo)
-        for i in [lo:hi] do
-          if hiM : i < M.size then
-            chunk := chunk.push (evalRowFast M[i] z)
-        return chunk)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let lastChunk : Array F := Id.run do
-    let mut chunk := Array.emptyWithCapacity (lastHi - lastLo)
-    for i in [lastLo:lastHi] do
-      if hiM : i < M.size then
-        chunk := chunk.push (evalRowFast M[i] z)
-    return chunk
-  let mut out := Array.emptyWithCapacity m
-  for task in tasks do
-    out := out ++ task.get
-  out := out ++ lastChunk
-  return out
+/-- Sparse matrix-vector product `M · z`, parallelized over row chunks via `Lurk.Util.parallelMap`. -/
+@[specialize] def mulVec [PrimeField F] (M : Array (Row F)) (z : Array F) : Array F :=
+  Lurk.Util.parallelMap M.size 512 16 256 fun i =>
+    if hiM : i < M.size then evalRowFast M[i] z else 0
 
 /-- Compute `(A · z, B · z, C · z)` for the shape's three sparse constraint matrices. -/
 @[specialize] def mulVecABC [PrimeField F] (s : R1CSShape F) (z : Array F) :
@@ -249,35 +220,13 @@ skipping multiplication on zero entries of `b` and parallelized over moderate ch
 allocator contention on boxed field elements. Callers requiring equal vector lengths should use
 `vecAddScaledChecked` (AUD-21). -/
 @[specialize] def vecAddScaled {F : Type} [PrimeField F] (a b : Array F) (r : F) : Array F :=
-  Id.run do
-    let n := max a.size b.size
-    let asz := a.size
-    let bsz := b.size
-    let runRange := fun (lo hi : Nat) => Id.run do
-      let mut chunk := Array.emptyWithCapacity (hi - lo)
-      for i in [lo:hi] do
-        let ai := if ha : i < asz then a[i] else 0
-        let bi := if hb : i < bsz then b[i] else 0
-        chunk := chunk.push (if bi == 0 then ai else ai + r * bi)
-      return chunk
-    if n < 16384 then
-      return runRange 0 n
-    let numTasks := 4
-    let chunkSize := (n + numTasks - 1) / numTasks
-    let mut tasks : Array (Task (Array F)) := Array.emptyWithCapacity (numTasks - 1)
-    for t in [:numTasks - 1] do
-      let lo := t * chunkSize
-      let hi := min n (lo + chunkSize)
-      if lo < hi then
-        tasks := tasks.push (Task.spawn fun _ => runRange lo hi)
-    let lastLo := (numTasks - 1) * chunkSize
-    let lastHi := min n (lastLo + chunkSize)
-    let lastChunk := runRange lastLo lastHi
-    let mut out := Array.emptyWithCapacity n
-    for task in tasks do
-      out := out ++ task.get
-    out := out ++ lastChunk
-    return out
+  let n := max a.size b.size
+  let asz := a.size
+  let bsz := b.size
+  Lurk.Util.parallelMap n 16384 4 4096 fun i =>
+    let ai := if ha : i < asz then a[i] else 0
+    let bi := if hb : i < bsz then b[i] else 0
+    if bi == 0 then ai else ai + r * bi
 
 /-- Checked vector linear combination `a + r · b`, rejecting mismatched lengths (`a.size ≠ b.size`)
 instead of silently zero-padding (AUD-21). -/
@@ -291,7 +240,7 @@ instead of silently zero-padding (AUD-21). -/
 `T[i] = (A z1)[i] * (B z2)[i] + (A z2)[i] * (B z1)[i] - u1 * (C z2)[i] - u2 * (C z1)[i]`.
 Fuses all 6 sparse matrix-vector products into a single parallel pass over rows. -/
 @[specialize] def computeCrossTermGeneral {F : Type} [PrimeField F] (shape : R1CSShape F)
-    (u1 u2 : F) (z1 z2 : Array F) : Array F := Id.run do
+    (u1 u2 : F) (z1 z2 : Array F) : Array F :=
   let m := shape.numCons
   let matA := shape.r1cs.a
   let matB := shape.r1cs.b
@@ -299,43 +248,21 @@ Fuses all 6 sparse matrix-vector products into a single parallel pass over rows.
   let aSz := matA.size
   let bSz := matB.size
   let cSz := matC.size
-  let computeRange := fun (lo hi : Nat) => Id.run do
-    let mut chunk := Array.emptyWithCapacity (hi - lo)
-    for i in [lo:hi] do
-      let (az1, az2) :=
-        if ha : i < aSz then R1CSShape.evalRowDualFast matA[i] z1 z2 else (0, 0)
-      let (bz1, bz2) :=
-        if hb : i < bSz then R1CSShape.evalRowDualFast matB[i] z1 z2 else (0, 0)
-      let (cz1, cz2) :=
-        if hc : i < cSz then R1CSShape.evalRowDualFast matC[i] z1 z2 else (0, 0)
-      let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - u2 * cz1
-      chunk := chunk.push term
-    return chunk
-  if m < 512 then
-    return computeRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task (Array F)) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let lastChunk := computeRange lastLo lastHi
-  let mut T := Array.emptyWithCapacity m
-  for task in tasks do
-    T := T ++ task.get
-  T := T ++ lastChunk
-  return T
+  Lurk.Util.parallelMap m 512 16 256 fun i =>
+    let (az1, az2) :=
+      if ha : i < aSz then R1CSShape.evalRowDualFast matA[i] z1 z2 else (0, 0)
+    let (bz1, bz2) :=
+      if hb : i < bSz then R1CSShape.evalRowDualFast matB[i] z1 z2 else (0, 0)
+    let (cz1, cz2) :=
+      if hc : i < cSz then R1CSShape.evalRowDualFast matC[i] z1 z2 else (0, 0)
+    az1 * bz2 + az2 * bz1 - u1 * cz2 - u2 * cz1
 
 /-- Nova cross-term vector `T` for folding a fresh standard instance (`u2 = 1`) into a running
 relaxed instance (`u1`):
 `T[i] = (A z1)[i] * (B z2)[i] + (A z2)[i] * (B z1)[i] - u1 * (C z2)[i] - (C z1)[i]`.
 Fuses all 6 sparse matrix-vector products into a single parallel pass over rows. -/
 @[specialize] def computeCrossTerm {F : Type} [PrimeField F] (shape : R1CSShape F)
-    (u1 : F) (z1 z2 : Array F) : Array F := Id.run do
+    (u1 : F) (z1 z2 : Array F) : Array F :=
   let m := shape.numCons
   let matA := shape.r1cs.a
   let matB := shape.r1cs.b
@@ -343,117 +270,60 @@ Fuses all 6 sparse matrix-vector products into a single parallel pass over rows.
   let aSz := matA.size
   let bSz := matB.size
   let cSz := matC.size
-  let computeRange := fun (lo hi : Nat) => Id.run do
-    let mut chunk := Array.emptyWithCapacity (hi - lo)
-    for i in [lo:hi] do
-      let (az1, az2) :=
-        if ha : i < aSz then R1CSShape.evalRowDualFast matA[i] z1 z2 else (0, 0)
-      let (bz1, bz2) :=
-        if hb : i < bSz then R1CSShape.evalRowDualFast matB[i] z1 z2 else (0, 0)
-      let (cz1, cz2) :=
-        if hc : i < cSz then R1CSShape.evalRowDualFast matC[i] z1 z2 else (0, 0)
-      let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
-      chunk := chunk.push term
-    return chunk
-  if m < 512 then
-    return computeRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task (Array F)) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let lastChunk := computeRange lastLo lastHi
-  let mut T := Array.emptyWithCapacity m
-  for task in tasks do
-    T := T ++ task.get
-  T := T ++ lastChunk
-  return T
+  Lurk.Util.parallelMap m 512 16 256 fun i =>
+    let (az1, az2) :=
+      if ha : i < aSz then R1CSShape.evalRowDualFast matA[i] z1 z2 else (0, 0)
+    let (bz1, bz2) :=
+      if hb : i < bSz then R1CSShape.evalRowDualFast matB[i] z1 z2 else (0, 0)
+    let (cz1, cz2) :=
+      if hc : i < cSz then R1CSShape.evalRowDualFast matC[i] z1 z2 else (0, 0)
+    az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
 
 /-- Check algebraic standard R1CS satisfiability `(A z) ∘ (B z) = C z` for `z = (W, 1, X)` and
 exact vector lengths (`W.size == numAux`, `X.size == numPub`, well-formed shape).
-Parallelized over row chunks via `Task.spawn`. -/
+Parallelized over row chunks via `Lurk.Util.parallelAll`. -/
 @[specialize] def isSatConstraints {F : Type} [PrimeField F] (shape : R1CSShape F)
-    (W X : Array F) : Bool := Id.run do
-  if !shape.isWellFormed then return false
-  if W.size != shape.numAux || X.size != shape.numPub then return false
-  let z := R1CSShape.assemble W X
-  let m := shape.numCons
-  let matA := shape.r1cs.a
-  let matB := shape.r1cs.b
-  let matC := shape.r1cs.c
-  let aSz := matA.size
-  let bSz := matB.size
-  let cSz := matC.size
-  let checkRange := fun (lo hi : Nat) => Id.run do
-    for i in [lo:hi] do
+    (W X : Array F) : Bool :=
+  if !shape.isWellFormed then false
+  else if W.size != shape.numAux || X.size != shape.numPub then false
+  else
+    let z := R1CSShape.assemble W X
+    let m := shape.numCons
+    let matA := shape.r1cs.a
+    let matB := shape.r1cs.b
+    let matC := shape.r1cs.c
+    let aSz := matA.size
+    let bSz := matB.size
+    let cSz := matC.size
+    Lurk.Util.parallelAll m 512 16 256 fun i =>
       let aVal := if ha : i < aSz then R1CSShape.evalRowFast matA[i] z else 0
       let bVal := if hb : i < bSz then R1CSShape.evalRowFast matB[i] z else 0
       let cVal := if hc : i < cSz then R1CSShape.evalRowFast matC[i] z else 0
-      if aVal * bVal != cVal then return false
-    return true
-  if m < 512 then
-    return checkRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let mut ok := checkRange lastLo lastHi
-  for task in tasks do
-    if !task.get then ok := false
-  return ok
+      aVal * bVal == cVal
 
 /-- Check algebraic relaxed R1CS satisfiability `(A z) ∘ (B z) = u · (C z) + E` for
 `z = (W, u, X)` and exact vector lengths (`W.size == numAux`, `E.size == numCons`,
-`X.size == numPub`, well-formed shape). Parallelized over row chunks via `Task.spawn`. -/
+`X.size == numPub`, well-formed shape). Parallelized over row chunks via `Lurk.Util.parallelAll`. -/
 @[specialize] def isSatRelaxedConstraints {F : Type} [PrimeField F] (shape : R1CSShape F)
-    (W E : Array F) (u : F) (X : Array F) : Bool := Id.run do
-  if !shape.isWellFormed then return false
-  if W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub then
-    return false
-  let z := R1CSShape.assembleRelaxed W u X
-  let m := shape.numCons
-  let matA := shape.r1cs.a
-  let matB := shape.r1cs.b
-  let matC := shape.r1cs.c
-  let aSz := matA.size
-  let bSz := matB.size
-  let cSz := matC.size
-  let eSz := E.size
-  let checkRange := fun (lo hi : Nat) => Id.run do
-    for i in [lo:hi] do
+    (W E : Array F) (u : F) (X : Array F) : Bool :=
+  if !shape.isWellFormed then false
+  else if W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub then false
+  else
+    let z := R1CSShape.assembleRelaxed W u X
+    let m := shape.numCons
+    let matA := shape.r1cs.a
+    let matB := shape.r1cs.b
+    let matC := shape.r1cs.c
+    let aSz := matA.size
+    let bSz := matB.size
+    let cSz := matC.size
+    let eSz := E.size
+    Lurk.Util.parallelAll m 512 16 256 fun i =>
       let aVal := if ha : i < aSz then R1CSShape.evalRowFast matA[i] z else 0
       let bVal := if hb : i < bSz then R1CSShape.evalRowFast matB[i] z else 0
       let cVal := if hc : i < cSz then R1CSShape.evalRowFast matC[i] z else 0
       let eVal := if he : i < eSz then E[i] else 0
-      if aVal * bVal != u * cVal + eVal then return false
-    return true
-  if m < 512 then
-    return checkRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let mut ok := checkRange lastLo lastHi
-  for task in tasks do
-    if !task.get then ok := false
-  return ok
+      aVal * bVal == u * cVal + eVal
 
 /-- Witness for a standard (non-relaxed) R1CS instance: auxiliary vector `W` and Pedersen blinding
 scalar `rW` (D50). -/
@@ -789,7 +659,7 @@ termination_by row.size - k
 
 /-- Fast unboxed parallel `computeCrossTerm` specialized for `VestaFp` (Primary circuits). -/
 def computeCrossTermFast (shape : R1CSShape VestaFp) (u1 : VestaFp)
-    (z1 z2 : Array VestaFp) : Array VestaFp := Id.run do
+    (z1 z2 : Array VestaFp) : Array VestaFp :=
   let m := shape.numCons
   let matA := shape.r1cs.a
   let matB := shape.r1cs.b
@@ -798,39 +668,17 @@ def computeCrossTermFast (shape : R1CSShape VestaFp) (u1 : VestaFp)
   let bSz := matB.size
   let cSz := matC.size
   let negOne := (-VestaFp.one).val
-  let computeRange := fun (lo hi : Nat) => Id.run do
-    let mut chunk := Array.emptyWithCapacity (hi - lo)
-    for i in [lo:hi] do
-      let (az1, az2) :=
-        if ha : i < aSz then evalRowDualVestaLoop matA[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
-        else (VestaFp.zero, VestaFp.zero)
-      let (bz1, bz2) :=
-        if hb : i < bSz then evalRowDualVestaLoop matB[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
-        else (VestaFp.zero, VestaFp.zero)
-      let (cz1, cz2) :=
-        if hc : i < cSz then evalRowDualVestaLoop matC[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
-        else (VestaFp.zero, VestaFp.zero)
-      let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
-      chunk := chunk.push term
-    return chunk
-  if m < 512 then
-    return computeRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task (Array VestaFp)) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let lastChunk := computeRange lastLo lastHi
-  let mut T := Array.emptyWithCapacity m
-  for task in tasks do
-    T := T ++ task.get
-  T := T ++ lastChunk
-  return T
+  Lurk.Util.parallelMap m 512 16 256 fun i =>
+    let (az1, az2) :=
+      if ha : i < aSz then evalRowDualVestaLoop matA[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+      else (VestaFp.zero, VestaFp.zero)
+    let (bz1, bz2) :=
+      if hb : i < bSz then evalRowDualVestaLoop matB[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+      else (VestaFp.zero, VestaFp.zero)
+    let (cz1, cz2) :=
+      if hc : i < cSz then evalRowDualVestaLoop matC[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+      else (VestaFp.zero, VestaFp.zero)
+    az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
 
 /-- Fused unboxed parallel `computeCrossTermFast` + standard R1CS satisfiability check for `z2`
 (`(A z2) ∘ (B z2) = C z2`) in a single pass over `(A, B, C)` rows. Returns `(T, isSat2)`. -/
@@ -884,82 +732,47 @@ def computeCrossTermAndSatFast (shape : R1CSShape VestaFp) (u1 : VestaFp)
   return (T, allOk)
 
 /-- Fast unboxed parallel `isSatConstraints` specialized for `VestaFp` (Primary circuits). -/
-def isSatConstraintsFast (shape : R1CSShape VestaFp) (W X : Array VestaFp) : Bool := Id.run do
-  if !shape.isWellFormed then return false
-  if W.size != shape.numAux || X.size != shape.numPub then return false
-  let z := R1CSShape.assemble W X
-  let m := shape.numCons
-  let matA := shape.r1cs.a
-  let matB := shape.r1cs.b
-  let matC := shape.r1cs.c
-  let aSz := matA.size
-  let bSz := matB.size
-  let cSz := matC.size
-  let negOne := (-VestaFp.one).val
-  let checkRange := fun (lo hi : Nat) => Id.run do
-    for i in [lo:hi] do
+def isSatConstraintsFast (shape : R1CSShape VestaFp) (W X : Array VestaFp) : Bool :=
+  if !shape.isWellFormed then false
+  else if W.size != shape.numAux || X.size != shape.numPub then false
+  else
+    let z := R1CSShape.assemble W X
+    let m := shape.numCons
+    let matA := shape.r1cs.a
+    let matB := shape.r1cs.b
+    let matC := shape.r1cs.c
+    let aSz := matA.size
+    let bSz := matB.size
+    let cSz := matC.size
+    let negOne := (-VestaFp.one).val
+    Lurk.Util.parallelAll m 512 16 256 fun i =>
       let aVal := if ha : i < aSz then evalRowVestaLoop matA[i] z negOne 0 0 0 0 0 else VestaFp.zero
       let bVal := if hb : i < bSz then evalRowVestaLoop matB[i] z negOne 0 0 0 0 0 else VestaFp.zero
       let cVal := if hc : i < cSz then evalRowVestaLoop matC[i] z negOne 0 0 0 0 0 else VestaFp.zero
-      if aVal * bVal != cVal then return false
-    return true
-  if m < 512 then
-    return checkRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let mut ok := checkRange lastLo lastHi
-  for task in tasks do
-    if !task.get then ok := false
-  return ok
+      aVal * bVal == cVal
 
 /-- Fast unboxed parallel `isSatRelaxedConstraints` specialized for `VestaFp` (Primary circuits). -/
 def isSatRelaxedConstraintsFast (shape : R1CSShape VestaFp) (W E : Array VestaFp)
-    (u : VestaFp) (X : Array VestaFp) : Bool := Id.run do
-  if !shape.isWellFormed then return false
-  if W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub then
-    return false
-  let z := R1CSShape.assembleRelaxed W u X
-  let m := shape.numCons
-  let matA := shape.r1cs.a
-  let matB := shape.r1cs.b
-  let matC := shape.r1cs.c
-  let aSz := matA.size
-  let bSz := matB.size
-  let cSz := matC.size
-  let eSz := E.size
-  let negOne := (-VestaFp.one).val
-  let checkRange := fun (lo hi : Nat) => Id.run do
-    for i in [lo:hi] do
+    (u : VestaFp) (X : Array VestaFp) : Bool :=
+  if !shape.isWellFormed then false
+  else if W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub then false
+  else
+    let z := R1CSShape.assembleRelaxed W u X
+    let m := shape.numCons
+    let matA := shape.r1cs.a
+    let matB := shape.r1cs.b
+    let matC := shape.r1cs.c
+    let aSz := matA.size
+    let bSz := matB.size
+    let cSz := matC.size
+    let eSz := E.size
+    let negOne := (-VestaFp.one).val
+    Lurk.Util.parallelAll m 512 16 256 fun i =>
       let aVal := if ha : i < aSz then evalRowVestaLoop matA[i] z negOne 0 0 0 0 0 else VestaFp.zero
       let bVal := if hb : i < bSz then evalRowVestaLoop matB[i] z negOne 0 0 0 0 0 else VestaFp.zero
       let cVal := if hc : i < cSz then evalRowVestaLoop matC[i] z negOne 0 0 0 0 0 else VestaFp.zero
       let eVal := if he : i < eSz then E[i] else VestaFp.zero
-      if aVal * bVal != u * cVal + eVal then return false
-    return true
-  if m < 512 then
-    return checkRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let mut ok := checkRange lastLo lastHi
-  for task in tasks do
-    if !task.get then ok := false
-  return ok
+      aVal * bVal == u * cVal + eVal
 
 /-- Compute the cross-term vector `T` and its blinded Pallas Pedersen commitment `commT` for
 folding a fresh instance-witness pair `(U2, W2)` into a running relaxed pair `(U1, W1)`.
@@ -1299,7 +1112,7 @@ termination_by row.size - k
 
 /-- Fast unboxed parallel `computeCrossTerm` specialized for `PallasFp` (Secondary circuits). -/
 def computeCrossTermFast (shape : R1CSShape PallasFp) (u1 : PallasFp)
-    (z1 z2 : Array PallasFp) : Array PallasFp := Id.run do
+    (z1 z2 : Array PallasFp) : Array PallasFp :=
   let m := shape.numCons
   let matA := shape.r1cs.a
   let matB := shape.r1cs.b
@@ -1308,117 +1121,60 @@ def computeCrossTermFast (shape : R1CSShape PallasFp) (u1 : PallasFp)
   let bSz := matB.size
   let cSz := matC.size
   let negOne := (-PallasFp.one).val
-  let computeRange := fun (lo hi : Nat) => Id.run do
-    let mut chunk := Array.emptyWithCapacity (hi - lo)
-    for i in [lo:hi] do
-      let (az1, az2) :=
-        if ha : i < aSz then evalRowDualPallasLoop matA[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
-        else (PallasFp.zero, PallasFp.zero)
-      let (bz1, bz2) :=
-        if hb : i < bSz then evalRowDualPallasLoop matB[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
-        else (PallasFp.zero, PallasFp.zero)
-      let (cz1, cz2) :=
-        if hc : i < cSz then evalRowDualPallasLoop matC[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
-        else (PallasFp.zero, PallasFp.zero)
-      let term := az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
-      chunk := chunk.push term
-    return chunk
-  if m < 512 then
-    return computeRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task (Array PallasFp)) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => computeRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let lastChunk := computeRange lastLo lastHi
-  let mut T := Array.emptyWithCapacity m
-  for task in tasks do
-    T := T ++ task.get
-  T := T ++ lastChunk
-  return T
+  Lurk.Util.parallelMap m 512 16 256 fun i =>
+    let (az1, az2) :=
+      if ha : i < aSz then evalRowDualPallasLoop matA[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+      else (PallasFp.zero, PallasFp.zero)
+    let (bz1, bz2) :=
+      if hb : i < bSz then evalRowDualPallasLoop matB[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+      else (PallasFp.zero, PallasFp.zero)
+    let (cz1, cz2) :=
+      if hc : i < cSz then evalRowDualPallasLoop matC[i] z1 z2 negOne 0 0 0 0 0 0 0 0 0
+      else (PallasFp.zero, PallasFp.zero)
+    az1 * bz2 + az2 * bz1 - u1 * cz2 - cz1
 
 /-- Fast unboxed parallel `isSatConstraints` specialized for `PallasFp` (Secondary circuits). -/
-def isSatConstraintsFast (shape : R1CSShape PallasFp) (W X : Array PallasFp) : Bool := Id.run do
-  if !shape.isWellFormed then return false
-  if W.size != shape.numAux || X.size != shape.numPub then return false
-  let z := R1CSShape.assemble W X
-  let m := shape.numCons
-  let matA := shape.r1cs.a
-  let matB := shape.r1cs.b
-  let matC := shape.r1cs.c
-  let aSz := matA.size
-  let bSz := matB.size
-  let cSz := matC.size
-  let negOne := (-PallasFp.one).val
-  let checkRange := fun (lo hi : Nat) => Id.run do
-    for i in [lo:hi] do
+def isSatConstraintsFast (shape : R1CSShape PallasFp) (W X : Array PallasFp) : Bool :=
+  if !shape.isWellFormed then false
+  else if W.size != shape.numAux || X.size != shape.numPub then false
+  else
+    let z := R1CSShape.assemble W X
+    let m := shape.numCons
+    let matA := shape.r1cs.a
+    let matB := shape.r1cs.b
+    let matC := shape.r1cs.c
+    let aSz := matA.size
+    let bSz := matB.size
+    let cSz := matC.size
+    let negOne := (-PallasFp.one).val
+    Lurk.Util.parallelAll m 512 16 256 fun i =>
       let aVal := if ha : i < aSz then evalRowPallasLoop matA[i] z negOne 0 0 0 0 0 else PallasFp.zero
       let bVal := if hb : i < bSz then evalRowPallasLoop matB[i] z negOne 0 0 0 0 0 else PallasFp.zero
       let cVal := if hc : i < cSz then evalRowPallasLoop matC[i] z negOne 0 0 0 0 0 else PallasFp.zero
-      if aVal * bVal != cVal then return false
-    return true
-  if m < 512 then
-    return checkRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let mut ok := checkRange lastLo lastHi
-  for task in tasks do
-    if !task.get then ok := false
-  return ok
+      aVal * bVal == cVal
 
 /-- Fast unboxed parallel `isSatRelaxedConstraints` specialized for `PallasFp` (Secondary circuits). -/
 def isSatRelaxedConstraintsFast (shape : R1CSShape PallasFp) (W E : Array PallasFp)
-    (u : PallasFp) (X : Array PallasFp) : Bool := Id.run do
-  if !shape.isWellFormed then return false
-  if W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub then
-    return false
-  let z := R1CSShape.assembleRelaxed W u X
-  let m := shape.numCons
-  let matA := shape.r1cs.a
-  let matB := shape.r1cs.b
-  let matC := shape.r1cs.c
-  let aSz := matA.size
-  let bSz := matB.size
-  let cSz := matC.size
-  let eSz := E.size
-  let negOne := (-PallasFp.one).val
-  let checkRange := fun (lo hi : Nat) => Id.run do
-    for i in [lo:hi] do
+    (u : PallasFp) (X : Array PallasFp) : Bool :=
+  if !shape.isWellFormed then false
+  else if W.size != shape.numAux || E.size != shape.numCons || X.size != shape.numPub then false
+  else
+    let z := R1CSShape.assembleRelaxed W u X
+    let m := shape.numCons
+    let matA := shape.r1cs.a
+    let matB := shape.r1cs.b
+    let matC := shape.r1cs.c
+    let aSz := matA.size
+    let bSz := matB.size
+    let cSz := matC.size
+    let eSz := E.size
+    let negOne := (-PallasFp.one).val
+    Lurk.Util.parallelAll m 512 16 256 fun i =>
       let aVal := if ha : i < aSz then evalRowPallasLoop matA[i] z negOne 0 0 0 0 0 else PallasFp.zero
       let bVal := if hb : i < bSz then evalRowPallasLoop matB[i] z negOne 0 0 0 0 0 else PallasFp.zero
       let cVal := if hc : i < cSz then evalRowPallasLoop matC[i] z negOne 0 0 0 0 0 else PallasFp.zero
       let eVal := if he : i < eSz then E[i] else PallasFp.zero
-      if aVal * bVal != u * cVal + eVal then return false
-    return true
-  if m < 512 then
-    return checkRange 0 m
-  let numTasks := min 16 ((m + 255) / 256)
-  let chunkSize := (m + numTasks - 1) / numTasks
-  let mut tasks : Array (Task Bool) := Array.emptyWithCapacity (numTasks - 1)
-  for t in [:numTasks - 1] do
-    let lo := t * chunkSize
-    let hi := min m (lo + chunkSize)
-    if lo < hi then
-      tasks := tasks.push (Task.spawn fun _ => checkRange lo hi)
-  let lastLo := (numTasks - 1) * chunkSize
-  let lastHi := min m (lastLo + chunkSize)
-  let mut ok := checkRange lastLo lastHi
-  for task in tasks do
-    if !task.get then ok := false
-  return ok
+      aVal * bVal == u * cVal + eVal
 
 /-- Compute the cross-term vector `T` and its blinded Vesta Pedersen commitment `commT` for
 folding a fresh instance-witness pair `(U2, W2)` into a running relaxed pair `(U1, W1)`.
