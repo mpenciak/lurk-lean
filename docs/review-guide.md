@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-167] Complete Milestone G3: unify end-to-end claims, retire Causality/* & RelocMode, close G docs (2026-11-27)
+
+Proofs and documentation only (zero changes to `Lurk/` or `Tests/`).
+
+- **Relocation-safety contract alignment (`proofs/LurkProofs/Nova/StepContract.lean`)**:
+  Verify adding `zi[i].auxBelow n` alongside `linHasPub zi[i] = false` in `LawfulStepCircuit.{noPub_ops,noPub_out}` matches `validateNoPub`'s `dummyZi` and `RelocVerified`, with no soundness weakening.
+- **Single-pass augmented circuit verification (`proofs/LurkProofs/Nova/Augmented.lean`)**:
+  Verify `secondaryAugmentedBody_relocVerified`, `primaryAugmentedBody_triple`, and `compile{Secondary,Primary}Augmented_{sound,complete}` preserve all public specifications consumed by `Nova/IVC.lean` with zero `Causality*` imports.
+- **End-to-end IVC & `CompressedSNARK` master theorems & `RelocMode` deletion (`proofs/LurkProofs/VM/{NovaComposition,CompressedComposition}.lean`)**:
+  Verify deletion of `RelocMode` (`~1,834L`) and all `*_ok` re-proofs (deriving `LawfulStepCircuit` directly from `.causal true` of `VMWP.lurkStepBody_vmTriple`), the `lurkStepCircuit ↔ lurkMultiStepCircuit 1` equivalence, `LurkStepMode`, `ClaimTarget := Option Lang.Val` / `MatchesClaimTarget`, `ValidNovaGenerators` / `ValidNovaCompressionGenerators`, the 4 master theorems (`lurk_{ivc,compressed}_verifyClaim_{sound,complete}_master`), and all 32 public claim corollaries (`lurk{Step,MultiStep}_verify{,Compressed}{,Error}Claim{,Checked}_{sound,complete}`).
+- **`Causality/*` retirement & Milestone `G` closure (`proofs/LurkProofs.lean`, `proofs/LurkProofs/{Witness,PublicInput,Shape,Examples/Refinement}.lean`, `docs/{README,TODO,log}.md`)**:
+  Verify all 15 `Causality*` files are deleted with zero remaining `Causality` imports across `proofs/`, moved `AllWires`/causality helpers and `*_fp_endToEnd_*` examples remain intact, zero `maxHeartbeats`/`maxRecDepth`/`sorry` overrides exist repo-wide, and `docs/{README,TODO,log}.md` accurately record Milestone `G` closure.
+
 ## [RG-166] Modernize VM/Lang proofs (G2d): grind Collision, verified PointerStep, omni-WP BigStep, single-pass vcgen StepSoundness (2026-11-26)
 
 Proofs only (`Lurk/` completely untouched — exact `6,228` R1CS constraints, `6,235` aux, `0` `blowupWarnings` preserved).

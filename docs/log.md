@@ -255,3 +255,13 @@ Chronological log of sessions that changed the design.
   layouts untouched for zero runtime slowdown (`D87`); and `vcgen`/`mvcgen` verification of
   `Except`/`Id` code and `PointerStep.ptrStep` (`ExactHonestStep`), `PoseidonPort` coprocessor specs
   (`R4`), `BigStep` omni-WP (`F5`), and 32→4 `ClaimTarget` / `rc = 1` composition unification (`D88`).
+- 2026-11-27. Completed Milestone `G` (`G1`–`G3`, `D85`–`D88`, [proof-modernization-design.md](proof-modernization-design.md)):
+  migrated all circuit gadgets, `Nova/Augmented`, and `VM/*` to single-pass 4-mode `Std.WP` + `vcgen`
+  (`RelocVerified`), introduced `FlatCurveModel` (`Curve/Model.lean`), `(wLen, eLen)`
+  `LawfulCommitmentCurve` (`Nova/CommitmentModel.lean`), `Util/Parallel.lean`, `Nova/ArrayLemmas.lean`,
+  `Shape.lean`, `CircuitWP.lean`, `Tactics/Sym.lean`, and verified `VM/PointerStep.lean`
+  (`ExactHonestStep`), retired `Causality/*` (all 15 files) and `RelocMode` (`1,834L`), unified all
+  32 IVC + `CompressedSNARK` claim theorems into 4 master theorems (`ClaimTarget`, `LurkStepMode`,
+  `ValidNovaGenerators`), eliminated every `maxHeartbeats`/`maxRecDepth` override repo-wide, and
+  closed `G` in `docs/TODO.md` & `docs/README.md` (`4,391` `proofs/` jobs under `--wfail`, zero
+  `sorry`, standard Lean axioms `[propext, Classical.choice, Quot.sound]` only).

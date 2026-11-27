@@ -10,11 +10,6 @@ public import LurkProofs.Gadgets.Bits
 public import LurkProofs.Gadgets.Mux
 public import LurkProofs.Gadgets.Poseidon
 public import LurkProofs.Gadgets.NovaAugmented
-public import LurkProofs.Causality.Basic
-public import LurkProofs.Causality.Bool
-public import LurkProofs.Causality.Bits
-public import LurkProofs.Causality.Mux
-public import LurkProofs.Causality.Poseidon
 
 /-!
 # Single-Pass 4-Mode Verification of Pointer-VM Circuit Gadgets (`Lurk.VM.CircuitGadgets`)

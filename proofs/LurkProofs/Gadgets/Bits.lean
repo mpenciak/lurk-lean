@@ -3,7 +3,6 @@ module
 public import LurkProofs.Tactics
 public import LurkProofs.Gadgets.Basic
 public import LurkProofs.Gadgets.Bool
-public import LurkProofs.Causality.Helpers
 public import Lurk.Gadgets.Bits
 
 /-!

@@ -3,7 +3,6 @@ module
 public import LurkProofs.Field
 public import LurkProofs.Witness
 public import LurkProofs.Compiler
-public import LurkProofs.Causality.Helpers
 public import Lurk.Circuit.PubInput
 public import Lurk.Gadgets.PubInput
 
@@ -32,6 +31,82 @@ Proves:
 @[expose] public section
 
 namespace Lurk
+
+/-! ## `AllWires` instances for public-input gadget shapes -/
+
+section PubGadgetAllWires
+
+@[simp] theorem Lin.auxBelow_pubInput {F : Type} [PrimeField F] (k i : Nat) :
+    (pubInput (F := F) i).auxBelow k ↔ True := Iff.rfl
+
+/-- `AllWires` instance for `Ptr`. -/
+instance : AllWires Ptr where
+  all P p := P p.tag ∧ P p.hash
+
+@[simp] theorem allWires_ptr {α : Type} (P : α → Prop) (p : Ptr α) :
+    AllWires.all (T := Ptr) P p ↔ P p.tag ∧ P p.hash := Iff.rfl
+
+/-- `AllWires` instance for `CurvePoint`. -/
+instance : AllWires CurvePoint where
+  all P p := P p.x ∧ P p.y ∧ P p.isInf
+
+@[simp] theorem allWires_curvePoint {α : Type} (P : α → Prop) (p : CurvePoint α) :
+    AllWires.all (T := CurvePoint) P p ↔ P p.x ∧ P p.y ∧ P p.isInf := Iff.rfl
+
+/-- `AllWires` instance for `Limbs`. -/
+instance {k : Nat} : AllWires (Limbs k) where
+  all P x := ∀ (i : Nat) (hi : i < k), P x.limbs[i]
+
+@[simp] theorem allWires_limbs {k : Nat} {α : Type} (P : α → Prop) (x : Limbs k α) :
+    AllWires.all (T := Limbs k) P x ↔ ∀ (i : Nat) (hi : i < k), P x.limbs[i] := Iff.rfl
+
+/-- `AllWires` instance for `RelaxedR1CSInstance`. -/
+instance : AllWires RelaxedR1CSInstance where
+  all P inst := AllWires.all P inst.commW ∧ AllWires.all P inst.commE ∧ P inst.u ∧ P inst.x
+
+@[simp] theorem allWires_relaxedR1CS {α : Type} (P : α → Prop)
+    (inst : RelaxedR1CSInstance α) :
+    AllWires.all (T := RelaxedR1CSInstance) P inst ↔
+      AllWires.all P inst.commW ∧ AllWires.all P inst.commE ∧ P inst.u ∧ P inst.x :=
+  Iff.rfl
+
+/-- `AllWires` instance for `R1CSInstance`. -/
+instance : AllWires R1CSInstance where
+  all P inst := AllWires.all P inst.commW ∧ P inst.x
+
+@[simp] theorem allWires_r1cs {α : Type} (P : α → Prop) (inst : R1CSInstance α) :
+    AllWires.all (T := R1CSInstance) P inst ↔ AllWires.all P inst.commW ∧ P inst.x :=
+  Iff.rfl
+
+/-- `AllWires` instance for `CycleRelaxedR1CSInstance`. -/
+instance {arity k : Nat} : AllWires (CycleRelaxedR1CSInstance arity k) where
+  all P inst :=
+    AllWires.all P inst.commW ∧
+    AllWires.all P inst.commE ∧
+    P inst.u ∧
+    (∀ (i : Nat) (hi : i < arity), AllWires.all P inst.x[i])
+
+@[simp] theorem allWires_cycleRelaxedR1CS {arity k : Nat} {α : Type} (P : α → Prop)
+    (inst : CycleRelaxedR1CSInstance arity k α) :
+    AllWires.all (T := CycleRelaxedR1CSInstance arity k) P inst ↔
+      AllWires.all P inst.commW ∧
+      AllWires.all P inst.commE ∧
+      P inst.u ∧
+      (∀ (i : Nat) (hi : i < arity), AllWires.all P inst.x[i]) := Iff.rfl
+
+/-- `AllWires` instance for `CycleR1CSInstance`. -/
+instance {arity k : Nat} : AllWires (CycleR1CSInstance arity k) where
+  all P inst :=
+    AllWires.all P inst.commW ∧
+    (∀ (i : Nat) (hi : i < arity), AllWires.all P inst.x[i])
+
+@[simp] theorem allWires_cycleR1CS {arity k : Nat} {α : Type} (P : α → Prop)
+    (inst : CycleR1CSInstance arity k α) :
+    AllWires.all (T := CycleR1CSInstance arity k) P inst ↔
+      AllWires.all P inst.commW ∧
+      (∀ (i : Nat) (hi : i < arity), AllWires.all P inst.x[i]) := Iff.rfl
+
+end PubGadgetAllWires
 
 /-! ## Array slice helpers -/
 

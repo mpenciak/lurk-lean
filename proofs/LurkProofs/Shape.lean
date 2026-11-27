@@ -3,6 +3,7 @@ module
 public import LurkProofs.Witness
 public import LurkProofs.PublicInput
 public import Lurk.Gadgets.Basic
+public import Lurk.Gadgets.Merkle
 public import Lurk.Nova.AugmentedGadgets
 
 /-!
@@ -33,6 +34,140 @@ Provides:
 @[expose] public section
 
 namespace Lurk
+
+/-! ## `AllWires` instances for remaining custom gadget shapes -/
+
+section GadgetAllWires
+
+/-- `AllWires` instance for `ScalarMulInput`. -/
+instance {k : Nat} : AllWires (ScalarMulInput k) where
+  all P inp := AllWires.all P inp.point ∧ ∀ (i : Nat) (hi : i < k), P inp.bits[i]
+
+@[simp] theorem allWires_scalarMulInput {k : Nat} {α : Type} (P : α → Prop)
+    (inp : ScalarMulInput k α) :
+    AllWires.all (T := ScalarMulInput k) P inp ↔
+      AllWires.all P inp.point ∧ ∀ (i : Nat) (hi : i < k), P inp.bits[i] := Iff.rfl
+
+/-- `AllWires` instance for `TranscriptState`. -/
+instance {rate : Nat} : AllWires (TranscriptState rate) where
+  all P st := ∀ (i : Nat) (hi : i < rate + 1), P st.state[i]
+
+@[simp] theorem allWires_transcriptState {rate : Nat} {α : Type} (P : α → Prop)
+    (st : TranscriptState rate α) :
+    AllWires.all (T := TranscriptState rate) P st ↔
+      ∀ (i : Nat) (hi : i < rate + 1), P st.state[i] := Iff.rfl
+
+/-- `AllWires` instance for `LimbsAddOut`. -/
+instance {k : Nat} : AllWires (LimbsAddOut k) where
+  all P o := AllWires.all P o.sum ∧ P o.carry
+
+@[simp] theorem allWires_limbsAddOut {k : Nat} {α : Type} (P : α → Prop)
+    (o : LimbsAddOut k α) :
+    AllWires.all (T := LimbsAddOut k) P o ↔ AllWires.all P o.sum ∧ P o.carry := Iff.rfl
+
+/-- `AllWires` instance for `LimbsMulModOut`. -/
+instance {k : Nat} : AllWires (LimbsMulModOut k) where
+  all P o := AllWires.all P o.quot ∧ AllWires.all P o.rem
+
+@[simp] theorem allWires_limbsMulModOut {k : Nat} {α : Type} (P : α → Prop)
+    (o : LimbsMulModOut k α) :
+    AllWires.all (T := LimbsMulModOut k) P o ↔
+      AllWires.all P o.quot ∧ AllWires.all P o.rem := Iff.rfl
+
+/-- `AllWires` instance for `MerkleInput`. -/
+instance {d : Nat} : AllWires (MerkleInput d) where
+  all P m :=
+    P m.leaf ∧
+    (∀ (i : Nat) (hi : i < d), P m.siblings[i]) ∧
+    (∀ (i : Nat) (hi : i < d), P m.isRight[i])
+
+@[simp] theorem allWires_merkleInput {d : Nat} {α : Type} (P : α → Prop)
+    (m : MerkleInput d α) :
+    AllWires.all (T := MerkleInput d) P m ↔
+      P m.leaf ∧
+      (∀ (i : Nat) (hi : i < d), P m.siblings[i]) ∧
+      (∀ (i : Nat) (hi : i < d), P m.isRight[i]) := Iff.rfl
+
+/-- `AllWires` instance for `MerkleVerifyInput`. -/
+instance {d : Nat} : AllWires (MerkleVerifyInput d) where
+  all P m := AllWires.all P m.path ∧ P m.root
+
+@[simp] theorem allWires_merkleVerifyInput {d : Nat} {α : Type} (P : α → Prop)
+    (m : MerkleVerifyInput d α) :
+    AllWires.all (T := MerkleVerifyInput d) P m ↔
+      AllWires.all P m.path ∧ P m.root := Iff.rfl
+
+/-- `AllWires` instance for `NovaFoldInput`. -/
+instance {k : Nat} : AllWires (NovaFoldInput k) where
+  all P inp :=
+    AllWires.all P inp.running ∧
+    AllWires.all P inp.fresh ∧
+    AllWires.all P inp.commT ∧
+    P inp.r ∧
+    (∀ (i : Nat) (hi : i < k), P inp.rBits[i])
+
+@[simp] theorem allWires_novaFoldInput {k : Nat} {α : Type} (P : α → Prop)
+    (inp : NovaFoldInput k α) :
+    AllWires.all (T := NovaFoldInput k) P inp ↔
+      AllWires.all P inp.running ∧
+      AllWires.all P inp.fresh ∧
+      AllWires.all P inp.commT ∧
+      P inp.r ∧
+      (∀ (i : Nat) (hi : i < k), P inp.rBits[i]) := Iff.rfl
+
+/-- `AllWires` instance for `NovaNIFSInput`. -/
+instance : AllWires NovaNIFSInput where
+  all P inp :=
+    P inp.ppDigest ∧
+    AllWires.all P inp.running ∧
+    AllWires.all P inp.fresh ∧
+    AllWires.all P inp.commT
+
+@[simp] theorem allWires_novaNIFSInput {α : Type} (P : α → Prop)
+    (inp : NovaNIFSInput α) :
+    AllWires.all (T := NovaNIFSInput) P inp ↔
+      P inp.ppDigest ∧
+      AllWires.all P inp.running ∧
+      AllWires.all P inp.fresh ∧
+      AllWires.all P inp.commT := Iff.rfl
+
+/-- `AllWires` instance for `CycleNovaFoldInput`. -/
+instance {arity k chBits : Nat} : AllWires (CycleNovaFoldInput arity k chBits) where
+  all P inp :=
+    AllWires.all P inp.running ∧
+    AllWires.all P inp.fresh ∧
+    AllWires.all P inp.commT ∧
+    P inp.r ∧
+    (∀ (i : Nat) (hi : i < chBits), P inp.rBits[i]) ∧
+    AllWires.all P inp.rLimbs
+
+@[simp] theorem allWires_cycleNovaFoldInput {arity k chBits : Nat} {α : Type} (P : α → Prop)
+    (inp : CycleNovaFoldInput arity k chBits α) :
+    AllWires.all (T := CycleNovaFoldInput arity k chBits) P inp ↔
+      AllWires.all P inp.running ∧
+      AllWires.all P inp.fresh ∧
+      AllWires.all P inp.commT ∧
+      P inp.r ∧
+      (∀ (i : Nat) (hi : i < chBits), P inp.rBits[i]) ∧
+      AllWires.all P inp.rLimbs := Iff.rfl
+
+/-- `AllWires` instance for `CycleNovaNIFSInput`. -/
+instance {arity k : Nat} : AllWires (CycleNovaNIFSInput arity k) where
+  all P inp :=
+    P inp.ppDigest ∧
+    AllWires.all P inp.running ∧
+    AllWires.all P inp.fresh ∧
+    AllWires.all P inp.commT
+
+@[simp] theorem allWires_cycleNovaNIFSInput {arity k : Nat} {α : Type} (P : α → Prop)
+    (inp : CycleNovaNIFSInput arity k α) :
+    AllWires.all (T := CycleNovaNIFSInput arity k) P inp ↔
+      P inp.ppDigest ∧
+      AllWires.all P inp.running ∧
+      AllWires.all P inp.fresh ∧
+      AllWires.all P inp.commT := Iff.rfl
+
+end GadgetAllWires
 
 /-! ## `LawfulShape` typeclass and derived laws -/
 

@@ -5,7 +5,6 @@ public import LurkProofs.Tactics
 public import LurkProofs.Gadgets.Basic
 public import LurkProofs.Gadgets.IsZero
 public import LurkProofs.Gadgets.IsEqual
-public import LurkProofs.Causality.Helpers
 public import Lurk.Gadgets.Curve
 
 /-!

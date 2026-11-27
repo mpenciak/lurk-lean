@@ -3,11 +3,7 @@ module
 public import Lurk.VM.StepCircuit
 public import LurkProofs.VM.StepOps
 public import LurkProofs.VM.CircuitGadgets
-public import LurkProofs.Causality.VMGadgets
 public import LurkProofs.VM.Collision
-public import LurkProofs.Causality.Mux
-public import LurkProofs.Causality.Bool
-public import LurkProofs.Causality.Basic
 public import LurkProofs.PastaField
 
 /-!

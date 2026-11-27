@@ -1082,4 +1082,84 @@ theorem GenWf.of_lin₃_map [PrimeField F] {noPub : Bool} {k : Nat} {l₁ l₂ l
 
 end GenWfSection
 
+/-! ## Compositional causality proof helpers -/
+
+section CausalHelpers
+
+variable {F H α β : Type}
+
+/-- Thread `OpsCausal` and a size-indexed output invariant across `Bind.bind c f`, abstracting the
+intermediate allocation counter `m = n + c.size n` (with `n ≤ m`) and intermediate output `a`. -/
+theorem causal_bind {n : Nat} {c : Circuit F H α} {f : α → Circuit F H β}
+    {P : Nat → α → Prop} {Q : Nat → β → Prop}
+    (hc : OpsCausal n (c.ops n) ∧ P (n + c.size n) (c.output n))
+    (hf : ∀ m a, n ≤ m → P m a →
+      OpsCausal m ((f a).ops m) ∧ Q (m + (f a).size m) ((f a).output m)) :
+    OpsCausal n ((Bind.bind c f).ops n) ∧
+      Q (n + (Bind.bind c f).size n) ((Bind.bind c f).output n) := by
+  have ⟨h1, h2⟩ := hf (n + c.size n) (c.output n) (Nat.le_add_right n _) hc.2
+  refine ⟨?_, ?_⟩
+  · rw [opsCausal_bind_eq]
+    exact ⟨hc.1, h1⟩
+  · have hsz : (Bind.bind c f).size n = c.size n + (f (c.output n)).size (n + c.size n) :=
+      Circuit.size_bind n c f
+    have hout : (Bind.bind c f).output n = (f (c.output n)).output (n + c.size n) :=
+      Circuit.output_bind n c f
+    rw [hsz, hout, ← Nat.add_assoc]
+    exact h2
+
+/-- First-order bind step when the intermediate result is a single wire `Lin F`. -/
+theorem causal_bind_lin {n : Nat} {c : Circuit F H (Lin F)} {f : Lin F → Circuit F H β}
+    {Q : Nat → β → Prop}
+    (hc : OpsCausal n (c.ops n) ∧ (c.output n).auxBelow (n + c.size n))
+    (hf : ∀ m (w : Lin F), n ≤ m → w.auxBelow m →
+      OpsCausal m ((f w).ops m) ∧ Q (m + (f w).size m) ((f w).output m)) :
+    OpsCausal n ((Bind.bind c f).ops n) ∧
+      Q (n + (Bind.bind c f).size n) ((Bind.bind c f).output n) :=
+  causal_bind (P := fun m w => w.auxBelow m) hc hf
+
+/-- First-order bind step when the intermediate result is a wire vector `Vector (Lin F) k`. -/
+theorem causal_bind_vec {k n : Nat} {c : Circuit F H (Vector (Lin F) k)}
+    {f : Vector (Lin F) k → Circuit F H β} {Q : Nat → β → Prop}
+    (hc : OpsCausal n (c.ops n) ∧ ∀ (i : Nat) (hi : i < k), (c.output n)[i].auxBelow (n + c.size n))
+    (hf : ∀ m (v : Vector (Lin F) k), n ≤ m → (∀ (i : Nat) (hi : i < k), v[i].auxBelow m) →
+      OpsCausal m ((f v).ops m) ∧ Q (m + (f v).size m) ((f v).output m)) :
+    OpsCausal n ((Bind.bind c f).ops n) ∧
+      Q (n + (Bind.bind c f).size n) ((Bind.bind c f).output n) :=
+  causal_bind (P := fun m v => ∀ (i : Nat) (hi : i < k), v[i].auxBelow m) hc hf
+
+/-- First-order step across an unbound `do`-block statement `c; d` (`Bind.bind c fun _ => d`). -/
+theorem causal_seq {n : Nat} {c : Circuit F H Unit} {d : Circuit F H β}
+    {Q : Nat → β → Prop}
+    (hc : OpsCausal n (c.ops n))
+    (hd : ∀ m, n ≤ m → OpsCausal m (d.ops m) ∧ Q (m + d.size m) (d.output m)) :
+    OpsCausal n ((Bind.bind c fun _ => d).ops n) ∧
+      Q (n + (Bind.bind c fun _ => d).size n) ((Bind.bind c fun _ => d).output n) :=
+  causal_bind (P := fun _ _ => True) ⟨hc, trivial⟩ (fun m _ hnm _ => hd m hnm)
+
+/-- `v.getD i 0` has `auxBelow m` whenever every entry of `v` has `auxBelow m`. -/
+theorem vec_getD_auxBelow [Zero F] {k m : Nat} {v : Vector (Lin F) k}
+    (hv : ∀ (i : Nat) (hi : i < k), v[i].auxBelow m) (i : Nat) :
+    (v.getD i 0).auxBelow m := by
+  by_cases hi : i < k
+  · simpa [Vector.getD, hi] using hv i hi
+  · simp [Vector.getD, hi]
+
+@[simp] theorem opsCausal_bind_guard {n : Nat} {cond : Bool} {msg : String}
+    {c : Circuit F H α} :
+    OpsCausal n ((Bind.bind (guard cond msg) fun _ => c).ops n) ↔ OpsCausal n (c.ops n) := by
+  cases cond <;> simp
+
+@[simp] theorem output_bind_guard {n : Nat} {cond : Bool} {msg : String}
+    {c : Circuit F H α} :
+    (Bind.bind (guard cond msg) fun _ => c).output n = c.output n := by
+  cases cond <;> simp
+
+@[simp] theorem size_bind_guard {n : Nat} {cond : Bool} {msg : String}
+    {c : Circuit F H α} :
+    (Bind.bind (guard cond msg) fun _ => c).size n = c.size n := by
+  cases cond <;> simp
+
+end CausalHelpers
+
 end Lurk

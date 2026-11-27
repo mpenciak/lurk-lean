@@ -24,15 +24,18 @@ full formal verification suite (Pasta fields & Tonelli-Shanks `sqrt`, native Pas
 signed-bucket Pippenger MSM / Pedersen commitments, Nova augmented circuits / Relaxed R1CS /
 NIFS / `RecursiveSNARK` IVC / `MLE` / `Sumcheck` / `RelaxedNIFS` / `IPA` / `CompressedSNARK`,
 `BigStep ≃ CEK*`, finite-query `HasLane1Collision` extraction, `lurkStepCircuit` /
-`lurkMultiStepCircuit` `R1CS.isSat` soundness & completeness, `reifyVal` soundness, and
-end-to-end Lurk-in-Nova `verifyClaim*` and `verifyCompressedClaim*` ↔ `BigStep` composition)
-are implemented and passing `lake build --wfail`, `lake build --wfail lurk`,
-`lake build --wfail bench`, `lake test` (**1,796/1,796** checks), `lake exe bench`, and
-`cd proofs && lake build --wfail` (**4,403** jobs, zero `sorry`, standard Lean axioms only, Lean
-`module` system enabled across both packages). All security audits
-([audit-2026-11-23.md](audit-2026-11-23.md) `AUD-18`–`AUD-25`,
+`lurkMultiStepCircuit` `R1CS.isSat` soundness & completeness, `PointerStep` / `prepareTrace`
+`ExactHonestStep` verification, `reifyVal` soundness, and end-to-end Lurk-in-Nova `verifyClaim*`
+and `verifyCompressedClaim*` ↔ `BigStep` composition) are implemented and passing
+`lake build --wfail`, `lake build --wfail lurk`, `lake build --wfail bench`, `lake test`
+(**1,796/1,796** checks), `lake exe bench`, and `cd proofs && lake build --wfail` (**4,391** jobs,
+zero `sorry`, zero `maxHeartbeats`/`maxRecDepth` overrides, standard Lean axioms
+`[propext, Classical.choice, Quot.sound]` only, Lean `module` system enabled across both packages).
+All security audits ([audit-2026-11-23.md](audit-2026-11-23.md) `AUD-18`–`AUD-25`,
 [audit-2026-11-24.md](audit-2026-11-24.md) `AUD-26`–`AUD-37`, and
-[audit-2026-11-26.md](audit-2026-11-26.md) `AUD-38`–`AUD-42`) are **closed**.
+[audit-2026-11-26.md](audit-2026-11-26.md) `AUD-38`–`AUD-42`) and the proof-suite modernization
+milestone (`G1`–`G3`, `D85`–`D88`, [proof-modernization-design.md](proof-modernization-design.md))
+are **closed**.
 
 - **Fast Pasta fields (`Lurk/Field/`)**: `PrimeField` (`Basic.lean`), slow `Nat` reference oracle
   `Fp p` (`Reference.lean`), and verified 4-limb `UInt64` CIOS Montgomery arithmetic (`Limbs4.lean`,
@@ -105,19 +108,26 @@ are implemented and passing `lake build --wfail`, `lake build --wfail lurk`,
   modular arithmetic including guarded `limbsMulAddModGrouped` / `limbsMulAddModFast`, `D74`,
   `RG-126`), and `NovaFold` (single-field `ppDigest`-bound NIFS and cycle-aware non-native NIFS
   `cycleNovaNIFSVerifyCheckedCompact` at 11,104c, total Nova folding overhead 35,217c; `RG-112`).
-- **Verification & automation (`proofs/LurkProofs/`)**: `FieldModel` with prime-field `toNat` laws,
-  kernel-checked Lucas/Pratt primality (`PastaPrime.lean`), concrete `FieldModel` instances for
-  `Fp p` (`ReferenceField.lean`) and fast `PallasFp`/`VestaFp` (`PastaField.lean`, `Field/Sqrt.lean`),
-  native Pasta curves & Pippenger MSM / Pedersen commitments (`Curve/Pasta.lean`, `Curve/MSM.lean`),
-  `Tactics`, verified witness generation (`Witness.lean`), R1CS compiler (`Compiler.lean`), tracked
-  public inputs (`PublicInput.lean`), `Gadgets/*` & `Causality/*` (`Verified` bundles for all core
-  and Nova gadgets), Nova protocol verification (`Nova/StepContract.lean`, `Nova/Augmented.lean`,
-  `Nova/RelaxedR1CS.lean`, `Nova/NIFS.lean`, `Nova/IVC.lean`, `Nova/PedersenBridge.lean`,
-  `Nova/MLE.lean`, `Nova/Sumcheck.lean`, `Nova/RelaxedNIFS.lean`, `Nova/IPA.lean`,
-  `Nova/CompressedSNARK.lean`; `D82`, `RG-153`), and the Lurk VM & end-to-end Lurk-in-Nova IVC +
-  `CompressedSNARK` composition proofs (`Lang/BigStep.lean`, `VM/Collision.lean`,
-  `VM/CircuitGadgets.lean`, `VM/StepOps.lean`, `VM/StepRules.lean`, `VM/StepSoundness.lean`,
-  `VM/ReifySoundness.lean`, `VM/NovaComposition.lean`, `VM/CompressedComposition.lean`).
+- **Verification & automation (`proofs/LurkProofs/`)**: modernized across Milestone `G` (`D85`–`D88`)
+  with zero `maxHeartbeats` / `maxRecDepth` overrides, retired `Causality/*` and `RelocMode`, and
+  standard Lean axioms only: `FieldModel` with `FieldModel.charP` instance and prime-field `toNat`
+  laws, kernel-checked Lucas/Pratt primality (`PastaPrime.lean`), concrete `FieldModel` instances
+  for `Fp p` (`ReferenceField.lean`) and fast `PallasFp`/`VestaFp` (`PastaField.lean`,
+  `Field/Sqrt.lean`), proof-side `FlatCurveModel` (`Curve/Model.lean`) unifying Pallas/Vesta native
+  curves & signed-bucket Pippenger MSM / Pedersen commitments (`Curve/Pasta.lean`, `Curve/MSM.lean`),
+  parallel chunk verification (`Util/Parallel.lean`), single-pass 4-mode `Std.WP.WPMonad (Circuit F H)`
+  + `vcgen` + `SymM` (`Shape.lean`, `CircuitWP.lean`, `Tactics/Sym.lean`, `Tactics`), verified
+  witness generation (`Witness.lean`), R1CS compiler (`Compiler.lean`), tracked public inputs
+  (`PublicInput.lean`), single-pass `RelocVerified` gadget proofs (`Gadgets/*`), `(wLen, eLen)`
+  `LawfulCommitmentCurve` Nova protocol verification (`Nova/StepContract.lean`, `Nova/ArrayLemmas.lean`,
+  `Nova/CommitmentModel.lean`, `Nova/Augmented.lean`, `Nova/RelaxedR1CS.lean`, `Nova/NIFS.lean`,
+  `Nova/IVC.lean`, `Nova/PedersenBridge.lean`, `Nova/MLE.lean`, `Nova/Sumcheck.lean`,
+  `Nova/RelaxedNIFS.lean`, `Nova/IPA.lean`, `Nova/CompressedSNARK.lean`; `D82`, `D87`), and the
+  Lurk VM & end-to-end Lurk-in-Nova IVC + `CompressedSNARK` composition proofs (`Lang/BigStep.lean`
+  omni-WP + canonical `cek_steps_terminal_has_val`, `VM/Collision.lean`, `VM/CircuitGadgets.lean`,
+  `VM/StepOps.lean`, `VM/StepRules.lean`, `VM/StepSoundness.lean`, `VM/PointerStep.lean` verifying
+  `ptrStep`/`prepareTrace` → `ExactHonestStep`, `VM/ReifySoundness.lean`, and the 4 master claim
+  theorems + 32 public corollaries in `VM/NovaComposition.lean` & `VM/CompressedComposition.lean`).
 - **Lurk language, pointer VM, step circuit, & CLI (`Lurk/Lang/`, `Lurk/VM/`, `Lurk/CLI.lean`, `Main.lean`)**:
   `ParseIt` (`v1.0.0`) `.lurk` parser with 93-byte `ShortSyms` enforcement (`AUD-32`, `RG-135`),
   `[lurk_sexp| ...]` / `[lurk| ...]` Lean DSL with `$(x)` antiquotations, shared `SurfaceSExpr` →
@@ -136,10 +146,9 @@ are implemented and passing `lake build --wfail`, `lake build --wfail lurk`,
   `2,653.19 ms` / `370.54 ms` at `rc = 10` via `lake exe bench lurk`, [benchmarks.md](benchmarks.md)),
   and `lean4-cli` (`v4.36.0`) `lurk` CLI (`--compress` on `eval`/`prove`/root) & interactive REPL
   (`!(prove-compressed ...)`, `D53`–`D60`, `D65`–`D69`, `D83`).
-- **Not yet built**: proof-suite modernization and automation (`G1`–`G3` per `D85`–`D88`,
-  [proof-modernization-design.md](proof-modernization-design.md)), optional probabilistic
-  cryptographic soundness modelling via probability monads (`E9` per `D60`), and optional further VM
-  step-count levers (`F5` AST uncurrying / continuation fusion; tracked in [TODO.md](TODO.md)).
+- **Not yet built**: optional probabilistic cryptographic soundness modelling via probability monads
+  (`E9` per `D60`), and optional further VM step-count levers (`F5` AST uncurrying / continuation
+  fusion; tracked in [TODO.md](TODO.md)).
 
 Code layout:
 
@@ -163,16 +172,19 @@ Code layout:
   `lurk-beta` baselines.
 - `proofs/` is a second Lake package, `lurkProofs`, that depends on the runtime and on Mathlib:
   `PastaPrime.lean`, `PastaField.lean`, and `Field/Sqrt.lean` prove Pasta primality, fast-field
-  `FieldModel`s, and Tonelli-Shanks `sqrt`/`sqrtCanonical`; `Curve/{Pasta,MSM}.lean` verify native
-  Pasta curves, Pippenger MSM, and Pedersen commitments against Mathlib; `PublicInput.lean`,
-  `Witness.lean`, and `Compiler.lean` verify the circuit DSL and compiler; `Gadgets/` and
-  `Causality/` prove `Spec`/`AssertSpec`/`GadgetCausal`/`Verified` for all gadgets (including
-  `CurveGroup`, `PoseidonPasta`, `NovaFold`, `NovaAugmented`, `Transcript`, `VMGadgets`); `Nova/`
-  verifies `StepContract`, `Augmented`, `RelaxedR1CS`, `NIFS`, `IVC`, `PedersenBridge`, `MLE`,
-  `Sumcheck`, `RelaxedNIFS`, `IPA`, and `CompressedSNARK`; `Lang/BigStep.lean` and
-  `VM/{Collision,CircuitGadgets,StepOps,StepRules,StepSoundness,ReifySoundness,NovaComposition,CompressedComposition}.lean`
-  verify the Lurk language semantics, step circuit, verified `reifyVal`, and end-to-end
-  Lurk-in-Nova IVC + `CompressedSNARK` claims.
+  `FieldModel`s, and Tonelli-Shanks `sqrt`/`sqrtCanonical`; `Util/Parallel.lean` verifies parallel
+  chunked `Task.spawn` execution; `Curve/{Model,Pasta,MSM}.lean` unify and verify native Pasta
+  curves, Pippenger MSM, and Pedersen commitments against Mathlib via `FlatCurveModel`;
+  `Witness.lean`, `Shape.lean`, `CircuitWP.lean`, `Tactics/Sym.lean`, `PublicInput.lean`, and
+  `Compiler.lean` verify the circuit DSL, compiler, and single-pass 4-mode `Std.WP`/`vcgen` engine;
+  `Gadgets/` proves single-pass `RelocVerified`/`Verified` bundles for all gadgets (retiring the
+  legacy `Causality/` directory); `Nova/` verifies `StepContract`, `ArrayLemmas`, `CommitmentModel`,
+  `Augmented`, `RelaxedR1CS`, `NIFS`, `IVC`, `PedersenBridge`, `MLE`, `Sumcheck`, `RelaxedNIFS`,
+  `IPA`, and `CompressedSNARK`; `Lang/BigStep.lean` and
+  `VM/{Collision,CircuitGadgets,StepOps,StepRules,StepSoundness,PointerStep,ReifySoundness,NovaComposition,CompressedComposition}.lean`
+  verify the Lurk language semantics, step circuit, pointer VM (`PointerStep`), verified `reifyVal`,
+  and end-to-end Lurk-in-Nova IVC + `CompressedSNARK` claims (unified into 4 master theorems with
+  32 public corollaries).
 
 ## Files in this directory
 

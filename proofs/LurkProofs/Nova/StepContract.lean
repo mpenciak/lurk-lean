@@ -3,7 +3,6 @@ module
 public import LurkProofs.PastaField
 public import LurkProofs.PublicInput
 public import LurkProofs.Gadgets.Basic
-public import LurkProofs.Causality.Basic
 public import Lurk.Nova.Augmented
 
 /-!
@@ -320,10 +319,10 @@ structure LawfulStepCircuit {arity : Nat} {UserH : Type}
   verified : ∀ {H : Type} (proj : H → UserH),
     (stepSpec.mapAdvice proj).Verified (step.synthesize proj)
   noPub_ops : ∀ {H : Type} (proj : H → UserH) (n : Nat) (zi : Vector (Lin VestaFp) arity),
-    (∀ (i : Nat) (hi : i < arity), linHasPub zi[i] = false) →
+    (∀ (i : Nat) (hi : i < arity), zi[i].auxBelow n ∧ linHasPub zi[i] = false) →
     OpsNoPub ((step.synthesize proj zi).ops n)
   noPub_out : ∀ {H : Type} (proj : H → UserH) (n : Nat) (zi : Vector (Lin VestaFp) arity),
-    (∀ (i : Nat) (hi : i < arity), linHasPub zi[i] = false) →
+    (∀ (i : Nat) (hi : i < arity), zi[i].auxBelow n ∧ linHasPub zi[i] = false) →
     ∀ (i : Nat) (hi : i < arity), linHasPub ((step.synthesize proj zi).output n)[i] = false
   auxOnlyCausal : ∀ {H : Type} (proj : H → UserH) (n : Nat) (zi : Vector (Lin VestaFp) arity),
     (∀ (i : Nat) (hi : i < arity), zi[i].auxBelow n ∧ linHasPub zi[i] = false) →
@@ -341,9 +340,10 @@ theorem validateNoPub_ok (h : LawfulStepCircuit step stepSpec) :
     step.validateNoPub = .ok () := by
   unfold StepCircuitWithAdvice.validateNoPub
   let dummyZi : Vector (Lin VestaFp) arity := Vector.ofFn fun i : Fin arity => .var (.aux i.val)
-  have hdummy : ∀ (i : Nat) (hi : i < arity), linHasPub dummyZi[i] = false := by
+  have hdummy : ∀ (i : Nat) (hi : i < arity),
+      dummyZi[i].auxBelow arity ∧ linHasPub dummyZi[i] = false := by
     intro i hi
-    simp [dummyZi]
+    simp [dummyZi, hi]
   have hops : ((step.synthesize id dummyZi).ops arity).any opHasPub = false :=
     (opsNoPub_iff_any_eq_false _).mp (h.noPub_ops id arity dummyZi hdummy)
   have hout : ((step.synthesize id dummyZi).output arity).toArray.any linHasPub = false := by
@@ -538,13 +538,13 @@ theorem cubicStepCircuit_lawful (c : VestaFp := VestaFp.ofNat 5) :
   verified _ := ⟨⟨cubicBody_sound c, cubicBody_complete c⟩, cubicBody_causal c⟩
   noPub_ops := by
     intro H _ n z hz
-    have hz0 : linHasPub z[0] = false := hz 0 (by omega)
+    have hz0 : linHasPub z[0] = false := (hz 0 (by omega)).2
     simp [StepCircuit.withUnitAdvice, cubicStepCircuit, cubicBody, square, mul, hz0]
   noPub_out := by
     intro H _ n z hz i hi
     have hi0 : i = 0 := by omega
     subst hi0
-    have hz0 : linHasPub z[0] = false := hz 0 (by omega)
+    have hz0 : linHasPub z[0] = false := (hz 0 (by omega)).2
     simp [StepCircuit.withUnitAdvice, cubicStepCircuit, cubicBody, square, mul, hz0]
   auxOnlyCausal := by
     intro H _ n z hz
@@ -643,7 +643,7 @@ theorem sqrtHintStepCircuit_lawful :
       exact ⟨hr.mono hm13, trivial⟩
   noPub_ops := by
     intro H proj n z hz
-    have hz0 : linHasPub z[0] = false := hz 0 (by omega)
+    have hz0 : linHasPub z[0] = false := (hz 0 (by omega)).2
     simp [sqrtHintStepCircuit, square, assertEq, hz0]
   noPub_out := by
     intro H proj n z hz i hi
