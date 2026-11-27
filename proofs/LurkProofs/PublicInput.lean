@@ -52,10 +52,6 @@ private theorem getD_append_right {α : Type} (a b : Array α) {j : Nat} (d : α
   rw [getD_of_lt _ _ _ hj', getD_of_lt _ _ _ hj, Array.getElem_append_right (Nat.le_add_right _ _)]
   simp
 
-private theorem getD_append_right_zero {α : Type} (a b : Array α) (d : α) (hb : 0 < b.size) :
-    (a ++ b).getD a.size d = b.getD 0 d := by
-  simpa using getD_append_right a b (j := 0) d hb
-
 private theorem foldl_append_size {α β : Type} (f : α → Array β) (w : Nat)
     (xs : List α) (init : Array β) (hf : ∀ x ∈ xs, (f x).size = w) :
     (xs.foldl (fun acc x => acc ++ f x) init).size = init.size + xs.length * w := by
@@ -266,263 +262,95 @@ instance {S : Type → Type} [PubShape S] [AllWires S] [LawfulPubShape S] {k : N
 
 /-! ## Gadget `LawfulPubShape` instances -/
 
-instance : LawfulPubShape Ptr where
-  encodePub_size _ := rfl
-  evalShape_pubWires_eq_decodePub _ _ _ := rfl
-  decodePub_of_slice p arr offset hslice := by
-    cases p with
-    | mk tag hash =>
-      have h0 := hslice 0 (by simp)
-      have h1 := hslice 1 (by simp)
-      simp only [decodePub_ptr, Ptr.mk.injEq]
-      exact ⟨by simpa using h0, by simpa using h1⟩
-  pubWires_auxBelow _ := ⟨trivial, trivial⟩
-  pubWires_inRange offset numPub _ hle := by
-    simp only [allWires_ptr, pubWires_ptr, Lin.inRange, decide_eq_true_eq]
-    simp only [pubWidth_ptr] at hle
-    omega
+/-- Derive `LawfulPubShape T` from an isomorphism to an already-lawful `PubShape U`,
+eliminating per-record manual `offset + k` slice arithmetic. -/
+private theorem lawfulPubShape_of_iso {T U : Type → Type} [PubShape T] [AllWires T]
+    [PubShape U] [AllWires U] [LawfulPubShape U]
+    (toU : ∀ {α : Type}, T α → U α) (ofU : ∀ {α : Type}, U α → T α)
+    (hinv : ∀ {α : Type} (v : T α), ofU (toU v) = v)
+    (hwidth : PubShape.pubWidth (T := T) = PubShape.pubWidth (T := U))
+    (henc : ∀ {F : Type} (v : T F),
+      PubShape.encodePub (T := T) v = PubShape.encodePub (T := U) (toU v))
+    (hdec : ∀ {F : Type} [Zero F] (arr : Array F) (offset : Nat),
+      PubShape.decodePub (T := T) arr offset = ofU (PubShape.decodePub (T := U) arr offset))
+    (heval : ∀ {F : Type} [PrimeField F] (pub aux : Array F) (offset : Nat),
+      evalShape (In := T) (Env.ofArrays pub aux) (PubShape.pubWires (T := T) offset) =
+        ofU (evalShape (In := U) (Env.ofArrays pub aux) (PubShape.pubWires (T := U) offset)))
+    (hall : ∀ {F : Type} (P : Lin F → Prop) (offset : Nat),
+      AllWires.all (T := U) P (PubShape.pubWires (T := U) offset) →
+      AllWires.all (T := T) P (PubShape.pubWires (T := T) offset)) :
+    LawfulPubShape T where
+  encodePub_size v := by rw [henc, hwidth]; exact LawfulPubShape.encodePub_size (T := U) (toU v)
+  evalShape_pubWires_eq_decodePub pub aux offset := by
+    rw [heval, hdec, LawfulPubShape.evalShape_pubWires_eq_decodePub (T := U)]
+  decodePub_of_slice v arr offset hslice := by
+    rw [hdec, LawfulPubShape.decodePub_of_slice (T := U) (toU v) arr offset (fun i hi => by
+      rw [← henc]; exact hslice i (hwidth.symm ▸ hi)), hinv]
+  pubWires_auxBelow offset := hall _ offset (LawfulPubShape.pubWires_auxBelow (T := U) offset)
+  pubWires_inRange offset numPub numAux hle :=
+    hall _ offset (LawfulPubShape.pubWires_inRange (T := U) offset numPub numAux (hwidth ▸ hle))
 
-instance : LawfulPubShape CurvePoint where
-  encodePub_size _ := rfl
-  evalShape_pubWires_eq_decodePub _ _ _ := rfl
-  decodePub_of_slice p arr offset hslice := by
-    cases p with
-    | mk x y isInf =>
-      have h0 := hslice 0 (by simp)
-      have h1 := hslice 1 (by simp)
-      have h2 := hslice 2 (by simp)
-      simp only [decodePub_curvePoint, CurvePoint.mk.injEq]
-      exact ⟨by simpa using h0, by simpa using h1, by simpa using h2⟩
-  pubWires_auxBelow _ := ⟨trivial, trivial, trivial⟩
-  pubWires_inRange offset numPub _ hle := by
-    simp only [allWires_curvePoint, pubWires_curvePoint, Lin.inRange, decide_eq_true_eq]
-    simp only [pubWidth_curvePoint] at hle
-    omega
+instance : LawfulPubShape Ptr :=
+  lawfulPubShape_of_iso (U := Pair) (fun ⟨t, h⟩ => (t, h)) (fun p => ⟨p.1, p.2⟩)
+    (fun ⟨_, _⟩ => rfl) rfl (fun _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ h => h)
+
+instance : LawfulPubShape CurvePoint :=
+  lawfulPubShape_of_iso (U := Both Pair Single) (fun p => ((p.x, p.y), p.isInf))
+    (fun p => ⟨p.1.1, p.1.2, p.2⟩) (fun ⟨_, _, _⟩ => rfl) rfl (fun _ => rfl)
+    (fun _ _ => by simp [decodePub_curvePoint])
+    (fun _ _ _ => by simp [pubWires_curvePoint, evalShape_curvePoint])
+    (fun _ _ h => by simpa [allWires_curvePoint, pubWires_curvePoint, Nat.add_assoc] using ⟨h.1.1, h.1.2, h.2⟩)
 
 instance {k : Nat} : LawfulPubShape (Limbs k) where
   encodePub_size l := by simp
   evalShape_pubWires_eq_decodePub pub aux offset := by
     simp only [pubWires_limbs, evalShape_limbs, decodePub_limbs, Limbs.mk.injEq]
-    ext i hi
-    simp [Env.ofArrays]
+    ext i hi; simp [Env.ofArrays]
   decodePub_of_slice l arr offset hslice := by
-    cases l with
-    | mk limbs =>
-      simp only [decodePub_limbs, Limbs.mk.injEq]
-      ext i hi
-      have h := hslice i (by simpa using hi)
-      simp only [Vector.getElem_ofFn, encodePub_limbs] at h ⊢
-      rw [h, getD_of_lt _ _ _ (by simp [hi])]
-      rfl
-  pubWires_auxBelow offset := by
-    intro i hi
-    simp
-  pubWires_inRange offset numPub _ hle := by
-    intro i hi
+    cases l; simp only [decodePub_limbs, Limbs.mk.injEq]; ext i hi
+    have h := hslice i (by simpa using hi)
+    simp only [Vector.getElem_ofFn, encodePub_limbs] at h ⊢
+    rw [h, getD_of_lt _ _ _ (by simp [hi])]; rfl
+  pubWires_auxBelow _ _ _ := by simp
+  pubWires_inRange offset numPub _ hle i hi := by
     simp only [pubWires_limbs, Vector.getElem_ofFn, Lin.inRange, decide_eq_true_eq]
-    simp only [pubWidth_limbs] at hle
-    omega
+    simp only [pubWidth_limbs] at hle; omega
 
-instance : LawfulPubShape R1CSInstance where
-  encodePub_size inst := by
-    simp [encodePub_r1csInstance, pubWidth_r1csInstance]
-  evalShape_pubWires_eq_decodePub pub aux offset := by
-    simp [pubWires_r1csInstance, decodePub_r1csInstance, evalShape_r1cs, Env.ofArrays]
-  decodePub_of_slice inst arr offset hslice := by
-    cases inst with
-    | mk commW x =>
-      simp only [decodePub_r1csInstance, R1CSInstance.mk.injEq]
-      constructor
-      · apply LawfulPubShape.decodePub_of_slice commW arr offset
-        intro i hi
-        have h := hslice i (by simp only [pubWidth_r1csInstance, pubWidth_curvePoint] at hi ⊢; omega)
-        simp only [encodePub_r1csInstance] at h
-        rw [h, getD_append_left _ _ 0 (by simp only [LawfulPubShape.encodePub_size]; exact hi)]
-      · have h3 := hslice 3 (by simp)
-        simp only [encodePub_r1csInstance] at h3
-        have hsz : (PubShape.encodePub (T := CurvePoint) commW).size = 3 :=
-          LawfulPubShape.encodePub_size commW
-        rw [h3, ← hsz, getD_append_right_zero _ _ 0 (by simp)]
-        simp
-  pubWires_auxBelow offset :=
-    ⟨LawfulPubShape.pubWires_auxBelow (T := CurvePoint) offset, trivial⟩
-  pubWires_inRange offset numPub numAux hle := by
-    simp only [pubWidth_r1csInstance] at hle
-    refine ⟨LawfulPubShape.pubWires_inRange (T := CurvePoint) offset numPub numAux (by simp; omega),
-      ?_⟩
-    simp only [pubWires_r1csInstance, Lin.inRange, decide_eq_true_eq]
-    omega
+instance : LawfulPubShape R1CSInstance :=
+  lawfulPubShape_of_iso (U := Both CurvePoint Single) (fun inst => (inst.commW, inst.x))
+    (fun p => ⟨p.1, p.2⟩) (fun ⟨_, _⟩ => rfl) rfl (fun _ => rfl)
+    (fun _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ h => h)
 
-instance : LawfulPubShape RelaxedR1CSInstance where
-  encodePub_size inst := by
-    simp [encodePub_relaxedR1CSInstance, pubWidth_relaxedR1CSInstance]
-  evalShape_pubWires_eq_decodePub pub aux offset := by
-    simp [pubWires_relaxedR1CSInstance, decodePub_relaxedR1CSInstance, evalShape_relaxedR1CS,
-      Env.ofArrays]
-  decodePub_of_slice inst arr offset hslice := by
-    cases inst with
-    | mk commW commE u x =>
-      simp only [decodePub_relaxedR1CSInstance, RelaxedR1CSInstance.mk.injEq]
-      have hw : (PubShape.encodePub (T := CurvePoint) commW).size = 3 :=
-        LawfulPubShape.encodePub_size commW
-      have he : (PubShape.encodePub (T := CurvePoint) commE).size = 3 :=
-        LawfulPubShape.encodePub_size commE
-      refine ⟨?_, ?_, ?_, ?_⟩
-      · apply LawfulPubShape.decodePub_of_slice commW arr offset
-        intro i hi
-        simp only [pubWidth_curvePoint] at hi
-        have h := hslice i (by simp only [pubWidth_relaxedR1CSInstance]; omega)
-        simp only [encodePub_relaxedR1CSInstance] at h
-        rw [h, getD_append_left _ _ 0 (by simp; omega),
-          getD_append_left _ _ 0 (by omega)]
-      · apply LawfulPubShape.decodePub_of_slice commE arr (offset + 3)
-        intro j hj
-        simp only [pubWidth_curvePoint] at hj
-        have h := hslice (3 + j) (by simp only [pubWidth_relaxedR1CSInstance]; omega)
-        simp only [encodePub_relaxedR1CSInstance] at h
-        have hidx : offset + 3 + j = offset + (3 + j) := by omega
-        rw [hidx, h, getD_append_left _ _ 0 (by simp; omega),
-          ← hw, getD_append_right _ _ 0 (by omega)]
-      · have h6 := hslice 6 (by simp)
-        simp only [encodePub_relaxedR1CSInstance] at h6
-        have hsz : (PubShape.encodePub (T := CurvePoint) commW ++
-            PubShape.encodePub (T := CurvePoint) commE).size = 6 := by simp
-        rw [h6, ← hsz, getD_append_right_zero _ _ 0 (by simp)]
-        simp
-      · have h7 := hslice 7 (by simp)
-        simp only [encodePub_relaxedR1CSInstance] at h7
-        have hsz : (PubShape.encodePub (T := CurvePoint) commW ++
-            PubShape.encodePub (T := CurvePoint) commE).size = 6 := by simp
-        have h7' : (7 : Nat) = (PubShape.encodePub (T := CurvePoint) commW ++
-            PubShape.encodePub (T := CurvePoint) commE).size + 1 := by omega
-        rw [h7, h7', getD_append_right _ _ 0 (by simp)]
-        simp
-  pubWires_auxBelow offset :=
-    ⟨LawfulPubShape.pubWires_auxBelow (T := CurvePoint) offset,
-     LawfulPubShape.pubWires_auxBelow (T := CurvePoint) (offset + 3),
-     trivial, trivial⟩
-  pubWires_inRange offset numPub numAux hle := by
-    simp only [pubWidth_relaxedR1CSInstance] at hle
-    refine ⟨LawfulPubShape.pubWires_inRange (T := CurvePoint) offset numPub numAux (by simp; omega),
-      LawfulPubShape.pubWires_inRange (T := CurvePoint) (offset + 3) numPub numAux (by simp; omega),
-      ?_, ?_⟩
-    · simp only [pubWires_relaxedR1CSInstance, Lin.inRange, decide_eq_true_eq]; omega
-    · simp only [pubWires_relaxedR1CSInstance, Lin.inRange, decide_eq_true_eq]; omega
+instance : LawfulPubShape RelaxedR1CSInstance :=
+  lawfulPubShape_of_iso (U := Both (Both CurvePoint CurvePoint) Pair)
+    (fun inst => ((inst.commW, inst.commE), (inst.u, inst.x)))
+    (fun p => ⟨p.1.1, p.1.2, p.2.1, p.2.2⟩) (fun ⟨_, _, _, _⟩ => rfl) rfl
+    (fun _ => by simp [encodePub_relaxedR1CSInstance])
+    (fun _ _ => by simp [decodePub_relaxedR1CSInstance, Nat.add_assoc])
+    (fun _ _ _ => by simp [pubWires_relaxedR1CSInstance, evalShape_relaxedR1CS, Nat.add_assoc])
+    (fun _ _ h => by
+      simpa [allWires_relaxedR1CS, pubWires_relaxedR1CSInstance, Nat.add_assoc] using
+        ⟨h.1.1, h.1.2, h.2.1, h.2.2⟩)
 
-instance {arity k : Nat} : LawfulPubShape (CycleR1CSInstance arity k) where
-  encodePub_size inst := by
-    simp only [encodePub_cycleR1CSInstance, Array.size_append, pubWidth_cycleR1CSInstance,
-      LawfulPubShape.encodePub_size (T := CurvePoint),
-      LawfulPubShape.encodePub_size (T := VecOf (Limbs k) arity),
-      pubWidth_curvePoint, pubWidth_vecOf, pubWidth_limbs]
-  evalShape_pubWires_eq_decodePub pub aux offset := by
-    simp only [pubWires_cycleR1CSInstance, evalShape_cycleR1CS, decodePub_cycleR1CSInstance,
-      LawfulPubShape.evalShape_pubWires_eq_decodePub (T := CurvePoint)]
-    congr 1
-    exact LawfulPubShape.evalShape_pubWires_eq_decodePub (T := VecOf (Limbs k) arity)
-      pub aux (offset + 3)
-  decodePub_of_slice inst arr offset hslice := by
-    cases inst with
-    | mk commW x =>
-      simp only [decodePub_cycleR1CSInstance, CycleR1CSInstance.mk.injEq]
-      have hw : (PubShape.encodePub (T := CurvePoint) commW).size = 3 :=
-        LawfulPubShape.encodePub_size commW
-      have hx : (PubShape.encodePub (T := VecOf (Limbs k) arity) x).size = arity * k :=
-        LawfulPubShape.encodePub_size (T := VecOf (Limbs k) arity) x
-      constructor
-      · apply LawfulPubShape.decodePub_of_slice commW arr offset
-        intro i hi
-        simp only [pubWidth_curvePoint] at hi
-        have h := hslice i (by simp only [pubWidth_cycleR1CSInstance]; omega)
-        simp only [encodePub_cycleR1CSInstance] at h
-        rw [h, getD_append_left _ _ 0 (by omega)]
-      · apply LawfulPubShape.decodePub_of_slice (T := VecOf (Limbs k) arity) x arr (offset + 3)
-        intro j hj
-        simp only [pubWidth_vecOf, pubWidth_limbs] at hj
-        have h := hslice (3 + j) (by simp only [pubWidth_cycleR1CSInstance]; omega)
-        simp only [encodePub_cycleR1CSInstance] at h
-        have hidx : offset + 3 + j = offset + (3 + j) := by omega
-        rw [hidx, h, ← hw, getD_append_right _ _ 0 (by omega)]
-  pubWires_auxBelow offset :=
-    ⟨LawfulPubShape.pubWires_auxBelow (T := CurvePoint) offset,
-     LawfulPubShape.pubWires_auxBelow (T := VecOf (Limbs k) arity) (offset + 3)⟩
-  pubWires_inRange offset numPub numAux hle := by
-    simp only [pubWidth_cycleR1CSInstance] at hle
-    exact ⟨LawfulPubShape.pubWires_inRange (T := CurvePoint) offset numPub numAux (by simp; omega),
-      LawfulPubShape.pubWires_inRange (T := VecOf (Limbs k) arity) (offset + 3) numPub numAux
-        (by simp; omega)⟩
+instance {arity k : Nat} : LawfulPubShape (CycleR1CSInstance arity k) :=
+  lawfulPubShape_of_iso (U := Both CurvePoint (VecOf (Limbs k) arity))
+    (fun inst => (inst.commW, inst.x)) (fun p => ⟨p.1, p.2⟩) (fun ⟨_, _⟩ => rfl)
+    (by simp [pubWidth_cycleR1CSInstance]) (fun _ => rfl)
+    (fun _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ h => h)
 
-instance {arity k : Nat} : LawfulPubShape (CycleRelaxedR1CSInstance arity k) where
-  encodePub_size inst := by
-    simp only [encodePub_cycleRelaxedR1CSInstance, Array.size_append,
-      pubWidth_cycleRelaxedR1CSInstance,
-      LawfulPubShape.encodePub_size (T := CurvePoint),
-      LawfulPubShape.encodePub_size (T := VecOf (Limbs k) arity),
-      pubWidth_curvePoint, pubWidth_vecOf, pubWidth_limbs, Array.size_singleton]
-  evalShape_pubWires_eq_decodePub pub aux offset := by
-    simp only [pubWires_cycleRelaxedR1CSInstance, evalShape_cycleRelaxedR1CS,
-      decodePub_cycleRelaxedR1CSInstance,
-      LawfulPubShape.evalShape_pubWires_eq_decodePub (T := CurvePoint)]
-    refine congrArg _ ?_
-    exact LawfulPubShape.evalShape_pubWires_eq_decodePub (T := VecOf (Limbs k) arity)
-      pub aux (offset + 7)
-  decodePub_of_slice inst arr offset hslice := by
-    cases inst with
-    | mk commW commE u x =>
-      simp only [decodePub_cycleRelaxedR1CSInstance, CycleRelaxedR1CSInstance.mk.injEq]
-      have hw : (PubShape.encodePub (T := CurvePoint) commW).size = 3 :=
-        LawfulPubShape.encodePub_size commW
-      have he : (PubShape.encodePub (T := CurvePoint) commE).size = 3 :=
-        LawfulPubShape.encodePub_size commE
-      have hx : (PubShape.encodePub (T := VecOf (Limbs k) arity) x).size = arity * k :=
-        LawfulPubShape.encodePub_size (T := VecOf (Limbs k) arity) x
-      have hpre7 : (PubShape.encodePub (T := CurvePoint) commW ++
-          PubShape.encodePub (T := CurvePoint) commE ++ #[u]).size = 7 := by
-        simp
-      have hpre6 : (PubShape.encodePub (T := CurvePoint) commW ++
-          PubShape.encodePub (T := CurvePoint) commE).size = 6 := by
-        simp
-      refine ⟨?_, ?_, ?_, ?_⟩
-      · apply LawfulPubShape.decodePub_of_slice commW arr offset
-        intro i hi
-        simp only [pubWidth_curvePoint] at hi
-        have h := hslice i (by simp only [pubWidth_cycleRelaxedR1CSInstance]; omega)
-        simp only [encodePub_cycleRelaxedR1CSInstance] at h
-        rw [h, getD_append_left _ _ 0 (by omega), getD_append_left _ _ 0 (by omega),
-          getD_append_left _ _ 0 (by omega)]
-      · apply LawfulPubShape.decodePub_of_slice commE arr (offset + 3)
-        intro j hj
-        simp only [pubWidth_curvePoint] at hj
-        have h := hslice (3 + j) (by simp only [pubWidth_cycleRelaxedR1CSInstance]; omega)
-        simp only [encodePub_cycleRelaxedR1CSInstance] at h
-        have hidx : offset + 3 + j = offset + (3 + j) := by omega
-        rw [hidx, h, getD_append_left _ _ 0 (by omega), getD_append_left _ _ 0 (by omega),
-          ← hw, getD_append_right _ _ 0 (by omega)]
-      · have h6 := hslice 6 (by simp only [pubWidth_cycleRelaxedR1CSInstance]; omega)
-        simp only [encodePub_cycleRelaxedR1CSInstance] at h6
-        rw [h6, getD_append_left _ _ 0 (by omega), ← hpre6, getD_append_right_zero _ _ 0 (by simp)]
-        simp
-      · apply LawfulPubShape.decodePub_of_slice (T := VecOf (Limbs k) arity) x arr (offset + 7)
-        intro j hj
-        simp only [pubWidth_vecOf, pubWidth_limbs] at hj
-        have h := hslice (7 + j) (by simp only [pubWidth_cycleRelaxedR1CSInstance]; omega)
-        simp only [encodePub_cycleRelaxedR1CSInstance] at h
-        have hidx : offset + 7 + j = offset + (7 + j) := by omega
-        rw [hidx, h, ← hpre7, getD_append_right _ _ 0 (by omega)]
-  pubWires_auxBelow offset :=
-    ⟨LawfulPubShape.pubWires_auxBelow (T := CurvePoint) offset,
-     LawfulPubShape.pubWires_auxBelow (T := CurvePoint) (offset + 3),
-     trivial,
-     LawfulPubShape.pubWires_auxBelow (T := VecOf (Limbs k) arity) (offset + 7)⟩
-  pubWires_inRange offset numPub numAux hle := by
-    simp only [pubWidth_cycleRelaxedR1CSInstance] at hle
-    refine ⟨LawfulPubShape.pubWires_inRange (T := CurvePoint) offset numPub numAux (by simp; omega),
-      LawfulPubShape.pubWires_inRange (T := CurvePoint) (offset + 3) numPub numAux (by simp; omega),
-      ?_,
-      LawfulPubShape.pubWires_inRange (T := VecOf (Limbs k) arity) (offset + 7) numPub numAux
-        (by simp; omega)⟩
-    simp only [pubWires_cycleRelaxedR1CSInstance, Lin.inRange, decide_eq_true_eq]
-    omega
+instance {arity k : Nat} : LawfulPubShape (CycleRelaxedR1CSInstance arity k) :=
+  lawfulPubShape_of_iso (U := Both (Both (Both CurvePoint CurvePoint) Single) (VecOf (Limbs k) arity))
+    (fun inst => (((inst.commW, inst.commE), inst.u), inst.x))
+    (fun p => ⟨p.1.1.1, p.1.1.2, p.1.2, p.2⟩) (fun ⟨_, _, _, _⟩ => rfl)
+    (by simp [pubWidth_cycleRelaxedR1CSInstance]) (fun _ => rfl)
+    (fun _ _ => by simp [decodePub_cycleRelaxedR1CSInstance, Nat.add_assoc])
+    (fun _ _ _ => by simp [pubWires_cycleRelaxedR1CSInstance, evalShape_cycleRelaxedR1CS, Nat.add_assoc])
+    (fun _ _ h => by
+      refine ⟨h.1.1.1, ?_, ?_, ?_⟩
+      · simpa [allWires_curvePoint, pubWires_curvePoint, Nat.add_assoc] using h.1.1.2
+      · simpa [Nat.add_assoc] using h.1.2
+      · intro i hi j hj
+        simpa [pubWires_vecOf, pubWires_limbs, Vector.getElem_ofFn, Nat.add_assoc] using h.2 i hi j hj)
 
 /-! ## End-to-end `compileWithPubShape` soundness and completeness -/
 

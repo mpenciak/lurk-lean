@@ -16,13 +16,15 @@ public import LurkProofs.Causality.Merkle
 public import LurkProofs.Causality.NonNative
 public import LurkProofs.Causality.NovaFold
 public import LurkProofs.Causality.NovaAugmented
+public import LurkProofs.Causality.VMGadgets
 
 /-!
-# Compositional causality proofs and end-to-end `Fp p` R1CS verification
+# Thin Compatibility Re-Export for `LurkProofs.Causality.*` and Core `Fp p` R1CS Examples
 
-Re-exports the split causality modules (`Causality.{Helpers,Basic,Bool,Bits,Mux,Cons,Curve,
-Transcript,Poseidon,Merkle,NonNative,NovaFold,NovaAugmented}`) and holds the core end-to-end
-`Fp p` R1CS verification examples.
+Re-exports the compatibility causality modules (`Causality.{Helpers,Basic,Bool,Bits,Mux,Cons,Curve,
+Transcript,Poseidon,Merkle,NonNative,NovaFold,NovaAugmented,VMGadgets}`) and holds the core
+end-to-end `Fp p` R1CS verification examples. All core gadget causality proofs now live as
+single-pass `RelocVerified` theorems in `LurkProofs.Gadgets.*`.
 -/
 
 @[expose] public section

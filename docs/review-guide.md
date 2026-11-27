@@ -29,6 +29,19 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-165] Migrate gadgets to single-pass RelocVerified and stub Causality/* (2026-11-26)
+
+Proofs only (zero runtime `Lurk/` changes; `-3,330` net LOC across 29 owned proof files).
+
+- **`LawfulPubShape` isomorphism & public-input specs (`proofs/LurkProofs/PublicInput.lean`)**:
+  Verify `lawfulPubShape_of_iso` assumptions and the simplified `LawfulPubShape` instances for `Ptr`, `CurvePoint`, `R1CSInstance`, `RelaxedR1CSInstance`, `CycleR1CSInstance`, and `CycleRelaxedR1CSInstance` preserve `encodePub`/`decodePub`/`pubWires` offset alignment.
+- **Domain `@[grind]` rules (`proofs/LurkProofs/Gadgets/{Basic,Transcript,CurveGroup}.lean`)**:
+  Verify `@[grind =]` on `IsBool`, `IOPattern.stepAbsorbN_mkAbsorb` / `stepSqueezeN_mkSqueeze` (replacing manual `hr0..hr9` SAFE stepping in `NovaFold` / `NovaAugmented`), and `toWeierstrassPoint_*` (`@[grind =]` / `@[grind inj]` / `@[grind →]`) introduce no unintended e-matching blowup or soundness gaps.
+- **Single-pass 4-mode `RelocVerified` gadget specs (`proofs/LurkProofs/Gadgets/{Poseidon,NonNative,NovaFold,NovaAugmented,Basic,Bool,Bits,Mux,Cons,Curve,CurveGroup,IsZero,IsEqual,Merkle,Transcript}.lean`)**:
+  Verify top-level `*_relocVerified` signatures (`poseidonPermCompactGadget_relocVerified`, `poseidonSpongeGadget_relocVerified`, `scalarMulBitsFast_relocVerified`, `limbsMulAddModFast_relocVerified`, `{cycleNova,nova}NIFSVerifyCheckedCompact_relocVerified`, `ivcStateHashCompact_relocVerified`, `assertNativeMatchesLimbs_relocVerified`) and confirm preserved `*_verified` / `*_causal` projections remain compatible with `Nova/Augmented.lean` and `VM/*` until Wave 3.
+- **`Causality/*` retirement stubs (`proofs/LurkProofs/Causality/*.lean`, `proofs/LurkProofs/Causality.lean`)**:
+  Verify all 12 owned gadget causality modules are thin re-export stubs, all 3 copy-pasted `mergeSortedAux_auxBelow` proofs are removed in favor of `Lin.varPred_compact` / `Lin.wfBelow_compact`, and `Causality/Helpers.lean` + `Causality.VMGadgets` re-export remain intact for Wave 2d and Wave 3.
+
 ## [RG-164] Factor Pasta field, sqrt, curve, and MSM proofs via shared proof-side models (2026-11-26)
 
 Proofs only (zero runtime `Lurk/` changes; concrete `Limbs4`/`PallasFp`/`VestaFp`/`Jacobian`/`FlatXYZZ` layouts untouched per `D87`).

@@ -11,21 +11,224 @@ import Mathlib.FieldTheory.Finite.Basic
 /-!
 # Verification of Poseidon Hash and Poseidon-backed Lurk Cons Gadgets
 
-Proves `Spec`, `Sound`, `Complete`, and `Implements` for:
-* `materializeTail` (tree-resetting wire allocations via `materialize`);
+Proves single-pass 4-mode `RelocVerified` (`Sound`, `Complete`, `GadgetCausal`, `Reloc.OpsNoPub`,
+and `Reloc.OpsAuxOnlyCausal`) for:
+* `materializeTailAux`, `materializeTail` (tree-resetting wire allocations via `materialize`);
 * `sboxGadget` (`x^5` and `x^7`, matching both native `sbox` and algebraic `x ^ exp.exponent`);
-* `addRoundConstantsLin`, `linDot`, `mdsMulLin` (zero-constraint linear layers);
-* `fullRoundGadget` and `partialRoundGadget` (for both materialized and unmaterialized variants);
-* `poseidonPermGadget` (by induction on round loops — O(1) proof size independent of round count,
-  holding for all `PoseidonParams F t` and all `materializePeriod : Nat`);
-* `poseidonHash2Gadget`, `poseidonHash4Gadget`, and `poseidonSpongeGadget`;
-* D12 compositional verification of `poseidonHashPtrsGadget`, `consPoseidon`, `unconsPoseidon`,
-  and `unconsPoseidonUnchecked` (including unconditional tag-check soundness).
+* `addRoundConstantsLin`, `linDot`, `mdsMulLin`, `compactState` (zero-constraint linear layers);
+* `fullRoundGadget`, `partialRoundGadget`, and `partialRoundCompactGadget`;
+* `poseidonPermGadget` and `poseidonPermCompactGadget` (by induction on round loops — O(1) proof
+  size independent of round count, holding for all `PoseidonParams F t`);
+* `poseidonHash2Gadget`, `poseidonHash2CompactGadget`, `poseidonHash4Gadget`,
+  `poseidonHash4CompactGadget`, `poseidonSpongeAbsorbGadget`, and `poseidonSpongeGadget`;
+* D12 compositional verification of `poseidonHashPtrsGadget`, `poseidonHashPtrsCompactGadget`,
+  `consPoseidon`, `consPoseidonCompact`, `unconsPoseidon`, `unconsPoseidonCompact`,
+  `unconsPoseidonUnchecked`, and `unconsPoseidonCompactUnchecked`;
+* Parameter validity (`PoseidonParams.Valid`) and permutation bijectivity (`poseidonPerm_bijective`).
 -/
+
+set_option experimental.vcgen true
 
 @[expose] public section
 
 namespace Lurk
+
+open scoped Std.WP
+
+/-! ## Structural `wfBelow` & `[PrimeField F]` causality helpers -/
+
+section PrimeFieldHelpers
+
+variable {F H : Type} [PrimeField F]
+
+omit [PrimeField F] in
+theorem addRoundConstantsLin_wfBelow {t : Nat} {noPub : Bool} {n : Nat}
+    (rc : Vector F t) {state : Vector (Lin F) t}
+    (hs : ∀ (i : Nat) (hi : i < t), state[i].wfBelow noPub n) :
+    ∀ (i : Nat) (hi : i < t), (addRoundConstantsLin rc state)[i].wfBelow noPub n := by
+  intro i hi
+  simp only [addRoundConstantsLin, Vector.getElem_ofFn, Lin.wfBelow_add, Lin.wfBelow_const, and_true]
+  exact hs i hi
+
+theorem linDotAux_wfBelow {t : Nat} {noPub : Bool} {n : Nat}
+    (row : Vector F t) {state : Vector (Lin F) t}
+    (hs : ∀ (i : Nat) (hi : i < t), state[i].wfBelow noPub n) :
+    ∀ (k : Nat) (hk : k ≤ t), (linDotAux row state k hk).wfBelow noPub n
+  | 0, _ => by simp [linDotAux]
+  | 1, hk => by
+      simp only [linDotAux, Lin.wfBelow_scale]
+      exact hs 0 (by omega)
+  | k + 2, hk => by
+      have hstep : linDotAux row state (k + 2) hk =
+          linDotAux row state (k + 1) (Nat.le_of_succ_le hk) + .scale row[k + 1] state[k + 1] := by
+        rw [linDotAux]
+        intro _ _ h; exact Nat.succ_ne_zero k h
+      rw [hstep, Lin.wfBelow_add, Lin.wfBelow_scale]
+      exact ⟨linDotAux_wfBelow row hs (k + 1) (Nat.le_of_succ_le hk), hs (k + 1) (by omega)⟩
+
+theorem linDot_wfBelow {t : Nat} {noPub : Bool} {n : Nat}
+    (row : Vector F t) {state : Vector (Lin F) t}
+    (hs : ∀ (i : Nat) (hi : i < t), state[i].wfBelow noPub n) :
+    (linDot row state).wfBelow noPub n :=
+  linDotAux_wfBelow row hs t (Nat.le_refl t)
+
+theorem mdsMulLin_wfBelow {t : Nat} {noPub : Bool} {n : Nat}
+    (mds : Vector (Vector F t) t) {state : Vector (Lin F) t}
+    (hs : ∀ (i : Nat) (hi : i < t), state[i].wfBelow noPub n) :
+    ∀ (i : Nat) (hi : i < t), (mdsMulLin mds state)[i].wfBelow noPub n := by
+  intro i hi
+  simp only [mdsMulLin, Vector.getElem_ofFn]
+  exact linDot_wfBelow mds[i] hs
+
+theorem compactState_wfBelow {t : Nat} {noPub : Bool} {n : Nat}
+    {state : Vector (Lin F) t}
+    (hs : ∀ (i : Nat) (hi : i < t), state[i].wfBelow noPub n) :
+    ∀ (i : Nat) (hi : i < t), (compactState state)[i].wfBelow noPub n := by
+  intro i hi
+  simp only [compactState, Vector.getElem_map]
+  exact Lin.wfBelow_compact (hs i hi)
+
+/-! ### `[PrimeField F]` causality projections (for downstream `[PrimeField F]` callers) -/
+
+theorem sboxGadget_causal (exp : SboxExp) :
+    GadgetCausal (F := F) (H := H) (In := Single) (Out := Single) (sboxGadget exp) := by
+  intro n x hx
+  simp only [sboxGadget, allWires_single, opsCausal_scope, output_scope, size_scope] at hx ⊢
+  cases exp with
+  | pow5 =>
+      refine causal_bind_lin (Q := fun m (w : Lin F) => w.auxBelow m)
+        (square_causal (F := F) (H := H) n x hx) fun m1 x2 hm1 hx2 => ?_
+      refine causal_bind_lin (Q := fun m (w : Lin F) => w.auxBelow m)
+        (square_causal (F := F) (H := H) m1 x2 hx2) fun m2 x4 hm2 hx4 => ?_
+      exact mul_causal (F := F) (H := H) m2 (x4, x) ⟨hx4, hx.mono (Nat.le_trans hm1 hm2)⟩
+  | pow7 =>
+      refine causal_bind_lin (Q := fun m (w : Lin F) => w.auxBelow m)
+        (square_causal (F := F) (H := H) n x hx) fun m1 x2 hm1 hx2 => ?_
+      refine causal_bind_lin (Q := fun m (w : Lin F) => w.auxBelow m)
+        (square_causal (F := F) (H := H) m1 x2 hx2) fun m2 x4 hm2 hx4 => ?_
+      refine causal_bind_lin (Q := fun m (w : Lin F) => w.auxBelow m)
+        (mul_causal (F := F) (H := H) m2 (x4, x2) ⟨hx4, hx2.mono hm2⟩) fun m3 x6 hm3 hx6 => ?_
+      exact mul_causal (F := F) (H := H) m3 (x6, x)
+        ⟨hx6, hx.mono (Nat.le_trans hm1 (Nat.le_trans hm2 hm3))⟩
+
+omit [PrimeField F] in
+theorem mapPrefixAux_causal {t : Nat} {f : Lin F → Circuit F H (Lin F)}
+    (hf : GadgetCausal (In := Single) (Out := Single) f) :
+    ∀ (k : Nat) (hk : k ≤ t),
+      GadgetCausal (In := Vec t) (Out := Vec k) (fun s => mapPrefixAux f s k hk)
+  | 0, _ => by
+      intro n _ _
+      simp only [mapPrefixAux, opsCausal_pure, Circuit.output_pure, Circuit.size_pure,
+        Nat.add_zero, true_and]
+      intro i hi; omega
+  | k + 1, hk => by
+      intro n s hs
+      simp only [mapPrefixAux] at hs ⊢
+      refine causal_bind_vec (Q := fun m (v : Vector (Lin F) (k + 1)) =>
+          ∀ (i : Nat) (hi : i < k + 1), v[i].auxBelow m)
+        (mapPrefixAux_causal hf k (Nat.le_of_succ_le hk) n s hs) fun m1 init hm01 hinit => ?_
+      refine causal_bind_lin (Q := fun m (v : Vector (Lin F) (k + 1)) =>
+          ∀ (i : Nat) (hi : i < k + 1), v[i].auxBelow m)
+        (hf m1 s[k] ((hs k hk).mono hm01)) fun m2 y hm12 hy => ?_
+      refine ⟨by simp, ?_⟩
+      simp only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero]
+      intro i hi
+      by_cases hik : i < k
+      · rw [Vector.getElem_push_lt hik]
+        exact (hinit i hik).mono hm12
+      · have hieq : i = k := by omega
+        subst hieq
+        rw [Vector.getElem_push_eq]
+        exact hy
+
+omit [PrimeField F] in
+theorem mapVecCircuit_causal {t : Nat} {f : Lin F → Circuit F H (Lin F)}
+    (hf : GadgetCausal (In := Single) (Out := Single) f) :
+    GadgetCausal (In := Vec t) (Out := Vec t) (mapVecCircuit f) :=
+  mapPrefixAux_causal hf t (Nat.le_refl t)
+
+theorem fullRoundGadget_causal {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
+    (rc : Vector F t) :
+    GadgetCausal (F := F) (H := H) (In := Vec t) (Out := Vec t) (fullRoundGadget exp mds rc) := by
+  intro n s hs
+  simp only [fullRoundGadget, opsCausal_scope, output_scope, size_scope] at hs ⊢
+  have hs1 : ∀ (i : Nat) (hi : i < t), (addRoundConstantsLin rc s)[i].auxBelow n := fun i hi =>
+    (addRoundConstantsLin_wfBelow (noPub := false) rc (fun j hj => ⟨trivial, hs j hj⟩) i hi).2
+  refine causal_bind_vec (Q := fun m (v : Vector (Lin F) t) => ∀ (i : Nat) (hi : i < t), v[i].auxBelow m)
+    (mapVecCircuit_causal (sboxGadget_causal exp) n (addRoundConstantsLin rc s) hs1)
+    fun m1 s2 _ hs2 => ?_
+  refine ⟨by simp, ?_⟩
+  simp only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero]
+  exact fun i hi =>
+    (mdsMulLin_wfBelow (noPub := false) mds (fun j hj => ⟨trivial, hs2 j hj⟩) i hi).2
+
+theorem partialRoundCompactGadget_causal {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t)
+    (rc : Vector F t) :
+    GadgetCausal (F := F) (H := H) (In := Vec t) (Out := Vec t)
+      (partialRoundCompactGadget exp mds rc) := by
+  intro n s hs
+  simp only [partialRoundCompactGadget, opsCausal_scope, output_scope, size_scope] at hs ⊢
+  have hs1 : ∀ (i : Nat) (hi : i < t), (addRoundConstantsLin rc s)[i].auxBelow n := fun i hi =>
+    (addRoundConstantsLin_wfBelow (noPub := false) rc (fun j hj => ⟨trivial, hs j hj⟩) i hi).2
+  by_cases ht : 0 < t
+  · simp only [dite_eq_left ht]
+    refine causal_bind_lin (Q := fun m (v : Vector (Lin F) t) => ∀ (i : Nat) (hi : i < t), v[i].auxBelow m)
+      (sboxGadget_causal exp n (addRoundConstantsLin rc s)[0] (hs1 0 ht)) fun m1 y0 hm01 hy0 => ?_
+    have hs2 : ∀ (i : Nat) (hi : i < t),
+        (Vector.ofFn fun j : Fin t => if j.val = 0 then y0 else (addRoundConstantsLin rc s)[j])[i].auxBelow m1 := by
+      intro i hi; simp only [Vector.getElem_ofFn]; split_ifs
+      · exact hy0
+      · exact (hs1 i hi).mono hm01
+    refine ⟨by simp, ?_⟩
+    simp only [Circuit.output_pure, Circuit.size_pure, Nat.add_zero]
+    exact fun i hi => (compactState_wfBelow (noPub := false)
+      (mdsMulLin_wfBelow (noPub := false) mds (fun j hj => ⟨trivial, hs2 j hj⟩)) i hi).2
+  · simp only [dite_eq_right ht, opsCausal_pure, Circuit.output_pure, Circuit.size_pure,
+      Nat.add_zero, true_and]
+    exact fun i hi => (compactState_wfBelow (noPub := false)
+      (mdsMulLin_wfBelow (noPub := false) mds (fun j hj => ⟨trivial, hs1 j hj⟩)) i hi).2
+
+private theorem fullRoundsLoopGadget_causal {t : Nat} (params : PoseidonParams F t) :
+    ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds),
+      GadgetCausal (F := F) (H := H) (In := Vec t) (Out := Vec t)
+        (fullRoundsLoopGadget params offset k hk)
+  | 0, _, _ => fun n s hs => by simpa [fullRoundsLoopGadget] using hs
+  | k + 1, offset, hk => fun n s hs => by
+      simp only [fullRoundsLoopGadget]
+      exact causal_bind_vec (Q := fun m (v : Vector (Lin F) t) => ∀ (i : Nat) (hi : i < t), v[i].auxBelow m)
+        (fullRoundGadget_causal params.sboxExp params.mds params.roundConstants[offset] n s hs)
+        fun m1 s' _ hs' => fullRoundsLoopGadget_causal params k (offset + 1) (by omega) m1 s' hs'
+
+private theorem partialRoundsCompactLoopGadget_causal {t : Nat} (params : PoseidonParams F t) :
+    ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds),
+      GadgetCausal (F := F) (H := H) (In := Vec t) (Out := Vec t)
+        (partialRoundsCompactLoopGadget params offset k hk)
+  | 0, _, _ => fun n s hs => by simpa [partialRoundsCompactLoopGadget] using hs
+  | k + 1, offset, hk => fun n s hs => by
+      simp only [partialRoundsCompactLoopGadget]
+      exact causal_bind_vec (Q := fun m (v : Vector (Lin F) t) => ∀ (i : Nat) (hi : i < t), v[i].auxBelow m)
+        (partialRoundCompactGadget_causal params.sboxExp params.mds params.roundConstants[offset] n s hs)
+        fun m1 s' _ hs' =>
+          partialRoundsCompactLoopGadget_causal params k (offset + 1) (by omega) m1 s' hs'
+
+theorem poseidonPermCompactGadget_causal {t : Nat} (params : PoseidonParams F t) :
+    GadgetCausal (F := F) (H := H) (In := Vec t) (Out := Vec t)
+      (poseidonPermCompactGadget (F := F) (H := H) params) := by
+  intro n s hs
+  simp only [poseidonPermCompactGadget, opsCausal_scope, output_scope, size_scope]
+  refine causal_bind_vec (Q := fun m (v : Vector (Lin F) t) => ∀ (i : Nat) (hi : i < t), v[i].auxBelow m)
+    (fullRoundsLoopGadget_causal params params.halfFullRounds 0 (by omega) n s hs)
+    fun m1 s1 _ hs1 => ?_
+  refine causal_bind_vec (Q := fun m (v : Vector (Lin F) t) => ∀ (i : Nat) (hi : i < t), v[i].auxBelow m)
+    (partialRoundsCompactLoopGadget_causal params params.partialRounds
+      params.halfFullRounds (by omega) m1 s1 hs1)
+    fun m2 s2 _ hs2 => ?_
+  exact fullRoundsLoopGadget_causal params params.halfFullRounds
+    (params.halfFullRounds + params.partialRounds) (by omega) m2 s2 hs2
+
+end PrimeFieldHelpers
+
+section PoseidonGadgets
 
 variable {F H : Type} [FieldModel F]
 
@@ -78,632 +281,1120 @@ theorem eval_mdsMulLin {t : Nat} (env : Env F)
   ext i hi
   simp [mdsMulLin, mdsMul, eval_linDot]
 
-/-! ## Tail wire materialization (`materializeTail` via `materialize`) -/
+theorem eval_compactState {t : Nat} (env : Env F) (state : Vector (Lin F) t) :
+    (compactState state).map (Lin.eval env) = state.map (Lin.eval env) := by
+  ext i hi
+  simp [compactState, Lin.eval_compact]
 
-private theorem materializeTailAux_succ_succ {t : Nat} (s : Vector (Lin F) t)
-    (k : Nat) (hk : k + 2 ≤ t) :
-    materializeTailAux (H := H) s (k + 2) hk = (do
-      let init ← materializeTailAux (H := H) s (k + 1) (Nat.le_of_succ_le hk)
-      let y ← materialize s[k + 1]
-      pure (init.push y)) := by
-  rw [materializeTailAux]
-  intro _ _ h; exact Nat.succ_ne_zero k h
+/-! ## Tail wire materialization (`materializeTailAux`, `materializeTail`) -/
 
-private theorem materializeTailAux_sound {t : Nat} (s : Vector (Lin F) t) :
-    ∀ (k : Nat) (hk : k ≤ t) (n : Nat) (env : Env F),
-      ConstraintsHold env ((materializeTailAux (H := H) s k hk).ops n) →
-      ∀ (i : Nat) (hi : i < k),
-        ((materializeTailAux (H := H) s k hk).output n)[i].eval env = s[i].eval env
-  | 0, _, _, _, _, _, hi => absurd hi (Nat.not_lt_zero _)
-  | 1, hk, _, _, _, i, hi => by
-      have hi0 : i = 0 := by omega
-      subst hi0
-      rw [materializeTailAux]
-      circuit_simp
-      rfl
-  | k + 2, hk, n, env, hc, i, hi => by
-      rw [materializeTailAux_succ_succ] at hc ⊢
-      circuit_simp at hc ⊢
-      obtain ⟨hinit, hmat⟩ := hc
-      have hih := materializeTailAux_sound s (k + 1) (Nat.le_of_succ_le hk) n env hinit
-      have hlast : env.aux (n + (materializeTailAux (H := H) s (k + 1)
-          (Nat.le_of_succ_le hk)).size n) = s[k + 1].eval env := by
-        simpa [mul_one] using hmat.symm
-      by_cases hlt : i < k + 1
-      · rw [Vector.getElem_push_lt hlt]
-        exact hih i hlt
-      · have heq : i = k + 1 := by omega
-        subst heq
-        rw [Vector.getElem_push_eq]
-        exact hlast
+/-- Specification for `materializeTailAux`: returns the `k`-element prefix of `s` unchanged. -/
+def materializeTailAuxSpec (t k : Nat) (hk : k ≤ t) : Spec F H (Vec t) (Vec k) where
+  post s out := out = Vector.ofFn fun i : Fin k => s[i.val]'(Nat.lt_of_lt_of_le i.isLt hk)
 
-private theorem materializeTailAux_complete {t : Nat} (s : Vector (Lin F) t) :
-    ∀ (k : Nat) (hk : k ≤ t) (n : Nat) (h : H) (env : Env F),
-      Honest h env n ((materializeTailAux (H := H) s k hk).ops n) →
-      ConstraintsHold env ((materializeTailAux (H := H) s k hk).ops n)
-  | 0, _, _, _, _, _ => by rw [materializeTailAux]; circuit_simp
-  | 1, _, _, _, _, _ => by rw [materializeTailAux]; circuit_simp
-  | k + 2, hk, n, h, env, hh => by
-      rw [materializeTailAux_succ_succ] at hh ⊢
-      circuit_simp at hh ⊢
-      obtain ⟨hinit, hmat⟩ := hh
-      exact ⟨materializeTailAux_complete s (k + 1) (Nat.le_of_succ_le hk) n h env hinit,
-        by simpa [mul_one, Circuit.size] using hmat.symm⟩
+private theorem materializeTailAux_triple {t : Nat} (s : Vector (Lin F) t) :
+    ∀ (k : Nat) (hk : k ≤ t)
+      (post : Vector (Lin F) k → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd),
+      Std.WP.Triple (materializeTailAux (H := H) s k hk)
+        (fun mode n =>
+          (match mode with
+            | .sound _ | .complete _ _ => True
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+          ∀ (r : Vector (Lin F) k) (m : Nat), n ≤ m →
+            (match mode with
+              | .sound env | .complete _ env =>
+                  ∀ (i : Nat) (hi : i < k), r[i].eval env = (s[i]'(Nat.lt_of_lt_of_le hi hk)).eval env
+              | .causal noPub => ∀ (i : Nat) (hi : i < k), r[i].wfBelow noPub m) →
+            post r mode m)
+        post eposts
+  | 0, _, post, eposts => by
+      unfold materializeTailAux
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            all_goals (rename_i hpre; exact hpre.2 #v[] _ (Nat.le_refl _) (fun i hi => by omega))
+  | 1, hk, post, eposts => by
+      have h1 : materializeTailAux (H := H) s 1 hk = pure #v[s[0]] := rfl
+      rw [h1]
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i env hpre
+              refine hpre.2 _ _ (Nat.le_refl _) (fun i hi => ?_)
+              have hi0 : i = 0 := by omega
+              subst hi0; rfl
+            case causal.false | causal.true =>
+              rename_i hpre
+              refine hpre.2 _ _ (Nat.le_refl _) (fun i hi => ?_)
+              have hi0 : i = 0 := by omega
+              subst hi0; exact hpre.1 0 hk
+  | k + 2, hk, post, eposts => by
+      have hstep : materializeTailAux (H := H) s (k + 2) hk = (do
+          let init ← materializeTailAux (H := H) s (k + 1) (Nat.le_of_succ_le hk)
+          let y ← materialize s[k + 1]
+          pure (init.push y)) := by
+        rw [materializeTailAux]
+        intro _ _ h; exact Nat.succ_ne_zero k h
+      rw [hstep]
+      have hih := materializeTailAux_triple s (k + 1) (Nat.le_of_succ_le hk)
+      sym =>
+        vcgen [hih]
+        · tactic => split_cmode; all_goals grind
+        · tactic =>
+            split_cmode
+            case causal.false | causal.true =>
+              rename_i hpre _
+              exact (hpre.1 (k + 1) hk).mono (by omega)
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i env hpre hinit hy
+              refine hpre.2 _ _ (by omega) (fun i hi => ?_)
+              by_cases hik : i < k + 1
+              · rw [Vector.getElem_push_lt hik]; exact hinit i hik
+              · have hieq : i = k + 1 := by omega
+                subst hieq; rw [Vector.getElem_push_eq]; exact hy
+            case causal.false | causal.true =>
+              rename_i hpre hinit hy
+              refine hpre.2 _ _ (by omega) (fun i hi => ?_)
+              by_cases hik : i < k + 1
+              · rw [Vector.getElem_push_lt hik]; exact (hinit i hik).mono (by omega)
+              · have hieq : i = k + 1 := by omega
+                subst hieq; rw [Vector.getElem_push_eq]; exact hy
 
-/-- Specification for `materializeTail`: preserves all lane values. -/
+theorem materializeTailAux_relocVerified {t : Nat} (k : Nat) (hk : k ≤ t) :
+    (materializeTailAuxSpec (F := F) (H := H) t k hk).RelocVerified
+      (fun s => materializeTailAux (H := H) s k hk) := by
+  apply cwp_to_relocVerified
+  intro s
+  unfold materializeTailAuxSpec
+  have ht := materializeTailAux_triple (F := F) (H := H) s k hk
+  sym =>
+    vcgen [ht]
+    · tactic => split_cmode; all_goals grind
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i env hres
+          ext i hi
+          simpa using hres i hi
+        case causal.false | causal.true => exact ‹_›
+
+/-- Specification for `materializeTail`: preserves every lane of the state vector. -/
 def materializeTailSpec (t : Nat) : Spec F H (fun α => Vector α t) (fun α => Vector α t) where
   post s out := out = s
 
-theorem materializeTail_sound {t : Nat} :
-    Sound (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (materializeTail (F := F) (H := H)) (materializeTailSpec t) := by
-  intro n env s _ hc
-  simp only [materializeTailSpec, evalShape_vec]
-  ext i hi
-  simp only [Vector.getElem_map]
-  exact materializeTailAux_sound s t (Nat.le_refl t) n env hc i hi
+theorem materializeTail_relocVerified {t : Nat} :
+    (materializeTailSpec (F := F) (H := H) t).RelocVerified
+      (materializeTail (F := F) (H := H) (t := t)) := by
+  apply cwp_to_relocVerified
+  intro s
+  unfold materializeTail materializeTailSpec
+  have ht := materializeTailAux_triple (F := F) (H := H) s t (Nat.le_refl t)
+  sym =>
+    vcgen [ht]
+    · tactic => split_cmode; all_goals grind
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i env hres
+          ext i hi
+          simpa using hres i hi
+        case causal.false | causal.true => exact ‹_›
 
-theorem materializeTail_complete {t : Nat} :
-    Complete (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (materializeTail (F := F) (H := H)) (materializeTailSpec t) := by
-  intro n h env s _ _ hh
-  exact materializeTailAux_complete s t (Nat.le_refl t) n h env hh
-
-theorem materializeTail_implements {t : Nat} :
-    Implements (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (materializeTail (F := F) (H := H)) (materializeTailSpec t) :=
-  ⟨materializeTail_sound, materializeTail_complete⟩
+@[spec] theorem materializeTail_spec {t : Nat} (s : Vector (Lin F) t)
+    (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (materializeTail (H := H) s)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+        ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env => r.map (Lin.eval env) = s.map (Lin.eval env)
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+          post r mode m)
+      post eposts := by
+  have ht := (materializeTail_relocVerified (F := F) (H := H) (t := t)).spec s post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [materializeTailSpec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, trivial⟩, fun r m hnm hr => hcont r m hnm (by simpa [materializeTailSpec] using hr)⟩
+  | causal _ => exact ⟨hpre, hcont⟩
 
 /-! ## S-box gadget (`sboxGadget`) -/
 
-/-- Specification for `sboxGadget`: exact agreement with native `sbox exp` (`x^5` or `x^7`). -/
+/-- Specification for `sboxGadget exp`: outputs `sbox exp x` (`x^5` or `x^7`). -/
 def sboxSpec (exp : SboxExp) : Spec F H Single Single where
   post x y := y = sbox exp x
 
+theorem sboxGadget_relocVerified (exp : SboxExp) :
+    (sboxSpec (F := F) (H := H) exp).RelocVerified (sboxGadget (F := F) (H := H) exp) := by
+  apply cwp_to_relocVerified
+  intro x
+  cases exp <;> (unfold sboxGadget sboxSpec sbox; circuit_verify)
+
+@[spec] theorem sboxGadget_spec (exp : SboxExp) (x : Lin F)
+    (post : Lin F → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (sboxGadget (H := H) exp x)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub => x.wfBelow noPub n) ∧
+        ∀ (y : Lin F) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env => y.eval env = sbox exp (x.eval env)
+            | .causal noPub => y.wfBelow noPub m) →
+          post y mode m)
+      post eposts := by
+  have ht := (sboxGadget_relocVerified (F := F) (H := H) exp).spec x post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, hcont⟩
+  | complete _ _ => exact ⟨⟨trivial, trivial⟩, hcont⟩
+  | causal _ => exact ⟨hpre, hcont⟩
+
 theorem sboxGadget_sound (exp : SboxExp) :
-    Sound (sboxGadget (F := F) (H := H) exp) (sboxSpec exp) := by
-  cases exp
-  · circuit_sound! [sboxSpec, sbox, sboxGadget, square, mul]
-  · circuit_sound! [sboxSpec, sbox, sboxGadget, square, mul]
-
-theorem sboxGadget_complete (exp : SboxExp) :
-    Complete (sboxGadget (F := F) (H := H) exp) (sboxSpec exp) := by
-  cases exp
-  · circuit_complete! [sboxSpec, sbox, sboxGadget, square, mul]
-  · circuit_complete! [sboxSpec, sbox, sboxGadget, square, mul]
-
-theorem sboxGadget_implements (exp : SboxExp) :
-    Implements (sboxGadget (F := F) (H := H) exp) (sboxSpec exp) :=
-  ⟨sboxGadget_sound exp, sboxGadget_complete exp⟩
-
-/-- Algebraic form of `sboxGadget` soundness: output equals `x ^ exp.exponent`. -/
+    Sound (sboxGadget (F := F) (H := H) exp) (sboxSpec exp) :=
+  (sboxGadget_relocVerified exp).sound
 theorem sboxGadget_sound_pow (exp : SboxExp) (n : Nat) (env : Env F) (x : Lin F)
     (hc : ConstraintsHold env ((sboxGadget (H := H) exp x).ops n)) :
     ((sboxGadget (H := H) exp x).output n).eval env = (x.eval env) ^ exp.exponent := by
   have h := sboxGadget_sound (F := F) (H := H) exp n env x trivial hc
-  simp only [sboxSpec, evalShape_single] at h
-  rw [h, sbox_eq_pow]
+  simpa [sboxSpec, sbox_eq_pow] using h
 
-/-! ## Vector-mapping combinator (`mapVecCircuit`) -/
+/-! ## Vector map helper (`mapPrefixAux`, `mapVecCircuit`) -/
 
-private theorem mapPrefixAux_sound {t : Nat} {g : F → F}
+private theorem mapPrefixAux_triple {t : Nat} {g : F → F}
     {f : Lin F → Circuit F H (Lin F)}
-    (hf : Sound f (⟨fun _ => True, fun _ _ => True, fun x y => y = g x⟩ : Spec F H Single Single))
+    (hf : (Spec.ofFun (F := F) (H := H) (In := Single) (Out := Single) g).RelocVerified f)
     (s : Vector (Lin F) t) :
-    ∀ (k : Nat) (hk : k ≤ t) (n : Nat) (env : Env F),
-      ConstraintsHold env ((mapPrefixAux f s k hk).ops n) →
-      ∀ (i : Nat) (hi : i < k),
-        ((mapPrefixAux f s k hk).output n)[i].eval env = g (s[i].eval env)
-  | 0, _, _, _, _, _, hi => absurd hi (Nat.not_lt_zero _)
-  | k + 1, hk, n, env, hc, i, hi => by
-      circuit_simp [mapPrefixAux] at hc
-      obtain ⟨hinit, hlastC⟩ := hc
-      have hih := mapPrefixAux_sound hf s k (Nat.le_of_succ_le hk) n env hinit
-      have hlast := hf (n + (mapPrefixAux f s k (Nat.le_of_succ_le hk)).size n)
-        env s[k] trivial hlastC
-      simp only [evalShape_single] at hlast
-      circuit_simp [mapPrefixAux]
-      by_cases hlt : i < k
-      · rw [Vector.getElem_push_lt hlt]
-        exact hih i hlt
-      · have heq : i = k := by omega
-        subst heq
-        rw [Vector.getElem_push_eq]
-        exact hlast
+    ∀ (k : Nat) (hk : k ≤ t)
+      (post : Vector (Lin F) k → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd),
+      Std.WP.Triple (mapPrefixAux f s k hk)
+        (fun mode n =>
+          (match mode with
+            | .sound _ | .complete _ _ => True
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+          ∀ (r : Vector (Lin F) k) (m : Nat), n ≤ m →
+            (match mode with
+              | .sound env | .complete _ env =>
+                  ∀ (i : Nat) (hi : i < k), r[i].eval env = g ((s[i]'(Nat.lt_of_lt_of_le hi hk)).eval env)
+              | .causal noPub => ∀ (i : Nat) (hi : i < k), r[i].wfBelow noPub m) →
+            post r mode m)
+        post eposts
+  | 0, _, post, eposts => by
+      unfold mapPrefixAux
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            all_goals (rename_i hpre; exact hpre.2 #v[] _ (Nat.le_refl _) (fun i hi => by omega))
+  | k + 1, hk, post, eposts => by
+      have hfS := hf.spec
+      have hih := mapPrefixAux_triple hf s k (Nat.le_of_succ_le hk)
+      unfold mapPrefixAux
+      sym =>
+        vcgen [hfS, hih]
+        · tactic => split_cmode; all_goals grind
+        · tactic =>
+            split_cmode
+            case sound => trivial
+            case complete => exact ⟨trivial, trivial⟩
+            case causal.false | causal.true =>
+              rename_i hpre _
+              exact (hpre.1 k hk).mono (by omega)
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i env hpre hinit hy
+              refine hpre.2 _ _ (by omega) (fun i hi => ?_)
+              by_cases hik : i < k
+              · rw [Vector.getElem_push_lt hik]; exact hinit i hik
+              · have hieq : i = k := by omega
+                subst hieq; rw [Vector.getElem_push_eq]; exact hy
+            case causal.false | causal.true =>
+              rename_i hpre hinit hy
+              refine hpre.2 _ _ (by omega) (fun i hi => ?_)
+              by_cases hik : i < k
+              · rw [Vector.getElem_push_lt hik]; exact (hinit i hik).mono (by omega)
+              · have hieq : i = k := by omega
+                subst hieq; rw [Vector.getElem_push_eq]; exact hy
 
-private theorem mapPrefixAux_complete {t : Nat} {g : F → F}
+private theorem mapVecCircuit_triple {t : Nat} {g : F → F}
     {f : Lin F → Circuit F H (Lin F)}
-    (hf : Complete f (⟨fun _ => True, fun _ _ => True, fun x y => y = g x⟩ : Spec F H Single Single))
-    (s : Vector (Lin F) t) :
-    ∀ (k : Nat) (hk : k ≤ t) (n : Nat) (h : H) (env : Env F),
-      Honest h env n ((mapPrefixAux f s k hk).ops n) →
-      ConstraintsHold env ((mapPrefixAux f s k hk).ops n)
-  | 0, _, _, _, _, _ => by circuit_simp [mapPrefixAux]
-  | k + 1, hk, n, h, env, hh => by
-      circuit_simp [mapPrefixAux] at hh ⊢
-      obtain ⟨hinit, hlastH⟩ := hh
-      exact ⟨mapPrefixAux_complete hf s k (Nat.le_of_succ_le hk) n h env hinit,
-        hf _ h env s[k] trivial trivial hlastH⟩
+    (hf : (Spec.ofFun (F := F) (H := H) (In := Single) (Out := Single) g).RelocVerified f)
+    (s : Vector (Lin F) t)
+    (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (mapVecCircuit f s)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+        ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                r.map (Lin.eval env) = (s.map (Lin.eval env)).map g
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+          post r mode m)
+      post eposts := by
+  have ht := mapPrefixAux_triple hf s t (Nat.le_refl t) post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound env =>
+      refine ⟨trivial, fun r m hnm hr => hcont r m hnm ?_⟩
+      ext i hi; simpa using hr i hi
+  | complete _ env =>
+      refine ⟨trivial, fun r m hnm hr => hcont r m hnm ?_⟩
+      ext i hi; simpa using hr i hi
+  | causal _ => exact ⟨hpre, hcont⟩
 
-/-! ## Full round gadget (`fullRoundGadget`) -/
+/-! ## Full and partial round gadgets (`fullRoundGadget`, `partialRoundGadget`, `partialRoundCompactGadget`) -/
 
-/-- Specification for `fullRoundGadget`: exact agreement with native `fullRound`. -/
+/-- Specification for `fullRoundGadget`. -/
 def fullRoundSpec {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t) (rc : Vector F t) :
     Spec F H (fun α => Vector α t) (fun α => Vector α t) where
   post s out := out = fullRound exp mds rc s
 
-theorem fullRoundGadget_sound {t : Nat} (exp : SboxExp)
+theorem fullRoundGadget_relocVerified {t : Nat} (exp : SboxExp)
     (mds : Vector (Vector F t) t) (rc : Vector F t) :
-    Sound (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fullRoundGadget (F := F) (H := H) exp mds rc) (fullRoundSpec exp mds rc) := by
-  intro n env state _ hc
-  circuit_simp [fullRoundGadget, mapVecCircuit] at hc
-  have hsbox := mapPrefixAux_sound (sboxGadget_sound (F := F) (H := H) exp)
-    (addRoundConstantsLin rc state) t (Nat.le_refl t) n env hc
-  simp only [fullRoundSpec, evalShape_vec, fullRoundGadget, fullRound, mapVecCircuit]
-  circuit_simp
-  rw [eval_mdsMulLin]
-  congr 1
-  ext i hi
-  simp only [Vector.getElem_map, Vector.getElem_ofFn]
-  rw [hsbox i hi]
-  simp [addRoundConstantsLin, addRoundConstants]
+    (fullRoundSpec (F := F) (H := H) exp mds rc).RelocVerified
+      (fullRoundGadget (F := F) (H := H) exp mds rc) := by
+  apply cwp_to_relocVerified
+  intro s
+  unfold fullRoundGadget fullRoundSpec
+  have hsbox : (Spec.ofFun (F := F) (H := H) (In := Single) (Out := Single) (sbox exp)).RelocVerified
+      (sboxGadget (F := F) (H := H) exp) := sboxGadget_relocVerified exp
+  have hmap := mapVecCircuit_triple (t := t) hsbox
+  sym =>
+    vcgen [hmap]
+    · tactic =>
+        split_cmode
+        case causal.false | causal.true =>
+          rename_i hpre
+          exact addRoundConstantsLin_wfBelow rc hpre
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i env hs2
+          rw [eval_mdsMulLin, hs2, eval_addRoundConstantsLin]
+          simp only [fullRound]
+          congr 1; ext i hi; simp
+        case causal.false | causal.true =>
+          rename_i _ hs2
+          exact mdsMulLin_wfBelow mds hs2
 
-theorem fullRoundGadget_complete {t : Nat} (exp : SboxExp)
-    (mds : Vector (Vector F t) t) (rc : Vector F t) :
-    Complete (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fullRoundGadget (F := F) (H := H) exp mds rc) (fullRoundSpec exp mds rc) := by
-  intro n h env state _ _ hh
-  circuit_simp [fullRoundGadget, mapVecCircuit] at hh ⊢
-  exact mapPrefixAux_complete (sboxGadget_complete (F := F) (H := H) exp)
-    (addRoundConstantsLin rc state) t (Nat.le_refl t) n h env hh
+@[spec] theorem fullRoundGadget_spec {t : Nat} (exp : SboxExp)
+    (mds : Vector (Vector F t) t) (rc : Vector F t) (s : Vector (Lin F) t)
+    (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (fullRoundGadget (H := H) exp mds rc s)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+        ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                r.map (Lin.eval env) = fullRound exp mds rc (s.map (Lin.eval env))
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+          post r mode m)
+      post eposts := by
+  have ht := (fullRoundGadget_relocVerified (F := F) (H := H) exp mds rc).spec s post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [fullRoundSpec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, trivial⟩, fun r m hnm hr => hcont r m hnm (by simpa [fullRoundSpec] using hr)⟩
+  | causal _ => exact ⟨hpre, hcont⟩
 
-theorem fullRoundGadget_implements {t : Nat} (exp : SboxExp)
-    (mds : Vector (Vector F t) t) (rc : Vector F t) :
-    Implements (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fullRoundGadget (F := F) (H := H) exp mds rc) (fullRoundSpec exp mds rc) :=
-  ⟨fullRoundGadget_sound exp mds rc, fullRoundGadget_complete exp mds rc⟩
-
-/-! ## Partial round gadget (`partialRoundGadget`) -/
-
-/-- Specification for `partialRoundGadget`: exact agreement with native `partialRound`,
-regardless of whether non-S-box lanes are materialized. -/
+/-- Specification for `partialRoundGadget` and `partialRoundCompactGadget`. -/
 def partialRoundSpec {t : Nat} (exp : SboxExp) (mds : Vector (Vector F t) t) (rc : Vector F t) :
     Spec F H (fun α => Vector α t) (fun α => Vector α t) where
   post s out := out = partialRound exp mds rc s
 
-theorem partialRoundGadget_sound {t : Nat} (exp : SboxExp)
+private theorem eval_partialRound_s2 {t : Nat} (env : Env F) (exp : SboxExp)
+    (rc : Vector F t) (s : Vector (Lin F) t) {y0 : Lin F} (ht : 0 < t)
+    (hy0 : y0.eval env = sbox exp ((addRoundConstantsLin rc s)[0].eval env)) :
+    (Vector.ofFn fun i : Fin t =>
+        if i.val = 0 then y0 else (addRoundConstantsLin rc s)[i]).map (Lin.eval env) =
+      Vector.ofFn fun i : Fin t =>
+        if i.val = 0 then sbox exp (addRoundConstants rc (s.map (Lin.eval env)))[i]
+        else (addRoundConstants rc (s.map (Lin.eval env)))[i] := by
+  ext i hi
+  by_cases hi0 : i = 0
+  · subst hi0
+    simp [addRoundConstantsLin, addRoundConstants, hy0]
+  · simp [hi0, addRoundConstantsLin, addRoundConstants]
+
+theorem partialRoundGadget_relocVerified {t : Nat} (exp : SboxExp)
     (mds : Vector (Vector F t) t) (rc : Vector F t) (doMaterialize : Bool := true) :
-    Sound (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fun s => partialRoundGadget (F := F) (H := H) exp mds rc s doMaterialize)
-      (partialRoundSpec exp mds rc) := by
-  intro n env state _ hc
+    (partialRoundSpec (F := F) (H := H) exp mds rc).RelocVerified
+      (fun s => partialRoundGadget (F := F) (H := H) exp mds rc s doMaterialize) := by
+  apply cwp_to_relocVerified
+  intro s
+  unfold partialRoundGadget partialRoundSpec
   by_cases ht : 0 < t
-  · simp only [partialRoundGadget, ht, ↓reduceDIte] at hc ⊢
-    cases doMaterialize
-    · circuit_simp [Bool.false_eq_true, ↓reduceIte] at hc
-      have hy0 := sboxGadget_sound (F := F) (H := H) exp n env
-        (addRoundConstantsLin rc state)[0] trivial hc
-      simp only [sboxSpec, evalShape_single] at hy0
-      simp only [partialRoundSpec, evalShape_vec, partialRound]
-      circuit_simp [Bool.false_eq_true, ↓reduceIte]
-      rw [eval_mdsMulLin]
-      congr 1
-      ext i hi
-      by_cases hi0 : i = 0
-      · subst hi0
-        simpa [addRoundConstantsLin, addRoundConstants] using hy0
-      · simp [hi0, addRoundConstantsLin, addRoundConstants]
-    · circuit_simp [↓reduceIte] at hc
-      obtain ⟨hsboxC, hmatC⟩ := hc
-      have hy0 := sboxGadget_sound (F := F) (H := H) exp n env
-        (addRoundConstantsLin rc state)[0] trivial hsboxC
-      simp only [sboxSpec, evalShape_single] at hy0
-      let s2 : Vector (Lin F) t := Vector.ofFn fun i : Fin t =>
-        if i.val = 0 then (sboxGadget (H := H) exp (addRoundConstantsLin rc state)[0]).output n
-        else (addRoundConstantsLin rc state)[i]
-      have hmat := materializeTail_sound (F := F) (H := H)
-        (n + (sboxGadget (H := H) exp (addRoundConstantsLin rc state)[0]).size n)
-        env s2 trivial hmatC
-      simp only [materializeTailSpec, evalShape_vec] at hmat
-      simp only [partialRoundSpec, evalShape_vec, partialRound]
-      circuit_simp [↓reduceIte]
-      rw [eval_mdsMulLin]
-      congr 1
-      rw [hmat]
-      ext i hi
-      by_cases hi0 : i = 0
-      · subst hi0
-        simpa [s2, addRoundConstantsLin, addRoundConstants] using hy0
-      · simp [s2, hi0, addRoundConstantsLin, addRoundConstants]
-  · simp only [partialRoundGadget, ht, ↓reduceDIte]
-    simp only [partialRoundSpec, evalShape_vec, partialRound]
-    circuit_simp
-    rw [eval_mdsMulLin]
-    congr 1
-    ext i hi
-    omega
+  · simp only [dite_eq_left ht]
+    cases doMaterialize with
+    | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        sym =>
+          vcgen
+          · tactic =>
+              split_cmode
+              case causal.false | causal.true =>
+                rename_i hpre
+                exact addRoundConstantsLin_wfBelow rc hpre 0 ht
+          · tactic =>
+              split_cmode
+              case sound | complete =>
+                rename_i _ hy0
+                rw [eval_mdsMulLin, eval_partialRound_s2 _ exp rc s ht hy0]
+                rfl
+              case causal.false | causal.true =>
+                rename_i hpre hy0
+                refine mdsMulLin_wfBelow mds (fun i hi => ?_)
+                simp only [Vector.getElem_ofFn]; split_ifs
+                · exact hy0
+                · exact (addRoundConstantsLin_wfBelow rc hpre i hi).mono (by omega)
+    | true =>
+        simp only [↓reduceIte]
+        sym =>
+          vcgen
+          · tactic =>
+              split_cmode
+              case causal.false | causal.true =>
+                rename_i hpre
+                exact addRoundConstantsLin_wfBelow rc hpre 0 ht
+          · tactic =>
+              split_cmode
+              case causal.false | causal.true =>
+                rename_i hpre hy0
+                intro i hi
+                simp only [Vector.getElem_ofFn]; split_ifs
+                · exact hy0
+                · exact (addRoundConstantsLin_wfBelow rc hpre i hi).mono (by omega)
+          · tactic =>
+              split_cmode
+              case sound | complete =>
+                rename_i _ hy0 hs3
+                rw [eval_mdsMulLin, hs3, eval_partialRound_s2 _ exp rc s ht hy0]
+                rfl
+              case causal.false | causal.true =>
+                rename_i _ _ hs3
+                exact mdsMulLin_wfBelow mds hs3
+  · simp only [dite_eq_right ht]
+    sym =>
+      vcgen
+      · tactic =>
+          split_cmode
+          case sound | complete =>
+            ext i hi; omega
+          case causal.false | causal.true =>
+            rename_i hpre
+            exact mdsMulLin_wfBelow mds (addRoundConstantsLin_wfBelow rc hpre)
 
-theorem partialRoundGadget_complete {t : Nat} (exp : SboxExp)
-    (mds : Vector (Vector F t) t) (rc : Vector F t) (doMaterialize : Bool := true) :
-    Complete (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fun s => partialRoundGadget (F := F) (H := H) exp mds rc s doMaterialize)
-      (partialRoundSpec exp mds rc) := by
-  intro n h env state _ _ hh
+@[spec] theorem partialRoundGadget_spec {t : Nat} (exp : SboxExp)
+    (mds : Vector (Vector F t) t) (rc : Vector F t) (s : Vector (Lin F) t)
+    (doMaterialize : Bool := true)
+    (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (partialRoundGadget (H := H) exp mds rc s doMaterialize)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+        ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                r.map (Lin.eval env) = partialRound exp mds rc (s.map (Lin.eval env))
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+          post r mode m)
+      post eposts := by
+  have ht := (partialRoundGadget_relocVerified (F := F) (H := H) exp mds rc doMaterialize).spec s post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [partialRoundSpec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, trivial⟩, fun r m hnm hr => hcont r m hnm (by simpa [partialRoundSpec] using hr)⟩
+  | causal _ => exact ⟨hpre, hcont⟩
+
+theorem partialRoundCompactGadget_relocVerified {t : Nat} (exp : SboxExp)
+    (mds : Vector (Vector F t) t) (rc : Vector F t) :
+    (partialRoundSpec (F := F) (H := H) exp mds rc).RelocVerified
+      (partialRoundCompactGadget (F := F) (H := H) exp mds rc) := by
+  apply cwp_to_relocVerified
+  intro s
+  unfold partialRoundCompactGadget partialRoundSpec
   by_cases ht : 0 < t
-  · simp only [partialRoundGadget, ht, ↓reduceDIte] at hh ⊢
-    cases doMaterialize
-    · circuit_simp [Bool.false_eq_true, ↓reduceIte] at hh ⊢
-      exact sboxGadget_complete (F := F) (H := H) exp n h env _ trivial trivial hh
-    · circuit_simp [↓reduceIte] at hh ⊢
-      obtain ⟨hsboxH, hmatH⟩ := hh
-      exact ⟨sboxGadget_complete (F := F) (H := H) exp n h env _ trivial trivial hsboxH,
-        materializeTail_complete (F := F) (H := H) _ h env _ trivial trivial hmatH⟩
-  · simp only [partialRoundGadget, ht, ↓reduceDIte]
-    circuit_simp
+  · simp only [dite_eq_left ht]
+    sym =>
+      vcgen
+      · tactic =>
+          split_cmode
+          case causal.false | causal.true =>
+            rename_i hpre
+            exact addRoundConstantsLin_wfBelow rc hpre 0 ht
+      · tactic =>
+          split_cmode
+          case sound | complete =>
+            rename_i _ hy0
+            rw [eval_compactState, eval_mdsMulLin, eval_partialRound_s2 _ exp rc s ht hy0]
+            rfl
+          case causal.false | causal.true =>
+            rename_i hpre hy0
+            refine compactState_wfBelow (mdsMulLin_wfBelow mds (fun i hi => ?_))
+            simp only [Vector.getElem_ofFn]; split_ifs
+            · exact hy0
+            · exact (addRoundConstantsLin_wfBelow rc hpre i hi).mono (by omega)
+  · simp only [dite_eq_right ht]
+    sym =>
+      vcgen
+      · tactic =>
+          split_cmode
+          case sound | complete =>
+            ext i hi; omega
+          case causal.false | causal.true =>
+            rename_i hpre
+            exact compactState_wfBelow (mdsMulLin_wfBelow mds (addRoundConstantsLin_wfBelow rc hpre))
 
-theorem partialRoundGadget_implements {t : Nat} (exp : SboxExp)
-    (mds : Vector (Vector F t) t) (rc : Vector F t) (doMaterialize : Bool := true) :
-    Implements (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fun s => partialRoundGadget (F := F) (H := H) exp mds rc s doMaterialize)
-      (partialRoundSpec exp mds rc) :=
-  ⟨partialRoundGadget_sound exp mds rc doMaterialize,
-   partialRoundGadget_complete exp mds rc doMaterialize⟩
+@[spec] theorem partialRoundCompactGadget_spec {t : Nat} (exp : SboxExp)
+    (mds : Vector (Vector F t) t) (rc : Vector F t) (s : Vector (Lin F) t)
+    (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (partialRoundCompactGadget (H := H) exp mds rc s)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+        ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                r.map (Lin.eval env) = partialRound exp mds rc (s.map (Lin.eval env))
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+          post r mode m)
+      post eposts := by
+  have ht := (partialRoundCompactGadget_relocVerified (F := F) (H := H) exp mds rc).spec s post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [partialRoundSpec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, trivial⟩, fun r m hnm hr => hcont r m hnm (by simpa [partialRoundSpec] using hr)⟩
+  | causal _ => exact ⟨hpre, hcont⟩
 
-/-! ## Round-loop inductions (O(1) proof size independent of round count) -/
+/-! ## Round loops and full Poseidon permutations -/
 
-private theorem fullRoundsLoopGadget_sound {t : Nat} (params : PoseidonParams F t) :
+private theorem fullRoundsLoopGadget_triple {t : Nat} (params : PoseidonParams F t) :
     ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds)
-      (n : Nat) (env : Env F) (state : Vector (Lin F) t),
-      ConstraintsHold env ((fullRoundsLoopGadget (H := H) params offset k hk state).ops n) →
-      ((fullRoundsLoopGadget (H := H) params offset k hk state).output n).map (Lin.eval env) =
-        fullRoundsLoop params offset k hk (state.map (Lin.eval env))
-  | 0, _, _, _, _, _, _ => by
-      simp [fullRoundsLoopGadget, fullRoundsLoop]
-  | k + 1, offset, hk, n, env, state, hc => by
-      circuit_simp [fullRoundsLoopGadget] at hc
-      obtain ⟨hroundC, hrestC⟩ := hc
-      have hround := fullRoundGadget_sound (F := F) (H := H)
-        params.sboxExp params.mds params.roundConstants[offset] n env state trivial hroundC
-      simp only [fullRoundSpec, evalShape_vec] at hround
-      have hrest := fullRoundsLoopGadget_sound params k (offset + 1) (by omega)
-        (n + (fullRoundGadget (H := H) params.sboxExp params.mds
-          params.roundConstants[offset] state).size n)
-        env _ hrestC
-      simp only [fullRoundsLoopGadget, fullRoundsLoop]
-      circuit_simp
-      rw [hrest, hround]
+      (s : Vector (Lin F) t)
+      (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd),
+      Std.WP.Triple (fullRoundsLoopGadget (H := H) params offset k hk s)
+        (fun mode n =>
+          (match mode with
+            | .sound _ | .complete _ _ => True
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+          ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+            (match mode with
+              | .sound env | .complete _ env =>
+                  r.map (Lin.eval env) = fullRoundsLoop params offset k hk (s.map (Lin.eval env))
+              | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+            post r mode m)
+        post eposts
+  | 0, _, _, s, post, eposts => by
+      unfold fullRoundsLoopGadget
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            all_goals (rename_i hpre; exact hpre.2 s _ (Nat.le_refl _) (by grind [fullRoundsLoop]))
+  | k + 1, offset, hk, s, post, eposts => by
+      have hih := fullRoundsLoopGadget_triple params k (offset + 1) (by omega)
+      unfold fullRoundsLoopGadget
+      sym =>
+        vcgen [hih]
+        · tactic => split_cmode; all_goals grind
+        · tactic => split_cmode; all_goals grind
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i env hpre hs' hrec
+              exact hpre.2 _ _ (by omega) (by rw [hrec, hs']; rfl)
+            case causal.false | causal.true =>
+              rename_i hpre _ hrec
+              exact hpre.2 _ _ (by omega) hrec
 
-private theorem fullRoundsLoopGadget_complete {t : Nat} (params : PoseidonParams F t) :
-    ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds)
-      (n : Nat) (h : H) (env : Env F) (state : Vector (Lin F) t),
-      Honest h env n ((fullRoundsLoopGadget (H := H) params offset k hk state).ops n) →
-      ConstraintsHold env ((fullRoundsLoopGadget (H := H) params offset k hk state).ops n)
-  | 0, _, _, _, _, _, _, _ => by circuit_simp [fullRoundsLoopGadget]
-  | k + 1, offset, hk, n, h, env, state, hh => by
-      circuit_simp [fullRoundsLoopGadget] at hh ⊢
-      obtain ⟨hroundH, hrestH⟩ := hh
-      exact ⟨fullRoundGadget_complete (F := F) (H := H)
-          params.sboxExp params.mds params.roundConstants[offset] n h env state trivial trivial hroundH,
-        fullRoundsLoopGadget_complete params k (offset + 1) (by omega) _ h env _ hrestH⟩
-
-private theorem partialRoundsLoopGadget_sound {t : Nat} (params : PoseidonParams F t)
+private theorem partialRoundsLoopGadget_triple {t : Nat} (params : PoseidonParams F t)
     (materializePeriod : Nat) :
     ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds)
-      (n : Nat) (env : Env F) (state : Vector (Lin F) t),
-      ConstraintsHold env
-        ((partialRoundsLoopGadget (H := H) params materializePeriod offset k hk state).ops n) →
-      ((partialRoundsLoopGadget (H := H) params materializePeriod offset k hk state).output n).map
-          (Lin.eval env) =
-        partialRoundsLoop params offset k hk (state.map (Lin.eval env))
-  | 0, _, _, _, _, _, _ => by
-      simp [partialRoundsLoopGadget, partialRoundsLoop]
-  | k + 1, offset, hk, n, env, state, hc => by
-      circuit_simp [partialRoundsLoopGadget] at hc
-      obtain ⟨hroundC, hrestC⟩ := hc
-      let doMat := decide (materializePeriod > 0) &&
-        ((offset - params.halfFullRounds + 1) % materializePeriod == 0)
-      have hround := partialRoundGadget_sound (F := F) (H := H)
-        params.sboxExp params.mds params.roundConstants[offset] doMat n env state trivial hroundC
-      simp only [partialRoundSpec, evalShape_vec] at hround
-      have hrest := partialRoundsLoopGadget_sound params materializePeriod k (offset + 1) (by omega)
-        (n + (partialRoundGadget (H := H) params.sboxExp params.mds
-          params.roundConstants[offset] state doMat).size n)
-        env _ hrestC
-      simp only [partialRoundsLoopGadget, partialRoundsLoop]
-      circuit_simp
-      rw [hrest, hround]
+      (s : Vector (Lin F) t)
+      (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd),
+      Std.WP.Triple (partialRoundsLoopGadget (H := H) params materializePeriod offset k hk s)
+        (fun mode n =>
+          (match mode with
+            | .sound _ | .complete _ _ => True
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+          ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+            (match mode with
+              | .sound env | .complete _ env =>
+                  r.map (Lin.eval env) = partialRoundsLoop params offset k hk (s.map (Lin.eval env))
+              | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+            post r mode m)
+        post eposts
+  | 0, _, _, s, post, eposts => by
+      unfold partialRoundsLoopGadget
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            all_goals (rename_i hpre; exact hpre.2 s _ (Nat.le_refl _) (by grind [partialRoundsLoop]))
+  | k + 1, offset, hk, s, post, eposts => by
+      have hih := partialRoundsLoopGadget_triple params materializePeriod k (offset + 1) (by omega)
+      unfold partialRoundsLoopGadget
+      sym =>
+        vcgen [hih]
+        · tactic => split_cmode; all_goals grind
+        · tactic => split_cmode; all_goals grind
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i env hpre hs' hrec
+              exact hpre.2 _ _ (by omega) (by rw [hrec, hs']; rfl)
+            case causal.false | causal.true =>
+              rename_i hpre _ hrec
+              exact hpre.2 _ _ (by omega) hrec
 
-private theorem partialRoundsLoopGadget_complete {t : Nat} (params : PoseidonParams F t)
-    (materializePeriod : Nat) :
+private theorem partialRoundsCompactLoopGadget_triple {t : Nat} (params : PoseidonParams F t) :
     ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds)
-      (n : Nat) (h : H) (env : Env F) (state : Vector (Lin F) t),
-      Honest h env n
-        ((partialRoundsLoopGadget (H := H) params materializePeriod offset k hk state).ops n) →
-      ConstraintsHold env
-        ((partialRoundsLoopGadget (H := H) params materializePeriod offset k hk state).ops n)
-  | 0, _, _, _, _, _, _, _ => by circuit_simp [partialRoundsLoopGadget]
-  | k + 1, offset, hk, n, h, env, state, hh => by
-      circuit_simp [partialRoundsLoopGadget] at hh ⊢
-      obtain ⟨hroundH, hrestH⟩ := hh
-      let doMat := decide (materializePeriod > 0) &&
-        ((offset - params.halfFullRounds + 1) % materializePeriod == 0)
-      exact ⟨partialRoundGadget_complete (F := F) (H := H)
-          params.sboxExp params.mds params.roundConstants[offset] doMat
-          n h env state trivial trivial hroundH,
-        partialRoundsLoopGadget_complete params materializePeriod k (offset + 1) (by omega)
-          _ h env _ hrestH⟩
+      (s : Vector (Lin F) t)
+      (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd),
+      Std.WP.Triple (partialRoundsCompactLoopGadget (H := H) params offset k hk s)
+        (fun mode n =>
+          (match mode with
+            | .sound _ | .complete _ _ => True
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+          ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+            (match mode with
+              | .sound env | .complete _ env =>
+                  r.map (Lin.eval env) = partialRoundsLoop params offset k hk (s.map (Lin.eval env))
+              | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+            post r mode m)
+        post eposts
+  | 0, _, _, s, post, eposts => by
+      unfold partialRoundsCompactLoopGadget
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            all_goals (rename_i hpre; exact hpre.2 s _ (Nat.le_refl _) (by grind [partialRoundsLoop]))
+  | k + 1, offset, hk, s, post, eposts => by
+      have hih := partialRoundsCompactLoopGadget_triple params k (offset + 1) (by omega)
+      unfold partialRoundsCompactLoopGadget
+      sym =>
+        vcgen [hih]
+        · tactic => split_cmode; all_goals grind
+        · tactic => split_cmode; all_goals grind
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i env hpre hs' hrec
+              exact hpre.2 _ _ (by omega) (by rw [hrec, hs']; rfl)
+            case causal.false | causal.true =>
+              rename_i hpre _ hrec
+              exact hpre.2 _ _ (by omega) hrec
 
-/-! ## Full Poseidon permutation gadget (`poseidonPermGadget`) -/
-
-/-- Generic specification for any width-`t` permutation gadget matching `nativePerm`. -/
+/-- Generic specification for any width-`t` permutation gadget matching `nativePerm` (D12). -/
 def permSpec {t : Nat} (nativePerm : Vector F t → Vector F t) :
-    Spec F H (Vec t) (Vec t) where
+    Spec F H (fun α => Vector α t) (fun α => Vector α t) where
   post s out := out = nativePerm s
 
-/-- Specification for `poseidonPermGadget`: exact agreement with native `poseidonPerm`. -/
+/-- Specification for `poseidonPermGadget` and `poseidonPermCompactGadget`. -/
 abbrev poseidonPermSpec {t : Nat} (params : PoseidonParams F t) :
-    Spec F H (Vec t) (Vec t) :=
+    Spec F H (fun α => Vector α t) (fun α => Vector α t) :=
   permSpec (poseidonPerm params)
 
-theorem poseidonPermGadget_sound {t : Nat} (params : PoseidonParams F t)
+theorem poseidonPermGadget_relocVerified {t : Nat} (params : PoseidonParams F t)
     (materializePeriod : Nat := 1) :
+    (poseidonPermSpec (F := F) (H := H) params).RelocVerified
+      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod) := by
+  apply cwp_to_relocVerified
+  intro s
+  unfold poseidonPermGadget poseidonPermSpec permSpec
+  have hf := fullRoundsLoopGadget_triple (F := F) (H := H) params
+  have hp := partialRoundsLoopGadget_triple (F := F) (H := H) params materializePeriod
+  sym =>
+    vcgen [hf, hp]
+    all_goals tactic =>
+      clear hf hp
+      split_cmode
+      all_goals first
+        | exact ‹_›
+        | (rename_i _ _ h1 h2 h3; rw [h3, h2, h1]; rfl)
+
+@[spec] theorem poseidonPermGadget_spec {t : Nat} (params : PoseidonParams F t)
+    (s : Vector (Lin F) t) (materializePeriod : Nat := 1)
+    (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (poseidonPermGadget (H := H) params s materializePeriod)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+        ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                r.map (Lin.eval env) = poseidonPerm params (s.map (Lin.eval env))
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+          post r mode m)
+      post eposts := by
+  have ht := (poseidonPermGadget_relocVerified (F := F) (H := H) params materializePeriod).spec s post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [poseidonPermSpec, permSpec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, trivial⟩, fun r m hnm hr => hcont r m hnm (by simpa [poseidonPermSpec, permSpec] using hr)⟩
+  | causal _ => exact ⟨hpre, hcont⟩
+
+theorem poseidonPermCompactGadget_relocVerified {t : Nat} (params : PoseidonParams F t) :
+    (poseidonPermSpec (F := F) (H := H) params).RelocVerified
+      (poseidonPermCompactGadget (F := F) (H := H) params) := by
+  apply cwp_to_relocVerified
+  intro s
+  unfold poseidonPermCompactGadget poseidonPermSpec permSpec
+  have hf := fullRoundsLoopGadget_triple (F := F) (H := H) params
+  have hp := partialRoundsCompactLoopGadget_triple (F := F) (H := H) params
+  sym =>
+    vcgen [hf, hp]
+    all_goals tactic =>
+      clear hf hp
+      split_cmode
+      all_goals first
+        | exact ‹_›
+        | (rename_i _ _ h1 h2 h3; rw [h3, h2, h1]; rfl)
+
+@[spec] theorem poseidonPermCompactGadget_spec {t : Nat} (params : PoseidonParams F t)
+    (s : Vector (Lin F) t)
+    (post : Vector (Lin F) t → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (poseidonPermCompactGadget (H := H) params s)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub => ∀ (i : Nat) (hi : i < t), s[i].wfBelow noPub n) ∧
+        ∀ (r : Vector (Lin F) t) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                r.map (Lin.eval env) = poseidonPerm params (s.map (Lin.eval env))
+            | .causal noPub => ∀ (i : Nat) (hi : i < t), r[i].wfBelow noPub m) →
+          post r mode m)
+      post eposts := by
+  have ht := (poseidonPermCompactGadget_relocVerified (F := F) (H := H) params).spec s post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [poseidonPermSpec, permSpec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, trivial⟩, fun r m hnm hr => hcont r m hnm (by simpa [poseidonPermSpec, permSpec] using hr)⟩
+  | causal _ => exact ⟨hpre, hcont⟩
+
+theorem poseidonPermCompactGadget_sound {t : Nat} (params : PoseidonParams F t) :
     Sound (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)
-      (poseidonPermSpec params) := by
-  intro n env state _ hc
-  circuit_simp [poseidonPermGadget] at hc
-  obtain ⟨h1C, h2C, h3C⟩ := hc
-  have h1 := fullRoundsLoopGadget_sound (H := H) params params.halfFullRounds 0 _ n env state h1C
-  have h2 := partialRoundsLoopGadget_sound (H := H) params materializePeriod
-    params.partialRounds params.halfFullRounds _ _ env _ h2C
-  have h3 := fullRoundsLoopGadget_sound (H := H) params params.halfFullRounds
-    (params.halfFullRounds + params.partialRounds) _ _ env _ h3C
-  simp only [poseidonPermSpec, permSpec, evalShape_vec, poseidonPermGadget, poseidonPerm]
-  circuit_simp
-  rw [h3, h2, h1]
-
-theorem poseidonPermGadget_complete {t : Nat} (params : PoseidonParams F t)
-    (materializePeriod : Nat := 1) :
+      (poseidonPermCompactGadget (F := F) (H := H) params) (poseidonPermSpec params) :=
+  (poseidonPermCompactGadget_relocVerified params).sound
+theorem poseidonPermCompactGadget_complete {t : Nat} (params : PoseidonParams F t) :
     Complete (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)
-      (poseidonPermSpec params) := by
-  intro n h env state _ _ hh
-  circuit_simp [poseidonPermGadget] at hh ⊢
-  obtain ⟨h1H, h2H, h3H⟩ := hh
-  exact ⟨fullRoundsLoopGadget_complete (H := H) params params.halfFullRounds 0 _ n h env state h1H,
-    partialRoundsLoopGadget_complete (H := H) params materializePeriod
-      params.partialRounds params.halfFullRounds _ _ h env _ h2H,
-    fullRoundsLoopGadget_complete (H := H) params params.halfFullRounds
-      (params.halfFullRounds + params.partialRounds) _ _ h env _ h3H⟩
+      (poseidonPermCompactGadget (F := F) (H := H) params) (poseidonPermSpec params) :=
+  (poseidonPermCompactGadget_relocVerified params).complete
 
-theorem poseidonPermGadget_implements {t : Nat} (params : PoseidonParams F t)
-    (materializePeriod : Nat := 1) :
-    Implements (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)
-      (poseidonPermSpec params) :=
-  ⟨poseidonPermGadget_sound params materializePeriod,
-   poseidonPermGadget_complete params materializePeriod⟩
+/-! ## Fixed-arity hash gadgets (`poseidonHash2*`, `poseidonHash4*`) -/
 
-/-! ## Fixed-arity hash gadgets (`poseidonHash2Gadget`, `poseidonHash4Gadget`) -/
-
-/-- Generic specification for any 2-to-1 hash gadget computing `hash2 : F → F → F`. -/
+/-- Generic specification for any 2-to-1 hash gadget matching `hash2` (D12). -/
 def hash2Spec (hash2 : F → F → F) : Spec F H Pair Single where
   post xy out := out = hash2 xy.1 xy.2
 
-/-- Specification for `poseidonHash2Gadget`: exact agreement with native `poseidonHash2`. -/
+/-- Specification for `poseidonHash2Gadget` and `poseidonHash2CompactGadget`. -/
 abbrev poseidonHash2Spec (params : PoseidonParams F 3) : Spec F H Pair Single :=
   hash2Spec (poseidonHash2 params)
 
-theorem poseidonHash2Gadget_sound (params : PoseidonParams F 3)
+theorem poseidonHash2Gadget_relocVerified (params : PoseidonParams F 3)
     (materializePeriod : Nat := 1) :
-    Sound (In := Both Single Single) (Out := Single)
-      (fun xy => poseidonHash2Gadget (F := F) (H := H) params xy.1 xy.2 materializePeriod)
-      (poseidonHash2Spec params) := by
-  intro n env ⟨x, y⟩ _ hc
-  circuit_simp [poseidonHash2Gadget] at hc
-  have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
-    n env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial hc
-  simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
-  simp only [poseidonHash2Spec, hash2Spec, evalShape_both, evalShape_single, poseidonHash2Gadget,
-    poseidonHash2]
-  circuit_simp
-  have h1 := congrArg (fun v : Vector F 3 => v[1]) hperm
-  simpa using h1
-
-theorem poseidonHash2Gadget_complete (params : PoseidonParams F 3)
-    (materializePeriod : Nat := 1) :
-    Complete (In := Both Single Single) (Out := Single)
-      (fun xy => poseidonHash2Gadget (F := F) (H := H) params xy.1 xy.2 materializePeriod)
-      (poseidonHash2Spec params) := by
-  intro n h env ⟨x, y⟩ _ _ hh
-  circuit_simp [poseidonHash2Gadget] at hh ⊢
-  exact poseidonPermGadget_complete (F := F) (H := H) params materializePeriod
-    n h env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial trivial hh
+    (poseidonHash2Spec (F := F) (H := H) params).RelocVerified
+      (fun xy => poseidonHash2Gadget (F := F) (H := H) params xy.1 xy.2 materializePeriod) := by
+  apply cwp_to_relocVerified
+  intro xy
+  unfold poseidonHash2Gadget poseidonHash2Spec hash2Spec
+  sym =>
+    vcgen
+    · tactic =>
+        split_cmode
+        case causal.false | causal.true =>
+          rename_i hpre
+          intro i hi
+          rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2) with rfl | rfl | rfl
+          · simp
+          · exact hpre.1
+          · exact hpre.2
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i env hout
+          have h1 := congrArg (fun v : Vector F 3 => v[1]) hout
+          simpa [poseidonHash2] using h1
+        case causal.false | causal.true =>
+          rename_i _ hout
+          exact hout 1 (by omega)
 
 theorem poseidonHash2Gadget_implements (params : PoseidonParams F 3)
     (materializePeriod : Nat := 1) :
     Implements (In := Both Single Single) (Out := Single)
       (fun xy => poseidonHash2Gadget (F := F) (H := H) params xy.1 xy.2 materializePeriod)
       (poseidonHash2Spec params) :=
-  ⟨poseidonHash2Gadget_sound params materializePeriod,
-   poseidonHash2Gadget_complete params materializePeriod⟩
+  (poseidonHash2Gadget_relocVerified params materializePeriod).implements
+theorem poseidonHash2Gadget_causal (params : PoseidonParams F 3)
+    (materializePeriod : Nat := 1) :
+    GadgetCausal (F := F) (H := H) (In := Pair) (Out := Single)
+      (fun xy => poseidonHash2Gadget params xy.1 xy.2 materializePeriod) :=
+  (poseidonHash2Gadget_relocVerified params materializePeriod).causal
 
-/-- Specification for `poseidonHash4Gadget`: exact agreement with native `poseidonHash4`. -/
+theorem poseidonHash2CompactGadget_relocVerified (params : PoseidonParams F 3) :
+    (poseidonHash2Spec (F := F) (H := H) params).RelocVerified
+      (fun xy => poseidonHash2CompactGadget (F := F) (H := H) params xy.1 xy.2) := by
+  apply cwp_to_relocVerified
+  intro xy
+  unfold poseidonHash2CompactGadget poseidonHash2Spec hash2Spec
+  sym =>
+    vcgen
+    · tactic =>
+        split_cmode
+        case causal.false | causal.true =>
+          rename_i hpre
+          intro i hi
+          rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2) with rfl | rfl | rfl
+          · simp
+          · exact hpre.1
+          · exact hpre.2
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i env hout
+          have h1 := congrArg (fun v : Vector F 3 => v[1]) hout
+          simpa [poseidonHash2] using h1
+        case causal.false | causal.true =>
+          rename_i _ hout
+          exact hout 1 (by omega)
+
+/-- Specification for `poseidonHash4Gadget` and `poseidonHash4CompactGadget`. -/
 def poseidonHash4Spec (params : PoseidonParams F 5) :
-    Spec F H (Both (Both Single Single) (Both Single Single)) Single where
+    Spec F H (Both Pair Pair) Single where
   post abcd out := out = poseidonHash4 params abcd.1.1 abcd.1.2 abcd.2.1 abcd.2.2
 
-theorem poseidonHash4Gadget_sound (params : PoseidonParams F 5)
+theorem poseidonHash4Gadget_relocVerified (params : PoseidonParams F 5)
     (materializePeriod : Nat := 1) :
-    Sound (In := Both (Both Single Single) (Both Single Single)) (Out := Single)
+    (poseidonHash4Spec (F := F) (H := H) params).RelocVerified
       (fun abcd => poseidonHash4Gadget (F := F) (H := H) params
-        abcd.1.1 abcd.1.2 abcd.2.1 abcd.2.2 materializePeriod)
-      (poseidonHash4Spec params) := by
-  intro n env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ hc
-  circuit_simp [poseidonHash4Gadget] at hc
-  have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
-    n env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial hc
-  simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
-  simp only [poseidonHash4Spec, evalShape_both, evalShape_single, poseidonHash4Gadget,
-    poseidonHash4]
-  circuit_simp
-  have h1 := congrArg (fun v : Vector F 5 => v[1]) hperm
-  simpa using h1
+        abcd.1.1 abcd.1.2 abcd.2.1 abcd.2.2 materializePeriod) := by
+  apply cwp_to_relocVerified
+  intro abcd
+  unfold poseidonHash4Gadget poseidonHash4Spec
+  sym =>
+    vcgen
+    · tactic =>
+        split_cmode
+        case causal.false | causal.true =>
+          rename_i hpre
+          intro i hi
+          rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4) with rfl | rfl | rfl | rfl | rfl
+          · simp
+          · exact hpre.1.1
+          · exact hpre.1.2
+          · exact hpre.2.1
+          · exact hpre.2.2
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i env hout
+          have h1 := congrArg (fun v : Vector F 5 => v[1]) hout
+          simpa [poseidonHash4] using h1
+        case causal.false | causal.true =>
+          rename_i _ hout
+          exact hout 1 (by omega)
 
-theorem poseidonHash4Gadget_complete (params : PoseidonParams F 5)
-    (materializePeriod : Nat := 1) :
-    Complete (In := Both (Both Single Single) (Both Single Single)) (Out := Single)
-      (fun abcd => poseidonHash4Gadget (F := F) (H := H) params
-        abcd.1.1 abcd.1.2 abcd.2.1 abcd.2.2 materializePeriod)
-      (poseidonHash4Spec params) := by
-  intro n h env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ _ hh
-  circuit_simp [poseidonHash4Gadget] at hh ⊢
-  exact poseidonPermGadget_complete (F := F) (H := H) params materializePeriod
-    n h env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial trivial hh
+@[spec] theorem poseidonHash4Gadget_spec (params : PoseidonParams F 5)
+    (a b c d : Lin F) (materializePeriod : Nat := 1)
+    (post : Lin F → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (poseidonHash4Gadget (H := H) params a b c d materializePeriod)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub =>
+              a.wfBelow noPub n ∧ b.wfBelow noPub n ∧ c.wfBelow noPub n ∧ d.wfBelow noPub n) ∧
+        ∀ (r : Lin F) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                r.eval env = poseidonHash4 params (a.eval env) (b.eval env) (c.eval env) (d.eval env)
+            | .causal noPub => r.wfBelow noPub m) →
+          post r mode m)
+      post eposts := by
+  have ht := (poseidonHash4Gadget_relocVerified (F := F) (H := H) params materializePeriod).spec
+    ((a, b), (c, d)) post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [poseidonHash4Spec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, trivial⟩, fun r m hnm hr => hcont r m hnm (by simpa [poseidonHash4Spec] using hr)⟩
+  | causal _ => exact ⟨⟨⟨hpre.1, hpre.2.1⟩, ⟨hpre.2.2.1, hpre.2.2.2⟩⟩, hcont⟩
 
-theorem poseidonHash4Gadget_implements (params : PoseidonParams F 5)
-    (materializePeriod : Nat := 1) :
-    Implements (In := Both (Both Single Single) (Both Single Single)) (Out := Single)
-      (fun abcd => poseidonHash4Gadget (F := F) (H := H) params
-        abcd.1.1 abcd.1.2 abcd.2.1 abcd.2.2 materializePeriod)
-      (poseidonHash4Spec params) :=
-  ⟨poseidonHash4Gadget_sound params materializePeriod,
-   poseidonHash4Gadget_complete params materializePeriod⟩
+theorem poseidonHash4CompactGadget_relocVerified (params : PoseidonParams F 5) :
+    (poseidonHash4Spec (F := F) (H := H) params).RelocVerified
+      (fun abcd => poseidonHash4CompactGadget (F := F) (H := H) params
+        abcd.1.1 abcd.1.2 abcd.2.1 abcd.2.2) := by
+  apply cwp_to_relocVerified
+  intro abcd
+  unfold poseidonHash4CompactGadget poseidonHash4Spec
+  sym =>
+    vcgen
+    · tactic =>
+        split_cmode
+        case causal.false | causal.true =>
+          rename_i hpre
+          intro i hi
+          rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4) with rfl | rfl | rfl | rfl | rfl
+          · simp
+          · exact hpre.1.1
+          · exact hpre.1.2
+          · exact hpre.2.1
+          · exact hpre.2.2
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i env hout
+          have h1 := congrArg (fun v : Vector F 5 => v[1]) hout
+          simpa [poseidonHash4] using h1
+        case causal.false | causal.true =>
+          rename_i _ hout
+          exact hout 1 (by omega)
 
-/-! ## Sponge gadget (`poseidonSpongeGadget`) -/
+@[spec] theorem poseidonHash4CompactGadget_spec (params : PoseidonParams F 5)
+    (a b c d : Lin F)
+    (post : Lin F → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (poseidonHash4CompactGadget (H := H) params a b c d)
+      (fun mode n =>
+        (match mode with
+          | .sound _ | .complete _ _ => True
+          | .causal noPub =>
+              a.wfBelow noPub n ∧ b.wfBelow noPub n ∧ c.wfBelow noPub n ∧ d.wfBelow noPub n) ∧
+        ∀ (r : Lin F) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                r.eval env = poseidonHash4 params (a.eval env) (b.eval env) (c.eval env) (d.eval env)
+            | .causal noPub => r.wfBelow noPub m) →
+          post r mode m)
+      post eposts := by
+  have ht := (poseidonHash4CompactGadget_relocVerified (F := F) (H := H) params).spec
+    ((a, b), (c, d)) post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [poseidonHash4Spec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, trivial⟩, fun r m hnm hr => hcont r m hnm (by simpa [poseidonHash4Spec] using hr)⟩
+  | causal _ => exact ⟨⟨⟨hpre.1, hpre.2.1⟩, ⟨hpre.2.2.1, hpre.2.2.2⟩⟩, hcont⟩
 
-theorem poseidonSpongeAbsorbGadget_sound {r : Nat} (params : PoseidonParams F (r + 1))
+/-! ## Sponge gadgets (`poseidonSpongeAbsorbGadget`, `poseidonSpongeGadget`) -/
+
+/-- Specification for `poseidonSpongeAbsorbGadget`. -/
+def poseidonSpongeAbsorbSpec {r : Nat} (params : PoseidonParams F (r + 1)) :
+    Spec F H (Both (Vec (r + 1)) (ListOf (Vec r))) (Vec (r + 1)) where
+  post sb out := out = poseidonSpongeAbsorb params sb.1 sb.2
+
+private theorem poseidonSpongeAbsorbGadget_triple {r : Nat} (params : PoseidonParams F (r + 1))
     (materializePeriod : Nat := 1) :
     ∀ (blocks : List (Vector (Lin F) r)) (state : Vector (Lin F) (r + 1))
-      (n : Nat) (env : Env F),
-      ConstraintsHold env
-        ((poseidonSpongeAbsorbGadget (H := H) params materializePeriod state blocks).ops n) →
-      ((poseidonSpongeAbsorbGadget (H := H) params materializePeriod state blocks).output n).map
-          (Lin.eval env) =
-        poseidonSpongeAbsorb params (state.map (Lin.eval env))
-          (blocks.map fun blk => blk.map (Lin.eval env))
-  | [], state, _, _, _ => by
-      simp [poseidonSpongeAbsorbGadget, poseidonSpongeAbsorb]
-  | blk :: rest, state, n, env, hc => by
-      circuit_simp [poseidonSpongeAbsorbGadget] at hc
-      obtain ⟨hpermC, hrestC⟩ := hc
-      let absorbed : Vector (Lin F) (r + 1) := Vector.ofFn fun i : Fin (r + 1) =>
-        if h : i.val = 0 then state[0] else state[i] + blk[i.val - 1]'(by omega)
-      have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
-        n env absorbed trivial hpermC
-      simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
-      have hrest := poseidonSpongeAbsorbGadget_sound params materializePeriod rest _
-        (n + (poseidonPermGadget (H := H) params absorbed materializePeriod).size n) env hrestC
-      simp only [poseidonSpongeAbsorbGadget, poseidonSpongeAbsorb, List.map_cons]
-      circuit_simp
-      rw [hrest, hperm]
-      congr 2
-      ext i hi
-      by_cases hi0 : i = 0
-      · subst hi0; simp [absorbed]
-      · simp [absorbed, hi0]
+      (post : Vector (Lin F) (r + 1) → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd),
+      Std.WP.Triple (poseidonSpongeAbsorbGadget (H := H) params materializePeriod state blocks)
+        (fun mode n =>
+          (match mode with
+            | .sound _ | .complete _ _ => True
+            | .causal noPub =>
+                (∀ (i : Nat) (hi : i < r + 1), state[i].wfBelow noPub n) ∧
+                ∀ blk ∈ blocks, ∀ (i : Nat) (hi : i < r), blk[i].wfBelow noPub n) ∧
+          ∀ (out : Vector (Lin F) (r + 1)) (m : Nat), n ≤ m →
+            (match mode with
+              | .sound env | .complete _ env =>
+                  out.map (Lin.eval env) =
+                    poseidonSpongeAbsorb params (state.map (Lin.eval env))
+                      (blocks.map fun blk => blk.map (Lin.eval env))
+              | .causal noPub => ∀ (i : Nat) (hi : i < r + 1), out[i].wfBelow noPub m) →
+            post out mode m)
+        post eposts
+  | [], state, post, eposts => by
+      unfold poseidonSpongeAbsorbGadget
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            all_goals (rename_i hpre; exact hpre.2 state _ (Nat.le_refl _) (by grind [poseidonSpongeAbsorb]))
+  | blk :: rest, state, post, eposts => by
+      have hih := poseidonSpongeAbsorbGadget_triple params materializePeriod rest
+      unfold poseidonSpongeAbsorbGadget
+      sym =>
+        vcgen [hih]
+        · tactic =>
+            split_cmode
+            case causal.false | causal.true =>
+              rename_i hpre
+              intro i hi
+              simp only [absorbed, Vector.getElem_ofFn]
+              split_ifs
+              · exact hpre.1.1 0 (by omega)
+              · rw [Lin.wfBelow_add]
+                exact ⟨hpre.1.1 i hi, hpre.1.2 blk (List.mem_cons_self ..) (i - 1) (by omega)⟩
+        · tactic =>
+            split_cmode
+            case causal.false | causal.true =>
+              rename_i hpre hperm
+              refine ⟨hperm, fun b hb i hi =>
+                (hpre.1.2 b (List.mem_cons_of_mem _ hb) i hi).mono (by omega)⟩
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i env hpre hperm hrec
+              refine hpre.2 _ _ (by omega) ?_
+              rw [hrec, hperm]
+              simp only [poseidonSpongeAbsorb, List.map_cons]
+              congr 2
+              ext i hi
+              by_cases hi0 : i = 0
+              · subst hi0; simp [absorbed]
+              · simp [absorbed, hi0]
+            case causal.false | causal.true =>
+              rename_i hpre _ hrec
+              exact hpre.2 _ _ (by omega) hrec
 
-theorem poseidonSpongeAbsorbGadget_complete {r : Nat} (params : PoseidonParams F (r + 1))
+theorem poseidonSpongeAbsorbGadget_relocVerified {r : Nat} (params : PoseidonParams F (r + 1))
     (materializePeriod : Nat := 1) :
-    ∀ (blocks : List (Vector (Lin F) r)) (state : Vector (Lin F) (r + 1))
-      (n : Nat) (h : H) (env : Env F),
-      Honest h env n
-        ((poseidonSpongeAbsorbGadget (H := H) params materializePeriod state blocks).ops n) →
-      ConstraintsHold env
-        ((poseidonSpongeAbsorbGadget (H := H) params materializePeriod state blocks).ops n)
-  | [], _, _, _, _, _ => by circuit_simp [poseidonSpongeAbsorbGadget]
-  | blk :: rest, state, n, h, env, hh => by
-      circuit_simp [poseidonSpongeAbsorbGadget] at hh ⊢
-      obtain ⟨hpermH, hrestH⟩ := hh
-      exact ⟨poseidonPermGadget_complete (F := F) (H := H) params materializePeriod
-          n h env _ trivial trivial hpermH,
-        poseidonSpongeAbsorbGadget_complete params materializePeriod rest _ _ h env hrestH⟩
+    (poseidonSpongeAbsorbSpec (F := F) (H := H) params).RelocVerified
+      (fun sb => poseidonSpongeAbsorbGadget (F := F) (H := H) params materializePeriod sb.1 sb.2) := by
+  apply cwp_to_relocVerified
+  intro ⟨state, blocks⟩
+  unfold poseidonSpongeAbsorbSpec
+  dsimp only
+  have ht := poseidonSpongeAbsorbGadget_triple (F := F) (H := H) params materializePeriod
+  sym =>
+    vcgen [ht]
+    · tactic => split_cmode; all_goals grind
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i hres
+          simpa [evalShape, Shape.map] using hres
+        case causal.false | causal.true => exact ‹_›
 
-theorem poseidonSpongeGadget_sound {r : Nat} (hr : 0 < r) (params : PoseidonParams F (r + 1))
-    (domainTag : F) (blocks : List (Vector (Lin F) r)) (materializePeriod : Nat := 1)
-    (n : Nat) (env : Env F)
-    (hc : ConstraintsHold env
-      ((poseidonSpongeGadget (H := H) hr params domainTag blocks materializePeriod).ops n)) :
-    ((poseidonSpongeGadget (H := H) hr params domainTag blocks materializePeriod).output n).eval env =
-      poseidonSponge hr params domainTag (blocks.map fun blk => blk.map (Lin.eval env)) := by
-  let init : Vector (Lin F) (r + 1) := Vector.ofFn fun i : Fin (r + 1) =>
-    if i.val = 0 then .const domainTag else 0
-  have hinit : init.map (Lin.eval env) =
+/-- Specification for `poseidonSpongeGadget`. -/
+def poseidonSpongeSpec {r : Nat} (hr : 0 < r) (params : PoseidonParams F (r + 1))
+    (domainTag : F) : Spec F H (ListOf (Vec r)) Single where
+  post blocks out := out = poseidonSponge hr params domainTag blocks
+
+theorem poseidonSpongeGadget_relocVerified {r : Nat} (hr : 0 < r)
+    (params : PoseidonParams F (r + 1)) (domainTag : F) (materializePeriod : Nat := 1) :
+    (poseidonSpongeSpec (F := F) (H := H) hr params domainTag).RelocVerified
+      (fun blocks => poseidonSpongeGadget (F := F) (H := H) hr params domainTag blocks
+        materializePeriod) := by
+  apply cwp_to_relocVerified
+  intro blocks
+  unfold poseidonSpongeGadget poseidonSpongeSpec
+  have hinit_eval : ∀ env : Env F,
+      (Vector.ofFn fun i : Fin (r + 1) =>
+        if i.val = 0 then Lin.const domainTag else (0 : Lin F)).map (Lin.eval env) =
       Vector.ofFn (fun i : Fin (r + 1) => if i.val = 0 then domainTag else 0) := by
-    ext i hi
-    by_cases hi0 : i = 0 <;> simp [init, hi0]
+    intro env; ext i hi; by_cases hi0 : i = 0 <;> simp [hi0]
+  have hinit_wf : ∀ (noPub : Bool) (n : Nat) (i : Nat) (hi : i < r + 1),
+      (Vector.ofFn fun i : Fin (r + 1) =>
+        if i.val = 0 then Lin.const domainTag else (0 : Lin F))[i].wfBelow noPub n := by
+    intro noPub n i hi; simp only [Vector.getElem_ofFn]; split_ifs <;> simp
   cases blocks with
   | nil =>
-      circuit_simp [poseidonSpongeGadget] at hc
-      have hperm := poseidonPermGadget_sound (F := F) (H := H) params materializePeriod
-        n env init trivial hc
-      simp only [poseidonPermSpec, permSpec, evalShape_vec, hinit] at hperm
-      simp only [poseidonSpongeGadget, poseidonSponge, List.map_nil]
-      circuit_simp
-      have h1 := congrArg (fun v : Vector F (r + 1) => v[1]'(by omega)) hperm
-      simpa [init] using h1
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            case causal.false | causal.true => exact hinit_wf _ _
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i env _ hperm
+              have h1 := congrArg (fun v : Vector F (r + 1) => v[1]'(by omega)) hperm
+              have h2 : Vector.map (Lin.eval env) _ =
+                  Vector.ofFn (fun i : Fin (r + 1) => if i.val = 0 then domainTag else 0) :=
+                hinit_eval env
+              rw [h2] at h1
+              simpa [poseidonSponge] using h1
+            case causal.false | causal.true =>
+              rename_i _ hperm
+              exact hperm 1 (by omega)
   | cons blk rest =>
-      circuit_simp [poseidonSpongeGadget] at hc
-      have habs := poseidonSpongeAbsorbGadget_sound (H := H) params materializePeriod
-        (blk :: rest) init n env hc
-      rw [hinit] at habs
-      simp only [poseidonSpongeGadget, poseidonSponge, List.map_cons]
-      circuit_simp
-      have h1 := congrArg (fun v : Vector F (r + 1) => v[1]'(by omega)) habs
-      simpa [init] using h1
-
-theorem poseidonSpongeGadget_complete {r : Nat} (hr : 0 < r) (params : PoseidonParams F (r + 1))
-    (domainTag : F) (blocks : List (Vector (Lin F) r)) (materializePeriod : Nat := 1)
-    (n : Nat) (h : H) (env : Env F)
-    (hh : Honest h env n
-      ((poseidonSpongeGadget (H := H) hr params domainTag blocks materializePeriod).ops n)) :
-    ConstraintsHold env
-      ((poseidonSpongeGadget (H := H) hr params domainTag blocks materializePeriod).ops n) := by
-  cases blocks with
-  | nil =>
-      circuit_simp [poseidonSpongeGadget] at hh ⊢
-      exact poseidonPermGadget_complete (H := H) params materializePeriod n h env _ trivial trivial hh
-  | cons blk rest =>
-      circuit_simp [poseidonSpongeGadget] at hh ⊢
-      exact poseidonSpongeAbsorbGadget_complete (H := H) params materializePeriod
-        (blk :: rest) _ n h env hh
+      have habs := poseidonSpongeAbsorbGadget_triple (F := F) (H := H) params materializePeriod
+      sym =>
+        vcgen [habs]
+        · tactic =>
+            split_cmode
+            case causal.false | causal.true =>
+              rename_i hpre
+              exact ⟨hinit_wf _ _, hpre⟩
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i env _ hres
+              have h1 := congrArg (fun v : Vector F (r + 1) => v[1]'(by omega)) hres
+              have h2 : Vector.map (Lin.eval env) _ =
+                  Vector.ofFn (fun i : Fin (r + 1) => if i.val = 0 then domainTag else 0) :=
+                hinit_eval env
+              rw [h2] at h1
+              simpa [poseidonSponge, evalShape, Shape.map] using h1
+            case causal.false | causal.true =>
+              rename_i _ hres
+              exact hres 1 (by omega)
 
 /-! ## D12 Compositional Verification: Poseidon-backed Lurk Cons Gadgets -/
 
-theorem poseidonHashPtrsGadget_implements (params : PoseidonParams F 5)
+theorem poseidonHashPtrsGadget_relocVerified (params : PoseidonParams F 5)
     (materializePeriod : Nat := 1) :
-    Implements (In := Both Ptr Ptr) (Out := Single)
-      (fun cd => poseidonHashPtrsGadget (F := F) (H := H) params cd materializePeriod)
-      (ptrHashSpec (fun cd => poseidonHashPtrs params cd.1 cd.2)) where
-  sound := by
-    intro n env ⟨a, d⟩ _ hc
-    have h4 := poseidonHash4Gadget_sound (F := F) (H := H) params materializePeriod
-      n env ((a.tag, a.hash), (d.tag, d.hash)) trivial hc
-    simpa [poseidonHash4Spec, ptrHashSpec, poseidonHashPtrs, poseidonHashPtrsGadget] using h4
-  complete := by
-    intro n h env ⟨a, d⟩ _ _ hh
-    exact poseidonHash4Gadget_complete (F := F) (H := H) params materializePeriod
-      n h env ((a.tag, a.hash), (d.tag, d.hash)) trivial trivial hh
+    (ptrHashSpec (F := F) (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)).RelocVerified
+      (fun cd => poseidonHashPtrsGadget (F := F) (H := H) params cd materializePeriod) := by
+  apply cwp_to_relocVerified
+  intro ⟨a, d⟩
+  unfold poseidonHashPtrsGadget ptrHashSpec
+  sym =>
+    vcgen
+    · tactic => split_cmode; all_goals grind
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i hres
+          simpa [poseidonHashPtrs] using hres
+        case causal.false | causal.true => exact ‹_›
 
-/-- `consPoseidon` constructs `⟨consTag, poseidonHashPtrs params car cdr⟩`, proved purely
-compositionally from `consWith_implements` and `poseidonHashPtrsGadget_implements` (D12). -/
-theorem consPoseidon_implements (params : PoseidonParams F 5) (materializePeriod : Nat := 1) :
-    Implements (In := Both Ptr Ptr) (Out := Ptr)
-      (fun cd => consPoseidon (F := F) (H := H) params cd materializePeriod)
-      (consSpec (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  consWith_implements (poseidonHashPtrsGadget_implements params materializePeriod)
-
-/-- `unconsPoseidonUnchecked` opens a Poseidon-hashed cons cell (unchecked tag). -/
-theorem unconsPoseidonUnchecked_implements [HasConsPreimage H F] (params : PoseidonParams F 5)
+theorem consPoseidon_relocVerified (params : PoseidonParams F 5) (materializePeriod : Nat := 1) :
+    (consSpec (F := F) (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)).RelocVerified
+      (fun cd => consPoseidon (F := F) (H := H) params cd materializePeriod) :=
+  consWith_relocVerified (poseidonHashPtrsGadget_relocVerified params materializePeriod)
+theorem unconsPoseidonUnchecked_relocVerified [HasConsPreimage H F] (params : PoseidonParams F 5)
     (materializePeriod : Nat := 1) :
-    Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (fun p => unconsPoseidonUnchecked (F := F) (H := H) params p materializePeriod)
-      (unconsSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  unconsUnchecked_implements (poseidonHashPtrsGadget_implements params materializePeriod)
-
-/-- Unconditional soundness of `unconsPoseidon`: enforces `p.tag = consTag` and
-`poseidonHashPtrs params car cdr = p.hash` with NO precondition on `p.tag` (D19). -/
+    (unconsSpec (F := F) (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)).RelocVerified
+      (fun p => unconsPoseidonUnchecked (F := F) (H := H) params p materializePeriod) :=
+  unconsUnchecked_relocVerified (poseidonHashPtrsGadget_relocVerified params materializePeriod)
+theorem unconsPoseidon_relocVerified [HasConsPreimage H F] (params : PoseidonParams F 5)
+    (materializePeriod : Nat := 1) :
+    (unconsCheckedSpec (F := F) (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)).RelocVerified
+      (fun p => unconsPoseidon (F := F) (H := H) params p materializePeriod) :=
+  uncons_relocVerified (poseidonHashPtrsGadget_relocVerified params materializePeriod)
 theorem unconsPoseidon_sound_uncond [HasConsPreimage H F] (params : PoseidonParams F 5)
     (materializePeriod : Nat := 1) (n : Nat) (env : Env F) (p : Ptr (Lin F))
     (hc : ConstraintsHold env ((unconsPoseidon (H := H) params p materializePeriod).ops n)) :
@@ -711,224 +1402,38 @@ theorem unconsPoseidon_sound_uncond [HasConsPreimage H F] (params : PoseidonPara
       let cd := evalShape (In := Both Ptr Ptr) env
         ((unconsPoseidon (H := H) params p materializePeriod).output n)
       poseidonHashPtrs params cd.1 cd.2 = (evalShape (In := Ptr) env p).hash :=
-  uncons_sound
-    (poseidonHashPtrsGadget_implements (F := F) (H := H) params materializePeriod).sound n env p
-    trivial hc
+  (unconsPoseidon_relocVerified params materializePeriod).sound n env p trivial hc
 
-/-- `unconsPoseidon` implements `unconsCheckedSpec` for Poseidon-4, proved purely
-compositionally (D12, D19). -/
-theorem unconsPoseidon_implements [HasConsPreimage H F] (params : PoseidonParams F 5)
-    (materializePeriod : Nat := 1) :
-    Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (fun p => unconsPoseidon (F := F) (H := H) params p materializePeriod)
-      (unconsCheckedSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  uncons_implements (poseidonHashPtrsGadget_implements params materializePeriod)
+theorem poseidonHashPtrsCompactGadget_relocVerified (params : PoseidonParams F 5) :
+    (ptrHashSpec (F := F) (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)).RelocVerified
+      (poseidonHashPtrsCompactGadget (F := F) (H := H) params) := by
+  apply cwp_to_relocVerified
+  intro ⟨a, d⟩
+  unfold poseidonHashPtrsCompactGadget ptrHashSpec
+  sym =>
+    vcgen
+    · tactic => split_cmode; all_goals grind
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          rename_i hres
+          simpa [poseidonHashPtrs] using hres
+        case causal.false | causal.true => exact ‹_›
 
-/-! ## R4/D12 Refinement: Zero-Extra-Constraint `Lin.compact` Poseidon Verification (B8) -/
-
-/-- `compactState` preserves every lane's field value (uses `Lin.eval_compact` from `Compiler`). -/
-theorem eval_compactState {t : Nat} (env : Env F) (state : Vector (Lin F) t) :
-    (compactState state).map (Lin.eval env) = state.map (Lin.eval env) := by
-  ext i hi
-  simp [compactState, Lin.eval_compact]
-
-/-- `partialRoundCompactGadget` implements the EXACT SAME `partialRoundSpec` as
-`partialRoundGadget`, at zero extra constraints beyond the lane-0 S-box. -/
-theorem partialRoundCompactGadget_sound {t : Nat} (exp : SboxExp)
-    (mds : Vector (Vector F t) t) (rc : Vector F t) :
-    Sound (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (partialRoundCompactGadget (F := F) (H := H) exp mds rc)
-      (partialRoundSpec exp mds rc) := by
-  intro n env state _ hc
-  by_cases ht : 0 < t
-  · simp only [partialRoundCompactGadget, ht, ↓reduceDIte] at hc
-    circuit_simp at hc
-    have hy0 := sboxGadget_sound (F := F) (H := H) exp n env
-      (addRoundConstantsLin rc state)[0] trivial hc
-    simp only [sboxSpec, evalShape_single] at hy0
-    simp only [partialRoundSpec, evalShape_vec, partialRoundCompactGadget, partialRound,
-      ht, ↓reduceDIte]
-    circuit_simp
-    rw [eval_compactState, eval_mdsMulLin]
-    congr 1
-    ext i hi
-    by_cases hi0 : i = 0
-    · subst hi0
-      simpa [addRoundConstantsLin, addRoundConstants] using hy0
-    · simp [hi0, addRoundConstantsLin, addRoundConstants]
-  · simp only [partialRoundSpec, evalShape_vec, partialRoundCompactGadget, partialRound,
-      ht, ↓reduceDIte]
-    circuit_simp
-    rw [eval_compactState, eval_mdsMulLin]
-    congr 1
-    ext i hi
-    omega
-
-theorem partialRoundCompactGadget_complete {t : Nat} (exp : SboxExp)
-    (mds : Vector (Vector F t) t) (rc : Vector F t) :
-    Complete (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (partialRoundCompactGadget (F := F) (H := H) exp mds rc)
-      (partialRoundSpec exp mds rc) := by
-  intro n h env state _ _ hh
-  by_cases ht : 0 < t
-  · simp only [partialRoundCompactGadget, ht, ↓reduceDIte] at hh ⊢
-    circuit_simp at hh ⊢
-    exact sboxGadget_complete (F := F) (H := H) exp n h env _ trivial trivial hh
-  · simp only [partialRoundCompactGadget, ht, ↓reduceDIte]
-    circuit_simp
-
-theorem partialRoundCompactGadget_implements {t : Nat} (exp : SboxExp)
-    (mds : Vector (Vector F t) t) (rc : Vector F t) :
-    Implements (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (partialRoundCompactGadget (F := F) (H := H) exp mds rc)
-      (partialRoundSpec exp mds rc) :=
-  ⟨partialRoundCompactGadget_sound exp mds rc, partialRoundCompactGadget_complete exp mds rc⟩
-
-private theorem partialRoundsCompactLoopGadget_sound {t : Nat} (params : PoseidonParams F t) :
-    ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds)
-      (n : Nat) (env : Env F) (state : Vector (Lin F) t),
-      ConstraintsHold env ((partialRoundsCompactLoopGadget (H := H) params offset k hk state).ops n) →
-      ((partialRoundsCompactLoopGadget (H := H) params offset k hk state).output n).map
-          (Lin.eval env) =
-        partialRoundsLoop params offset k hk (state.map (Lin.eval env))
-  | 0, _, _, _, _, _, _ => by
-      simp [partialRoundsCompactLoopGadget, partialRoundsLoop]
-  | k + 1, offset, hk, n, env, state, hc => by
-      circuit_simp [partialRoundsCompactLoopGadget] at hc
-      obtain ⟨hroundC, hrestC⟩ := hc
-      have hround := partialRoundCompactGadget_sound (F := F) (H := H)
-        params.sboxExp params.mds params.roundConstants[offset] n env state trivial hroundC
-      simp only [partialRoundSpec, evalShape_vec] at hround
-      have hrest := partialRoundsCompactLoopGadget_sound params k (offset + 1) (by omega)
-        (n + (partialRoundCompactGadget (H := H) params.sboxExp params.mds
-          params.roundConstants[offset] state).size n)
-        env _ hrestC
-      simp only [partialRoundsCompactLoopGadget, partialRoundsLoop]
-      circuit_simp
-      rw [hrest, hround]
-
-private theorem partialRoundsCompactLoopGadget_complete {t : Nat} (params : PoseidonParams F t) :
-    ∀ (k offset : Nat) (hk : offset + k ≤ 2 * params.halfFullRounds + params.partialRounds)
-      (n : Nat) (h : H) (env : Env F) (state : Vector (Lin F) t),
-      Honest h env n ((partialRoundsCompactLoopGadget (H := H) params offset k hk state).ops n) →
-      ConstraintsHold env ((partialRoundsCompactLoopGadget (H := H) params offset k hk state).ops n)
-  | 0, _, _, _, _, _, _, _ => by circuit_simp [partialRoundsCompactLoopGadget]
-  | k + 1, offset, hk, n, h, env, state, hh => by
-      circuit_simp [partialRoundsCompactLoopGadget] at hh ⊢
-      obtain ⟨hroundH, hrestH⟩ := hh
-      exact ⟨partialRoundCompactGadget_complete (F := F) (H := H)
-          params.sboxExp params.mds params.roundConstants[offset] n h env state trivial trivial hroundH,
-        partialRoundsCompactLoopGadget_complete params k (offset + 1) (by omega) _ h env _ hrestH⟩
-
-/-- R4/D12 refinement: `poseidonPermCompactGadget` implements the EXACT SAME `poseidonPermSpec`
-as `poseidonPermGadget` (240c vs 352c for `t = 3, R_F = 8, R_P = 56, α = 5`; 288c vs 512c for
-`t = 5`), so it can be substituted into `Transcript` or any parent circuit with zero re-proof. -/
-theorem poseidonPermCompactGadget_sound {t : Nat} (params : PoseidonParams F t) :
-    Sound (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (poseidonPermCompactGadget (F := F) (H := H) params)
-      (poseidonPermSpec params) := by
-  intro n env state _ hc
-  circuit_simp [poseidonPermCompactGadget] at hc
-  obtain ⟨h1C, h2C, h3C⟩ := hc
-  have h1 := fullRoundsLoopGadget_sound (H := H) params params.halfFullRounds 0 _ n env state h1C
-  have h2 := partialRoundsCompactLoopGadget_sound (H := H) params
-    params.partialRounds params.halfFullRounds _ _ env _ h2C
-  have h3 := fullRoundsLoopGadget_sound (H := H) params params.halfFullRounds
-    (params.halfFullRounds + params.partialRounds) _ _ env _ h3C
-  simp only [poseidonPermSpec, permSpec, evalShape_vec, poseidonPermCompactGadget, poseidonPerm]
-  circuit_simp
-  rw [h3, h2, h1]
-
-theorem poseidonPermCompactGadget_complete {t : Nat} (params : PoseidonParams F t) :
-    Complete (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (poseidonPermCompactGadget (F := F) (H := H) params)
-      (poseidonPermSpec params) := by
-  intro n h env state _ _ hh
-  circuit_simp [poseidonPermCompactGadget] at hh ⊢
-  obtain ⟨h1H, h2H, h3H⟩ := hh
-  exact ⟨fullRoundsLoopGadget_complete (H := H) params params.halfFullRounds 0 _ n h env state h1H,
-    partialRoundsCompactLoopGadget_complete (H := H) params
-      params.partialRounds params.halfFullRounds _ _ h env _ h2H,
-    fullRoundsLoopGadget_complete (H := H) params params.halfFullRounds
-      (params.halfFullRounds + params.partialRounds) _ _ h env _ h3H⟩
-
-theorem poseidonPermCompactGadget_implements {t : Nat} (params : PoseidonParams F t) :
-    Implements (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (poseidonPermCompactGadget (F := F) (H := H) params)
-      (poseidonPermSpec params) :=
-  ⟨poseidonPermCompactGadget_sound params, poseidonPermCompactGadget_complete params⟩
-
-theorem poseidonHash2CompactGadget_implements (params : PoseidonParams F 3) :
-    Implements (In := Both Single Single) (Out := Single)
-      (fun xy => poseidonHash2CompactGadget (F := F) (H := H) params xy.1 xy.2)
-      (poseidonHash2Spec params) where
-  sound := by
-    intro n env ⟨x, y⟩ _ hc
-    circuit_simp [poseidonHash2CompactGadget] at hc
-    have hperm := poseidonPermCompactGadget_sound (F := F) (H := H) params
-      n env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial hc
-    simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
-    simp only [poseidonHash2Spec, hash2Spec, evalShape_both, evalShape_single,
-      poseidonHash2CompactGadget, poseidonHash2]
-    circuit_simp
-    have h1 := congrArg (fun v : Vector F 3 => v[1]) hperm
-    simpa using h1
-  complete := by
-    intro n h env ⟨x, y⟩ _ _ hh
-    circuit_simp [poseidonHash2CompactGadget] at hh ⊢
-    exact poseidonPermCompactGadget_complete (F := F) (H := H) params
-      n h env #v[.const ((DomainTag.merkleArity2 : Nat) : F), x, y] trivial trivial hh
-
-theorem poseidonHash4CompactGadget_implements (params : PoseidonParams F 5) :
-    Implements (In := Both (Both Single Single) (Both Single Single)) (Out := Single)
-      (fun abcd => poseidonHash4CompactGadget (F := F) (H := H) params
-        abcd.1.1 abcd.1.2 abcd.2.1 abcd.2.2)
-      (poseidonHash4Spec params) where
-  sound := by
-    intro n env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ hc
-    circuit_simp [poseidonHash4CompactGadget] at hc
-    have hperm := poseidonPermCompactGadget_sound (F := F) (H := H) params
-      n env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial hc
-    simp only [poseidonPermSpec, permSpec, evalShape_vec] at hperm
-    simp only [poseidonHash4Spec, evalShape_both, evalShape_single, poseidonHash4CompactGadget,
-      poseidonHash4]
-    circuit_simp
-    have h1 := congrArg (fun v : Vector F 5 => v[1]) hperm
-    simpa using h1
-  complete := by
-    intro n h env ⟨⟨a, b⟩, ⟨c, d⟩⟩ _ _ hh
-    circuit_simp [poseidonHash4CompactGadget] at hh ⊢
-    exact poseidonPermCompactGadget_complete (F := F) (H := H) params
-      n h env #v[.const ((DomainTag.merkleArity4 : Nat) : F), a, b, c, d] trivial trivial hh
-
-theorem poseidonHashPtrsCompactGadget_implements (params : PoseidonParams F 5) :
-    Implements (In := Both Ptr Ptr) (Out := Single)
-      (poseidonHashPtrsCompactGadget (F := F) (H := H) params)
-      (ptrHashSpec (fun cd => poseidonHashPtrs params cd.1 cd.2)) where
-  sound := by
-    intro n env ⟨a, d⟩ _ hc
-    have h4 := (poseidonHash4CompactGadget_implements (F := F) (H := H) params).sound
-      n env ((a.tag, a.hash), (d.tag, d.hash)) trivial hc
-    simpa [poseidonHash4Spec, ptrHashSpec, poseidonHashPtrs, poseidonHashPtrsCompactGadget] using h4
-  complete := by
-    intro n h env ⟨a, d⟩ _ _ hh
-    exact (poseidonHash4CompactGadget_implements (F := F) (H := H) params).complete
-      n h env ((a.tag, a.hash), (d.tag, d.hash)) trivial trivial hh
-
-/-- `consPoseidonCompact` implements `consSpec` for Poseidon-4, saving 224 constraints per cons
-cell (`R_P = 56`) with zero new proof beyond `consWith_implements` (R4/D12). -/
-theorem consPoseidonCompact_implements (params : PoseidonParams F 5) :
-    Implements (In := Both Ptr Ptr) (Out := Ptr)
-      (consPoseidonCompact (F := F) (H := H) params)
-      (consSpec (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  consWith_implements (poseidonHashPtrsCompactGadget_implements params)
-
-theorem unconsPoseidonCompactUnchecked_implements [HasConsPreimage H F] (params : PoseidonParams F 5) :
-    Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (unconsPoseidonCompactUnchecked (F := F) (H := H) params)
-      (unconsSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  unconsUnchecked_implements (poseidonHashPtrsCompactGadget_implements params)
-
+theorem consPoseidonCompact_relocVerified (params : PoseidonParams F 5) :
+    (consSpec (F := F) (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)).RelocVerified
+      (consPoseidonCompact (F := F) (H := H) params) :=
+  consWith_relocVerified (poseidonHashPtrsCompactGadget_relocVerified params)
+theorem unconsPoseidonCompactUnchecked_relocVerified [HasConsPreimage H F]
+    (params : PoseidonParams F 5) :
+    (unconsSpec (F := F) (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)).RelocVerified
+      (unconsPoseidonCompactUnchecked (F := F) (H := H) params) :=
+  unconsUnchecked_relocVerified (poseidonHashPtrsCompactGadget_relocVerified params)
+theorem unconsPoseidonCompact_relocVerified [HasConsPreimage H F]
+    (params : PoseidonParams F 5) :
+    (unconsCheckedSpec (F := F) (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)).RelocVerified
+      (unconsPoseidonCompact (F := F) (H := H) params) :=
+  uncons_relocVerified (poseidonHashPtrsCompactGadget_relocVerified params)
 theorem unconsPoseidonCompact_sound_uncond [HasConsPreimage H F]
     (params : PoseidonParams F 5) (n : Nat) (env : Env F) (p : Ptr (Lin F))
     (hc : ConstraintsHold env ((unconsPoseidonCompact (H := H) params p).ops n)) :
@@ -936,15 +1441,9 @@ theorem unconsPoseidonCompact_sound_uncond [HasConsPreimage H F]
       let cd := evalShape (In := Both Ptr Ptr) env
         ((unconsPoseidonCompact (H := H) params p).output n)
       poseidonHashPtrs params cd.1 cd.2 = (evalShape (In := Ptr) env p).hash :=
-  uncons_sound
-    (poseidonHashPtrsCompactGadget_implements (F := F) (H := H) params).sound n env p trivial hc
+  (unconsPoseidonCompact_relocVerified params).sound n env p trivial hc
 
-theorem unconsPoseidonCompact_implements [HasConsPreimage H F]
-    (params : PoseidonParams F 5) :
-    Implements (In := Ptr) (Out := Both Ptr Ptr)
-      (unconsPoseidonCompact (F := F) (H := H) params)
-      (unconsCheckedSpec (H := H) (fun cd => poseidonHashPtrs params cd.1 cd.2)) :=
-  uncons_implements (poseidonHashPtrsCompactGadget_implements params)
+end PoseidonGadgets
 
 /-! ## Parameter validity and permutation bijectivity (AUD-9, D21) -/
 
@@ -971,6 +1470,8 @@ theorem SecureRounds.halfFullRounds_pos {F : Type} {t : Nat} {params : PoseidonP
 end PoseidonParams
 
 section Bijectivity
+
+variable {F : Type} [FieldModel F]
 
 private theorem fieldModel_pow_modulus_sub_one {x : F} (hx : x ≠ 0) :
     x ^ (FieldModel.modulus F - 1) = 1 := by

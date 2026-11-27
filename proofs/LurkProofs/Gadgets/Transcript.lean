@@ -8,24 +8,84 @@ public import Lurk.Gadgets.Transcript
 /-!
 # Verification of Poseidon-Sponge Fiat-Shamir Transcript Gadgets
 
-Proves `Spec`, `Sound`, `Complete`, and `Implements` for every operation in
-`Lurk.Gadgets.Transcript`:
-* `initPatternLin`, `addLaneLin` (0 constraints);
+Single-pass `RelocVerified` verification (soundness + completeness + causality + `.pub`-free
+relocatability, `CircuitWP.lean` / `docs/proof-modernization-design.md` §3.4) for every operation in
+`Lurk.Gadgets.Transcript`, plus domain `@[grind =]` SAFE `IOPattern` stepping rules (§4.2):
+* `DomainTag.IOPattern.mkSqueeze`, `stepAbsorbN_mkAbsorb`, `stepSqueezeN_mkSqueeze`;
+* `initPatternLin`, `addLaneLin`, `initPatternGadget`, `finishGadget`;
 * `absorbFieldGadgetWith` / `absorbFieldsGadgetWith`;
-* `absorbPointGadgetWith` (for Nova `CurvePoint (Lin F)` commitments);
-* `absorbPtrGadgetWith` (for Lurk `Ptr (Lin F)` values);
-* `squeezeFieldGadgetWith` / `squeezeFieldsGadgetWith`.
-
-Every `*With` theorem is proved compositionally against an arbitrary permutation gadget `perm`
-implementing `permSpec nativePerm` (defined in `LurkProofs.Gadgets.Poseidon`, docs/decisions.md D12),
-with concrete Poseidon corollaries instantiated via `poseidonPermGadget_implements`.
+* `absorbPointGadgetWith`, `absorbLimbsGadgetWith`, `absorbPtrGadgetWith`;
+* `squeezeFieldGadgetWith` / `squeezeFieldsGadgetWith`;
+* Concrete Poseidon-backed corollaries instantiated via `poseidonPermGadget_relocVerified`.
 -/
+
+set_option experimental.vcgen true
 
 @[expose] public section
 
+open scoped Std.WP
+
 namespace Lurk
 
+/-! ## Domain `@[grind =]` SAFE `IOPattern` stepping rules (§4.2) -/
+
+namespace DomainTag
+
+/-- Prepend `.squeeze a` to `rest` when `a > 0`, or return `rest` unchanged when `a = 0`. -/
+def IOPattern.mkSqueeze (a : Nat) (rest : IOPattern) : IOPattern :=
+  if a = 0 then rest else .squeeze a :: rest
+
+@[simp, grind =] theorem IOPattern.mkAbsorb_zero (rest : IOPattern) :
+    IOPattern.mkAbsorb 0 rest = rest := rfl
+
+@[simp, grind =] theorem IOPattern.mkSqueeze_zero (rest : IOPattern) :
+    IOPattern.mkSqueeze 0 rest = rest := rfl
+
+@[grind =] theorem IOPattern.mkAbsorb_pos {a : Nat} (ha : 0 < a) (rest : IOPattern) :
+    IOPattern.mkAbsorb a rest = .absorb a :: rest := by
+  have ha0 : a ≠ 0 := by omega
+  simp [IOPattern.mkAbsorb, ha0]
+
+@[grind =] theorem IOPattern.mkSqueeze_pos {a : Nat} (ha : 0 < a) (rest : IOPattern) :
+    IOPattern.mkSqueeze a rest = .squeeze a :: rest := by
+  have ha0 : a ≠ 0 := by omega
+  simp [IOPattern.mkSqueeze, ha0]
+
+attribute [grind =] IOPattern.stepAbsorbN_zero IOPattern.stepSqueezeN_zero
+attribute [grind =] IOPattern.stepAbsorb_mkAbsorb IOPattern.stepAbsorbN_mkAbsorb
+
+@[grind =] theorem IOPattern.stepSqueeze_mkSqueeze {a : Nat} {rest : IOPattern} (ha : 0 < a) :
+    IOPattern.stepSqueeze (IOPattern.mkSqueeze a rest) =
+      some (IOPattern.mkSqueeze (a - 1) rest) := by
+  have ha0 : a ≠ 0 := by omega
+  have ha0b : (a == 0) = false := beq_false_of_ne ha0
+  simp only [IOPattern.mkSqueeze, ha0, ↓reduceIte, IOPattern.stepSqueeze, ha0b, Bool.false_eq_true]
+  by_cases ha1 : a = 1
+  · subst ha1; simp
+  · have ha1b : (a == 1) = false := beq_false_of_ne ha1
+    have hsub : a - 1 ≠ 0 := by omega
+    simp [ha1b, hsub]
+
+@[grind =] theorem IOPattern.stepSqueezeN_mkSqueeze {m a : Nat} {rest : IOPattern} (hle : m ≤ a) :
+    IOPattern.stepSqueezeN m (IOPattern.mkSqueeze a rest) =
+      some (IOPattern.mkSqueeze (a - m) rest) := by
+  induction m generalizing a with
+  | zero => simp
+  | succ m ih =>
+      have ha : 0 < a := by omega
+      simp only [IOPattern.stepSqueezeN, IOPattern.stepSqueeze_mkSqueeze ha]
+      have hsub := ih (a := a - 1) (by omega)
+      rw [hsub]
+      congr 2
+      omega
+
+end DomainTag
+
 namespace Transcript
+
+attribute [grind =] initPattern_remaining absorbFieldWith_remaining absorbFieldsWith_remaining
+  absorbPointWith_remaining absorbLimbsWith_remaining absorbPtrWith_remaining
+  squeezeFieldWith_remaining squeezeFieldsWith_remaining
 
 variable {F H : Type} [FieldModel F]
 
@@ -47,6 +107,51 @@ abbrev permSpec {t : Nat} (nativePerm : Vector F t → Vector F t) :
   ext i hi
   by_cases hi0 : i = 0 <;> simp [hi0]
 
+omit [FieldModel F] in
+@[simp] theorem initPatternLin_wfBelow [PrimeField F] {rate : Nat} {noPub : Bool} (n : Nat)
+    (pat : DomainTag.IOPattern) (domainSep : UInt32 := 0) :
+    AllWires.all (Lin.wfBelow noPub n) (initPatternLin (F := F) (rate := rate) pat domainSep) := by
+  intro i hi
+  simp only [initPatternLin, Vector.getElem_ofFn]
+  split_ifs <;> simp
+
+omit [FieldModel F] in
+@[simp] theorem initPatternLin_auxBelow [PrimeField F] {rate : Nat} (n : Nat)
+    (pat : DomainTag.IOPattern) (domainSep : UInt32 := 0) :
+    AllWires.all (Lin.auxBelow n) (initPatternLin (F := F) (rate := rate) pat domainSep) := by
+  intro i hi
+  simp only [initPatternLin, Vector.getElem_ofFn]
+  split_ifs <;> trivial
+
+theorem eval_addLaneLin {rate : Nat} (env : Env F)
+    (v : Vector (Lin F) (rate + 1)) (idx : Nat) (x : Lin F) :
+    (addLaneLin v idx x).map (Lin.eval env) = addLane (v.map (Lin.eval env)) idx (x.eval env) := by
+  ext i hi
+  by_cases hidx : i = idx <;> simp [addLaneLin, addLane, hidx]
+
+omit [FieldModel F] in
+theorem addLaneLin_wfBelow {rate n : Nat} {noPub : Bool} {v : Vector (Lin F) (rate + 1)}
+    {idx : Nat} {x : Lin F}
+    (hv : ∀ (i : Nat) (hi : i < rate + 1), v[i].wfBelow noPub n) (hx : x.wfBelow noPub n) :
+    ∀ (i : Nat) (hi : i < rate + 1), (addLaneLin v idx x)[i].wfBelow noPub n := by
+  intro i hi
+  simp only [addLaneLin, Vector.getElem_ofFn]
+  split_ifs
+  · rw [Lin.wfBelow_add]; exact ⟨hv i hi, hx⟩
+  · exact hv i hi
+
+omit [FieldModel F] in
+theorem addLaneLin_auxBelow {rate n : Nat} {v : Vector (Lin F) (rate + 1)} {idx : Nat}
+    {x : Lin F} (hv : ∀ (i : Nat) (hi : i < rate + 1), v[i].auxBelow n) (hx : x.auxBelow n) :
+    ∀ (i : Nat) (hi : i < rate + 1), (addLaneLin v idx x)[i].auxBelow n := by
+  intro i hi
+  simp only [addLaneLin, Vector.getElem_ofFn]
+  split_ifs
+  · exact ⟨hv i hi, hx⟩
+  · exact hv i hi
+
+/-! ## `initPatternGadget` and `finishGadget` -/
+
 /-- Specification for `initPatternGadget`: initializes a SAFE pattern-bound transcript matching
 native `initPattern pat domainSep`. -/
 def initPatternSpec (rate : Nat) (pat : DomainTag.IOPattern) (domainSep : UInt32 := 0) :
@@ -63,64 +168,39 @@ theorem initPatternGadget_valid_of_constraintsHold {rate : Nat} (pat : DomainTag
     simp only [initPatternGadget, hgF, guard_false] at hc
     circuit_simp at hc
 
-theorem initPatternGadget_sound {rate : Nat} (pat : DomainTag.IOPattern)
-    (domainSep : UInt32 := 0) :
-    Sound (In := UnitShape) (Out := TranscriptState rate)
-      (fun _ => initPatternGadget (F := F) (H := H) pat domainSep)
-      (initPatternSpec rate pat domainSep) := by
-  intro n env _ _ hc
-  have hg := initPatternGadget_valid_of_constraintsHold (F := F) (H := H) (rate := rate)
-    pat domainSep n env hc
-  simpa [initPatternSpec, initPatternGadget, hg, guard_true] using
-    eval_initPatternLin (F := F) (rate := rate) env pat domainSep
-
-theorem initPatternGadget_complete {rate : Nat} (pat : DomainTag.IOPattern)
+theorem initPatternGadget_relocVerified {rate : Nat} (pat : DomainTag.IOPattern)
     (hpat : pat.valid = true) (domainSep : UInt32 := 0) :
-    Complete (In := UnitShape) (Out := TranscriptState rate)
-      (fun _ => initPatternGadget (F := F) (H := H) pat domainSep)
-      (initPatternSpec rate pat domainSep) := by
-  intro n h env _ _ _ _
-  circuit_simp [initPatternGadget, hpat]
-
-theorem initPatternGadget_implements {rate : Nat} (pat : DomainTag.IOPattern)
-    (hpat : pat.valid = true) (domainSep : UInt32 := 0) :
-    Implements (In := UnitShape) (Out := TranscriptState rate)
-      (fun _ => initPatternGadget (F := F) (H := H) pat domainSep)
-      (initPatternSpec rate pat domainSep) :=
-  ⟨initPatternGadget_sound pat domainSep, initPatternGadget_complete pat hpat domainSep⟩
+    (initPatternSpec (F := F) (H := H) rate pat domainSep).RelocVerified
+      (fun _ => initPatternGadget (F := F) (H := H) pat domainSep) := by
+  apply cwp_to_relocVerified
+  intro _
+  unfold initPatternGadget initPatternSpec
+  sym =>
+    vcgen
+    · tactic => split_cmode; exact hpat
+    · tactic =>
+        split_cmode
+        case sound | complete =>
+          exact eval_initPatternLin (F := F) (rate := rate) _ pat domainSep
+        case causal.false | causal.true =>
+          exact initPatternLin_wfBelow _ pat domainSep
 
 /-- Specification for `finishGadget`: asserts that every operation in the transcript's declared
 SAFE `IOPattern` has been consumed (`st.remaining.isEmpty = true`, AUD-36). -/
 def finishSpec {rate : Nat} : AssertSpec F H (TranscriptState rate) where
   prop st := st.remaining.isEmpty = true
 
-theorem finishGadget_sound {rate : Nat} :
-    AssertSpec.Sound (finishSpec (F := F) (H := H) (rate := rate))
+theorem finishGadget_relocVerified {rate : Nat} :
+    (finishSpec (F := F) (H := H) (rate := rate)).RelocVerified
       (finishGadget (F := F) (H := H) (rate := rate)) := by
-  intro n env st _ hc
-  by_cases hg : st.remaining.isEmpty = true
-  · simpa [finishSpec] using hg
-  · have hgF : st.remaining.isEmpty = false := Bool.eq_false_iff.mpr hg
-    simp only [finishGadget, constraintsHold_scope, hgF, guard_false] at hc
-    circuit_simp at hc
-
-theorem finishGadget_complete {rate : Nat} :
-    AssertSpec.Complete (finishSpec (F := F) (H := H) (rate := rate))
-      (finishGadget (F := F) (H := H) (rate := rate)) := by
-  intro n h env st _ hprop _ _
-  have hg : st.remaining.isEmpty = true := by simpa [finishSpec] using hprop
-  circuit_simp [finishGadget, hg]
-
-theorem finishGadget_implements {rate : Nat} :
-    AssertSpec.Implements (finishSpec (F := F) (H := H) (rate := rate))
-      (finishGadget (F := F) (H := H) (rate := rate)) :=
-  ⟨finishGadget_sound, finishGadget_complete⟩
-
-theorem eval_addLaneLin {rate : Nat} (env : Env F)
-    (v : Vector (Lin F) (rate + 1)) (idx : Nat) (x : Lin F) :
-    (addLaneLin v idx x).map (Lin.eval env) = addLane (v.map (Lin.eval env)) idx (x.eval env) := by
-  ext i hi
-  by_cases hidx : i = idx <;> simp [addLaneLin, addLane, hidx]
+  apply cwp_to_assert_relocVerified
+  intro st
+  unfold finishGadget finishSpec
+  sym =>
+    vcgen
+    all_goals tactic =>
+      split_cmode
+      all_goals grind [TranscriptState.map]
 
 /-! ## Single-element absorption (`absorbFieldGadgetWith`) -/
 
@@ -155,115 +235,90 @@ theorem absorbFieldGadgetWith_stepAbsorb_of_constraintsHold {rate : Nat} (hr : 0
     simp only [constraintsHold_scope, hremF, guard_false] at hc
     circuit_simp at hc
 
-theorem absorbFieldGadgetWith_sound {rate : Nat} (hr : 0 < rate)
+theorem absorbFieldGadgetWith_relocVerified {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Sound (In := Both (TranscriptState rate) Single) (Out := TranscriptState rate)
-      (fun stx => absorbFieldGadgetWith hr perm stx.1 stx.2)
-      (absorbFieldSpec hr nativePerm) := by
-  intro n env ⟨st, x⟩ _ hc
-  have hrem := absorbFieldGadgetWith_stepAbsorb_of_constraintsHold hr perm st x n env hc
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
+    (absorbFieldSpec (F := F) (H := H) hr nativePerm).RelocVerified
+      (fun stx => absorbFieldGadgetWith hr perm stx.1 stx.2) := by
+  apply cwp_to_relocVerified
+  intro ⟨st, x⟩
+  unfold absorbFieldGadgetWith absorbFieldSpec
+  dsimp only
+  have hpS := hperm.spec
   by_cases hcond : (st.squeezing || decide (rate ≤ st.pos)) = true
-  · simp only [absorbFieldGadgetWith, hrem, guard_true, hcond, ↓reduceIte] at hc
-    circuit_simp at hc
-    have hperm := hs n env st.state trivial hc
-    simp only [permSpec, evalShape_vec] at hperm
-    simp only [absorbFieldSpec, absorbFieldWith, absorbFieldGadgetWith, evalShape_both,
-      evalShape_transcriptState, evalShape_single, hrem, guard_true, hcond, ↓reduceIte]
-    circuit_simp
-    refine TranscriptState.ext ?_ rfl rfl rfl
-    rw [eval_addLaneLin, hperm]
-  · have hcondF : (st.squeezing || decide (rate ≤ st.pos)) = false :=
-      Bool.eq_false_iff.mpr hcond
-    simp only [absorbFieldSpec, absorbFieldWith, absorbFieldGadgetWith, evalShape_both,
-      evalShape_transcriptState, evalShape_single, hrem, guard_true, hcondF, Bool.false_eq_true,
-      ↓reduceIte]
-    circuit_simp
-    refine TranscriptState.ext ?_ rfl rfl rfl
-    rw [eval_addLaneLin]
+  · simp only [hcond, ↓reduceIte]
+    sym =>
+      vcgen [hpS]
+      · tactic => split_cmode; rename_i hpre; exact hpre.2
+      · tactic =>
+          split_cmode
+          case sound => trivial
+          case complete => exact ⟨trivial, trivial⟩
+          case causal.false | causal.true =>
+            rename_i hpre _
+            exact fun i hi => (hpre.1 i hi).mono (by omega)
+      · tactic =>
+          split_cmode
+          case sound | complete =>
+            rename_i env _ _ hs'
+            dsimp only [TranscriptState.map]
+            simp only [absorbFieldWith, hcond, ↓reduceIte]
+            refine TranscriptState.ext ?_ rfl rfl rfl
+            rw [eval_addLaneLin]
+            simp only [Lurk.permSpec] at hs'
+            rw [hs']
+          case causal.false | causal.true =>
+            rename_i hpre _ hs'
+            exact addLaneLin_wfBelow hs' (hpre.2.mono (by omega))
+  · have hcondF : (st.squeezing || decide (rate ≤ st.pos)) = false := Bool.eq_false_iff.mpr hcond
+    simp only [hcondF, Bool.false_eq_true, ↓reduceIte]
+    sym =>
+      vcgen
+      · tactic => split_cmode; rename_i hpre; exact hpre.2
+      · tactic =>
+          split_cmode
+          case sound | complete =>
+            dsimp only [TranscriptState.map]
+            simp only [absorbFieldWith, hcondF, Bool.false_eq_true, ↓reduceIte]
+            refine TranscriptState.ext ?_ rfl rfl rfl
+            exact eval_addLaneLin _ st.state (st.pos + 1) x
+          case causal.false | causal.true =>
+            rename_i hpre _
+            exact addLaneLin_wfBelow
+              (fun i hi => (hpre.1 i hi).mono (by omega)) (hpre.2.mono (by omega))
 
-theorem absorbFieldGadgetWith_complete {rate : Nat} (hr : 0 < rate)
+theorem absorbFieldGadgetWith_triple {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Complete (In := Both (TranscriptState rate) Single) (Out := TranscriptState rate)
-      (fun stx => absorbFieldGadgetWith hr perm stx.1 stx.2)
-      (absorbFieldSpec hr nativePerm) := by
-  intro n h env ⟨st, x⟩ _ hadv hh
-  have hrem : st.remaining.stepAbsorb.isSome = true := by
-    simpa [absorbFieldSpec] using hadv
-  by_cases hcond : (st.squeezing || decide (rate ≤ st.pos)) = true
-  · simp only [absorbFieldGadgetWith, hrem, guard_true, hcond, ↓reduceIte] at hh ⊢
-    circuit_simp at hh ⊢
-    exact hc n h env st.state trivial trivial hh
-  · have hcondF : (st.squeezing || decide (rate ≤ st.pos)) = false :=
-      Bool.eq_false_iff.mpr hcond
-    simp only [absorbFieldGadgetWith, hrem, guard_true, hcondF, Bool.false_eq_true, ↓reduceIte]
-    circuit_simp
-
-theorem absorbFieldGadgetWith_implements {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hi : Implements (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Implements (In := Both (TranscriptState rate) Single) (Out := TranscriptState rate)
-      (fun stx => absorbFieldGadgetWith hr perm stx.1 stx.2)
-      (absorbFieldSpec hr nativePerm) :=
-  ⟨absorbFieldGadgetWith_sound hr hi.sound, absorbFieldGadgetWith_complete hr hi.complete⟩
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm)
+    (st : TranscriptState rate (Lin F)) (x : Lin F)
+    (post : TranscriptState rate (Lin F) → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (absorbFieldGadgetWith hr perm st x)
+      (fun mode n =>
+        (match mode with
+          | .sound _ => True
+          | .complete _ _ => st.remaining.stepAbsorb.isSome = true
+          | .causal noPub => AllWires.all (Lin.wfBelow noPub n) st ∧ x.wfBelow noPub n) ∧
+        ∀ (st' : TranscriptState rate (Lin F)) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                evalShape (In := TranscriptState rate) env st' =
+                  absorbFieldWith hr nativePerm (evalShape (In := TranscriptState rate) env st) (x.eval env)
+            | .causal noPub => AllWires.all (Lin.wfBelow noPub m) st') →
+          post st' mode m)
+      post eposts := by
+  have ht := (absorbFieldGadgetWith_relocVerified hr hperm).spec (st, x) post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [absorbFieldSpec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, by simpa [absorbFieldSpec] using hpre⟩,
+        fun r m hnm hr => hcont r m hnm (by simpa [absorbFieldSpec] using hr)⟩
+  | causal _ => exact ⟨hpre, hcont⟩
 
 /-! ## Multi-element absorption (`absorbFieldsGadgetWith`) -/
-
-theorem absorbFieldsGadgetWith_sound {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    ∀ (xs : List (Lin F)) (st : TranscriptState rate (Lin F)) (n : Nat) (env : Env F),
-      ConstraintsHold env ((absorbFieldsGadgetWith hr perm st xs).ops n) →
-      evalShape (In := TranscriptState rate) env
-          ((absorbFieldsGadgetWith hr perm st xs).output n) =
-        absorbFieldsWith hr nativePerm
-          (evalShape (In := TranscriptState rate) env st) (xs.map (Lin.eval env))
-  | [], st, _, _, _ => by
-      simp [absorbFieldsGadgetWith, absorbFieldsWith]
-  | x :: xs, st, n, env, hc => by
-      circuit_simp [absorbFieldsGadgetWith] at hc
-      obtain ⟨h1C, hrestC⟩ := hc
-      have h1 := absorbFieldGadgetWith_sound hr hs n env (st, x) trivial h1C
-      simp only [absorbFieldSpec, evalShape_both, evalShape_single] at h1
-      have hrest := absorbFieldsGadgetWith_sound hr hs xs _
-        (n + (absorbFieldGadgetWith hr perm st x).size n) env hrestC
-      simp only [absorbFieldsGadgetWith, absorbFieldsWith, List.map_cons]
-      circuit_simp
-      rw [hrest, h1]
-
-theorem absorbFieldsGadgetWith_complete {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    ∀ (xs : List (Lin F)) (st : TranscriptState rate (Lin F)) (n : Nat) (h : H) (env : Env F),
-      (st.remaining.stepAbsorbN xs.length).isSome = true →
-      Honest h env n ((absorbFieldsGadgetWith hr perm st xs).ops n) →
-      ConstraintsHold env ((absorbFieldsGadgetWith hr perm st xs).ops n)
-  | [], _, _, _, _, _, _ => by circuit_simp [absorbFieldsGadgetWith]
-  | x :: xs, st, n, h, env, hrem, hh => by
-      simp only [List.length_cons, DomainTag.IOPattern.stepAbsorbN] at hrem
-      cases hstep : st.remaining.stepAbsorb with
-      | none => simp [hstep] at hrem
-      | some rem' =>
-          simp only [hstep] at hrem
-          have hstepSome : st.remaining.stepAbsorb.isSome = true := by simp [hstep]
-          circuit_simp [absorbFieldsGadgetWith] at hh ⊢
-          obtain ⟨h1H, hrestH⟩ := hh
-          have hremOut : ((absorbFieldGadgetWith hr perm st x).output n).remaining = rem' := by
-            rw [output_absorbFieldGadgetWith_remaining, hstep]; rfl
-          exact ⟨absorbFieldGadgetWith_complete hr hc n h env (st, x) trivial
-              (by simpa [absorbFieldSpec] using hstepSome) h1H,
-            absorbFieldsGadgetWith_complete hr hc xs _ _ h env (by simpa [hremOut] using hrem) hrestH⟩
 
 /-- Specification for `absorbFieldsGadgetWith`: exact agreement with native `absorbFieldsWith`,
 with completeness requiring the declared SAFE `IOPattern` to allow `xs.length` absorbs (AUD-36). -/
@@ -273,42 +328,129 @@ def absorbFieldsSpec {rate : Nat} (hr : 0 < rate)
   advice _ stxs := (stxs.1.remaining.stepAbsorbN stxs.2.length).isSome = true
   post stxs out := out = absorbFieldsWith hr nativePerm stxs.1 stxs.2
 
+theorem absorbFieldsGadgetWith_triple {rate : Nat} (hr : 0 < rate)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
+    ∀ (xs : List (Lin F)) (st : TranscriptState rate (Lin F))
+      (post : TranscriptState rate (Lin F) → CMode F H → Nat → Prop) (eposts : Std.WP.EStackEnd),
+      Std.WP.Triple (absorbFieldsGadgetWith hr perm st xs)
+        (fun mode n =>
+          (match mode with
+            | .sound _ => True
+            | .complete _ _ => (st.remaining.stepAbsorbN xs.length).isSome = true
+            | .causal noPub =>
+                AllWires.all (Lin.wfBelow noPub n) st ∧ ∀ x ∈ xs, x.wfBelow noPub n) ∧
+          ∀ (st' : TranscriptState rate (Lin F)) (m : Nat), n ≤ m →
+            (match mode with
+              | .sound env | .complete _ env =>
+                  evalShape (In := TranscriptState rate) env st' =
+                    absorbFieldsWith hr nativePerm
+                      (evalShape (In := TranscriptState rate) env st) (xs.map (Lin.eval env))
+              | .causal noPub => AllWires.all (Lin.wfBelow noPub m) st') →
+            post st' mode m)
+        post eposts
+  | [], st, post, eposts => by
+      unfold absorbFieldsGadgetWith
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            all_goals (rename_i hpre; exact hpre.2 st _ (Nat.le_refl _) (by grind [absorbFieldsWith]))
+  | x :: xs, st, post, eposts => by
+      have h1 := absorbFieldGadgetWith_triple hr hperm
+      have hih := absorbFieldsGadgetWith_triple hr hperm xs
+      unfold absorbFieldsGadgetWith
+      sym =>
+        vcgen [h1, hih]
+        · tactic =>
+            clear h1 hih
+            split_cmode
+            case complete =>
+              rename_i hpre
+              have hrem := hpre.1
+              simp only [List.length_cons, DomainTag.IOPattern.stepAbsorbN] at hrem
+              cases hstep : st.remaining.stepAbsorb with
+              | none => simp [hstep] at hrem
+              | some _ => simp
+            case causal.false | causal.true =>
+              rename_i hpre
+              exact ⟨hpre.1.1, hpre.1.2 x (List.mem_cons_self ..)⟩
+        · tactic =>
+            clear h1 hih
+            split_cmode
+            case complete =>
+              rename_i env hpre hst1
+              have hrem := hpre.1
+              simp only [List.length_cons, DomainTag.IOPattern.stepAbsorbN] at hrem
+              have hremEq : _ = (absorbFieldWith hr nativePerm
+                  (evalShape (In := TranscriptState rate) env st) (x.eval env)).remaining :=
+                congrArg TranscriptState.remaining hst1
+              simp only [evalShape_transcriptState, absorbFieldWith_remaining] at hremEq
+              cases hstep : st.remaining.stepAbsorb with
+              | none => simp [hstep] at hrem
+              | some rem' =>
+                  simp only [TranscriptState.map, hstep] at hrem hremEq
+                  rw [hremEq]
+                  exact hrem
+            case causal.false | causal.true =>
+              rename_i hpre hst1
+              exact ⟨hst1, fun y hy => (hpre.1.2 y (List.mem_cons_of_mem _ hy)).mono (by omega)⟩
+        · tactic =>
+            clear h1 hih
+            split_cmode
+            case sound | complete =>
+              rename_i _ hpre hst1 hrec
+              exact hpre.2 _ _ (by omega) (by rw [hrec, hst1]; rfl)
+            case causal.false | causal.true =>
+              rename_i hpre _ hrec
+              exact hpre.2 _ _ (by omega) hrec
+
+theorem absorbFieldsGadgetWith_relocVerified {rate : Nat} (hr : 0 < rate)
+    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
+    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
+    (absorbFieldsSpec (F := F) (H := H) hr nativePerm).RelocVerified
+      (fun stxs => absorbFieldsGadgetWith hr perm stxs.1 stxs.2) := by
+  apply cwp_to_relocVerified
+  intro ⟨st, xs⟩
+  unfold absorbFieldsSpec
+  dsimp only
+  have ht := absorbFieldsGadgetWith_triple hr hperm xs st
+  sym =>
+    vcgen [ht]
+    · tactic =>
+        clear ht
+        split_cmode
+        case complete =>
+          rename_i hpre
+          simpa [evalShape, Shape.map, TranscriptState.map] using hpre.2
+        case causal.false | causal.true => exact ‹_›
+    · tactic =>
+        clear ht
+        split_cmode
+        case sound | complete =>
+          rename_i hres
+          simpa [evalShape, Shape.map] using hres
+        case causal.false | causal.true => exact ‹_›
+
 theorem absorbFieldsGadgetWith_soundSpec {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
+    (hv : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
     Sound (In := Both (TranscriptState rate) (ListOf Single)) (Out := TranscriptState rate)
       (fun stxs => absorbFieldsGadgetWith hr perm stxs.1 stxs.2)
-      (absorbFieldsSpec hr nativePerm) := by
-  intro n env ⟨st, xs⟩ _ hc
-  have h := absorbFieldsGadgetWith_sound hr hs xs st n env hc
-  simpa [absorbFieldsSpec, evalShape, Shape.map] using h
-
+      (absorbFieldsSpec hr nativePerm) :=
+  (absorbFieldsGadgetWith_relocVerified hr hv).sound
 theorem absorbFieldsGadgetWith_completeSpec {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
+    (hv : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
     Complete (In := Both (TranscriptState rate) (ListOf Single)) (Out := TranscriptState rate)
       (fun stxs => absorbFieldsGadgetWith hr perm stxs.1 stxs.2)
-      (absorbFieldsSpec hr nativePerm) := by
-  intro n h env ⟨st, xs⟩ _ hadv hh
-  have hrem : (st.remaining.stepAbsorbN xs.length).isSome = true := by
-    simpa [absorbFieldsSpec, evalShape, Shape.map, TranscriptState.map] using hadv
-  exact absorbFieldsGadgetWith_complete hr hc xs st n h env hrem hh
-
-theorem absorbFieldsGadgetWith_implements {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hi : Implements (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Implements (In := Both (TranscriptState rate) (ListOf Single)) (Out := TranscriptState rate)
-      (fun stxs => absorbFieldsGadgetWith hr perm stxs.1 stxs.2)
       (absorbFieldsSpec hr nativePerm) :=
-  ⟨absorbFieldsGadgetWith_soundSpec hr hi.sound, absorbFieldsGadgetWith_completeSpec hr hi.complete⟩
-
-/-! ## Curve-point and pointer absorption (`absorbPointGadgetWith`, `absorbPtrGadgetWith`) -/
+  (absorbFieldsGadgetWith_relocVerified hr hv).complete
+/-! ## Curve-point, limbs, and pointer absorption -/
 
 /-- Specification for `absorbPointGadgetWith`: exact agreement with native `absorbPointWith`,
 with completeness requiring 3 remaining absorbs in the declared SAFE `IOPattern` (AUD-36). -/
@@ -318,42 +460,38 @@ def absorbPointSpec {rate : Nat} (hr : 0 < rate)
   advice _ stp := (stp.1.remaining.stepAbsorbN 3).isSome = true
   post stp out := out = absorbPointWith hr nativePerm stp.1 stp.2
 
-theorem absorbPointGadgetWith_sound {rate : Nat} (hr : 0 < rate)
+theorem absorbPointGadgetWith_relocVerified {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Sound (In := Both (TranscriptState rate) CurvePoint) (Out := TranscriptState rate)
-      (fun stp => absorbPointGadgetWith hr perm stp.1 stp.2)
-      (absorbPointSpec hr nativePerm) := by
-  intro n env ⟨st, p⟩ _ hc
-  circuit_simp [absorbPointGadgetWith] at hc
-  have h := absorbFieldsGadgetWith_sound hr hs [p.x, p.y, p.isInf] st n env hc
-  simpa [absorbPointSpec, absorbPointWith, absorbPointGadgetWith] using h
-
-theorem absorbPointGadgetWith_complete {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Complete (In := Both (TranscriptState rate) CurvePoint) (Out := TranscriptState rate)
-      (fun stp => absorbPointGadgetWith hr perm stp.1 stp.2)
-      (absorbPointSpec hr nativePerm) := by
-  intro n h env ⟨st, p⟩ _ hadv hh
-  circuit_simp [absorbPointGadgetWith] at hh ⊢
-  have hrem : (st.remaining.stepAbsorbN 3).isSome = true := by
-    simpa [absorbPointSpec] using hadv
-  exact absorbFieldsGadgetWith_complete hr hc [p.x, p.y, p.isInf] st n h env hrem hh
-
-theorem absorbPointGadgetWith_implements {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hi : Implements (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Implements (In := Both (TranscriptState rate) CurvePoint) (Out := TranscriptState rate)
-      (fun stp => absorbPointGadgetWith hr perm stp.1 stp.2)
-      (absorbPointSpec hr nativePerm) :=
-  ⟨absorbPointGadgetWith_sound hr hi.sound, absorbPointGadgetWith_complete hr hi.complete⟩
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
+    (absorbPointSpec (F := F) (H := H) hr nativePerm).RelocVerified
+      (fun stp => absorbPointGadgetWith hr perm stp.1 stp.2) := by
+  apply cwp_to_relocVerified
+  intro ⟨st, p⟩
+  unfold absorbPointGadgetWith absorbPointSpec
+  dsimp only
+  have ht := absorbFieldsGadgetWith_triple hr hperm [p.x, p.y, p.isInf] st
+  sym =>
+    vcgen [ht]
+    · tactic =>
+        clear ht
+        split_cmode
+        case complete => rename_i hpre; exact hpre.2
+        case causal.false | causal.true =>
+          rename_i hpre
+          refine ⟨hpre.1, fun w hw => ?_⟩
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+          rcases hw with rfl | rfl | rfl
+          · exact hpre.2.1
+          · exact hpre.2.2.1
+          · exact hpre.2.2.2
+    · tactic =>
+        clear ht
+        split_cmode
+        case sound | complete =>
+          rename_i hres
+          simpa [absorbPointWith] using hres
+        case causal.false | causal.true => exact ‹_›
 
 /-- Specification for `absorbLimbsGadgetWith`: exact agreement with native `absorbLimbsWith`,
 with completeness requiring `k` remaining absorbs in the declared SAFE `IOPattern` (AUD-36). -/
@@ -363,42 +501,37 @@ def absorbLimbsSpec {rate k : Nat} (hr : 0 < rate)
   advice _ stx := (stx.1.remaining.stepAbsorbN k).isSome = true
   post stx out := out = absorbLimbsWith hr nativePerm stx.1 stx.2
 
-theorem absorbLimbsGadgetWith_sound {rate k : Nat} (hr : 0 < rate)
+theorem absorbLimbsGadgetWith_relocVerified {rate k : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Sound (In := Both (TranscriptState rate) (Limbs k)) (Out := TranscriptState rate)
-      (fun stx => absorbLimbsGadgetWith hr perm stx.1 stx.2)
-      (absorbLimbsSpec hr nativePerm) := by
-  intro n env ⟨st, x⟩ _ hc
-  circuit_simp [absorbLimbsGadgetWith] at hc
-  have h := absorbFieldsGadgetWith_sound hr hs x.limbs.toList st n env hc
-  simpa [absorbLimbsSpec, absorbLimbsWith, absorbLimbsGadgetWith, Vector.toList_map] using h
-
-theorem absorbLimbsGadgetWith_complete {rate k : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Complete (In := Both (TranscriptState rate) (Limbs k)) (Out := TranscriptState rate)
-      (fun stx => absorbLimbsGadgetWith hr perm stx.1 stx.2)
-      (absorbLimbsSpec hr nativePerm) := by
-  intro n h env ⟨st, x⟩ _ hadv hh
-  circuit_simp [absorbLimbsGadgetWith] at hh ⊢
-  have hrem : (st.remaining.stepAbsorbN x.limbs.toList.length).isSome = true := by
-    simpa [absorbLimbsSpec] using hadv
-  exact absorbFieldsGadgetWith_complete hr hc x.limbs.toList st n h env hrem hh
-
-theorem absorbLimbsGadgetWith_implements {rate k : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hi : Implements (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Implements (In := Both (TranscriptState rate) (Limbs k)) (Out := TranscriptState rate)
-      (fun stx => absorbLimbsGadgetWith hr perm stx.1 stx.2)
-      (absorbLimbsSpec hr nativePerm) :=
-  ⟨absorbLimbsGadgetWith_sound hr hi.sound, absorbLimbsGadgetWith_complete hr hi.complete⟩
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
+    (absorbLimbsSpec (F := F) (H := H) (k := k) hr nativePerm).RelocVerified
+      (fun stx => absorbLimbsGadgetWith hr perm stx.1 stx.2) := by
+  apply cwp_to_relocVerified
+  intro ⟨st, x⟩
+  unfold absorbLimbsGadgetWith absorbLimbsSpec
+  dsimp only
+  have ht := absorbFieldsGadgetWith_triple hr hperm x.limbs.toList st
+  sym =>
+    vcgen [ht]
+    · tactic =>
+        clear ht
+        split_cmode
+        case complete => rename_i hpre; simpa [TranscriptState.map] using hpre.2
+        case causal.false | causal.true =>
+          rename_i hpre
+          refine ⟨hpre.1, fun w hw => ?_⟩
+          rw [List.mem_iff_getElem] at hw
+          obtain ⟨i, hi, rfl⟩ := hw
+          have hik : i < k := by simpa using hi
+          simpa using hpre.2 i hik
+    · tactic =>
+        clear ht
+        split_cmode
+        case sound | complete =>
+          rename_i hres
+          simpa [absorbLimbsWith, Vector.toList_map] using hres
+        case causal.false | causal.true => exact ‹_›
 
 /-- Specification for `absorbPtrGadgetWith`: exact agreement with native `absorbPtrWith`,
 with completeness requiring 2 remaining absorbs in the declared SAFE `IOPattern` (AUD-36). -/
@@ -408,42 +541,37 @@ def absorbPtrSpec {rate : Nat} (hr : 0 < rate)
   advice _ stp := (stp.1.remaining.stepAbsorbN 2).isSome = true
   post stp out := out = absorbPtrWith hr nativePerm stp.1 stp.2
 
-theorem absorbPtrGadgetWith_sound {rate : Nat} (hr : 0 < rate)
+theorem absorbPtrGadgetWith_relocVerified {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Sound (In := Both (TranscriptState rate) Ptr) (Out := TranscriptState rate)
-      (fun stp => absorbPtrGadgetWith hr perm stp.1 stp.2)
-      (absorbPtrSpec hr nativePerm) := by
-  intro n env ⟨st, p⟩ _ hc
-  circuit_simp [absorbPtrGadgetWith] at hc
-  have h := absorbFieldsGadgetWith_sound hr hs [p.tag, p.hash] st n env hc
-  simpa [absorbPtrSpec, absorbPtrWith, absorbPtrGadgetWith] using h
-
-theorem absorbPtrGadgetWith_complete {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Complete (In := Both (TranscriptState rate) Ptr) (Out := TranscriptState rate)
-      (fun stp => absorbPtrGadgetWith hr perm stp.1 stp.2)
-      (absorbPtrSpec hr nativePerm) := by
-  intro n h env ⟨st, p⟩ _ hadv hh
-  circuit_simp [absorbPtrGadgetWith] at hh ⊢
-  have hrem : (st.remaining.stepAbsorbN 2).isSome = true := by
-    simpa [absorbPtrSpec] using hadv
-  exact absorbFieldsGadgetWith_complete hr hc [p.tag, p.hash] st n h env hrem hh
-
-theorem absorbPtrGadgetWith_implements {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hi : Implements (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Implements (In := Both (TranscriptState rate) Ptr) (Out := TranscriptState rate)
-      (fun stp => absorbPtrGadgetWith hr perm stp.1 stp.2)
-      (absorbPtrSpec hr nativePerm) :=
-  ⟨absorbPtrGadgetWith_sound hr hi.sound, absorbPtrGadgetWith_complete hr hi.complete⟩
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
+    (absorbPtrSpec (F := F) (H := H) hr nativePerm).RelocVerified
+      (fun stp => absorbPtrGadgetWith hr perm stp.1 stp.2) := by
+  apply cwp_to_relocVerified
+  intro ⟨st, p⟩
+  unfold absorbPtrGadgetWith absorbPtrSpec
+  dsimp only
+  have ht := absorbFieldsGadgetWith_triple hr hperm [p.tag, p.hash] st
+  sym =>
+    vcgen [ht]
+    · tactic =>
+        clear ht
+        split_cmode
+        case complete => rename_i hpre; exact hpre.2
+        case causal.false | causal.true =>
+          rename_i hpre
+          refine ⟨hpre.1, fun w hw => ?_⟩
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+          rcases hw with rfl | rfl
+          · exact hpre.2.1
+          · exact hpre.2.2
+    · tactic =>
+        clear ht
+        split_cmode
+        case sound | complete =>
+          rename_i hres
+          simpa [absorbPtrWith] using hres
+        case causal.false | causal.true => exact ‹_›
 
 /-! ## Squeezing challenges (`squeezeFieldGadgetWith`, `squeezeFieldsGadgetWith`) -/
 
@@ -478,64 +606,92 @@ theorem squeezeFieldGadgetWith_stepSqueeze_of_constraintsHold {rate : Nat} (hr :
     simp only [constraintsHold_scope, hremF, guard_false] at hc
     circuit_simp at hc
 
-theorem squeezeFieldGadgetWith_sound {rate : Nat} (hr : 0 < rate)
+theorem squeezeFieldGadgetWith_relocVerified {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Sound (In := TranscriptState rate) (Out := Both Single (TranscriptState rate))
-      (squeezeFieldGadgetWith hr perm)
-      (squeezeFieldSpec hr nativePerm) := by
-  intro n env st _ hc
-  have hrem := squeezeFieldGadgetWith_stepSqueeze_of_constraintsHold hr perm st n env hc
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
+    (squeezeFieldSpec (F := F) (H := H) hr nativePerm).RelocVerified
+      (squeezeFieldGadgetWith hr perm) := by
+  apply cwp_to_relocVerified
+  intro st
+  unfold squeezeFieldGadgetWith squeezeFieldSpec
+  have hpS := hperm.spec
   by_cases hcond : (!st.squeezing || decide (rate ≤ st.pos)) = true
-  · simp only [squeezeFieldGadgetWith, hrem, guard_true, hcond, ↓reduceDIte] at hc
-    circuit_simp at hc
-    have hperm := hs n env st.state trivial hc
-    simp only [permSpec, evalShape_vec] at hperm
-    simp only [squeezeFieldSpec, squeezeFieldWith, squeezeFieldGadgetWith, evalShape_both,
-      evalShape_transcriptState, evalShape_single, hrem, guard_true, hcond, ↓reduceDIte]
-    circuit_simp
-    have h1 := congrArg (fun v : Vector F (rate + 1) => v[1]'(by omega)) hperm
-    simp only [Vector.getElem_map] at h1
-    exact Prod.ext h1 (TranscriptState.ext hperm rfl rfl rfl)
-  · have hcondF : (!st.squeezing || decide (rate ≤ st.pos)) = false :=
-      Bool.eq_false_iff.mpr hcond
-    simp only [squeezeFieldSpec, squeezeFieldWith, squeezeFieldGadgetWith, evalShape_both,
-      evalShape_transcriptState, evalShape_single, hrem, guard_true, hcondF, Bool.false_eq_true,
-      ↓reduceDIte]
-    circuit_simp
-    exact Prod.ext (by simp) (TranscriptState.ext rfl rfl rfl rfl)
+  · simp only [hcond, ↓reduceDIte]
+    sym =>
+      vcgen [hpS]
+      · tactic => split_cmode; rename_i hpre; exact hpre.2
+      · tactic =>
+          split_cmode
+          case sound => trivial
+          case complete => exact ⟨trivial, trivial⟩
+          case causal.false | causal.true =>
+            rename_i hpre _
+            exact fun i hi => (hpre i hi).mono (by omega)
+      · tactic =>
+          split_cmode
+          case sound | complete =>
+            rename_i _ _ hs'
+            dsimp only [TranscriptState.map]
+            simp only [squeezeFieldWith, hcond, ↓reduceDIte]
+            simp only [Lurk.permSpec] at hs'
+            have h1 := congrArg (fun v : Vector F (rate + 1) => v[1]'(by omega)) hs'
+            simp only [Vector.getElem_map] at h1
+            exact Prod.ext h1 (TranscriptState.ext hs' rfl rfl rfl)
+          case causal.false | causal.true =>
+            rename_i _ _ hs'
+            exact ⟨hs' 1 (by omega), hs'⟩
+  · have hcondF : (!st.squeezing || decide (rate ≤ st.pos)) = false := Bool.eq_false_iff.mpr hcond
+    have hlt : st.pos + 1 < rate + 1 := by
+      simp only [Bool.or_eq_false_iff, Bool.not_eq_false', decide_eq_false_iff_not,
+        Nat.not_le] at hcondF
+      omega
+    simp only [hcondF, Bool.false_eq_true, ↓reduceDIte]
+    sym =>
+      vcgen
+      · tactic => split_cmode; rename_i hpre; exact hpre.2
+      · tactic =>
+          split_cmode
+          case sound | complete =>
+            dsimp only [TranscriptState.map]
+            simp only [squeezeFieldWith, hcondF, Bool.false_eq_true, ↓reduceDIte]
+            exact Prod.ext (by simp) (TranscriptState.ext rfl rfl rfl rfl)
+          case causal.false | causal.true =>
+            rename_i hpre _
+            exact ⟨(hpre (st.pos + 1) hlt).mono (by omega),
+              fun i hi => (hpre i hi).mono (by omega)⟩
 
-theorem squeezeFieldGadgetWith_complete {rate : Nat} (hr : 0 < rate)
+theorem squeezeFieldGadgetWith_triple {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Complete (In := TranscriptState rate) (Out := Both Single (TranscriptState rate))
-      (squeezeFieldGadgetWith hr perm)
-      (squeezeFieldSpec hr nativePerm) := by
-  intro n h env st _ hadv hh
-  have hrem : st.remaining.stepSqueeze.isSome = true := by
-    simpa [squeezeFieldSpec] using hadv
-  by_cases hcond : (!st.squeezing || decide (rate ≤ st.pos)) = true
-  · simp only [squeezeFieldGadgetWith, hrem, guard_true, hcond, ↓reduceDIte] at hh ⊢
-    circuit_simp at hh ⊢
-    exact hc n h env st.state trivial trivial hh
-  · have hcondF : (!st.squeezing || decide (rate ≤ st.pos)) = false :=
-      Bool.eq_false_iff.mpr hcond
-    simp only [squeezeFieldGadgetWith, hrem, guard_true, hcondF, Bool.false_eq_true, ↓reduceDIte]
-    circuit_simp
-
-theorem squeezeFieldGadgetWith_implements {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hi : Implements (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    Implements (In := TranscriptState rate) (Out := Both Single (TranscriptState rate))
-      (squeezeFieldGadgetWith hr perm)
-      (squeezeFieldSpec hr nativePerm) :=
-  ⟨squeezeFieldGadgetWith_sound hr hi.sound, squeezeFieldGadgetWith_complete hr hi.complete⟩
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm)
+    (st : TranscriptState rate (Lin F))
+    (post : Lin F × TranscriptState rate (Lin F) → CMode F H → Nat → Prop)
+    (eposts : Std.WP.EStackEnd) :
+    Std.WP.Triple (squeezeFieldGadgetWith hr perm st)
+      (fun mode n =>
+        (match mode with
+          | .sound _ => True
+          | .complete _ _ => st.remaining.stepSqueeze.isSome = true
+          | .causal noPub => AllWires.all (Lin.wfBelow noPub n) st) ∧
+        ∀ (out : Lin F × TranscriptState rate (Lin F)) (m : Nat), n ≤ m →
+          (match mode with
+            | .sound env | .complete _ env =>
+                (out.1.eval env, evalShape (In := TranscriptState rate) env out.2) =
+                  squeezeFieldWith hr nativePerm (evalShape (In := TranscriptState rate) env st)
+            | .causal noPub =>
+                out.1.wfBelow noPub m ∧ AllWires.all (Lin.wfBelow noPub m) out.2) →
+          post out mode m)
+      post eposts := by
+  have ht := (squeezeFieldGadgetWith_relocVerified hr hperm).spec st post eposts
+  refine Std.WP.Triple.intro (Std.WP.Triple.entails_wp_of_pre ht ?_)
+  intro mode n ⟨hpre, hcont⟩
+  cases mode with
+  | sound _ => exact ⟨trivial, fun r m hnm hr => hcont r m hnm (by simpa [squeezeFieldSpec] using hr)⟩
+  | complete _ _ =>
+      exact ⟨⟨trivial, by simpa [squeezeFieldSpec] using hpre⟩,
+        fun r m hnm hr => hcont r m hnm (by simpa [squeezeFieldSpec] using hr)⟩
+  | causal _ => exact ⟨hpre, hcont⟩
 
 /-- Specification for `squeezeFieldsGadgetWith`: exact agreement with native `squeezeFieldsWith`,
 with completeness requiring `k` remaining squeezes in the declared SAFE `IOPattern` (AUD-36). -/
@@ -545,173 +701,170 @@ def squeezeFieldsSpec {rate : Nat} (hr : 0 < rate)
   advice _ st := (st.remaining.stepSqueezeN k).isSome = true
   post st out := out = squeezeFieldsWith hr nativePerm k st
 
-theorem squeezeFieldsGadgetWith_sound {rate : Nat} (hr : 0 < rate)
+theorem squeezeFieldsGadgetWith_triple {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hs : Sound (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    ∀ (k : Nat),
-      Sound (In := TranscriptState rate) (Out := Both (fun α => Vector α k) (TranscriptState rate))
-        (squeezeFieldsGadgetWith hr perm k) (squeezeFieldsSpec hr nativePerm k)
-  | 0 => by
-      intro n env st _ _
-      simp only [squeezeFieldsSpec, squeezeFieldsWith, squeezeFieldsGadgetWith,
-        Circuit.output_pure, evalShape_transcriptState]
-      refine Prod.ext ?_ rfl
-      ext i hi; omega
-  | k + 1 => by
-      intro n env st _ hc
-      circuit_simp [squeezeFieldsGadgetWith] at hc
-      obtain ⟨h1C, hrestC⟩ := hc
-      have h1 := squeezeFieldGadgetWith_sound hr hs n env st trivial h1C
-      simp only [squeezeFieldSpec, evalShape_both, evalShape_single] at h1
-      have hrest := squeezeFieldsGadgetWith_sound hr hs k
-        (n + (squeezeFieldGadgetWith hr perm st).size n) env
-        ((squeezeFieldGadgetWith hr perm st).output n).2 trivial hrestC
-      simp only [squeezeFieldsSpec, evalShape_both, evalShape_vec] at hrest
-      simp only [squeezeFieldsSpec, squeezeFieldsWith, squeezeFieldsGadgetWith, evalShape_both,
-        evalShape_vec]
-      circuit_simp
-      have h1_fst : (((squeezeFieldGadgetWith hr perm st).output n).1).eval env =
-          (squeezeFieldWith hr nativePerm (evalShape (In := TranscriptState rate) env st)).1 :=
-        congrArg Prod.fst h1
-      have h1_snd : evalShape (In := TranscriptState rate) env
-          (((squeezeFieldGadgetWith hr perm st).output n).2) =
-          (squeezeFieldWith hr nativePerm (evalShape (In := TranscriptState rate) env st)).2 :=
-        congrArg Prod.snd h1
-      rw [h1_snd] at hrest
-      have hrest_fst := congrArg Prod.fst hrest
-      have hrest_snd := congrArg Prod.snd hrest
-      refine Prod.ext ?_ hrest_snd
-      ext i hi
-      by_cases hi0 : i = 0
-      · subst hi0; simp [h1_fst]
-      · simp only [Vector.getElem_map, Vector.getElem_ofFn, hi0, ↓reduceDIte]
-        have hi' := congrArg (fun v : Vector F k => v[i - 1]'(by omega)) hrest_fst
-        simpa using hi'
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) :
+    ∀ (k : Nat) (st : TranscriptState rate (Lin F))
+      (post : Vector (Lin F) k × TranscriptState rate (Lin F) → CMode F H → Nat → Prop)
+      (eposts : Std.WP.EStackEnd),
+      Std.WP.Triple (squeezeFieldsGadgetWith hr perm k st)
+        (fun mode n =>
+          (match mode with
+            | .sound _ => True
+            | .complete _ _ => (st.remaining.stepSqueezeN k).isSome = true
+            | .causal noPub => AllWires.all (Lin.wfBelow noPub n) st) ∧
+          ∀ (out : Vector (Lin F) k × TranscriptState rate (Lin F)) (m : Nat), n ≤ m →
+            (match mode with
+              | .sound env | .complete _ env =>
+                  (out.1.map (Lin.eval env), evalShape (In := TranscriptState rate) env out.2) =
+                    squeezeFieldsWith hr nativePerm k (evalShape (In := TranscriptState rate) env st)
+              | .causal noPub =>
+                  (∀ (i : Nat) (hi : i < k), out.1[i].wfBelow noPub m) ∧
+                    AllWires.all (Lin.wfBelow noPub m) out.2) →
+            post out mode m)
+        post eposts
+  | 0, st, post, eposts => by
+      unfold squeezeFieldsGadgetWith
+      sym =>
+        vcgen
+        · tactic =>
+            split_cmode
+            case sound | complete =>
+              rename_i hpre
+              refine hpre.2 _ _ (Nat.le_refl _) (Prod.ext ?_ rfl)
+              ext i hi; omega
+            case causal.false | causal.true =>
+              rename_i hpre
+              exact hpre.2 _ _ (Nat.le_refl _) ⟨fun i hi => by omega, hpre.1⟩
+  | k + 1, st, post, eposts => by
+      have h1 := squeezeFieldGadgetWith_triple hr hperm
+      have hih := squeezeFieldsGadgetWith_triple hr hperm k
+      unfold squeezeFieldsGadgetWith
+      sym =>
+        vcgen [h1, hih]
+        · tactic =>
+            clear h1 hih
+            split_cmode
+            case complete =>
+              rename_i hpre
+              have hrem := hpre.1
+              simp only [DomainTag.IOPattern.stepSqueezeN] at hrem
+              cases hstep : st.remaining.stepSqueeze with
+              | none => simp [hstep] at hrem
+              | some _ => simp
+            case causal.false | causal.true => rename_i hpre; exact hpre.1
+        · tactic =>
+            clear h1 hih
+            split_cmode
+            case complete =>
+              rename_i env hpre hst1
+              have hrem := hpre.1
+              simp only [DomainTag.IOPattern.stepSqueezeN] at hrem
+              have hremEq : _ = (squeezeFieldWith hr nativePerm
+                  (evalShape (In := TranscriptState rate) env st)).2.remaining :=
+                congrArg (fun p => p.2.remaining) hst1
+              simp only [evalShape_transcriptState, squeezeFieldWith_remaining] at hremEq
+              cases hstep : st.remaining.stepSqueeze with
+              | none => simp [hstep] at hrem
+              | some rem' =>
+                  simp only [TranscriptState.map, hstep] at hrem hremEq
+                  rw [hremEq]
+                  exact hrem
+            case causal.false | causal.true => rename_i _ h1r; exact h1r.2
+        · tactic =>
+            clear h1 hih
+            split_cmode
+            case sound | complete =>
+              rename_i _ hpre h1r hrec
+              refine hpre.2 _ _ (by omega) ?_
+              have h1_fst := congrArg Prod.fst h1r
+              have h1_snd := congrArg Prod.snd h1r
+              dsimp only at h1_fst h1_snd
+              rw [h1_snd] at hrec
+              have hrec_fst := congrArg Prod.fst hrec
+              have hrec_snd := congrArg Prod.snd hrec
+              simp only [squeezeFieldsWith]
+              refine Prod.ext ?_ hrec_snd
+              ext i hi
+              by_cases hi0 : i = 0
+              · subst hi0; simpa using h1_fst
+              · simp only [Vector.getElem_map, Vector.getElem_ofFn, hi0, ↓reduceDIte]
+                have hi' := congrArg (fun v : Vector F k => v[i - 1]'(by omega)) hrec_fst
+                simpa using hi'
+            case causal.false | causal.true =>
+              rename_i hpre h1r hrec
+              refine hpre.2 _ _ (by omega) ⟨fun i hi => ?_, hrec.2⟩
+              simp only [Vector.getElem_ofFn]
+              by_cases hi0 : i = 0
+              · simp only [hi0, ↓reduceDIte]; exact h1r.1.mono (by omega)
+              · simp only [hi0, ↓reduceDIte]; exact hrec.1 (i - 1) (by omega)
 
-theorem squeezeFieldsGadgetWith_complete {rate : Nat} (hr : 0 < rate)
+theorem squeezeFieldsGadgetWith_relocVerified {rate : Nat} (hr : 0 < rate)
     {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
     {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hc : Complete (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) :
-    ∀ (k : Nat),
-      Complete (In := TranscriptState rate)
-        (Out := Both (fun α => Vector α k) (TranscriptState rate))
-        (squeezeFieldsGadgetWith hr perm k) (squeezeFieldsSpec hr nativePerm k)
-  | 0 => by
-      intro n h env st _ _ _
-      circuit_simp [squeezeFieldsGadgetWith]
-  | k + 1 => by
-      intro n h env st _ hadv hh
-      have hrem : (st.remaining.stepSqueezeN (k + 1)).isSome = true := by
-        simpa [squeezeFieldsSpec] using hadv
-      simp only [DomainTag.IOPattern.stepSqueezeN] at hrem
-      cases hstep : st.remaining.stepSqueeze with
-      | none => simp [hstep] at hrem
-      | some rem' =>
-          simp only [hstep] at hrem
-          have hstepSome : st.remaining.stepSqueeze.isSome = true := by simp [hstep]
-          circuit_simp [squeezeFieldsGadgetWith] at hh ⊢
-          obtain ⟨h1H, hrestH⟩ := hh
-          have hremOut : ((squeezeFieldGadgetWith hr perm st).output n).2.remaining = rem' := by
-            rw [output_squeezeFieldGadgetWith_remaining, hstep]; rfl
-          exact ⟨squeezeFieldGadgetWith_complete hr hc n h env st trivial
-              (by simpa [squeezeFieldSpec] using hstepSome) h1H,
-            squeezeFieldsGadgetWith_complete hr hc k _ h env _ trivial
-              (by simpa [squeezeFieldsSpec, hremOut] using hrem) hrestH⟩
-
-theorem squeezeFieldsGadgetWith_implements {rate : Nat} (hr : 0 < rate)
-    {nativePerm : Vector F (rate + 1) → Vector F (rate + 1)}
-    {perm : Vector (Lin F) (rate + 1) → Circuit F H (Vector (Lin F) (rate + 1))}
-    (hi : Implements (In := fun α => Vector α (rate + 1)) (Out := fun α => Vector α (rate + 1))
-      perm (permSpec nativePerm)) (k : Nat) :
-    Implements (In := TranscriptState rate)
+    (hperm : (permSpec (F := F) (H := H) nativePerm).RelocVerified perm) (k : Nat) :
+    (squeezeFieldsSpec (F := F) (H := H) hr nativePerm k).RelocVerified
       (Out := Both (fun α => Vector α k) (TranscriptState rate))
-      (squeezeFieldsGadgetWith hr perm k) (squeezeFieldsSpec hr nativePerm k) :=
-  ⟨squeezeFieldsGadgetWith_sound hr hi.sound k, squeezeFieldsGadgetWith_complete hr hi.complete k⟩
+      (squeezeFieldsGadgetWith hr perm k) := by
+  apply cwp_to_relocVerified
+  intro st
+  unfold squeezeFieldsSpec
+  have ht := squeezeFieldsGadgetWith_triple hr hperm k st
+  sym =>
+    vcgen [ht]
+    · tactic =>
+        clear ht
+        split_cmode
+        case complete => rename_i hpre; exact hpre.2
+        case causal.false | causal.true => exact ‹_›
+    · tactic =>
+        clear ht
+        split_cmode
+        case sound | complete =>
+          rename_i hres
+          simpa [evalShape, Shape.map] using hres
+        case causal.false | causal.true => exact ‹_›
 
 /-! ## Concrete Poseidon-backed Transcript Corollaries (D12) -/
 
-private theorem poseidonPerm_implements_permSpec {t : Nat} (params : PoseidonParams F t)
-    (materializePeriod : Nat := 1) :
-    Implements (In := fun α => Vector α t) (Out := fun α => Vector α t)
-      (fun s => poseidonPermGadget (F := F) (H := H) params s materializePeriod)
-      (permSpec (poseidonPerm params)) :=
-  ⟨poseidonPermGadget_sound params materializePeriod,
-   poseidonPermGadget_complete params materializePeriod⟩
-
-theorem absorbFieldGadget_implements {rate : Nat} (hr : 0 < rate)
+theorem absorbFieldGadget_relocVerified {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
-    Implements (In := Both (TranscriptState rate) Single) (Out := TranscriptState rate)
-      (fun stx => absorbFieldGadget (F := F) (H := H) hr params stx.1 stx.2 materializePeriod)
-      (absorbFieldSpec hr (poseidonPerm params)) :=
-  absorbFieldGadgetWith_implements hr (poseidonPerm_implements_permSpec params materializePeriod)
-
-theorem absorbFieldsGadget_sound {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (xs : List (Lin F))
-    (st : TranscriptState rate (Lin F)) (materializePeriod : Nat := 1)
-    (n : Nat) (env : Env F)
-    (hc : ConstraintsHold env
-      ((absorbFieldsGadget (H := H) hr params st xs materializePeriod).ops n)) :
-    evalShape (In := TranscriptState rate) env
-        ((absorbFieldsGadget (H := H) hr params st xs materializePeriod).output n) =
-      absorbFields hr params
-        (evalShape (In := TranscriptState rate) env st) (xs.map (Lin.eval env)) :=
-  absorbFieldsGadgetWith_sound hr
-    (poseidonPerm_implements_permSpec (F := F) (H := H) params materializePeriod).sound
-    xs st n env hc
-
-theorem absorbFieldsGadget_complete {rate : Nat} (hr : 0 < rate)
-    (params : PoseidonParams F (rate + 1)) (xs : List (Lin F))
-    (st : TranscriptState rate (Lin F)) (materializePeriod : Nat := 1)
-    (n : Nat) (h : H) (env : Env F)
-    (hrem : (st.remaining.stepAbsorbN xs.length).isSome = true)
-    (hh : Honest h env n
-      ((absorbFieldsGadget (H := H) hr params st xs materializePeriod).ops n)) :
-    ConstraintsHold env
-      ((absorbFieldsGadget (H := H) hr params st xs materializePeriod).ops n) :=
-  absorbFieldsGadgetWith_complete hr
-    (poseidonPerm_implements_permSpec (F := F) (H := H) params materializePeriod).complete
-    xs st n h env hrem hh
-
-theorem absorbPointGadget_implements {rate : Nat} (hr : 0 < rate)
+    (absorbFieldSpec (F := F) (H := H) hr (poseidonPerm params)).RelocVerified
+      (fun stx => absorbFieldGadget (F := F) (H := H) hr params stx.1 stx.2 materializePeriod) :=
+  absorbFieldGadgetWith_relocVerified hr (poseidonPermGadget_relocVerified params materializePeriod)
+theorem absorbFieldsGadget_relocVerified {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
-    Implements (In := Both (TranscriptState rate) CurvePoint) (Out := TranscriptState rate)
-      (fun stp => absorbPointGadget (F := F) (H := H) hr params stp.1 stp.2 materializePeriod)
-      (absorbPointSpec hr (poseidonPerm params)) :=
-  absorbPointGadgetWith_implements hr (poseidonPerm_implements_permSpec params materializePeriod)
-
-theorem absorbPtrGadget_implements {rate : Nat} (hr : 0 < rate)
+    (absorbFieldsSpec (F := F) (H := H) hr (poseidonPerm params)).RelocVerified
+      (fun stxs => absorbFieldsGadget (F := F) (H := H) hr params stxs.1 stxs.2 materializePeriod) :=
+  absorbFieldsGadgetWith_relocVerified hr (poseidonPermGadget_relocVerified params materializePeriod)
+theorem absorbPointGadget_relocVerified {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
-    Implements (In := Both (TranscriptState rate) Ptr) (Out := TranscriptState rate)
-      (fun stp => absorbPtrGadget (F := F) (H := H) hr params stp.1 stp.2 materializePeriod)
-      (absorbPtrSpec hr (poseidonPerm params)) :=
-  absorbPtrGadgetWith_implements hr (poseidonPerm_implements_permSpec params materializePeriod)
-
-theorem absorbLimbsGadget_implements {rate k : Nat} (hr : 0 < rate)
+    (absorbPointSpec (F := F) (H := H) hr (poseidonPerm params)).RelocVerified
+      (fun stp => absorbPointGadget (F := F) (H := H) hr params stp.1 stp.2 materializePeriod) :=
+  absorbPointGadgetWith_relocVerified hr (poseidonPermGadget_relocVerified params materializePeriod)
+theorem absorbPtrGadget_relocVerified {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
-    Implements (In := Both (TranscriptState rate) (Limbs k)) (Out := TranscriptState rate)
-      (fun stx => absorbLimbsGadget (F := F) (H := H) hr params stx.1 stx.2 materializePeriod)
-      (absorbLimbsSpec hr (poseidonPerm params)) :=
-  absorbLimbsGadgetWith_implements hr (poseidonPerm_implements_permSpec params materializePeriod)
-
-theorem squeezeFieldGadget_implements {rate : Nat} (hr : 0 < rate)
+    (absorbPtrSpec (F := F) (H := H) hr (poseidonPerm params)).RelocVerified
+      (fun stp => absorbPtrGadget (F := F) (H := H) hr params stp.1 stp.2 materializePeriod) :=
+  absorbPtrGadgetWith_relocVerified hr (poseidonPermGadget_relocVerified params materializePeriod)
+theorem absorbLimbsGadget_relocVerified {rate k : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
-    Implements (In := TranscriptState rate) (Out := Both Single (TranscriptState rate))
-      (fun st => squeezeFieldGadget (F := F) (H := H) hr params st materializePeriod)
-      (squeezeFieldSpec hr (poseidonPerm params)) :=
-  squeezeFieldGadgetWith_implements hr (poseidonPerm_implements_permSpec params materializePeriod)
-
-theorem squeezeFieldsGadget_implements {rate : Nat} (hr : 0 < rate)
+    (absorbLimbsSpec (F := F) (H := H) (k := k) hr (poseidonPerm params)).RelocVerified
+      (fun stx => absorbLimbsGadget (F := F) (H := H) hr params stx.1 stx.2 materializePeriod) :=
+  absorbLimbsGadgetWith_relocVerified hr (poseidonPermGadget_relocVerified params materializePeriod)
+theorem squeezeFieldGadget_relocVerified {rate : Nat} (hr : 0 < rate)
+    (params : PoseidonParams F (rate + 1)) (materializePeriod : Nat := 1) :
+    (squeezeFieldSpec (F := F) (H := H) hr (poseidonPerm params)).RelocVerified
+      (fun st => squeezeFieldGadget (F := F) (H := H) hr params st materializePeriod) :=
+  squeezeFieldGadgetWith_relocVerified hr (poseidonPermGadget_relocVerified params materializePeriod)
+theorem squeezeFieldsGadget_relocVerified {rate : Nat} (hr : 0 < rate)
     (params : PoseidonParams F (rate + 1)) (k : Nat) (materializePeriod : Nat := 1) :
-    Implements (In := TranscriptState rate)
-      (Out := Both (fun α => Vector α k) (TranscriptState rate))
-      (fun st => squeezeFieldsGadget (F := F) (H := H) hr params k st materializePeriod)
-      (squeezeFieldsSpec hr (poseidonPerm params) k) :=
-  squeezeFieldsGadgetWith_implements hr
-    (poseidonPerm_implements_permSpec params materializePeriod) k
-
+    (squeezeFieldsSpec (F := F) (H := H) hr (poseidonPerm params) k).RelocVerified
+      (Out := Both (Vec k) (TranscriptState rate))
+      (fun st => squeezeFieldsGadget (F := F) (H := H) hr params k st materializePeriod) :=
+  squeezeFieldsGadgetWith_relocVerified hr
+    (poseidonPermGadget_relocVerified params materializePeriod) k
 end Transcript
 
 end Lurk
