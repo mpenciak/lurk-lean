@@ -67,6 +67,7 @@ public import LurkProofs.VM.Collision
 public import LurkProofs.VM.StepOps
 public import LurkProofs.VM.StepRules
 public import LurkProofs.VM.StepSoundness
+public import LurkProofs.VM.PointerStep
 public import LurkProofs.VM.ReifySoundness
 public import LurkProofs.VM.NovaComposition
 public import LurkProofs.VM.CompressedComposition

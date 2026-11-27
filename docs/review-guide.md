@@ -29,6 +29,21 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-166] Modernize VM/Lang proofs (G2d): grind Collision, verified PointerStep, omni-WP BigStep, single-pass vcgen StepSoundness (2026-11-26)
+
+Proofs only (`Lurk/` completely untouched — exact `6,228` R1CS constraints, `6,235` aux, `0` `blowupWarnings` preserved).
+
+- **Declarative `@[grind]` collision & oracle rules (`proofs/LurkProofs/VM/Collision.lean`, `proofs/LurkProofs/Lang/BigStep.lean`)**:
+  Verify `QuerySub` (`@[grind]` refl/trans/append/sub), `@[grind]` annotations on `Ptr.ext`, `Tag` distinctness, `hashPair_inj_or_col`, `mkPair_inj_or_col`, `poseidonCommHash_inj_or_col`, and `OracleExtends.{refl,trans}`.
+- **Verified pointer-VM interpreter & trace preparation (`proofs/LurkProofs/VM/PointerStep.lean`, `proofs/LurkProofs.lean`)**:
+  Verify `Except`/`Option` WP (`PointerWP`/`exceptWP`) `@[spec]`s for `unpair`, `Store.internPair`, `Store.openComm`, and `checkWellFormedValPtr`, plus top-level `ptrStep_consistent`, `ptrStep_agrees_cek` (agreement with `CEK.step?` up to finite-query `HasLane1Collision`), `lurkStep_exactHonestStep`, `lurkMultiStep_exactHonestStep`, `ptrRunCheckpoints_consistent`, `prepareTrace_consistent`, and `prepareTrace_exactHonestStep` (`D78`).
+- **`BigStep` omni-semantics `Std.WP.WP` (`proofs/LurkProofs/Lang/BigStep.lean`)**:
+  Verify `instWPEvalExpr`, `instWPContFrame`, and `instWPState` with compositional `@[spec]` Hoare triples (`bigStepWP_*`, `stateWP_of_steps`), plus the single canonical `LurkProofs.Lang.cek_steps_terminal_has_val` (duplicate deleted from `StepSoundness.lean`).
+- **Single-pass `RelocVerified` VM gadgets & thin causality stub (`proofs/LurkProofs/VM/CircuitGadgets.lean`, `proofs/LurkProofs/Causality/VMGadgets.lean`)**:
+  Verify single-pass `cwp_to_relocVerified` + `vcgen` specs consuming `g2a-gadgets`'s canonical `*_relocVerified` / `@[spec]` rules directly, and the thin 11-line re-export stub in `Causality/VMGadgets.lean` preserving all `VM/NovaComposition` names.
+- **Query-logged `VMMode` `vcgen` & semantic `PoseidonPort` specs (`proofs/LurkProofs/VM/{StepOps,StepRules,StepSoundness}.lean`)**:
+  Verify compositional `PoseidonPort` coprocessor `@[scoped spec]` triples (`poseidonPermCompactGadget_vmSpec`, `poseidonHashPtrsCompact_vmSpec`, `poseidonCommHashCompact_vmSpec`, `condOp1Poseidon_vmSpec`) isolate all `Op.enforce` bridging to the single primitive `poseidonPermCompactGadget_query_mem`, verify single-pass `vcgen` across `stepOp1`/`stepOp2`/`stepValCont`/`stepVarLookup`/`stepCompoundExpr`/`lurkStepBody` covering active + inactive + causal + relocation `.causal true`, and confirm removal of all 5 `maxHeartbeats` overrides (`4,800,000 → 0`).
+
 ## [RG-165] Migrate gadgets to single-pass RelocVerified and stub Causality/* (2026-11-26)
 
 Proofs only (zero runtime `Lurk/` changes; `-3,330` net LOC across 29 owned proof files).

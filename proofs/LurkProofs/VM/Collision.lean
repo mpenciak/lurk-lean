@@ -83,6 +83,59 @@ theorem allActiveDomainTags_append {qs1 qs2 : List (Vector VestaFp 5)}
   · exact h1 x hx1
   · exact h2 x hx2
 
+/-- Explicit finite-query subset relation on width-5 Poseidon query lists (`§4.2`). -/
+def QuerySub (qs1 qs2 : List (Vector VestaFp 5)) : Prop :=
+  ∀ q ∈ qs1, q ∈ qs2
+
+@[grind .] theorem querySub_refl (qs : List (Vector VestaFp 5)) : QuerySub qs qs :=
+  fun _ h => h
+
+@[grind →] theorem querySub_trans {qs1 qs2 qs3 : List (Vector VestaFp 5)}
+    (h12 : QuerySub qs1 qs2) (h23 : QuerySub qs2 qs3) : QuerySub qs1 qs3 :=
+  fun q hq => h23 q (h12 q hq)
+
+@[grind .] theorem querySub_nil (qs : List (Vector VestaFp 5)) : QuerySub [] qs :=
+  fun _ h => by cases h
+
+@[grind =] theorem querySub_cons_left {q : Vector VestaFp 5}
+    {qs1 qs2 : List (Vector VestaFp 5)} :
+    QuerySub (q :: qs1) qs2 ↔ q ∈ qs2 ∧ QuerySub qs1 qs2 := by
+  constructor
+  · intro h
+    exact ⟨h q (List.mem_cons_self ..), fun x hx => h x (List.mem_cons_of_mem q hx)⟩
+  · rintro ⟨hq, h1⟩ x hx
+    rcases List.mem_cons.mp hx with rfl | hx'
+    · exact hq
+    · exact h1 x hx'
+
+@[grind ←] theorem querySub_cons_right {q : Vector VestaFp 5}
+    {qs1 qs2 : List (Vector VestaFp 5)} (h : QuerySub qs1 qs2) :
+    QuerySub qs1 (q :: qs2) :=
+  fun x hx => List.mem_cons_of_mem q (h x hx)
+
+@[grind ←] theorem querySub_append_left {qs qs1 qs2 : List (Vector VestaFp 5)}
+    (h : QuerySub qs qs1) : QuerySub qs (qs1 ++ qs2) :=
+  fun q hq => List.mem_append_left qs2 (h q hq)
+
+@[grind ←] theorem querySub_append_right {qs qs1 qs2 : List (Vector VestaFp 5)}
+    (h : QuerySub qs qs2) : QuerySub qs (qs1 ++ qs2) :=
+  fun q hq => List.mem_append_right qs1 (h q hq)
+
+@[grind =] theorem querySub_append_iff {qs1 qs2 qs3 : List (Vector VestaFp 5)} :
+    QuerySub (qs1 ++ qs2) qs3 ↔ QuerySub qs1 qs3 ∧ QuerySub qs2 qs3 := by
+  constructor
+  · intro h
+    exact ⟨fun q hq => h q (List.mem_append_left qs2 hq),
+           fun q hq => h q (List.mem_append_right qs1 hq)⟩
+  · rintro ⟨h1, h2⟩ q hq
+    rcases List.mem_append.mp hq with hq1 | hq2
+    · exact h1 q hq1
+    · exact h2 q hq2
+
+@[grind →] theorem querySub_mem {qs1 qs2 : List (Vector VestaFp 5)}
+    (hsub : QuerySub qs1 qs2) {q : Vector VestaFp 5} (hq : q ∈ qs1) : q ∈ qs2 :=
+  hsub q hq
+
 /-- Explicit finite-query lane-1 collision predicate on `Lang.poseidonT5Params` (`AUD-27`,
 revising `D60`): two distinct width-5 permutation inputs in the finite query list `qs` produce
 equal lane-1 outputs under `poseidonPerm Lang.poseidonT5Params`. -/
@@ -95,11 +148,15 @@ theorem HasLane1Collision.mono {qs1 qs2 : List (Vector VestaFp 5)}
   rcases h with ⟨x, hx, y, hy, hne, heq⟩
   exact ⟨x, hsub x hx, y, hsub y hy, hne, heq⟩
 
-theorem HasLane1Collision.append_left {qs1 qs2 : List (Vector VestaFp 5)}
+@[grind →] theorem HasLane1Collision.of_sub {qs1 qs2 : List (Vector VestaFp 5)}
+    (hsub : QuerySub qs1 qs2) (h : HasLane1Collision qs1) : HasLane1Collision qs2 :=
+  h.mono hsub
+
+@[grind ←] theorem HasLane1Collision.append_left {qs1 qs2 : List (Vector VestaFp 5)}
     (h : HasLane1Collision qs1) : HasLane1Collision (qs1 ++ qs2) :=
   h.mono fun _ hq => List.mem_append_left qs2 hq
 
-theorem HasLane1Collision.append_right {qs1 qs2 : List (Vector VestaFp 5)}
+@[grind ←] theorem HasLane1Collision.append_right {qs1 qs2 : List (Vector VestaFp 5)}
     (h : HasLane1Collision qs2) : HasLane1Collision (qs1 ++ qs2) :=
   h.mono fun _ hq => List.mem_append_right qs1 hq
 
@@ -109,13 +166,15 @@ theorem HasLane1Collision.of_pair {qs : List (Vector VestaFp 5)} {x y : Vector V
     HasLane1Collision qs :=
   ⟨x, hx, y, hy, hne, heq⟩
 
-theorem HasLane1Collision.of_two {qs : List (Vector VestaFp 5)} {x y : Vector VestaFp 5}
+@[grind →] theorem HasLane1Collision.of_two {qs : List (Vector VestaFp 5)} {x y : Vector VestaFp 5}
     (hx : x ∈ qs) (hy : y ∈ qs) (h : HasLane1Collision [x, y]) : HasLane1Collision qs :=
   h.mono fun q hq => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
     rcases hq with rfl | rfl
     · exact hx
     · exact hy
+
+attribute [grind ext] Ptr.ext
 
 /-! ### Regression Check (`AUD-27`): Old Closed `PoseidonCollision` vs Finite `HasLane1Collision`
 
@@ -208,38 +267,93 @@ private theorem tag_toNat_eq {n : Nat} (hn : n < 100) :
     (((n : Nat) : VestaFp)).toNat = n :=
   vestaFp_ofNat_toNat_of_lt (lt_trans hn hundred_lt_pasta_q)
 
-@[simp] theorem tag_nil_toNat        : VM.Tag.nil.toNat = 0 := tag_toNat_eq (by omega)
-@[simp] theorem tag_cons_toNat       : VM.Tag.cons.toNat = 1 := tag_toNat_eq (by omega)
-@[simp] theorem tag_sym_toNat        : VM.Tag.sym.toNat = 2 := tag_toNat_eq (by omega)
-@[simp] theorem tag_num_toNat        : VM.Tag.num.toNat = 3 := tag_toNat_eq (by omega)
-@[simp] theorem tag_u64_toNat        : VM.Tag.u64.toNat = 4 := tag_toNat_eq (by omega)
-@[simp] theorem tag_comm_toNat       : VM.Tag.comm.toNat = 5 := tag_toNat_eq (by omega)
-@[simp] theorem tag_closure_toNat    : VM.Tag.closure.toNat = 6 := tag_toNat_eq (by omega)
-@[simp] theorem tag_recClosure_toNat : VM.Tag.recClosure.toNat = 7 := tag_toNat_eq (by omega)
-@[simp] theorem tag_envEmpty_toNat   : VM.Tag.envEmpty.toNat = 16 := tag_toNat_eq (by omega)
-@[simp] theorem tag_envCons_toNat    : VM.Tag.envCons.toNat = 17 := tag_toNat_eq (by omega)
-@[simp] theorem tag_pair_toNat       : VM.Tag.pair.toNat = 18 := tag_toNat_eq (by omega)
-@[simp] theorem tag_op_toNat         : VM.Tag.op.toNat = 19 := tag_toNat_eq (by omega)
-@[simp] theorem tag_lookupCtrl_toNat : VM.Tag.lookupCtrl.toNat = 24 := tag_toNat_eq (by omega)
-@[simp] theorem tag_var_toNat        : VM.Tag.var.toNat = 32 := tag_toNat_eq (by omega)
-@[simp] theorem tag_lam_toNat        : VM.Tag.lam.toNat = 33 := tag_toNat_eq (by omega)
-@[simp] theorem tag_app_toNat        : VM.Tag.app.toNat = 34 := tag_toNat_eq (by omega)
-@[simp] theorem tag_let_toNat        : VM.Tag.let_.toNat = 35 := tag_toNat_eq (by omega)
-@[simp] theorem tag_letrec_toNat     : VM.Tag.letrec.toNat = 36 := tag_toNat_eq (by omega)
-@[simp] theorem tag_ifExpr_toNat     : VM.Tag.ifExpr.toNat = 37 := tag_toNat_eq (by omega)
-@[simp] theorem tag_unopExpr_toNat   : VM.Tag.unopExpr.toNat = 38 := tag_toNat_eq (by omega)
-@[simp] theorem tag_binopExpr_toNat  : VM.Tag.binopExpr.toNat = 39 := tag_toNat_eq (by omega)
-@[simp] theorem tag_outermost_toNat  : VM.Tag.outermost.toNat = 48 := tag_toNat_eq (by omega)
-@[simp] theorem tag_terminal_toNat   : VM.Tag.terminal.toNat = 49 := tag_toNat_eq (by omega)
-@[simp] theorem tag_error_toNat      : VM.Tag.error.toNat = 50 := tag_toNat_eq (by omega)
-@[simp] theorem tag_lookupCont_toNat : VM.Tag.lookupCont.toNat = 51 := tag_toNat_eq (by omega)
-@[simp] theorem tag_argCont_toNat    : VM.Tag.argCont.toNat = 52 := tag_toNat_eq (by omega)
-@[simp] theorem tag_funcCont_toNat   : VM.Tag.funcCont.toNat = 53 := tag_toNat_eq (by omega)
-@[simp] theorem tag_letCont_toNat    : VM.Tag.letCont.toNat = 54 := tag_toNat_eq (by omega)
-@[simp] theorem tag_ifCont_toNat     : VM.Tag.ifCont.toNat = 55 := tag_toNat_eq (by omega)
-@[simp] theorem tag_unopCont_toNat   : VM.Tag.unopCont.toNat = 56 := tag_toNat_eq (by omega)
-@[simp] theorem tag_binop1Cont_toNat : VM.Tag.binop1Cont.toNat = 57 := tag_toNat_eq (by omega)
-@[simp] theorem tag_binop2Cont_toNat : VM.Tag.binop2Cont.toNat = 58 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_nil_toNat        : VM.Tag.nil.toNat = 0 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_cons_toNat       : VM.Tag.cons.toNat = 1 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_sym_toNat        : VM.Tag.sym.toNat = 2 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_num_toNat        : VM.Tag.num.toNat = 3 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_u64_toNat        : VM.Tag.u64.toNat = 4 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_comm_toNat       : VM.Tag.comm.toNat = 5 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_closure_toNat    : VM.Tag.closure.toNat = 6 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_recClosure_toNat : VM.Tag.recClosure.toNat = 7 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_envEmpty_toNat   : VM.Tag.envEmpty.toNat = 16 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_envCons_toNat    : VM.Tag.envCons.toNat = 17 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_pair_toNat       : VM.Tag.pair.toNat = 18 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_op_toNat         : VM.Tag.op.toNat = 19 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_lookupCtrl_toNat : VM.Tag.lookupCtrl.toNat = 24 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_var_toNat        : VM.Tag.var.toNat = 32 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_lam_toNat        : VM.Tag.lam.toNat = 33 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_app_toNat        : VM.Tag.app.toNat = 34 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_let_toNat        : VM.Tag.let_.toNat = 35 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_letrec_toNat     : VM.Tag.letrec.toNat = 36 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_ifExpr_toNat     : VM.Tag.ifExpr.toNat = 37 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_unopExpr_toNat   : VM.Tag.unopExpr.toNat = 38 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_binopExpr_toNat  : VM.Tag.binopExpr.toNat = 39 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_outermost_toNat  : VM.Tag.outermost.toNat = 48 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_terminal_toNat   : VM.Tag.terminal.toNat = 49 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_error_toNat      : VM.Tag.error.toNat = 50 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_lookupCont_toNat : VM.Tag.lookupCont.toNat = 51 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_argCont_toNat    : VM.Tag.argCont.toNat = 52 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_funcCont_toNat   : VM.Tag.funcCont.toNat = 53 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_letCont_toNat    : VM.Tag.letCont.toNat = 54 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_ifCont_toNat     : VM.Tag.ifCont.toNat = 55 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_unopCont_toNat   : VM.Tag.unopCont.toNat = 56 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_binop1Cont_toNat : VM.Tag.binop1Cont.toNat = 57 := tag_toNat_eq (by omega)
+@[simp, grind =] theorem tag_binop2Cont_toNat : VM.Tag.binop2Cont.toNat = 58 := tag_toNat_eq (by omega)
+
+/-- Small `VestaFp.ofNat` injectivity (`< 100`) for `grind` tag/opcode distinctness (`§4.2`). -/
+@[grind →] theorem vestaFp_ofNat_eq_imp_nat_eq_lt100 {a b : Nat}
+    (h : VestaFp.ofNat a = VestaFp.ofNat b) (ha : a < 100) (hb : b < 100) : a = b :=
+  vestaFp_ofNat_inj_of_lt (lt_trans ha hundred_lt_pasta_q) (lt_trans hb hundred_lt_pasta_q) h
+
+@[grind =] theorem tag_nil_eq        : VM.Tag.nil = VestaFp.ofNat 0 := rfl
+@[grind =] theorem tag_cons_eq       : VM.Tag.cons = VestaFp.ofNat 1 := rfl
+@[grind =] theorem tag_sym_eq        : VM.Tag.sym = VestaFp.ofNat 2 := rfl
+@[grind =] theorem tag_num_eq        : VM.Tag.num = VestaFp.ofNat 3 := rfl
+@[grind =] theorem tag_u64_eq        : VM.Tag.u64 = VestaFp.ofNat 4 := rfl
+@[grind =] theorem tag_comm_eq       : VM.Tag.comm = VestaFp.ofNat 5 := rfl
+@[grind =] theorem tag_closure_eq    : VM.Tag.closure = VestaFp.ofNat 6 := rfl
+@[grind =] theorem tag_recClosure_eq : VM.Tag.recClosure = VestaFp.ofNat 7 := rfl
+@[grind =] theorem tag_envEmpty_eq   : VM.Tag.envEmpty = VestaFp.ofNat 16 := rfl
+@[grind =] theorem tag_envCons_eq    : VM.Tag.envCons = VestaFp.ofNat 17 := rfl
+@[grind =] theorem tag_pair_eq       : VM.Tag.pair = VestaFp.ofNat 18 := rfl
+@[grind =] theorem tag_op_eq         : VM.Tag.op = VestaFp.ofNat 19 := rfl
+@[grind =] theorem tag_lookupCtrl_eq : VM.Tag.lookupCtrl = VestaFp.ofNat 24 := rfl
+@[grind =] theorem tag_var_eq        : VM.Tag.var = VestaFp.ofNat 32 := rfl
+@[grind =] theorem tag_lam_eq        : VM.Tag.lam = VestaFp.ofNat 33 := rfl
+@[grind =] theorem tag_app_eq        : VM.Tag.app = VestaFp.ofNat 34 := rfl
+@[grind =] theorem tag_let_eq        : VM.Tag.let_ = VestaFp.ofNat 35 := rfl
+@[grind =] theorem tag_letrec_eq     : VM.Tag.letrec = VestaFp.ofNat 36 := rfl
+@[grind =] theorem tag_ifExpr_eq     : VM.Tag.ifExpr = VestaFp.ofNat 37 := rfl
+@[grind =] theorem tag_unopExpr_eq   : VM.Tag.unopExpr = VestaFp.ofNat 38 := rfl
+@[grind =] theorem tag_binopExpr_eq  : VM.Tag.binopExpr = VestaFp.ofNat 39 := rfl
+@[grind =] theorem tag_outermost_eq  : VM.Tag.outermost = VestaFp.ofNat 48 := rfl
+@[grind =] theorem tag_terminal_eq   : VM.Tag.terminal = VestaFp.ofNat 49 := rfl
+@[grind =] theorem tag_error_eq      : VM.Tag.error = VestaFp.ofNat 50 := rfl
+@[grind =] theorem tag_lookupCont_eq : VM.Tag.lookupCont = VestaFp.ofNat 51 := rfl
+@[grind =] theorem tag_argCont_eq    : VM.Tag.argCont = VestaFp.ofNat 52 := rfl
+@[grind =] theorem tag_funcCont_eq   : VM.Tag.funcCont = VestaFp.ofNat 53 := rfl
+@[grind =] theorem tag_letCont_eq    : VM.Tag.letCont = VestaFp.ofNat 54 := rfl
+@[grind =] theorem tag_ifCont_eq     : VM.Tag.ifCont = VestaFp.ofNat 55 := rfl
+@[grind =] theorem tag_unopCont_eq   : VM.Tag.unopCont = VestaFp.ofNat 56 := rfl
+@[grind =] theorem tag_binop1Cont_eq : VM.Tag.binop1Cont = VestaFp.ofNat 57 := rfl
+@[grind =] theorem tag_binop2Cont_eq : VM.Tag.binop2Cont = VestaFp.ofNat 58 := rfl
+
+@[simp, grind =] theorem mkPair_tag (a b : Ptr VestaFp) : (mkPair a b).tag = VM.Tag.pair := rfl
+@[simp, grind =] theorem mkPair_hash (a b : Ptr VestaFp) : (mkPair a b).hash = hashPair a b := rfl
+@[simp, grind =] theorem nilPtr_tag : VM.nilPtr.tag = VM.Tag.nil := rfl
+@[simp, grind =] theorem nilPtr_hash : VM.nilPtr.hash = 0 := rfl
+@[simp, grind =] theorem envEmptyPtr_tag : VM.envEmptyPtr.tag = VM.Tag.envEmpty := rfl
+@[simp, grind =] theorem envEmptyPtr_hash : VM.envEmptyPtr.hash = 0 := rfl
+@[simp, grind =] theorem outermostPtr_tag : VM.outermostPtr.tag = VM.Tag.outermost := rfl
+@[simp, grind =] theorem outermostPtr_hash : VM.outermostPtr.hash = 0 := rfl
+@[simp, grind =] theorem terminalPtr_tag : VM.terminalPtr.tag = VM.Tag.terminal := rfl
+@[simp, grind =] theorem terminalPtr_hash : VM.terminalPtr.hash = 0 := rfl
+@[simp, grind =] theorem errorContPtr_tag : VM.errorContPtr.tag = VM.Tag.error := rfl
+@[simp, grind =] theorem errorContPtr_hash : VM.errorContPtr.hash = 0 := rfl
+@[simp, grind =] theorem op1Ptr_tag (op : Op1) : (VM.op1Ptr op).tag = VM.Tag.op := rfl
+@[simp, grind =] theorem op1Ptr_hash (op : Op1) : (VM.op1Ptr op).hash = VestaFp.ofNat op.code := rfl
+@[simp, grind =] theorem op2Ptr_tag (op : Op2) : (VM.op2Ptr op).tag = VM.Tag.op := rfl
+@[simp, grind =] theorem op2Ptr_hash (op : Op2) : (VM.op2Ptr op).hash = VestaFp.ofNat op.code := rfl
 
 /-! ## Primitive Poseidon Collision Extraction -/
 
@@ -263,6 +377,12 @@ theorem hashPair_eq_imp_eq_or_collision {a1 b1 a2 b2 : Ptr VestaFp}
     subst h1; subst h2; subst h3; subst h4
     exact ⟨rfl, rfl⟩
 
+/-- `@[grind →]` trigger for `hashPair` collision inversion (`§4.2`). -/
+@[grind →] theorem hashPair_inj_or_col {a1 b1 a2 b2 : Ptr VestaFp}
+    (h : hashPair a1 b1 = hashPair a2 b2) :
+    (a1 = a2 ∧ b1 = b2) ∨ HasLane1Collision [pairPermInput a1 b1, pairPermInput a2 b2] :=
+  hashPair_eq_imp_eq_or_collision h
+
 /-- Equal `mkPair` pointers imply either identical child pointers or a lane-1 collision between
 their two `pairPermInput` queries. -/
 theorem mkPair_eq_imp_eq_or_collision {a1 b1 a2 b2 : Ptr VestaFp}
@@ -271,6 +391,12 @@ theorem mkPair_eq_imp_eq_or_collision {a1 b1 a2 b2 : Ptr VestaFp}
   unfold mkPair at h
   injection h with _ hh
   exact hashPair_eq_imp_eq_or_collision hh
+
+/-- `@[grind →]` trigger for `mkPair` collision inversion (`§4.2`). -/
+@[grind →] theorem mkPair_inj_or_col {a1 b1 a2 b2 : Ptr VestaFp}
+    (h : mkPair a1 b1 = mkPair a2 b2) :
+    (a1 = a2 ∧ b1 = b2) ∨ HasLane1Collision [pairPermInput a1 b1, pairPermInput a2 b2] :=
+  mkPair_eq_imp_eq_or_collision h
 
 /-- Equal `poseidonCommHash` digests imply either identical `(secret, payload)` or a lane-1
 collision between their two `commPermInput` queries. -/
@@ -290,6 +416,12 @@ theorem poseidonCommHash_eq_imp_eq_or_collision {s1 s2 : VestaFp} {p1 p2 : Ptr V
     simp only at h2 h3
     subst h1; subst h2; subst h3
     exact ⟨rfl, rfl⟩
+
+/-- `@[grind →]` trigger for `poseidonCommHash` collision inversion (`§4.2`). -/
+@[grind →] theorem poseidonCommHash_inj_or_col {s1 s2 : VestaFp} {p1 p2 : Ptr VestaFp}
+    (h : poseidonCommHash s1 p1 = poseidonCommHash s2 p2) :
+    (s1 = s2 ∧ p1 = p2) ∨ HasLane1Collision [commPermInput s1 p1, commPermInput s2 p2] :=
+  poseidonCommHash_eq_imp_eq_or_collision h
 
 /-- Equal `hashSymStep` outputs imply either identical `(acc, block)` or a lane-1 collision
 between their two `symPermInput` queries. -/
