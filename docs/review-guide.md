@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-171] Compress Lang and VM proofs (-12,248 LOC) (2026-11-27)
+
+Proofs only (`proofs/LurkProofs/Lang/BigStep.lean` and `proofs/LurkProofs/VM/{Collision,PointerStep,CircuitGadgets,StepOps,StepRules,StepSoundness}.lean`; zero changes to `Lurk/` or `Tests/`).
+
+- **Big-step & CEK equivalence (`proofs/LurkProofs/Lang/BigStep.lean`, `2,593 → 995` LOC)**:
+  Verify `bigStep_val_iff_cek`, `bigStep_err_iff_cek`, and `cek_steps_terminal_has_val` retain identical statements and are proved directly via the omni-WP CEK characterization (with redundant legacy `ContBigStep` proof bodies deleted and public compatibility declarations preserved).
+- **Collision & pointer-VM execution (`proofs/LurkProofs/VM/{Collision,PointerStep}.lean`, `5,403 → 2,383` LOC)**:
+  Verify the public collision/query API (`HasLane1Collision`, `QuerySub`, `AllActiveDomainTags`, `encode*_eq_imp_eq_or_collision`) and pointer-VM agreement/consistency theorems (`ptrStep_consistent`, `ptrStep_agrees_cek`, `prepareTrace_consistent`, `prepareTrace_exactHonestStep`, `lurk{Step,MultiStep}_exactHonestStep`) retain identical statements and standard axioms.
+- **VM circuit soundness, completeness & end-to-end compatibility (`proofs/LurkProofs/VM/{CircuitGadgets,StepOps,StepRules,StepSoundness}.lean`, `18,928 → 11,298` LOC)**:
+  Verify single-pass `VMMode`/`vcgen` specs and top-level `lurkStep_*` / `lurkMultiStep_*` theorems (`lurkStepBody_{sound_queries,complete_exact,verified}`, `lurkStep_compile_{sound,complete}`, `lurkStep_multistep_bigStep_{val,err}`, `lurkMultiStep_bigStep_{val,err}`) preserve all external signatures consumed by untouched `NovaComposition`, `CompressedComposition`, `ReifySoundness`, and `LurkProofs.lean`, with zero `maxHeartbeats`/`maxRecDepth`/`bv_decide`/`sorry` and `#print axioms` strictly `[propext, Classical.choice, Quot.sound]`.
+
 ## [RG-170] Compress Curve/MSM and Nova proofs (-11,824 LOC) (2026-11-27)
 
 Proofs only (`proofs/LurkProofs/Curve/{Model,Pasta,MSM}.lean` and `proofs/LurkProofs/Nova/{CommitmentModel,RelaxedR1CS,NIFS,RelaxedNIFS,IPA,IVC,CompressedSNARK,MLE,Sumcheck}.lean`; zero changes to `Lurk/` or `Tests/`).
