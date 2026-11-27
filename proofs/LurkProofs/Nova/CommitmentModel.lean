@@ -54,38 +54,28 @@ section ExceptWP
 whenever `prog = .ok a` and precondition `P` holds, the postcondition `Q a` holds. -/
 theorem except_of_triple_top {ε α : Type} {prog : Except ε α} {P : Prop} {Q : α → Prop}
     (ht : Std.WP.Triple prog P Q ⊤) (hp : P) {a : α} (hok : prog = .ok a) : Q a := by
-  rcases ht with ⟨ht⟩
-  have hwp := ht hp
-  rw [hok] at hwp
-  exact hwp
+  rcases ht with ⟨ht⟩; have hwp := ht hp; rwa [hok] at hwp
 
 /-- Completeness bridge from a `Std.WP.Triple` with impossible exception postcondition `⊥`
 (`eposts := ⊥`): whenever precondition `P` holds, `prog` returns `.ok a` satisfying `Q a`. -/
 theorem except_ok_of_triple_bot {ε α : Type} {prog : Except ε α} {P : Prop} {Q : α → Prop}
     (ht : Std.WP.Triple prog P Q ⊥) (hp : P) : ∃ a, prog = .ok a ∧ Q a := by
-  rcases ht with ⟨ht⟩
-  have hwp := ht hp
+  rcases ht with ⟨ht⟩; have hwp := ht hp
   cases h : prog with
-  | error e =>
-      rw [h] at hwp
-      exact False.elim hwp
-  | ok a =>
-      rw [h] at hwp
-      exact ⟨a, rfl, hwp⟩
+  | error e => rw [h] at hwp; exact False.elim hwp
+  | ok a => rw [h] at hwp; exact ⟨a, rfl, hwp⟩
 
 /-- Exact completeness equality from `Std.WP.Triple prog P (· = expected) ⊥`. -/
 theorem except_eq_ok_of_triple_bot {ε α : Type} {prog : Except ε α} {P : Prop} {expected : α}
     (ht : Std.WP.Triple prog P (fun r => r = expected) ⊥) (hp : P) :
     prog = .ok expected := by
-  obtain ⟨a, hok, heq⟩ := except_ok_of_triple_bot ht hp
-  exact heq ▸ hok
+  obtain ⟨_, hok, rfl⟩ := except_ok_of_triple_bot ht hp; exact hok
 
 /-- Combined iff characterization of `prog = .ok a` from a soundness triple (`eposts := ⊤`) and a
 completeness triple (`eposts := ⊥`). -/
 theorem except_eq_ok_iff_of_triples {ε α : Type} {prog : Except ε α} {Q : α → Prop}
     (hsound : Std.WP.Triple prog True Q ⊤)
-    (hcomp : ∀ a, Q a → Std.WP.Triple prog True (fun r => r = a) ⊥)
-    (a : α) :
+    (hcomp : ∀ a, Q a → Std.WP.Triple prog True (fun r => r = a) ⊥) (a : α) :
     prog = .ok a ↔ Q a :=
   ⟨fun h => except_of_triple_top hsound trivial h,
    fun hq => except_eq_ok_of_triple_bot (hcomp a hq) trivial⟩
@@ -99,41 +89,39 @@ theorem except_bind_eq_ok_iff {ε α β : Type} (x : Except ε α) (f : α → E
     (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
   cases x with
   | error e => simp [except_error_bind]
-  | ok a =>
-      constructor
-      · intro h; exact ⟨a, rfl, h⟩
-      · rintro ⟨a', ha', hf⟩; cases ha'; exact hf
+  | ok a => simp [bind, Except.bind]
 
 /-- `a[i]! = a.getD i 0` whenever `(default : F) = 0`. -/
 theorem getElemBang_eq_getD_zero {F : Type} [Inhabited F] [Zero F]
     (hdef : (default : F) = 0) (a : Array F) (i : Nat) :
     a[i]! = a.getD i 0 := by
-  by_cases hi : i < a.size
-  · simp [Array.getD, hi]
-  · simp [Array.getD, hi, getElem!_neg, hdef]
+  by_cases hi : i < a.size <;> simp [Array.getD, hi, getElem!_neg, hdef]
 
 /-- `a.all (· == 0) = true ↔ ∀ i < a.size, a[i] = 0`. -/
 theorem array_all_beq_zero_iff {α : Type} [Zero α] [BEq α] [LawfulBEq α] (a : Array α) :
     a.all (· == 0) = true ↔ ∀ i (hi : i < a.size), a[i] = 0 := by
-  rw [Array.all_eq_true]
-  simp only [beq_iff_eq]
+  simp [Array.all_eq_true]
+
+/-- Extracting the prefix `[0, m)` after appending `Array.replicate pad 0` recovers `v.extract 0 m`. -/
+theorem extract_append_replicate_zero_le {F : Type} [Zero F] (v : Array F) (m pad : Nat)
+    (hm : m ≤ v.size) :
+    (v ++ Array.replicate pad (0 : F)).extract 0 m = v.extract 0 m := by
+  apply Array.ext
+  · simp; omega
+  · intro i _ h2
+    simp only [Array.size_extract] at h2
+    rw [Array.getElem_extract, Array.getElem_extract]
+    simp [Array.getElem_append_left (by omega : i < v.size)]
 
 /-- Extracting the prefix `[0, v.size)` after appending `Array.replicate pad 0` recovers `v`. -/
 theorem extract_append_replicate_zero {F : Type} [Zero F] (v : Array F) (pad : Nat) :
     (v ++ Array.replicate pad (0 : F)).extract 0 v.size = v := by
-  apply Array.ext
-  · simp only [Array.size_extract, Array.size_append, Array.size_replicate]; omega
-  · intro i hi1 hi2
-    rw [Array.getElem_extract]
-    simp only [Nat.zero_add]
-    rw [Array.getElem_append_left hi2]
+  rw [extract_append_replicate_zero_le v v.size pad (Nat.le_refl _)]; simp
 
 /-- Extracting `[0, n)` from an array of length `n` is the identity. -/
 @[simp] theorem extract_zero_of_size_eq {α : Type} (v : Array α) {n : Nat} (h : v.size = n) :
     v.extract 0 n = v := by
-  apply Array.ext
-  · simp [h]
-  · intro i h1 h2; simp
+  subst h; simp
 
 end ExceptWP
 
@@ -152,21 +140,14 @@ theorem vecAddScaled_eq_ofFn (a b : Array F) (r : F) :
   apply Array.ext
   · simp
   · intro i h1 h2
-    simp only [Array.getElem_ofFn]
-    have ha : (if ha : i < a.size then a[i] else 0) = a.getD i 0 := by
-      by_cases h : i < a.size <;> simp [Array.getD, h]
-    have hb : (if hb : i < b.size then b[i] else 0) = b.getD i 0 := by
-      by_cases h : i < b.size <;> simp [Array.getD, h]
-    rw [ha, hb]
-    by_cases h0 : b.getD i 0 = 0
-    · simp only [h0, beq_self_eq_true, ↓reduceIte, mul_zero, add_zero]
-    · simp only [beq_false_of_ne h0, Bool.false_eq_true, ↓reduceIte]
+    simp only [Array.getElem_ofFn, Array.getD]
+    split <;> simp_all
 
 @[simp, grind =] theorem vecAddScaled_size (a b : Array F) (r : F) :
     (vecAddScaled a b r).size = max a.size b.size := by
   rw [vecAddScaled_eq_ofFn, Array.size_ofFn]
 
-@[simp] theorem vecAddScaled_getElem (a b : Array F) (r : F) {i : Nat}
+@[simp, grind =] theorem vecAddScaled_getElem (a b : Array F) (r : F) {i : Nat}
     (hi : i < (vecAddScaled a b r).size) :
     (vecAddScaled a b r)[i] = a.getD i 0 + r * b.getD i 0 := by
   simp only [vecAddScaled_eq_ofFn, Array.getElem_ofFn]
@@ -174,11 +155,8 @@ theorem vecAddScaled_eq_ofFn (a b : Array F) (r : F) :
 @[simp] theorem vecAddScaled_getD (a b : Array F) (r : F) (i : Nat) :
     (vecAddScaled a b r).getD i 0 = a.getD i 0 + r * b.getD i 0 := by
   by_cases hi : i < max a.size b.size
-  · have hi' : i < (vecAddScaled a b r).size := by rw [vecAddScaled_size]; exact hi
-    rw [array_getD_eq_getElem _ _ _ hi', vecAddScaled_getElem]
-  · have hi' : (vecAddScaled a b r).size ≤ i := by rw [vecAddScaled_size]; omega
-    rw [array_getD_eq_default _ _ _ hi',
-        array_getD_eq_default a _ _ (by omega),
+  · rw [array_getD_eq_getElem _ _ _ (by grind), vecAddScaled_getElem]
+  · rw [array_getD_eq_default _ _ _ (by grind), array_getD_eq_default a _ _ (by omega),
         array_getD_eq_default b _ _ (by omega), mul_zero, add_zero]
 
 /-- `vecAddScaled` commutes with taking a prefix `extract 0 n` when both inputs have size `≥ n`. -/
@@ -186,17 +164,10 @@ theorem vecAddScaled_extract_zero (a b : Array F) (r : F) {n : Nat}
     (ha : n ≤ a.size) (hb : n ≤ b.size) :
     (vecAddScaled a b r).extract 0 n = vecAddScaled (a.extract 0 n) (b.extract 0 n) r := by
   apply Array.ext
-  · simp [vecAddScaled_size]; omega
-  · intro i h1 h2
-    have hi : i < n := by simp only [Array.size_extract, vecAddScaled_size] at h1; omega
-    rw [Array.getElem_extract, vecAddScaled_getElem, vecAddScaled_getElem]
-    simp only [Nat.zero_add]
-    rw [array_getD_eq_getElem a i 0 (by omega),
-        array_getD_eq_getElem b i 0 (by omega),
-        array_getD_eq_getElem (a.extract 0 n) i 0 (by simp; omega),
-        array_getD_eq_getElem (b.extract 0 n) i 0 (by simp; omega),
-        Array.getElem_extract, Array.getElem_extract]
-    simp only [Nat.zero_add]
+  · simp; omega
+  · intro i h1 _
+    have hi : i < n := by simp at h1; omega
+    simp [Array.getD, hi, Nat.lt_of_lt_of_le hi ha, Nat.lt_of_lt_of_le hi hb]
 
 theorem vecAddScaledChecked_eq_ok_iff (a b : Array F) (r : F) (v : Array F) :
     vecAddScaledChecked a b r = .ok v ↔ a.size = b.size ∧ v = vecAddScaled a b r := by
@@ -206,7 +177,7 @@ theorem vecAddScaledChecked_eq_ok_iff (a b : Array F) (r : F) (v : Array F) :
   · simp [bne_iff_ne.mpr h, h, throw, throwThe, MonadExceptOf.throw]
 
 omit [FieldModel F] in
-@[simp] theorem R1CSShape.assembleRelaxed_size (W : Array F) (u : F) (X : Array F) :
+@[simp, grind =] theorem R1CSShape.assembleRelaxed_size (W : Array F) (u : F) (X : Array F) :
     (R1CSShape.assembleRelaxed W u X).size = W.size + 1 + X.size := by
   simp [R1CSShape.assembleRelaxed]
 
@@ -215,64 +186,36 @@ theorem R1CSShape.assembleRelaxed_vecAddScaled {W1 W2 X1 X2 : Array F} (u1 u2 r 
     R1CSShape.assembleRelaxed (vecAddScaled W1 W2 r) (u1 + r * u2) (vecAddScaled X1 X2 r) =
       vecAddScaled (R1CSShape.assembleRelaxed W1 u1 X1) (R1CSShape.assembleRelaxed W2 u2 X2) r := by
   apply Array.ext
-  · simp [R1CSShape.assembleRelaxed, vecAddScaled_size, hW, hX]
-  · intro i h1 h2
-    rw [vecAddScaled_getElem]
-    simp only [R1CSShape.assembleRelaxed]
+  · simp [hW, hX]
+  · intro i h1 _
+    simp only [R1CSShape.assembleRelaxed] at h1 ⊢
+    rw [vecAddScaled_getElem, array_getD_eq_getElem _ _ _ (by simp; grind),
+        array_getD_eq_getElem _ _ _ (by simp; grind)]
+    have hw1 : (vecAddScaled W1 W2 r).size = W1.size := by simp [hW]
     by_cases hw : i < W1.size
-    · have hw1 : i < (vecAddScaled W1 W2 r).size := by simp [vecAddScaled_size]; omega
-      rw [Array.getElem_append_left (by simp only [Array.size_push]; omega),
-          Array.getElem_push_lt hw1, vecAddScaled_getElem]
-      have hL : ((W1.push u1) ++ X1).getD i 0 = W1.getD i 0 := by
-        rw [array_getD_eq_getElem _ _ _ (by simp; omega),
-            Array.getElem_append_left (by simp; omega), Array.getElem_push_lt hw,
-            array_getD_eq_getElem _ _ _ hw]
-      have hR : ((W2.push u2) ++ X2).getD i 0 = W2.getD i 0 := by
-        rw [array_getD_eq_getElem _ _ _ (by simp; omega),
-            Array.getElem_append_left (by simp; omega), Array.getElem_push_lt (by omega),
-            array_getD_eq_getElem _ _ _ (by omega)]
-      rw [hL, hR]
+    · rw [Array.getElem_append_left (by simp; omega), Array.getElem_push_lt (by omega),
+          Array.getElem_append_left (by simp; omega), Array.getElem_push_lt hw,
+          Array.getElem_append_left (by simp; omega), Array.getElem_push_lt (by omega),
+          vecAddScaled_getElem, array_getD_eq_getElem _ _ _ hw,
+          array_getD_eq_getElem _ _ _ (by omega)]
     · by_cases hu : i = W1.size
       · subst hu
-        have hw1 : (vecAddScaled W1 W2 r).size = W1.size := by simp [vecAddScaled_size, hW]
-        rw [Array.getElem_append_left (by simp [hw1])]
-        simp only [Array.getElem_push, hw1, lt_irrefl, ↓reduceDIte]
-        have hL : ((W1.push u1) ++ X1).getD W1.size 0 = u1 := by
-          rw [array_getD_eq_getElem _ _ _ (by simp; omega),
-              Array.getElem_append_left (by simp)]
-          simp
-        have hR : ((W2.push u2) ++ X2).getD W1.size 0 = u2 := by
-          rw [array_getD_eq_getElem _ _ _ (by simp; omega),
-              Array.getElem_append_left (by simp; omega)]
-          simp [hW]
-        rw [hL, hR]
-      · have hw1 : (vecAddScaled W1 W2 r).size = W1.size := by simp [vecAddScaled_size, hW]
-        have hge : (vecAddScaled W1 W2 r).size + 1 ≤ i := by omega
-        rw [Array.getElem_append_right (by simp; omega)]
-        simp only [Array.size_push, hw1, vecAddScaled_getElem]
-        have hidx : i - (W1.size + 1) < X1.size := by
-          simp only [R1CSShape.assembleRelaxed, Array.size_append, Array.size_push,
-            vecAddScaled_size, hW, hX, max_self] at h1
-          omega
-        have hL : ((W1.push u1) ++ X1).getD i 0 = X1.getD (i - (W1.size + 1)) 0 := by
-          rw [array_getD_eq_getElem _ _ _ (by simp; omega),
-              Array.getElem_append_right (by simp; omega)]
-          simp only [Array.size_push]
-          rw [array_getD_eq_getElem _ _ _ hidx]
-        have hR : ((W2.push u2) ++ X2).getD i 0 = X2.getD (i - (W1.size + 1)) 0 := by
-          rw [array_getD_eq_getElem _ _ _ (by simp; omega),
-              Array.getElem_append_right (by simp; omega)]
-          simp only [Array.size_push, ← hW]
-          rw [array_getD_eq_getElem _ _ _ (by omega)]
-        rw [hL, hR]
+        rw [Array.getElem_append_left (by simp [hw1]), Array.getElem_append_left (by simp),
+            Array.getElem_append_left (by simp [hW])]
+        simp [Array.getElem_push, hw1, hW]
+      · have hidx : i - (W1.size + 1) < X1.size := by simp [hW, hX] at h1; omega
+        rw [Array.getElem_append_right (by simp [hw1]; omega),
+            Array.getElem_append_right (by simp; omega),
+            Array.getElem_append_right (by simp [← hW]; omega)]
+        simp only [Array.size_push, hw1, ← hW, vecAddScaled_getElem]
+        rw [array_getD_eq_getElem _ _ _ hidx, array_getD_eq_getElem _ _ _ (by omega)]
 
 theorem R1CSShape.assembleRelaxed_vecAddScaled_one {W1 W2 X1 X2 : Array F} (u1 r : F)
     (hW : W1.size = W2.size) (hX : X1.size = X2.size) :
     R1CSShape.assembleRelaxed (vecAddScaled W1 W2 r) (u1 + r) (vecAddScaled X1 X2 r) =
       vecAddScaled (R1CSShape.assembleRelaxed W1 u1 X1) (R1CSShape.assemble W2 X2) r := by
-  have h := R1CSShape.assembleRelaxed_vecAddScaled (W1 := W1) (W2 := W2) (X1 := X1) (X2 := X2)
-    u1 1 r hW hX
-  simpa [R1CSShape.assemble, mul_one] using h
+  simpa [R1CSShape.assemble, mul_one] using
+    R1CSShape.assembleRelaxed_vecAddScaled (W1 := W1) (W2 := W2) (X1 := X1) (X2 := X2) u1 1 r hW hX
 
 /-- Linearity of `Row.eval` with respect to `vecAddScaled`:
 `row.eval (a + r · b) = row.eval a + r · row.eval b`. -/
@@ -285,40 +228,30 @@ theorem Row.eval_vecAddScaled (row : Row F) (z1 z2 : Array F) (r : F) :
       l.foldl (fun acc (j, c) => acc + c * z1.getD j 0) a1 +
         r * l.foldl (fun acc (j, c) => acc + c * z2.getD j 0) a2 by
     simpa [mul_zero, add_zero] using h row.toList 0 0
-  intro l
-  induction l with
-  | nil => intro a1 a2; rfl
+  intro l; induction l with
+  | nil => intro _ _; rfl
   | cons p ps ih =>
-      intro a1 a2
-      rcases p with ⟨j, c⟩
+      intro a1 a2; rcases p with ⟨j, c⟩
       simp only [List.foldl_cons]
       have hstep : a1 + r * a2 + c * (vecAddScaled z1 z2 r).getD j 0 =
           (a1 + c * z1.getD j 0) + r * (a2 + c * z2.getD j 0) := by
         rw [vecAddScaled_getD]; ring
-      rw [hstep]
-      exact ih _ _
+      rw [hstep]; exact ih _ _
 
 /-- `Row.eval row z = 0` whenever every entry of `z` is `0`. -/
 theorem Row.eval_zero_of_forall (row : Row F) {z : Array F}
     (hz : ∀ j (hj : j < z.size), z[j] = 0) :
     row.eval z = 0 := by
-  unfold Row.eval
-  rw [← Array.foldl_toList]
+  unfold Row.eval; rw [← Array.foldl_toList]
   suffices h : ∀ (l : List (Nat × F)) (acc : F),
-      l.foldl (fun a (j, c) => a + c * z.getD j 0) acc = acc by
-    exact h row.toList 0
-  intro l
-  induction l with
-  | nil => intro acc; rfl
+      l.foldl (fun a (j, c) => a + c * z.getD j 0) acc = acc from h row.toList 0
+  intro l; induction l with
+  | nil => intro _; rfl
   | cons p ps ih =>
-      intro acc
-      rcases p with ⟨j, c⟩
+      intro acc; rcases p with ⟨j, c⟩
       have hget : z.getD j 0 = 0 := by
-        by_cases hj : j < z.size
-        · rw [array_getD_eq_getElem z j 0 hj, hz j hj]
-        · rw [array_getD_eq_default z j 0 (by omega)]
-      simp only [List.foldl_cons, hget, mul_zero, add_zero]
-      exact ih acc
+        by_cases hj : j < z.size <;> simp [Array.getD, hj, hz]
+      simp only [List.foldl_cons, hget, mul_zero, add_zero]; exact ih acc
 
 /-- Algebraic satisfaction of constraint row `i` for standard R1CS `(A z)[i] * (B z)[i] = (C z)[i]`. -/
 def R1CSShape.RowSat (shape : R1CSShape F) (z : Array F) (i : Nat) : Prop :=
@@ -367,26 +300,17 @@ theorem R1CSShape.satRelaxedConstraints_default (shape : R1CSShape F)
       (Array.replicate shape.numAux 0) (Array.replicate shape.numCons 0)
       0 (Array.replicate shape.numPub 0) := by
   refine ⟨hwf, by simp, by simp, by simp, fun i hi => ?_⟩
-  unfold R1CSShape.RowSatRelaxed
-  have hz : ∀ j (hj : j < (R1CSShape.assembleRelaxed (Array.replicate shape.numAux (0 : F)) (0 : F)
+  have hz : ∀ j (hj : j < (R1CSShape.assembleRelaxed (Array.replicate shape.numAux (0 : F)) 0
       (Array.replicate shape.numPub (0 : F))).size),
-      (R1CSShape.assembleRelaxed (Array.replicate shape.numAux (0 : F)) (0 : F)
+      (R1CSShape.assembleRelaxed (Array.replicate shape.numAux (0 : F)) 0
         (Array.replicate shape.numPub (0 : F)))[j] = 0 := by
-    intro j hj
-    unfold R1CSShape.assembleRelaxed at hj ⊢
+    intro j hj; unfold R1CSShape.assembleRelaxed at hj ⊢
     by_cases h1 : j < shape.numAux
-    · rw [Array.getElem_append_left (by simp; omega), Array.getElem_push_lt (by simp; omega)]
-      simp
+    · simp [Array.getElem_append_left, Array.getElem_push_lt, h1, show j < shape.numAux + 1 by omega]
     · by_cases h2 : j = shape.numAux
-      · subst h2
-        rw [Array.getElem_append_left (by simp)]
-        simp [Array.getElem_push]
-      · rw [Array.getElem_append_right (by simp; omega)]
-        simp
-  rw [Row.eval_zero_of_forall _ hz, Row.eval_zero_of_forall _ hz, Row.eval_zero_of_forall _ hz]
-  rw [array_getD_eq_getElem (Array.replicate shape.numCons (0 : F)) i 0 (by simp; exact hi),
-      Array.getElem_replicate]
-  ring
+      · subst h2; simp [Array.getElem_append_left, Array.getElem_push]
+      · simp [Array.getElem_append_right, show shape.numAux + 1 ≤ j by omega]
+  simp [R1CSShape.RowSatRelaxed, Row.eval_zero_of_forall _ hz, hi]
 
 /-- Lifting a standard satisfying pair `(W, X)` with `E = 0^numCons`, `u = 1` satisfies
 `SatRelaxedConstraints`. -/
@@ -395,15 +319,7 @@ theorem R1CSShape.satRelaxedConstraints_fromR1CS (shape : R1CSShape F) {W X : Ar
     shape.SatRelaxedConstraints W (Array.replicate shape.numCons 0) 1 X := by
   obtain ⟨hwf, hW, hX, hrows⟩ := hsat
   refine ⟨hwf, hW, by simp, hX, fun i hi => ?_⟩
-  have hrow := hrows i hi
-  unfold R1CSShape.RowSat at hrow
-  unfold R1CSShape.RowSatRelaxed
-  rw [array_getD_eq_getElem (Array.replicate shape.numCons (0 : F)) i 0 (by simp; exact hi),
-      Array.getElem_replicate]
-  change (shape.r1cs.a.getD i #[]).eval (R1CSShape.assemble W X) *
-      (shape.r1cs.b.getD i #[]).eval (R1CSShape.assemble W X) =
-    1 * (shape.r1cs.c.getD i #[]).eval (R1CSShape.assemble W X) + 0
-  rw [hrow]; ring
+  simpa [R1CSShape.RowSatRelaxed, R1CSShape.RowSat, R1CSShape.assemble, hi] using hrows i hi
 
 /-- Quadratic folding identity for `Row.eval` on `z' = z1 + r · z2`. -/
 theorem row_fold_relaxed_quadratic_identity (shape : R1CSShape F)
@@ -417,8 +333,7 @@ theorem row_fold_relaxed_quadratic_identity (shape : R1CSShape F)
     (r * r) * ((shape.r1cs.a.getD i #[]).eval z2 * (shape.r1cs.b.getD i #[]).eval z2 -
       u2 * (shape.r1cs.c.getD i #[]).eval z2) := by
   dsimp only [R1CSShape.CrossTermAt]
-  rw [Row.eval_vecAddScaled, Row.eval_vecAddScaled, Row.eval_vecAddScaled]
-  ring
+  rw [Row.eval_vecAddScaled, Row.eval_vecAddScaled, Row.eval_vecAddScaled]; ring
 
 /-- Polynomial uniqueness: if `a + r * b + r² * c = 0` at 3 distinct points `r0, r1, r2`, then
 `a = 0 ∧ b = 0 ∧ c = 0`. -/
@@ -428,22 +343,17 @@ theorem quad_zero_of_three_roots {a b c r0 r1 r2 : F}
     (h1 : a + r1 * b + r1 * r1 * c = 0)
     (h2 : a + r2 * b + r2 * r2 * c = 0) :
     a = 0 ∧ b = 0 ∧ c = 0 := by
-  have hd01 : r1 - r0 ≠ 0 := sub_ne_zero.mpr h01.symm
-  have hd02 : r2 - r0 ≠ 0 := sub_ne_zero.mpr h02.symm
-  have hd12 : r2 - r1 ≠ 0 := sub_ne_zero.mpr h12.symm
-  have h10 : (r1 - r0) * (b + (r1 + r0) * c) = 0 := by
-    have : (a + r1 * b + r1 * r1 * c) - (a + r0 * b + r0 * r0 * c) = 0 := by rw [h1, h0, sub_self]
-    linear_combination this
-  have h20 : (r2 - r0) * (b + (r2 + r0) * c) = 0 := by
-    have : (a + r2 * b + r2 * r2 * c) - (a + r0 * b + r0 * r0 * c) = 0 := by rw [h2, h0, sub_self]
-    linear_combination this
-  have hb1 : b + (r1 + r0) * c = 0 := (mul_eq_zero.mp h10).resolve_left hd01
-  have hb2 : b + (r2 + r0) * c = 0 := (mul_eq_zero.mp h20).resolve_left hd02
-  have hc0 : (r2 - r1) * c = 0 := by linear_combination hb2 - hb1
-  have hc : c = 0 := (mul_eq_zero.mp hc0).resolve_left hd12
-  have hb : b = 0 := by rw [hc, mul_zero, add_zero] at hb1; exact hb1
-  have ha : a = 0 := by rw [hb, hc] at h0; simpa using h0
-  exact ⟨ha, hb, hc⟩
+  have hb1 : b + (r1 + r0) * c = 0 :=
+    (mul_eq_zero.mp (by linear_combination h1 - h0 : (r1 - r0) * (b + (r1 + r0) * c) = 0)).resolve_left
+      (sub_ne_zero.mpr h01.symm)
+  have hb2 : b + (r2 + r0) * c = 0 :=
+    (mul_eq_zero.mp (by linear_combination h2 - h0 : (r2 - r0) * (b + (r2 + r0) * c) = 0)).resolve_left
+      (sub_ne_zero.mpr h02.symm)
+  have hc : c = 0 :=
+    (mul_eq_zero.mp (by linear_combination hb2 - hb1 : (r2 - r1) * c = 0)).resolve_left
+      (sub_ne_zero.mpr h12.symm)
+  exact ⟨by linear_combination h0 - r0 * (hb1 - (r1 + r0) * hc) - r0 * r0 * hc,
+         by linear_combination hb1 - (r1 + r0) * hc, hc⟩
 
 /-- Algebraic 3-challenge extraction for general Relaxed+Relaxed R1CS folding: if `(W1 + r_k W2,
 E1 + r_k T + r_k² E2, u1 + r_k u2, X1 + r_k X2)` satisfies `shape.SatRelaxedConstraints` at three
@@ -467,41 +377,35 @@ theorem satRelaxedConstraints_extract_three_challenges (shape : R1CSShape F)
     ∀ i, i < shape.numCons →
       T.getD i 0 = shape.CrossTermAt u1 u2
         (R1CSShape.assembleRelaxed W1 u1 X1) (R1CSShape.assembleRelaxed W2 u2 X2) i := by
-  have hwf := hs0.1
   have hrow : ∀ i, i < shape.numCons →
       shape.RowSatRelaxed (R1CSShape.assembleRelaxed W1 u1 X1) E1 u1 i ∧
       shape.RowSatRelaxed (R1CSShape.assembleRelaxed W2 u2 X2) E2 u2 i ∧
       T.getD i 0 = shape.CrossTermAt u1 u2
         (R1CSShape.assembleRelaxed W1 u1 X1) (R1CSShape.assembleRelaxed W2 u2 X2) i := by
     intro i hi
-    let z1 := R1CSShape.assembleRelaxed W1 u1 X1
-    let z2 := R1CSShape.assembleRelaxed W2 u2 X2
-    let c0 := (shape.r1cs.a.getD i #[]).eval z1 * (shape.r1cs.b.getD i #[]).eval z1 -
-      u1 * (shape.r1cs.c.getD i #[]).eval z1 - E1.getD i 0
-    let c1 := shape.CrossTermAt u1 u2 z1 z2 i - T.getD i 0
-    let c2 := (shape.r1cs.a.getD i #[]).eval z2 * (shape.r1cs.b.getD i #[]).eval z2 -
-      u2 * (shape.r1cs.c.getD i #[]).eval z2 - E2.getD i 0
+    set z1 := R1CSShape.assembleRelaxed W1 u1 X1
+    set z2 := R1CSShape.assembleRelaxed W2 u2 X2
     have heval : ∀ r,
         shape.SatRelaxedConstraints (vecAddScaled W1 W2 r)
           (vecAddScaled (vecAddScaled E1 T r) E2 (r * r)) (u1 + r * u2) (vecAddScaled X1 X2 r) →
-        c0 + r * c1 + r * r * c2 = 0 := by
+        ((shape.r1cs.a.getD i #[]).eval z1 * (shape.r1cs.b.getD i #[]).eval z1 -
+          u1 * (shape.r1cs.c.getD i #[]).eval z1 - E1.getD i 0) +
+        r * (shape.CrossTermAt u1 u2 z1 z2 i - T.getD i 0) +
+        r * r * ((shape.r1cs.a.getD i #[]).eval z2 * (shape.r1cs.b.getD i #[]).eval z2 -
+          u2 * (shape.r1cs.c.getD i #[]).eval z2 - E2.getD i 0) = 0 := by
       intro r hsr
       have hr := hsr.2.2.2.2 i hi
       unfold R1CSShape.RowSatRelaxed at hr
       rw [R1CSShape.assembleRelaxed_vecAddScaled u1 u2 r (by omega) (by omega)] at hr
       simp only [vecAddScaled_getD] at hr
-      have hid := row_fold_relaxed_quadratic_identity shape u1 u2 r z1 z2 i
-      dsimp only at hid
-      dsimp only [c0, c1, c2]
-      linear_combination hr - hid
+      linear_combination hr - row_fold_relaxed_quadratic_identity shape u1 u2 r z1 z2 i
     have ⟨h0, h1, h2⟩ := quad_zero_of_three_roots h01 h02 h12
       (heval r0 hs0) (heval r1 hs1) (heval r2 hs2)
-    refine ⟨?_, ?_, ?_⟩
-    · unfold R1CSShape.RowSatRelaxed; dsimp only [c0, z1] at h0; linear_combination h0
-    · unfold R1CSShape.RowSatRelaxed; dsimp only [c2, z2] at h2; linear_combination h2
-    · dsimp only [c1, z1, z2] at h1; linear_combination -h1
-  exact ⟨⟨hwf, hW1, hE1, hX1, fun i hi => (hrow i hi).1⟩,
-         ⟨hwf, hW2, hE2, hX2, fun i hi => (hrow i hi).2.1⟩,
+    exact ⟨by unfold R1CSShape.RowSatRelaxed; linear_combination h0,
+           by unfold R1CSShape.RowSatRelaxed; linear_combination h2,
+           by linear_combination -h1⟩
+  exact ⟨⟨hs0.1, hW1, hE1, hX1, fun i hi => (hrow i hi).1⟩,
+         ⟨hs0.1, hW2, hE2, hX2, fun i hi => (hrow i hi).2.1⟩,
          fun i hi => (hrow i hi).2.2⟩
 
 end R1CSAlgebra
@@ -531,9 +435,7 @@ theorem toWeierstrassOrZero_of_true {F : Type} [FieldModel F] {b : F}
 
 theorem smul_mod_eq {P : G} (hord : FieldModel.modulus F • P = 0) (n : Nat) :
     (n % FieldModel.modulus F) • P = n • P := by
-  have hdiv : FieldModel.modulus F * (n / FieldModel.modulus F) + n % FieldModel.modulus F = n :=
-    Nat.div_add_mod n (FieldModel.modulus F)
-  conv_rhs => rw [← hdiv]
+  conv_rhs => rw [← Nat.div_add_mod n (FieldModel.modulus F)]
   rw [add_nsmul, mul_nsmul, hord, smul_zero, zero_add]
 
 theorem toNat_add_smul {P : G} (hord : FieldModel.modulus F • P = 0) (a b : F) :
@@ -545,22 +447,15 @@ theorem toNat_mul_smul {P : G} (hord : FieldModel.modulus F • P = 0) (a b : F)
   rw [FieldModel.toNat_mul, smul_mod_eq hord, mul_comm, mul_nsmul]
 
 theorem toNat_sub_smul {P : G} (hord : FieldModel.modulus F • P = 0) (a b : F) :
-    (FieldModel.toNat (a - b)) • P = (FieldModel.toNat a) • P - (FieldModel.toNat b) • P := by
-  have h : (FieldModel.toNat (a - b)) • P + (FieldModel.toNat b) • P = (FieldModel.toNat a) • P := by
-    rw [← toNat_add_smul hord, sub_add_cancel]
-  exact eq_sub_of_add_eq h
+    (FieldModel.toNat (a - b)) • P = (FieldModel.toNat a) • P - (FieldModel.toNat b) • P :=
+  eq_sub_of_add_eq (by rw [← toNat_add_smul hord, sub_add_cancel])
 
 theorem toNat_smul_eq_zero_iff {P : G} (hord : FieldModel.modulus F • P = 0)
     {s : F} (hs : s ≠ 0) :
     (FieldModel.toNat s) • P = 0 ↔ P = 0 := by
-  constructor
-  · intro h
-    have h1 : (FieldModel.toNat (s⁻¹ * s)) • P = 0 := by
-      rw [toNat_mul_smul hord, h, smul_zero]
-    rw [inv_mul_cancel₀ hs, FieldModel.toNat_one, one_nsmul] at h1
-    exact h1
-  · intro h
-    rw [h, smul_zero]
+  refine ⟨fun h => ?_, fun h => by rw [h, smul_zero]⟩
+  have h1 : (FieldModel.toNat (s⁻¹ * s)) • P = 0 := by rw [toNat_mul_smul hord, h, smul_zero]
+  rwa [inv_mul_cancel₀ hs, FieldModel.toNat_one, one_nsmul] at h1
 
 theorem pedersen_sum_vecAddScaled (gen : Nat → G) (H : G)
     (hordG : ∀ i, FieldModel.modulus F • gen i = 0)
@@ -581,10 +476,9 @@ theorem pedersen_sum_vecAddScaled (gen : Nat → G) (H : G)
       (∑ i ∈ Finset.range a.size, (FieldModel.toNat (a.getD i 0)) • gen i) +
       (∑ i ∈ Finset.range a.size, (FieldModel.toNat r) • ((FieldModel.toNat (b.getD i 0)) • gen i)) := by
     rw [← Finset.sum_add_distrib]
-    refine Finset.sum_congr rfl fun i _ => ?_
-    rw [vecAddScaled_getD, toNat_add_smul (hordG i), toNat_mul_smul (hordG i)]
-  rw [hsum]
-  abel
+    exact Finset.sum_congr rfl fun i _ => by
+      rw [vecAddScaled_getD, toNat_add_smul (hordG i), toNat_mul_smul (hordG i)]
+  rw [hsum]; abel
 
 theorem sum_range_append_replicate_zero (gen : Nat → G) (v : Array F) (pad : Nat) :
     ∑ i ∈ Finset.range (v ++ Array.replicate pad (0 : F)).size,
@@ -594,39 +488,33 @@ theorem sum_range_append_replicate_zero (gen : Nat → G) (v : Array F) (pad : N
   have hhead :
       ∑ i ∈ Finset.range v.size,
         (FieldModel.toNat ((v ++ Array.replicate pad (0 : F)).getD i 0)) • gen i =
-      ∑ i ∈ Finset.range v.size, (FieldModel.toNat (v.getD i 0)) • gen i := by
-    refine Finset.sum_congr rfl fun i hi => ?_
-    have hiv : i < v.size := Finset.mem_range.mp hi
-    rw [array_getD_eq_getElem _ _ _ (by simp; omega),
-        array_getD_eq_getElem v _ _ hiv, Array.getElem_append_left hiv]
+      ∑ i ∈ Finset.range v.size, (FieldModel.toNat (v.getD i 0)) • gen i :=
+    Finset.sum_congr rfl fun i hi => by
+      have hiv := Finset.mem_range.mp hi
+      simp [Array.getD, hiv, show i < v.size + pad by omega, Array.getElem_append_left hiv]
   have htail :
       ∑ i ∈ Finset.range pad,
         (FieldModel.toNat ((v ++ Array.replicate pad (0 : F)).getD (v.size + i) 0)) •
-          gen (v.size + i) = 0 := by
-    refine Finset.sum_eq_zero fun i hi => ?_
-    have hip : i < pad := Finset.mem_range.mp hi
-    rw [array_getD_eq_getElem _ _ _ (by simp; omega),
-        Array.getElem_append_right (Nat.le_add_right _ _)]
-    have hsub : v.size + i - v.size = i := by omega
-    simp only [hsub, Array.getElem_replicate, FieldModel.toNat_zero, zero_smul]
+          gen (v.size + i) = 0 :=
+    Finset.sum_eq_zero fun i hi => by
+      have hip := Finset.mem_range.mp hi
+      rw [array_getD_eq_getElem _ _ _ (by simp; omega), Array.getElem_append_right (Nat.le_add_right _ _)]
+      simp [FieldModel.toNat_zero]
   rw [hhead, htail, add_zero]
 
 theorem sum_range_single_one (gen : Nat → G) (n k : Nat) (hk : k < n) :
     let w : Array F := (Array.replicate n (0 : F)).set k 1 (by simp [hk])
     ∑ i ∈ Finset.range w.size, (FieldModel.toNat (w.getD i 0)) • gen i = gen k := by
   intro w
-  have hwsz : w.size = n := by simp [w]
-  rw [hwsz, Finset.sum_eq_single k]
-  · rw [array_getD_eq_getElem w _ _ (hwsz.symm ▸ hk)]
-    simp only [w, Array.getElem_set_self, FieldModel.toNat_one, one_smul]
+  rw [show w.size = n by simp [w], Finset.sum_eq_single k]
+  · simp [w, hk, FieldModel.toNat_one]
   · intro i hi hne
-    have hin : i < n := Finset.mem_range.mp hi
-    rw [array_getD_eq_getElem w _ _ (hwsz.symm ▸ hin)]
+    have hin := Finset.mem_range.mp hi
+    rw [array_getD_eq_getElem w _ _ (by simp [w]; omega)]
     dsimp only [w]
-    rw [Array.getElem_set_ne (by simp; omega) (by simp; omega) (Ne.symm hne),
+    rw [Array.getElem_set_ne (by simp [hk]) (by simp; omega) (Ne.symm hne),
         Array.getElem_replicate, FieldModel.toNat_zero, zero_smul]
-  · intro hnot
-    exact absurd (Finset.mem_range.mpr hk) hnot
+  · exact fun h => absurd (Finset.mem_range.mpr hk) h
 
 /-- 2-challenge linear extraction in a prime-order group:
 `P1 + r_k • Q1 = P2 + r_k • Q2` at `r1 ≠ r2` implies `P1 = P2 ∧ Q1 = Q2`. -/
@@ -638,27 +526,13 @@ theorem pedersen_extract_two_challenges
     P1 = P2 ∧ Q1 = Q2 := by
   have hdiff : (FieldModel.toNat (r2 - r1)) • (Q1 - Q2) = 0 := by
     rw [toNat_sub_smul (hord _), smul_sub, smul_sub]
-    have hsub : (P1 + (FieldModel.toNat r2) • Q1) - (P1 + (FieldModel.toNat r1) • Q1) =
-        (P2 + (FieldModel.toNat r2) • Q2) - (P2 + (FieldModel.toNat r1) • Q2) := by
-      rw [heq1, heq2]
-    have hsimp : (FieldModel.toNat r2) • Q1 - (FieldModel.toNat r1) • Q1 =
-        (FieldModel.toNat r2) • Q2 - (FieldModel.toNat r1) • Q2 := by
-      have hl : (P1 + (FieldModel.toNat r2) • Q1) - (P1 + (FieldModel.toNat r1) • Q1) =
-          (FieldModel.toNat r2) • Q1 - (FieldModel.toNat r1) • Q1 := by abel
-      have hr : (P2 + (FieldModel.toNat r2) • Q2) - (P2 + (FieldModel.toNat r1) • Q2) =
-          (FieldModel.toNat r2) • Q2 - (FieldModel.toNat r1) • Q2 := by abel
-      rw [← hl, ← hr, hsub]
-    have hsub0 : ((FieldModel.toNat r2) • Q1 - (FieldModel.toNat r1) • Q1) -
-        ((FieldModel.toNat r2) • Q2 - (FieldModel.toNat r1) • Q2) = 0 := sub_eq_zero.mpr hsimp
-    have hrearr : (FieldModel.toNat r2) • Q1 - (FieldModel.toNat r2) • Q2 -
-        ((FieldModel.toNat r1) • Q1 - (FieldModel.toNat r1) • Q2) =
-        ((FieldModel.toNat r2) • Q1 - (FieldModel.toNat r1) • Q1) -
-        ((FieldModel.toNat r2) • Q2 - (FieldModel.toNat r1) • Q2) := by abel
-    rw [hrearr, hsub0]
+    have hsub : (P1 + (FieldModel.toNat r2) • Q1) - (P1 + (FieldModel.toNat r1) • Q1) -
+        ((P2 + (FieldModel.toNat r2) • Q2) - (P2 + (FieldModel.toNat r1) • Q2)) = 0 := by
+      rw [heq1, heq2, sub_self]
+    rw [← hsub]; abel
   have hQ : Q1 = Q2 :=
     sub_eq_zero.mp ((toNat_smul_eq_zero_iff (hord _) (sub_ne_zero.mpr h12.symm)).mp hdiff)
-  subst hQ
-  exact ⟨add_right_cancel heq1, rfl⟩
+  subst hQ; exact ⟨add_right_cancel heq1, rfl⟩
 
 /-- 3-challenge quadratic extraction in a prime-order group:
 `A + r_k • B + r_k² • C = A' + r_k • B' + r_k² • C'` at 3 distinct challenges implies
@@ -674,55 +548,34 @@ theorem pedersen_extract_three_challenges_quad
     (heq2 : A + (FieldModel.toNat r2) • B + (FieldModel.toNat (r2 * r2)) • C =
             A' + (FieldModel.toNat r2) • B' + (FieldModel.toNat (r2 * r2)) • C') :
     A = A' ∧ B = B' ∧ C = C' := by
-  let dA := A - A'
-  let dB := B - B'
-  let dC := C - C'
+  let dA := A - A'; let dB := B - B'; let dC := C - C'
   have hzero : ∀ r : F,
       A + (FieldModel.toNat r) • B + (FieldModel.toNat (r * r)) • C =
       A' + (FieldModel.toNat r) • B' + (FieldModel.toNat (r * r)) • C' →
-      dA + (FieldModel.toNat r) • dB + (FieldModel.toNat (r * r)) • dC = 0 := by
-    intro r hr
-    simp only [dA, dB, dC, smul_sub]
+      dA + (FieldModel.toNat r) • dB + (FieldModel.toNat (r * r)) • dC = 0 := fun r hr => by
     have hsub := sub_eq_zero.mpr hr
-    have hrearr :
-        (A - A') + ((FieldModel.toNat r) • B - (FieldModel.toNat r) • B') +
-          ((FieldModel.toNat (r * r)) • C - (FieldModel.toNat (r * r)) • C') =
-        (A + (FieldModel.toNat r) • B + (FieldModel.toNat (r * r)) • C) -
-          (A' + (FieldModel.toNat r) • B' + (FieldModel.toNat (r * r)) • C') := by abel
-    rw [hrearr, hsub]
+    simp only [dA, dB, dC, smul_sub]; rw [← hsub]; abel
   have hz0 := hzero r0 heq0
-  have hz1 := hzero r1 heq1
-  have hz2 := hzero r2 heq2
-  have hlin : ∀ {r : F},
-      dA + (FieldModel.toNat r) • dB + (FieldModel.toNat (r * r)) • dC = 0 →
-      (FieldModel.toNat (r - r0)) • (dB + (FieldModel.toNat (r + r0)) • dC) = 0 := by
-    intro r hzr
+  have hlin : ∀ {r : F}, r ≠ r0 →
+      A + (FieldModel.toNat r) • B + (FieldModel.toNat (r * r)) • C =
+      A' + (FieldModel.toNat r) • B' + (FieldModel.toNat (r * r)) • C' →
+      dB + (FieldModel.toNat (r + r0)) • dC = 0 := fun {r} hne hr => by
+    refine (toNat_smul_eq_zero_iff (hord _) (sub_ne_zero.mpr hne)).mp ?_
     rw [smul_add, toNat_sub_smul (hord _), ← toNat_mul_smul (hord _),
         show (r - r0) * (r + r0) = r * r - r0 * r0 by ring, toNat_sub_smul (hord _)]
     have hsub : (dA + (FieldModel.toNat r) • dB + (FieldModel.toNat (r * r)) • dC) -
         (dA + (FieldModel.toNat r0) • dB + (FieldModel.toNat (r0 * r0)) • dC) = 0 := by
-      rw [hzr, hz0, sub_self]
-    have hrearr :
-        ((FieldModel.toNat r) • dB - (FieldModel.toNat r0) • dB) +
-          ((FieldModel.toNat (r * r)) • dC - (FieldModel.toNat (r0 * r0)) • dC) =
-        (dA + (FieldModel.toNat r) • dB + (FieldModel.toNat (r * r)) • dC) -
-          (dA + (FieldModel.toNat r0) • dB + (FieldModel.toNat (r0 * r0)) • dC) := by abel
-    rw [hrearr, hsub]
-  have hB1 : dB + (FieldModel.toNat (r1 + r0)) • dC = 0 :=
-    (toNat_smul_eq_zero_iff (hord _) (sub_ne_zero.mpr h01.symm)).mp (hlin hz1)
-  have hB2 : dB + (FieldModel.toNat (r2 + r0)) • dC = 0 :=
-    (toNat_smul_eq_zero_iff (hord _) (sub_ne_zero.mpr h02.symm)).mp (hlin hz2)
-  have hC0 : (FieldModel.toNat (r2 - r1)) • dC = 0 := by
+      rw [hzero r hr, hz0, sub_self]
+    rw [← hsub]; abel
+  have hB1 := hlin h01.symm heq1
+  have hB2 := hlin h02.symm heq2
+  have hdC : dC = 0 := (toNat_smul_eq_zero_iff (hord _) (sub_ne_zero.mpr h12.symm)).mp (by
     rw [show r2 - r1 = (r2 + r0) - (r1 + r0) by ring, toNat_sub_smul (hord _)]
     have hsub : (dB + (FieldModel.toNat (r2 + r0)) • dC) -
         (dB + (FieldModel.toNat (r1 + r0)) • dC) = 0 := by rw [hB2, hB1, sub_self]
-    have hrearr : (FieldModel.toNat (r2 + r0)) • dC - (FieldModel.toNat (r1 + r0)) • dC =
-        (dB + (FieldModel.toNat (r2 + r0)) • dC) -
-          (dB + (FieldModel.toNat (r1 + r0)) • dC) := by abel
-    rw [hrearr, hsub]
-  have hdC : dC = 0 := (toNat_smul_eq_zero_iff (hord _) (sub_ne_zero.mpr h12.symm)).mp hC0
-  have hdB : dB = 0 := by rw [hdC, smul_zero, add_zero] at hB1; exact hB1
-  have hdA : dA = 0 := by rw [hdB, hdC, smul_zero, smul_zero, add_zero, add_zero] at hz0; exact hz0
+    rw [← hsub]; abel)
+  have hdB : dB = 0 := by simpa [hdC] using hB1
+  have hdA : dA = 0 := by simpa [hdB, hdC] using hz0
   exact ⟨sub_eq_zero.mp hdA, sub_eq_zero.mp hdB, sub_eq_zero.mp hdC⟩
 
 end PrimeOrderAndVandermonde
@@ -953,12 +806,11 @@ theorem commitBlindedAffine_toG_fin {ck : CK} (hKey : LawfulCommitmentKey (C := 
         C.toG ((C.ckGens ck)[i.val]'(by omega))) +
       (FieldModel.toNat r) • C.toG (C.ckH ck) := by
   rw [hKey.commitBlindedAffine_toG v r (by omega), ← Fin.sum_univ_eq_sum_range]
-  refine congrArg (· + (FieldModel.toNat r) • C.toG (C.ckH ck)) ?_
-  exact Fintype.sum_equiv (finCongr hn) _ _ fun i => by
-    dsimp only [finCongr, Equiv.coe_fn_mk, Fin.val_cast]
-    rw [array_getD_eq_getElem v i.val 0 i.isLt,
-        array_getD_eq_getElem (C.ckGens ck) i.val C.ipaOps.affineInf (by omega)]
-    rfl
+  refine congrArg (· + (FieldModel.toNat r) • C.toG (C.ckH ck))
+    (Fintype.sum_equiv (finCongr hn) _ _ fun i => by
+      dsimp only [finCongr, Equiv.coe_fn_mk, Fin.val_cast]
+      rw [array_getD_eq_getElem v i.val 0 i.isLt,
+          array_getD_eq_getElem (C.ckGens ck) i.val C.ipaOps.affineInf (by omega)]; rfl)
 
 /-- `toGJ (commit ck vals)` in `Fin n` form. -/
 theorem commit_toGJ_fin {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
@@ -966,8 +818,8 @@ theorem commit_toGJ_fin {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
     C.toGJ (C.commit ck vals) =
       ∑ i : Fin n, (FieldModel.toNat (vals[i.val]'(hn.symm ▸ i.isLt))) •
         C.toG ((C.ckGens ck)[i.val]'(by omega)) := by
-  have hjac := commit_isOnCurve hKey vals (by omega)
-  rw [← C.jacToAffine_toG _ hjac, ← C.commitBlindedAffine_zero_eq ck vals hKey.h_onCurve,
+  rw [← C.jacToAffine_toG _ (commit_isOnCurve hKey vals (by omega)),
+      ← C.commitBlindedAffine_zero_eq ck vals hKey.h_onCurve,
       commitBlindedAffine_toG_fin hKey vals hn 0 hv, FieldModel.toNat_zero, zero_smul, add_zero]
 
 /-- All-zero message vector commits to `(ckH ck).scalarMul r`. -/
@@ -980,13 +832,9 @@ theorem commitBlindedAffine_all_zero {ck : CK} (hKey : LawfulCommitmentKey (C :=
   apply C.toG_injective (hKey.commitBlindedAffine_isOnCurve v r hle) (C.jacToAffine_onCurve _ hsc)
   rw [hKey.commitBlindedAffine_toG v r hle, C.jacToAffine_toG _ hsc,
       C.affineScalarMul_toG (C.ckH ck) r hKey.h_onCurve]
-  have hsum :
-      ∑ i ∈ Finset.range v.size,
-        (FieldModel.toNat (v.getD i 0)) • C.toG ((C.ckGens ck).getD i C.ipaOps.affineInf) = 0 := by
-    refine Finset.sum_eq_zero fun i hi => ?_
-    have hiv : i < v.size := Finset.mem_range.mp hi
-    rw [array_getD_eq_getElem v i 0 hiv, hz i hiv, FieldModel.toNat_zero, zero_smul]
-  rw [hsum, zero_add]
+  rw [Finset.sum_eq_zero fun i hi => by
+    have hiv := Finset.mem_range.mp hi
+    rw [array_getD_eq_getElem v i 0 hiv, hz i hiv, FieldModel.toNat_zero, zero_smul], zero_add]
 
 /-- All-zero message vector with `r = 0` (or branching on `r == 0`) equals `commitBlindedAffine`. -/
 theorem commitBlindedAffine_all_zero_ite {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
@@ -997,8 +845,7 @@ theorem commitBlindedAffine_all_zero_ite {ck : CK} (hKey : LawfulCommitmentKey (
       C.commitBlindedAffine ck v r := by
   rw [commitBlindedAffine_all_zero hKey r hle ((array_all_beq_zero_iff v).mp hz)]
   by_cases hr : r = 0
-  · subst hr
-    simp only [beq_self_eq_true, ↓reduceIte]
+  · subst hr; simp only [beq_self_eq_true, ↓reduceIte]
     have hsc := C.affineScalarMul_onCurve (C.ckH ck) 0 hKey.h_onCurve
     apply C.toG_injective C.inf_onCurve (C.jacToAffine_onCurve _ hsc)
     rw [C.inf_toG, C.jacToAffine_toG _ hsc, C.affineScalarMul_toG _ _ hKey.h_onCurve,
@@ -1009,13 +856,9 @@ theorem commitBlindedAffine_all_zero_ite {ck : CK} (hKey : LawfulCommitmentKey (
 theorem commitBlindedAffine_replicate_zero_zero {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
     {n : Nat} (hle : n ≤ (C.ckGens ck).size) :
     C.commitBlindedAffine ck (Array.replicate n 0) 0 = C.ipaOps.affineInf := by
-  have h1 := commitBlindedAffine_all_zero hKey (v := Array.replicate n 0) 0
-    (by simp [hle]) (fun i hi => by simp)
-  rw [h1]
-  have hsc := C.affineScalarMul_onCurve (C.ckH ck) 0 hKey.h_onCurve
-  apply C.toG_injective (C.jacToAffine_onCurve _ hsc) C.inf_onCurve
-  rw [C.jacToAffine_toG _ hsc, C.affineScalarMul_toG _ _ hKey.h_onCurve,
-      FieldModel.toNat_zero, zero_smul, C.inf_toG]
+  have h := commitBlindedAffine_all_zero_ite hKey (v := Array.replicate n 0) 0 (by simp [hle])
+    ((array_all_beq_zero_iff _).mpr fun _ _ => by simp)
+  simpa using h.symm
 
 /-- Homomorphism of `commitBlindedAffine` over `vecAddScaled` in `G`. -/
 theorem commitBlindedAffine_vecAddScaled_toG {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
@@ -1023,29 +866,23 @@ theorem commitBlindedAffine_vecAddScaled_toG {ck : CK} (hKey : LawfulCommitmentK
     C.toG (C.commitBlindedAffine ck (vecAddScaled a b r) (rA + r * rB)) =
       C.toG (C.commitBlindedAffine ck a rA) +
         (FieldModel.toNat r) • C.toG (C.commitBlindedAffine ck b rB) := by
-  have hsz : (vecAddScaled a b r).size ≤ (C.ckGens ck).size := by
-    rw [vecAddScaled_size, ← hab, max_self]; exact hle
-  rw [hKey.commitBlindedAffine_toG _ _ hsz,
-      hKey.commitBlindedAffine_toG a rA hle,
-      hKey.commitBlindedAffine_toG b rB (hab ▸ hle)]
-  exact pedersen_sum_vecAddScaled
-    (fun i => C.toG ((C.ckGens ck).getD i C.ipaOps.affineInf)) (C.toG (C.ckH ck))
-    (fun _ => hKey.order_dvd _) (hKey.order_dvd _) hab rA rB r
+  rw [hKey.commitBlindedAffine_toG _ _ (by simp [← hab, hle]),
+      hKey.commitBlindedAffine_toG a rA hle, hKey.commitBlindedAffine_toG b rB (hab ▸ hle)]
+  exact pedersen_sum_vecAddScaled (fun i => C.toG ((C.ckGens ck).getD i C.ipaOps.affineInf))
+    (C.toG (C.ckH ck)) (fun _ => hKey.order_dvd _) (hKey.order_dvd _) hab rA rB r
 
 /-- Appending trailing zeros preserves `commitBlindedAffine`. -/
 theorem commitBlindedAffine_append_replicate_zero {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
     (v : Array F) (pad : Nat) (r : F) (hle : v.size + pad ≤ (C.ckGens ck).size) :
     C.commitBlindedAffine ck (v ++ Array.replicate pad 0) r =
       C.commitBlindedAffine ck v r := by
-  have hsz : (v ++ Array.replicate pad 0).size ≤ (C.ckGens ck).size := by
-    simp only [Array.size_append, Array.size_replicate]; exact hle
-  have hvck : v.size ≤ (C.ckGens ck).size := le_trans (Nat.le_add_right _ _) hle
+  have hsz : (v ++ Array.replicate pad 0).size ≤ (C.ckGens ck).size := by simp [hle]
+  have hvck : v.size ≤ (C.ckGens ck).size := by omega
   apply C.toG_injective (hKey.commitBlindedAffine_isOnCurve _ r hsz)
     (hKey.commitBlindedAffine_isOnCurve v r hvck)
   rw [hKey.commitBlindedAffine_toG _ r hsz, hKey.commitBlindedAffine_toG v r hvck]
   exact congrArg (· + (FieldModel.toNat r) • C.toG (C.ckH ck))
-    (sum_range_append_replicate_zero
-      (fun i => C.toG ((C.ckGens ck).getD i C.ipaOps.affineInf)) v pad)
+    (sum_range_append_replicate_zero (fun i => C.toG ((C.ckGens ck).getD i C.ipaOps.affineInf)) v pad)
 
 /-- `MLE.padPow2Zero` preserves `commitBlindedAffine`. -/
 theorem commitBlindedAffine_padPow2Zero {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
@@ -1053,8 +890,7 @@ theorem commitBlindedAffine_padPow2Zero {ck : CK} (hKey : LawfulCommitmentKey (C
     (_hv : v.size ≤ targetLen) (ht : targetLen ≤ (C.ckGens ck).size) :
     C.commitBlindedAffine ck (MLE.padPow2Zero v targetLen) r =
       C.commitBlindedAffine ck v r := by
-  unfold MLE.padPow2Zero
-  split
+  unfold MLE.padPow2Zero; split
   · exact commitBlindedAffine_append_replicate_zero hKey v (targetLen - v.size) r (by omega)
   · rfl
 
@@ -1068,9 +904,9 @@ theorem combineCommitments_spec (P Q : Comm) (alpha : F)
   have hPj := C.affineToJac_onCurve P hP
   have hQa := C.affineScalarMul_onCurve Q alpha hQ
   have hadd := C.jacAdd_onCurve _ _ hPj hQa
-  refine ⟨C.jacToAffine_onCurve _ hadd, ?_⟩
-  rw [C.jacToAffine_toG _ hadd, C.jacAdd_toG _ _ hPj hQa,
-      C.affineToJac_toG P hP, C.affineScalarMul_toG Q alpha hQ]
+  exact ⟨C.jacToAffine_onCurve _ hadd, by
+    rw [C.jacToAffine_toG _ hadd, C.jacAdd_toG _ _ hPj hQa,
+        C.affineToJac_toG P hP, C.affineScalarMul_toG Q alpha hQ]⟩
 
 /-- Combining two blinded Pedersen commitments via `SpartanCore.combineCommitments` equals
 committing to `vecAddScaled a b alpha` with blinding `rA + alpha * rB`. -/
@@ -1080,12 +916,10 @@ theorem combineCommitments_vecAddScaled {ck : CK} (hKey : LawfulCommitmentKey (C
     SpartanCore.combineCommitments C.ipaOps
       (C.commitBlindedAffine ck a rA) (C.commitBlindedAffine ck b rB) alpha =
     C.commitBlindedAffine ck (vecAddScaled a b alpha) (rA + alpha * rB) := by
-  have hP := hKey.commitBlindedAffine_isOnCurve a rA hle
-  have hQ := hKey.commitBlindedAffine_isOnCurve b rB (hab ▸ hle)
-  have hcomb := combineCommitments_spec (C := C) _ _ alpha hP hQ
-  have hsz : (vecAddScaled a b alpha).size ≤ (C.ckGens ck).size := by
-    rw [vecAddScaled_size, ← hab, max_self]; exact hle
-  apply C.toG_injective hcomb.1 (hKey.commitBlindedAffine_isOnCurve _ _ hsz)
+  have hcomb := combineCommitments_spec (C := C) _ _ alpha
+    (hKey.commitBlindedAffine_isOnCurve a rA hle)
+    (hKey.commitBlindedAffine_isOnCurve b rB (hab ▸ hle))
+  apply C.toG_injective hcomb.1 (hKey.commitBlindedAffine_isOnCurve _ _ (by simp [← hab, hle]))
   rw [hcomb.2, ← commitBlindedAffine_vecAddScaled_toG hKey rA rB alpha hab hle]
 
 /-- Single-step folding helper in Jacobian coordinates: `if r == 0 then P else P + r • Q`. -/
@@ -1095,17 +929,52 @@ theorem foldSingle_spec (P Q : Comm) (r : F)
              else C.ipaOps.jacAdd (C.ipaOps.affineToJac P) (C.ipaOps.affineScalarMul Q r)
     C.isOnJac j ∧ C.toG (C.ipaOps.jacToAffine j) = C.toG P + (FieldModel.toNat r) • C.toG Q := by
   by_cases hr : r = 0
-  · subst hr
-    simp only [beq_self_eq_true, ↓reduceIte]
-    refine ⟨C.affineToJac_onCurve P hP, ?_⟩
-    rw [C.affineToJac_toAffine P hP, FieldModel.toNat_zero, zero_smul, add_zero]
+  · subst hr; simp only [beq_self_eq_true, ↓reduceIte]
+    exact ⟨C.affineToJac_onCurve P hP, by
+      rw [C.affineToJac_toAffine P hP, FieldModel.toNat_zero, zero_smul, add_zero]⟩
   · simp only [beq_false_of_ne hr, Bool.false_eq_true, ↓reduceIte]
     have hPj := C.affineToJac_onCurve P hP
     have hQr := C.affineScalarMul_onCurve Q r hQ
     have hadd := C.jacAdd_onCurve _ _ hPj hQr
-    refine ⟨hadd, ?_⟩
-    rw [C.jacToAffine_toG _ hadd, C.jacAdd_toG _ _ hPj hQr,
-        C.affineToJac_toG P hP, C.affineScalarMul_toG Q r hQ]
+    exact ⟨hadd, by
+      rw [C.jacToAffine_toG _ hadd, C.jacAdd_toG _ _ hPj hQr,
+          C.affineToJac_toG P hP, C.affineScalarMul_toG Q r hQ]⟩
+
+/-- Shared group/field specification of `C.relFold U1 u2 commT r`. -/
+theorem relFold_spec (U1 : RelInst) (u2 : StdInst) (commT : Comm) (r : F)
+    (hpW1 : C.ipaOps.affineIsOnCurve (C.rnifsOps.instCommW U1) = true)
+    (hpE1 : C.ipaOps.affineIsOnCurve (C.rnifsOps.instCommE U1) = true)
+    (hpW2 : C.ipaOps.affineIsOnCurve (C.stdCommW u2) = true)
+    (hpT : C.ipaOps.affineIsOnCurve commT = true) :
+    let U' := C.relFold U1 u2 commT r
+    C.ipaOps.affineIsOnCurve (C.rnifsOps.instCommW U') = true ∧
+    C.ipaOps.affineIsOnCurve (C.rnifsOps.instCommE U') = true ∧
+    C.toG (C.rnifsOps.instCommW U') =
+      C.toG (C.rnifsOps.instCommW U1) + (FieldModel.toNat r) • C.toG (C.stdCommW u2) ∧
+    C.toG (C.rnifsOps.instCommE U') =
+      C.toG (C.rnifsOps.instCommE U1) + (FieldModel.toNat r) • C.toG commT ∧
+    C.rnifsOps.instU U' = C.rnifsOps.instU U1 + r ∧
+    C.rnifsOps.instX U' = vecAddScaled (C.rnifsOps.instX U1) (C.stdX u2) r := by
+  have hfW := foldSingle_spec (C := C) (C.rnifsOps.instCommW U1) (C.stdCommW u2) r hpW1 hpW2
+  have hfE := foldSingle_spec (C := C) (C.rnifsOps.instCommE U1) commT r hpE1 hpT
+  have hfold := C.relFold_eq U1 u2 commT r
+  dsimp only at hfold hfW hfE ⊢
+  set j1 := if r == 0 then C.ipaOps.affineToJac (C.rnifsOps.instCommW U1)
+            else C.ipaOps.jacAdd (C.ipaOps.affineToJac (C.rnifsOps.instCommW U1))
+              (C.ipaOps.affineScalarMul (C.stdCommW u2) r)
+  set j2 := if r == 0 then C.ipaOps.affineToJac (C.rnifsOps.instCommE U1)
+            else C.ipaOps.jacAdd (C.ipaOps.affineToJac (C.rnifsOps.instCommE U1))
+              (C.ipaOps.affineScalarMul commT r)
+  set aff := C.ipaOps.batchToAffine #[j1, j2]
+  have hsz : aff.size = 2 := C.batchToAffine_size #[j1, j2]
+  have ha0 : aff.getD 0 C.ipaOps.affineInf = C.ipaOps.jacToAffine j1 := by
+    rw [array_getD_eq_getElem aff 0 _ (by omega)]
+    simpa [aff] using C.batchToAffine_getElem #[j1, j2] 0 (by simp)
+  have ha1 : aff.getD 1 C.ipaOps.affineInf = C.ipaOps.jacToAffine j2 := by
+    rw [array_getD_eq_getElem aff 1 _ (by omega)]
+    simpa [aff] using C.batchToAffine_getElem #[j1, j2] 1 (by simp)
+  rw [hfold, C.relCommW_mk, C.relCommE_mk, C.relU_mk, C.relX_mk, ha0, ha1]
+  exact ⟨C.jacToAffine_onCurve j1 hfW.1, C.jacToAffine_onCurve j2 hfE.1, hfW.2, hfE.2, rfl, rfl⟩
 
 /-- Exact characterization of `isSat` in terms of unpadded `SatAt shape.numAux`. -/
 theorem isSat_iff_satAt (shape : R1CSShape F) (ck : CK) (inst : StdInst) (wit : R1CSWitness F) :
@@ -1113,12 +982,9 @@ theorem isSat_iff_satAt (shape : R1CSShape F) (ck : CK) (inst : StdInst) (wit : 
   rw [C.isSat_iff_constraints]
   constructor
   · rintro ⟨hck, hsat, hcw⟩
-    have hW : wit.W.size = shape.numAux := hsat.2.1
-    refine ⟨hck, le_refl _, hW, ?_, hcw⟩
-    rw [extract_zero_of_size_eq wit.W hW]; exact hsat
+    exact ⟨hck, le_refl _, hsat.2.1, by rwa [extract_zero_of_size_eq wit.W hsat.2.1], hcw⟩
   · rintro ⟨hck, _, hW, hsat, hcw⟩
-    rw [extract_zero_of_size_eq wit.W hW] at hsat
-    exact ⟨hck, hsat, hcw⟩
+    rw [extract_zero_of_size_eq wit.W hW] at hsat; exact ⟨hck, hsat, hcw⟩
 
 /-- Exact characterization of `isSatRelaxed` under `LawfulCommitmentKey ck` in terms of unpadded
 `SatRelaxedAt shape.numAux shape.numCons`. -/
@@ -1126,28 +992,42 @@ theorem isSatRelaxed_iff_satRelaxedAt {ck : CK} (hKey : LawfulCommitmentKey (C :
     (shape : R1CSShape F) (inst : RelInst) (wit : RelaxedR1CSWitness F) :
     C.isSatRelaxed shape ck inst wit = true ↔
       SatRelaxedAt (C := C) shape.numAux shape.numCons shape ck inst wit := by
+  have hcommE : ∀ (hE : wit.E.size = shape.numCons) (hck : shape.minGenerators ≤ (C.ckGens ck).size),
+      (if wit.E.all (· == 0) then C.ipaOps.jacToAffine (C.ipaOps.affineScalarMul (C.ckH ck) wit.rE)
+       else C.commitBlindedAffine ck wit.E wit.rE) = C.commitBlindedAffine ck wit.E wit.rE := by
+    intro hE hck
+    by_cases hall : wit.E.all (· == 0) = true
+    · simp only [hall, ↓reduceIte]
+      exact (commitBlindedAffine_all_zero hKey wit.rE
+        (by unfold R1CSShape.minGenerators at hck; omega) ((array_all_beq_zero_iff wit.E).mp hall)).symm
+    · simp [Bool.eq_false_iff.mpr hall]
   rw [C.isSatRelaxed_iff_raw]
   constructor
   · rintro ⟨hck, hsat, hcw, hce⟩
-    have hW : wit.W.size = shape.numAux := hsat.2.1
-    have hE : wit.E.size = shape.numCons := hsat.2.2.1
-    refine ⟨hck, le_refl _, le_refl _, hW, hE, ?_, hcw, ?_⟩
-    · rw [extract_zero_of_size_eq wit.W hW, extract_zero_of_size_eq wit.E hE]; exact hsat
-    · by_cases hall : wit.E.all (· == 0) = true
-      · simp only [hall, ↓reduceIte] at hce
-        rw [hce, ← commitBlindedAffine_all_zero hKey wit.rE
-          (by unfold R1CSShape.minGenerators at hck; omega) ((array_all_beq_zero_iff wit.E).mp hall)]
-      · simp only [Bool.eq_false_iff.mpr hall, Bool.false_eq_true, ↓reduceIte] at hce
-        exact hce
+    have hW := hsat.2.1; have hE := hsat.2.2.1
+    rw [hcommE hE hck] at hce
+    exact ⟨hck, le_refl _, le_refl _, hW, hE,
+      by rwa [extract_zero_of_size_eq wit.W hW, extract_zero_of_size_eq wit.E hE], hcw, hce⟩
   · rintro ⟨hck, _, _, hW, hE, hsat, hcw, hce⟩
     rw [extract_zero_of_size_eq wit.W hW, extract_zero_of_size_eq wit.E hE] at hsat
-    refine ⟨hck, hsat, hcw, ?_⟩
-    by_cases hall : wit.E.all (· == 0) = true
-    · simp only [hall, ↓reduceIte]
-      rw [hce, commitBlindedAffine_all_zero hKey wit.rE
-        (by rw [hE]; exact le_trans (le_max_right _ _) hck) ((array_all_beq_zero_iff wit.E).mp hall)]
-    · simp only [Bool.eq_false_iff.mpr hall, Bool.false_eq_true, ↓reduceIte]
-      exact hce
+    exact ⟨hck, hsat, hcw, by rw [hcommE hE hck]; exact hce⟩
+
+/-- Unpadded `isSatRelaxed` characterization without `extract 0 _`. -/
+theorem isSatRelaxed_iff_constraints {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
+    (shape : R1CSShape F) (inst : RelInst) (wit : RelaxedR1CSWitness F) :
+    C.isSatRelaxed shape ck inst wit = true ↔
+      shape.minGenerators ≤ (C.ckGens ck).size ∧
+      shape.SatRelaxedConstraints wit.W wit.E (C.rnifsOps.instU inst) (C.rnifsOps.instX inst) ∧
+      C.rnifsOps.instCommW inst = C.commitBlindedAffine ck wit.W wit.rW ∧
+      C.rnifsOps.instCommE inst = C.commitBlindedAffine ck wit.E wit.rE := by
+  rw [isSatRelaxed_iff_satRelaxedAt hKey]; unfold SatRelaxedAt
+  constructor
+  · rintro ⟨hck, _, _, hW, hE, hsat, hcw, hce⟩
+    rw [extract_zero_of_size_eq wit.W hW, extract_zero_of_size_eq wit.E hE] at hsat
+    exact ⟨hck, hsat, hcw, hce⟩
+  · rintro ⟨hck, hsat, hcw, hce⟩
+    exact ⟨hck, le_refl _, le_refl _, hsat.2.1, hsat.2.2.1,
+      by rwa [extract_zero_of_size_eq wit.W hsat.2.1, extract_zero_of_size_eq wit.E hsat.2.2.1], hcw, hce⟩
 
 /-- Length lifting for `SatAt`: any `wLen₁`-opening lifts to `wLen₂ ≥ wLen₁` by trailing zero padding. -/
 theorem SatAt.lift {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
@@ -1157,21 +1037,9 @@ theorem SatAt.lift {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
     SatAt (C := C) wLen₂ shape ck inst
       { W := wit.W ++ Array.replicate (wLen₂ - wLen₁) 0, rW := wit.rW } := by
   obtain ⟨_, haux, hW, hsatC, hcw⟩ := hsat
-  have hsz : (wit.W ++ Array.replicate (wLen₂ - wLen₁) 0).size = wLen₂ := by
-    simp only [Array.size_append, Array.size_replicate, hW]; omega
-  refine ⟨hck, le_trans haux hle, hsz, ?_, ?_⟩
-  · have hext : (wit.W ++ Array.replicate (wLen₂ - wLen₁) 0).extract 0 shape.numAux =
-        wit.W.extract 0 shape.numAux := by
-      apply Array.ext
-      · simp [hW]; omega
-      · intro i h1 h2
-        have hi : i < shape.numAux := by simp only [Array.size_extract, hW] at h2; omega
-        rw [Array.getElem_extract, Array.getElem_extract]
-        simp only [Nat.zero_add]
-        exact Array.getElem_append_left (by omega)
-    rw [hext]; exact hsatC
-  · rw [commitBlindedAffine_append_replicate_zero hKey wit.W (wLen₂ - wLen₁) wit.rW (by omega)]
-    exact hcw
+  refine ⟨hck, le_trans haux hle, by simp [hW]; omega, ?_, ?_⟩
+  · rw [extract_append_replicate_zero_le wit.W shape.numAux _ (by omega)]; exact hsatC
+  · rw [commitBlindedAffine_append_replicate_zero hKey wit.W _ wit.rW (by omega)]; exact hcw
 
 /-- Length lifting for `SatRelaxedAt`: any `(wLen₁, eLen₁)`-opening lifts to `(wLen₂, eLen₂)` by
 trailing zero padding. -/
@@ -1187,27 +1055,12 @@ theorem SatRelaxedAt.lift {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
         rW := wit.rW
         rE := wit.rE } := by
   obtain ⟨_, haux, hcons, hW, hE, hsatC, hcw, hce⟩ := hsat
-  have hWsz : (wit.W ++ Array.replicate (wLen₂ - wLen₁) 0).size = wLen₂ := by
-    simp only [Array.size_append, Array.size_replicate, hW]; omega
-  have hEsz : (wit.E ++ Array.replicate (eLen₂ - eLen₁) 0).size = eLen₂ := by
-    simp only [Array.size_append, Array.size_replicate, hE]; omega
-  have hext : ∀ (v : Array F) (m n pad : Nat), m ≤ v.size →
-      (v ++ Array.replicate pad 0).extract 0 m = v.extract 0 m := by
-    intro v m _ pad hm
-    apply Array.ext
-    · simp; omega
-    · intro i h1 h2
-      have hi : i < m := by simp only [Array.size_extract] at h2; omega
-      rw [Array.getElem_extract, Array.getElem_extract]
-      simp only [Nat.zero_add]
-      exact Array.getElem_append_left (by omega)
-  refine ⟨hck, le_trans haux hwLe, le_trans hcons heLe, hWsz, hEsz, ?_, ?_, ?_⟩
-  · rw [hext wit.W shape.numAux wLen₂ _ (by omega), hext wit.E shape.numCons eLen₂ _ (by omega)]
-    exact hsatC
-  · rw [commitBlindedAffine_append_replicate_zero hKey wit.W (wLen₂ - wLen₁) wit.rW (by omega)]
-    exact hcw
-  · rw [commitBlindedAffine_append_replicate_zero hKey wit.E (eLen₂ - eLen₁) wit.rE (by omega)]
-    exact hce
+  refine ⟨hck, le_trans haux hwLe, le_trans hcons heLe,
+    by simp [hW]; omega, by simp [hE]; omega, ?_, ?_, ?_⟩
+  · rw [extract_append_replicate_zero_le wit.W shape.numAux _ (by omega),
+        extract_append_replicate_zero_le wit.E shape.numCons _ (by omega)]; exact hsatC
+  · rw [commitBlindedAffine_append_replicate_zero hKey wit.W _ wit.rW (by omega)]; exact hcw
+  · rw [commitBlindedAffine_append_replicate_zero hKey wit.E _ wit.rE (by omega)]; exact hce
 
 /-- Default `(defaultInst, default)` satisfies `SatRelaxedAt shape.numAux shape.numCons`. -/
 theorem SatRelaxedAt.default {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
@@ -1215,17 +1068,14 @@ theorem SatRelaxedAt.default {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
     (hck : shape.minGenerators ≤ (C.ckGens ck).size) :
     SatRelaxedAt (C := C) shape.numAux shape.numCons shape ck
       (C.rnifsOps.defaultInst shape.numPub) (RelaxedR1CSWitness.default shape) := by
-  have hckW : shape.numAux ≤ (C.ckGens ck).size := le_trans (le_max_left _ _) hck
-  have hckE : shape.numCons ≤ (C.ckGens ck).size := le_trans (le_max_right _ _) hck
   refine ⟨hck, le_refl _, le_refl _, by simp [RelaxedR1CSWitness.default],
     by simp [RelaxedR1CSWitness.default], ?_, ?_, ?_⟩
   · rw [C.defaultInst_eq, C.relU_mk, C.relX_mk]
-    simp only [RelaxedR1CSWitness.default, extract_zero_of_size_eq _ (Array.size_replicate ..)]
-    exact shape.satRelaxedConstraints_default hwf
+    simpa [RelaxedR1CSWitness.default] using shape.satRelaxedConstraints_default hwf
   · rw [C.defaultInst_eq, C.relCommW_mk]
-    exact (commitBlindedAffine_replicate_zero_zero hKey hckW).symm
+    exact (commitBlindedAffine_replicate_zero_zero hKey (le_trans (le_max_left _ _) hck)).symm
   · rw [C.defaultInst_eq, C.relCommE_mk]
-    exact (commitBlindedAffine_replicate_zero_zero hKey hckE).symm
+    exact (commitBlindedAffine_replicate_zero_zero hKey (le_trans (le_max_right _ _) hck)).symm
 
 /-- Lifting a standard `SatAt shape.numAux` to `SatRelaxedAt shape.numAux shape.numCons` via
 `relFromR1CS` and `RelaxedR1CSWitness.fromR1CS`. -/
@@ -1236,14 +1086,12 @@ theorem SatRelaxedAt.fromR1CS {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
     SatRelaxedAt (C := C) shape.numAux shape.numCons shape ck
       (C.relFromR1CS inst) (RelaxedR1CSWitness.fromR1CS shape wit) := by
   obtain ⟨_, _, hW, hsatC, hcw⟩ := hsat
-  have hckE : shape.numCons ≤ (C.ckGens ck).size := le_trans (le_max_right _ _) hck
   refine ⟨hck, le_refl _, le_refl _, hW, by simp [RelaxedR1CSWitness.fromR1CS], ?_, ?_, ?_⟩
   · rw [C.relFromR1CS_eq, C.relU_mk, C.relX_mk]
-    simp only [RelaxedR1CSWitness.fromR1CS, extract_zero_of_size_eq _ (Array.size_replicate ..)]
-    exact shape.satRelaxedConstraints_fromR1CS hsatC
+    simpa [RelaxedR1CSWitness.fromR1CS] using shape.satRelaxedConstraints_fromR1CS hsatC
   · rw [C.relFromR1CS_eq, C.relCommW_mk]; exact hcw
   · rw [C.relFromR1CS_eq, C.relCommE_mk]
-    exact (commitBlindedAffine_replicate_zero_zero hKey hckE).symm
+    exact (commitBlindedAffine_replicate_zero_zero hKey (le_trans (le_max_right _ _) hck)).symm
 
 /-- Standard NIFS folding preserves commitment openings for any `(wLen, eLen)`. -/
 theorem fold_preserves_commitments {ck : CK} (hKey : LawfulCommitmentKey (C := C) ck)
@@ -1259,48 +1107,22 @@ theorem fold_preserves_commitments {ck : CK} (hKey : LawfulCommitmentKey (C := C
     let W' := RelaxedR1CSWitness.fold W1 w2 T rT r
     C.rnifsOps.instCommW U' = C.commitBlindedAffine ck W'.W W'.rW ∧
     C.rnifsOps.instCommE U' = C.commitBlindedAffine ck W'.E W'.rE := by
-  have honW1 := hW1 ▸ hKey.commitBlindedAffine_isOnCurve W1.W W1.rW hWck
-  have honE1 := hE1 ▸ hKey.commitBlindedAffine_isOnCurve W1.E W1.rE hEck
-  have honW2 := hW2 ▸ hKey.commitBlindedAffine_isOnCurve w2.W w2.rW (hWsz ▸ hWck)
-  have honT := hT ▸ hKey.commitBlindedAffine_isOnCurve T rT (hEsz ▸ hEck)
-  have hfW := foldSingle_spec (C := C) (C.rnifsOps.instCommW U1) (C.stdCommW u2) r honW1 honW2
-  have hfE := foldSingle_spec (C := C) (C.rnifsOps.instCommE U1) commT r honE1 honT
+  have hrf := relFold_spec (C := C) U1 u2 commT r
+    (hW1 ▸ hKey.commitBlindedAffine_isOnCurve W1.W W1.rW hWck)
+    (hE1 ▸ hKey.commitBlindedAffine_isOnCurve W1.E W1.rE hEck)
+    (hW2 ▸ hKey.commitBlindedAffine_isOnCurve w2.W w2.rW (hWsz ▸ hWck))
+    (hT ▸ hKey.commitBlindedAffine_isOnCurve T rT (hEsz ▸ hEck))
   have hW' : (RelaxedR1CSWitness.fold W1 w2 T rT r).W = vecAddScaled W1.W w2.W r ∧
       (RelaxedR1CSWitness.fold W1 w2 T rT r).E = vecAddScaled W1.E T r ∧
       (RelaxedR1CSWitness.fold W1 w2 T rT r).rW = W1.rW + r * w2.rW ∧
       (RelaxedR1CSWitness.fold W1 w2 T rT r).rE = W1.rE + r * rT := by
-    unfold RelaxedR1CSWitness.fold
-    split <;> exact ⟨rfl, rfl, rfl, rfl⟩
-  rcases hW' with ⟨hWW, hWE, hWrW, hWrE⟩
-  have hfold := C.relFold_eq U1 u2 commT r
-  dsimp only at hfold hfW hfE
-  set j1 := if r == 0 then C.ipaOps.affineToJac (C.rnifsOps.instCommW U1)
-            else C.ipaOps.jacAdd (C.ipaOps.affineToJac (C.rnifsOps.instCommW U1))
-              (C.ipaOps.affineScalarMul (C.stdCommW u2) r)
-  set j2 := if r == 0 then C.ipaOps.affineToJac (C.rnifsOps.instCommE U1)
-            else C.ipaOps.jacAdd (C.ipaOps.affineToJac (C.rnifsOps.instCommE U1))
-              (C.ipaOps.affineScalarMul commT r)
-  set aff := C.ipaOps.batchToAffine #[j1, j2]
-  have hsz : aff.size = 2 := C.batchToAffine_size #[j1, j2]
-  have ha0 : aff.getD 0 C.ipaOps.affineInf = C.ipaOps.jacToAffine j1 := by
-    rw [array_getD_eq_getElem aff 0 _ (by omega)]
-    simpa [aff] using C.batchToAffine_getElem #[j1, j2] 0 (by simp)
-  have ha1 : aff.getD 1 C.ipaOps.affineInf = C.ipaOps.jacToAffine j2 := by
-    rw [array_getD_eq_getElem aff 1 _ (by omega)]
-    simpa [aff] using C.batchToAffine_getElem #[j1, j2] 1 (by simp)
-  have hWsz' : (vecAddScaled W1.W w2.W r).size ≤ (C.ckGens ck).size := by
-    rw [vecAddScaled_size, ← hWsz, max_self]; exact hWck
-  have hEsz' : (vecAddScaled W1.E T r).size ≤ (C.ckGens ck).size := by
-    rw [vecAddScaled_size, ← hEsz, max_self]; exact hEck
-  constructor
-  · rw [hfold, C.relCommW_mk, ha0, hWW, hWrW]
-    apply C.toG_injective (C.jacToAffine_onCurve j1 hfW.1)
-      (hKey.commitBlindedAffine_isOnCurve _ _ hWsz')
-    rw [hfW.2, hW1, hW2, commitBlindedAffine_vecAddScaled_toG hKey W1.rW w2.rW r hWsz hWck]
-  · rw [hfold, C.relCommE_mk, ha1, hWE, hWrE]
-    apply C.toG_injective (C.jacToAffine_onCurve j2 hfE.1)
-      (hKey.commitBlindedAffine_isOnCurve _ _ hEsz')
-    rw [hfE.2, hE1, hT, commitBlindedAffine_vecAddScaled_toG hKey W1.rE rT r hEsz hEck]
+    unfold RelaxedR1CSWitness.fold; split <;> exact ⟨rfl, rfl, rfl, rfl⟩
+  dsimp only at hrf ⊢
+  rw [hW'.1, hW'.2.1, hW'.2.2.1, hW'.2.2.2]
+  exact ⟨C.toG_injective hrf.1 (hKey.commitBlindedAffine_isOnCurve _ _ (by simp [← hWsz, hWck]))
+      (by rw [hrf.2.2.1, hW1, hW2, commitBlindedAffine_vecAddScaled_toG hKey W1.rW w2.rW r hWsz hWck]),
+    C.toG_injective hrf.2.1 (hKey.commitBlindedAffine_isOnCurve _ _ (by simp [← hEsz, hEck]))
+      (by rw [hrf.2.2.2.1, hE1, hT, commitBlindedAffine_vecAddScaled_toG hKey W1.rE rT r hEsz hEck])⟩
 
 /-- Generic non-vacuity of `U_slack` at any `wLen > shape.numAux` (`AUD-40`):
 whenever `shape.numAux < wLen` and `max wLen eLen ≤ (ckGens ck).size`, `shape.numCons ≤ eLen`,
@@ -1323,21 +1145,16 @@ theorem SatRelaxedAt.slack_nonvacuous {ck : CK} (hKey : LawfulCommitmentKey (C :
   · have hWext : wPad.extract 0 shape.numAux = Array.replicate shape.numAux (0 : F) := by
       apply Array.ext
       · simp [wPad, Nat.le_of_lt hSlack]
-      · intro i h1 h2
+      · intro i _ h2
         have hi : i < shape.numAux := by simpa using h2
         rw [Array.getElem_extract, Array.getElem_replicate]
         simp only [Nat.zero_add, wPad]
         rw [Array.getElem_set_ne (by simp [hSlack]) (by simp; omega) (by omega),
             Array.getElem_replicate]
     have hEext : ePad.extract 0 shape.numCons = Array.replicate shape.numCons (0 : F) := by
-      apply Array.ext
-      · simp [ePad, hCons]
-      · intro i h1 h2
-        rw [Array.getElem_extract, Array.getElem_replicate]; simp
-    have hX : (#[(0 : F), 0] : Array F) = Array.replicate shape.numPub (0 : F) := by
-      rw [hPub]; rfl
-    rw [C.relU_mk, C.relX_mk, hWext, hEext, hX]
-    exact shape.satRelaxedConstraints_default hwf
+      apply Array.ext <;> simp [ePad, hCons]
+    have hX : (#[(0 : F), 0] : Array F) = Array.replicate shape.numPub (0 : F) := by rw [hPub]; rfl
+    rw [C.relU_mk, C.relX_mk, hWext, hEext, hX]; exact shape.satRelaxedConstraints_default hwf
   · rw [C.relCommW_mk]
     have hckW : wPad.size ≤ (C.ckGens ck).size := by simp [wPad]; omega
     apply C.toG_injective (hKey.gens_onCurve shape.numAux (by omega))
@@ -1347,8 +1164,7 @@ theorem SatRelaxedAt.slack_nonvacuous {ck : CK} (hKey : LawfulCommitmentKey (C :
       (fun i => C.toG ((C.ckGens ck).getD i C.ipaOps.affineInf)) wLen shape.numAux hSlack
     dsimp only at hsum
     rw [hsum, array_getD_eq_getElem (C.ckGens ck) shape.numAux C.ipaOps.affineInf (by omega)]
-  · rw [C.relCommE_mk]
-    exact (commitBlindedAffine_replicate_zero_zero hKey (by omega)).symm
+  · rw [C.relCommE_mk]; exact (commitBlindedAffine_replicate_zero_zero hKey (by omega)).symm
 
 /-- **Generic `(wLen, eLen)`-parameterized fixed-witness 3-challenge extraction for standard NIFS**:
 given `LawfulCommitmentKey ck`, 3 distinct challenges `r1, r2, r3`, and satisfying `(wLen, eLen)`
@@ -1389,37 +1205,9 @@ theorem extract_std_of_three_challenges_folded {ck : CK} (hKey : LawfulCommitmen
       (W1.fold W2 T rT r).W = vecAddScaled W1.W W2.W r ∧
       (W1.fold W2 T rT r).E = vecAddScaled W1.E T r ∧
       (W1.fold W2 T rT r).rW = W1.rW + r * W2.rW ∧
-      (W1.fold W2 T rT r).rE = W1.rE + r * rT := by
-    intro r; unfold RelaxedR1CSWitness.fold; split <;> exact ⟨rfl, rfl, rfl, rfl⟩
-  have hfoldG : ∀ r : F,
-      C.toG (C.rnifsOps.instCommW (C.relFold U1 u2 commT r)) =
-        C.toG (C.rnifsOps.instCommW U1) + (FieldModel.toNat r) • C.toG (C.stdCommW u2) ∧
-      C.toG (C.rnifsOps.instCommE (C.relFold U1 u2 commT r)) =
-        C.toG (C.rnifsOps.instCommE U1) + (FieldModel.toNat r) • C.toG commT ∧
-      C.rnifsOps.instU (C.relFold U1 u2 commT r) = C.rnifsOps.instU U1 + r ∧
-      C.rnifsOps.instX (C.relFold U1 u2 commT r) = vecAddScaled (C.rnifsOps.instX U1) (C.stdX u2) r := by
-    intro r
-    have hfW := foldSingle_spec (C := C) (C.rnifsOps.instCommW U1) (C.stdCommW u2) r hpW1 hpW2
-    have hfE := foldSingle_spec (C := C) (C.rnifsOps.instCommE U1) commT r hpE1 hpT
-    have hfold := C.relFold_eq U1 u2 commT r
-    dsimp only at hfold hfW hfE
-    set j1 := if r == 0 then C.ipaOps.affineToJac (C.rnifsOps.instCommW U1)
-              else C.ipaOps.jacAdd (C.ipaOps.affineToJac (C.rnifsOps.instCommW U1))
-                (C.ipaOps.affineScalarMul (C.stdCommW u2) r)
-    set j2 := if r == 0 then C.ipaOps.affineToJac (C.rnifsOps.instCommE U1)
-              else C.ipaOps.jacAdd (C.ipaOps.affineToJac (C.rnifsOps.instCommE U1))
-                (C.ipaOps.affineScalarMul commT r)
-    set aff := C.ipaOps.batchToAffine #[j1, j2]
-    have hsz : aff.size = 2 := C.batchToAffine_size #[j1, j2]
-    have ha0 : aff.getD 0 C.ipaOps.affineInf = C.ipaOps.jacToAffine j1 := by
-      rw [array_getD_eq_getElem aff 0 _ (by omega)]
-      simpa [aff] using C.batchToAffine_getElem #[j1, j2] 0 (by simp)
-    have ha1 : aff.getD 1 C.ipaOps.affineInf = C.ipaOps.jacToAffine j2 := by
-      rw [array_getD_eq_getElem aff 1 _ (by omega)]
-      simpa [aff] using C.batchToAffine_getElem #[j1, j2] 1 (by simp)
-    rw [hfold, C.relCommW_mk, C.relCommE_mk, C.relU_mk, C.relX_mk, ha0, ha1]
-    exact ⟨hfW.2, hfE.2, rfl, rfl⟩
-  -- Algebraic 3-challenge extraction on the prefixes (using E2 = 0^numCons, u2 = 1)
+      (W1.fold W2 T rT r).rE = W1.rE + r * rT := fun r => by
+    unfold RelaxedR1CSWitness.fold; split <;> exact ⟨rfl, rfl, rfl, rfl⟩
+  have hrf := fun r => relFold_spec (C := C) U1 u2 commT r hpW1 hpE1 hpW2 hpT
   have hprep : ∀ r : F,
       shape.SatRelaxedConstraints
         ((W1.fold W2 T rT r).W.extract 0 shape.numAux)
@@ -1431,64 +1219,52 @@ theorem extract_std_of_three_challenges_folded {ck : CK} (hKey : LawfulCommitmen
         (vecAddScaled (vecAddScaled (W1.E.extract 0 shape.numCons) (T.extract 0 shape.numCons) r)
           (Array.replicate shape.numCons 0) (r * r))
         (C.rnifsOps.instU U1 + r * 1)
-        (vecAddScaled (C.rnifsOps.instX U1) (C.stdX u2) r) := by
-    intro r hs
-    rw [(hWfold r).1, (hWfold r).2.1, (hfoldG r).2.2.1, (hfoldG r).2.2.2,
+        (vecAddScaled (C.rnifsOps.instX U1) (C.stdX u2) r) := fun r hs => by
+    rw [(hWfold r).1, (hWfold r).2.1, (hrf r).2.2.2.2.1, (hrf r).2.2.2.2.2,
         vecAddScaled_extract_zero W1.W W2.W r (by omega) (by omega),
         vecAddScaled_extract_zero W1.E T r (by omega) (by omega)] at hs
     have hE0 : vecAddScaled (vecAddScaled (W1.E.extract 0 shape.numCons) (T.extract 0 shape.numCons) r)
         (Array.replicate shape.numCons 0) (r * r) =
         vecAddScaled (W1.E.extract 0 shape.numCons) (T.extract 0 shape.numCons) r := by
       apply Array.ext
-      · simp [vecAddScaled_size, hE1, hT, hcons]
-      · intro i h1 h2
-        rw [vecAddScaled_getElem]
-        have hi : i < shape.numCons := by
-          simp only [vecAddScaled_size, Array.size_extract, hE1, hT] at h2; omega
-        rw [array_getD_eq_getElem _ i 0 h2,
+      · simp [hE1, hT, hcons]
+      · intro i _ h2; have hi : i < shape.numCons := by simp [hE1, hT] at h2; omega
+        rw [vecAddScaled_getElem, array_getD_eq_getElem _ i 0 h2,
             array_getD_eq_getElem (Array.replicate shape.numCons 0) i 0 (by simp; exact hi),
             Array.getElem_replicate, mul_zero, add_zero]
-    rw [hE0, mul_one]; exact hs
+    rwa [hE0, mul_one]
   obtain ⟨hSat1, hSat2Rel, hTeq⟩ := satRelaxedConstraints_extract_three_challenges shape
-    h12 h13 h23
-    (by simp [hW1, haux]) (by simp [hW2, haux])
+    h12 h13 h23 (by simp [hW1, haux]) (by simp [hW2, haux])
     (by simp [hE1, hcons]) (by simp) (by simp [hT, hcons])
     hX1 hX2 (hprep r1 hsat1) (hprep r2 hsat2) (hprep r3 hsat3)
-  have hSat2 : shape.SatConstraints (W2.W.extract 0 shape.numAux) (C.stdX u2) := by
-    obtain ⟨hwf, hW2', _, hX2', hrows⟩ := hSat2Rel
-    refine ⟨hwf, hW2', hX2', fun i hi => ?_⟩
-    have hr := hrows i hi
-    unfold R1CSShape.RowSatRelaxed at hr
-    rw [array_getD_eq_getElem _ i 0 (by simp; exact hi), Array.getElem_replicate, one_mul, add_zero] at hr
-    exact hr
-  -- Commitment extraction via 2-challenge cancellation
+  have hSat2 : shape.SatConstraints (W2.W.extract 0 shape.numAux) (C.stdX u2) :=
+    ⟨hSat2Rel.1, hSat2Rel.2.1, hSat2Rel.2.2.2.1, fun i hi => by
+      simpa [R1CSShape.RowSatRelaxed, R1CSShape.RowSat, R1CSShape.assemble, hi] using
+        hSat2Rel.2.2.2.2 i hi⟩
   have hWck : wLen ≤ (C.ckGens ck).size := le_trans (le_max_left _ _) hck
   have hEck : eLen ≤ (C.ckGens ck).size := le_trans (le_max_right _ _) hck
+  have hW_eq : ∀ r, C.rnifsOps.instCommW (C.relFold U1 u2 commT r) =
+      C.commitBlindedAffine ck (W1.fold W2 T rT r).W (W1.fold W2 T rT r).rW →
+      C.toG (C.rnifsOps.instCommW U1) + (FieldModel.toNat r) • C.toG (C.stdCommW u2) =
+      C.toG (C.commitBlindedAffine ck W1.W W1.rW) + (FieldModel.toNat r) • C.toG (C.commitBlindedAffine ck W2.W W2.rW) := fun r h => by
+    rw [← (hrf r).2.2.1, h, (hWfold r).1, (hWfold r).2.2.1]
+    exact commitBlindedAffine_vecAddScaled_toG hKey W1.rW W2.rW r (by omega) (by omega)
+  have hE_eq : ∀ r, C.rnifsOps.instCommE (C.relFold U1 u2 commT r) =
+      C.commitBlindedAffine ck (W1.fold W2 T rT r).E (W1.fold W2 T rT r).rE →
+      C.toG (C.rnifsOps.instCommE U1) + (FieldModel.toNat r) • C.toG commT =
+      C.toG (C.commitBlindedAffine ck W1.E W1.rE) + (FieldModel.toNat r) • C.toG (C.commitBlindedAffine ck T rT) := fun r h => by
+    rw [← (hrf r).2.2.2.1, h, (hWfold r).2.1, (hWfold r).2.2.2]
+    exact commitBlindedAffine_vecAddScaled_toG hKey W1.rE rT r (by omega) (by omega)
   have ⟨hmW1, hmW2⟩ := pedersen_extract_two_challenges (F := F) hKey.order_dvd h12
-    (show C.toG (C.rnifsOps.instCommW U1) + (FieldModel.toNat r1) • C.toG (C.stdCommW u2) =
-        C.toG (C.commitBlindedAffine ck W1.W W1.rW) + (FieldModel.toNat r1) • C.toG (C.commitBlindedAffine ck W2.W W2.rW) by
-      rw [← (hfoldG r1).1, hcw1, (hWfold r1).1, (hWfold r1).2.2.1]
-      exact commitBlindedAffine_vecAddScaled_toG hKey W1.rW W2.rW r1 (by omega) (by omega))
-    (show C.toG (C.rnifsOps.instCommW U1) + (FieldModel.toNat r2) • C.toG (C.stdCommW u2) =
-        C.toG (C.commitBlindedAffine ck W1.W W1.rW) + (FieldModel.toNat r2) • C.toG (C.commitBlindedAffine ck W2.W W2.rW) by
-      rw [← (hfoldG r2).1, hcw2, (hWfold r2).1, (hWfold r2).2.2.1]
-      exact commitBlindedAffine_vecAddScaled_toG hKey W1.rW W2.rW r2 (by omega) (by omega))
+    (hW_eq r1 hcw1) (hW_eq r2 hcw2)
   have ⟨hmE1, hmT⟩ := pedersen_extract_two_challenges (F := F) hKey.order_dvd h12
-    (show C.toG (C.rnifsOps.instCommE U1) + (FieldModel.toNat r1) • C.toG commT =
-        C.toG (C.commitBlindedAffine ck W1.E W1.rE) + (FieldModel.toNat r1) • C.toG (C.commitBlindedAffine ck T rT) by
-      rw [← (hfoldG r1).2.1, hce1, (hWfold r1).2.1, (hWfold r1).2.2.2]
-      exact commitBlindedAffine_vecAddScaled_toG hKey W1.rE rT r1 (by omega) (by omega))
-    (show C.toG (C.rnifsOps.instCommE U1) + (FieldModel.toNat r2) • C.toG commT =
-        C.toG (C.commitBlindedAffine ck W1.E W1.rE) + (FieldModel.toNat r2) • C.toG (C.commitBlindedAffine ck T rT) by
-      rw [← (hfoldG r2).2.1, hce2, (hWfold r2).2.1, (hWfold r2).2.2.2]
-      exact commitBlindedAffine_vecAddScaled_toG hKey W1.rE rT r2 (by omega) (by omega))
-  have hcW1 := C.toG_injective hpW1 (hKey.commitBlindedAffine_isOnCurve W1.W W1.rW (by omega)) hmW1
-  have hcW2 := C.toG_injective hpW2 (hKey.commitBlindedAffine_isOnCurve W2.W W2.rW (by omega)) hmW2
-  have hcE1 := C.toG_injective hpE1 (hKey.commitBlindedAffine_isOnCurve W1.E W1.rE (by omega)) hmE1
-  have hcT := C.toG_injective hpT (hKey.commitBlindedAffine_isOnCurve T rT (by omega)) hmT
-  exact ⟨⟨hck, haux, hcons, hW1, hE1, hSat1, hcW1, hcE1⟩,
-         ⟨hWck, haux, hW2, hSat2, hcW2⟩,
-         hTeq, hcT⟩
+    (hE_eq r1 hce1) (hE_eq r2 hce2)
+  exact ⟨⟨hck, haux, hcons, hW1, hE1, hSat1,
+      C.toG_injective hpW1 (hKey.commitBlindedAffine_isOnCurve W1.W W1.rW (by omega)) hmW1,
+      C.toG_injective hpE1 (hKey.commitBlindedAffine_isOnCurve W1.E W1.rE (by omega)) hmE1⟩,
+    ⟨hWck, haux, hW2, hSat2,
+      C.toG_injective hpW2 (hKey.commitBlindedAffine_isOnCurve W2.W W2.rW (by omega)) hmW2⟩,
+    hTeq, C.toG_injective hpT (hKey.commitBlindedAffine_isOnCurve T rT (by omega)) hmT⟩
 
 end Generic
 

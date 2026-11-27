@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-170] Compress Curve/MSM and Nova proofs (-11,824 LOC) (2026-11-27)
+
+Proofs only (`proofs/LurkProofs/Curve/{Model,Pasta,MSM}.lean` and `proofs/LurkProofs/Nova/{CommitmentModel,RelaxedR1CS,NIFS,RelaxedNIFS,IPA,IVC,CompressedSNARK,MLE,Sumcheck}.lean`; zero changes to `Lurk/` or `Tests/`).
+
+- **Preserved specifications, encapsulation & public API**:
+  Verify no Curve/MSM/Pedersen or Nova/IPA/Spartan/IVC/`CompressedSNARK` specification predicates, `LawfulCommitmentCurve`/`LawfulCommitmentKey` fields, plain `public section` encapsulation (`IVC.lean`, `RelaxedNIFS.lean`), or externally referenced theorem statements changed across the 12 modified modules (`30,307 → 18,483` LOC, `-11,824L` / `-39.0%`).
+- **Curve & MSM unification (`proofs/LurkProofs/Curve/{Model,Pasta,MSM}.lean`, `9,458 → 5,221` LOC)**:
+  Spot-check reduction of `jacAddMixed`/`xyzzAddMixed` to full addition, transparent named loop helpers (`limbs4ScalarMulLoop`, `batchToAffineLoop`, `packParLoop`, `bucketReduceLoop`, `combineWindowsLoop`, `seqWindowLoop`, `parWindowLoop`, `splitSubWindowLoop`, `parOrSplitWindowsLoop`, `msmWindowLoop`), and unified `FlatMSMModel` proofs (only unreferenced per-curve inner Pippenger sub-step wrapper duplicates were removed, kept generically on `FlatMSMModel`).
+- **Nova unification (`proofs/LurkProofs/Nova/{CommitmentModel,RelaxedR1CS,NIFS,RelaxedNIFS,IPA,IVC,CompressedSNARK,MLE,Sumcheck}.lean`, `20,849 → 13,262` LOC)**:
+  Spot-check new generic proof helpers (`CommitmentModel.{relFold_spec,isSatRelaxed_iff_constraints}`, `RelaxedR1CS` `PastaCycleUnified` & 4-limb kernel unification, `NIFS` generic cycle folding, `IVC` `GenericNIFSExtractor`/`unwind_to_soundness`, `IPA` direct `Nova.MLE` import & transparent `ConcreteIPA` `abbrev`s, `RelaxedNIFS` transparent spec `abbrev`s & Vandermonde helpers, `CompressedSNARK` `Std.WP.Triple` & `ProveCompleteProp` helpers, and `MLE`/`Sumcheck` unified accumulator & `verifyAux_eq_ok_iff` proofs). Zero trusted-boundary changes; `#print axioms` strictly `[propext, Classical.choice, Quot.sound]`.
+
 ## [RG-169] Compress gadget verification proofs by 50% (17,812 → 8,920 LOC) (2026-11-27)
 
 Proofs only (`proofs/LurkProofs/Gadgets/*.lean`; zero changes to `Lurk/`, `Tests/`, or public specs).
