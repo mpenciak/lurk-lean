@@ -12,6 +12,8 @@ Read `PROJECT.md` and the design notes in `docs/` in full:
    - `docs/open-questions.md`: proposals (`P`), unreviewed implementation choices (`I`), and open
      questions (`Q`).
    - `docs/poc-results.md`: proof-of-concept results, lessons learned, and remaining gaps.
+   - `docs/proof-modernization-design.md`: authoritative proof-automation architecture (`D85`–`D88`,
+     `Std.WP`/`vcgen`, `@[grind]`, `SymM`, proof-side curve/Nova/VM models).
    - `docs/prior-art.md`: surveyed external projects (read when relevant).
    - `docs/review-guide.md`: per-commit human review guides (`RG` entries; check the latest tag
      before committing).
@@ -44,6 +46,101 @@ is in the code but Matej has not confirmed it. An **Open** entry has no answer y
   API, expanding it only when a downstream module genuinely needs another lemma.
 
 The runtime package must not import Mathlib or depend on any package. Proofs go in `proofs/`.
+
+## Proof authoring guidelines (Modern Lean `v4.36.0` infrastructure)
+
+All new and refactored proofs in `proofs/LurkProofs/` must follow `docs/proof-modernization-design.md`
+and `D85`–`D88`:
+
+### 1. Proof quality bar (short, declarative, subtractive)
+
+- Optimize for **short, readable, refactor-resilient** proofs that reason at specification boundaries
+  rather than stepping through low-level wire offsets or tactic scripts.
+- **Subtractive refactoring**: when migrating or refactoring a proof, **replace and delete** old proof
+  bodies (deriving any legacy public theorem names as 1-line projections). Never stack a new
+  abstraction on top of an old proof; treat growing proof LOC during a refactor as a red flag.
+- **Trusted boundary & resource hygiene (`D41`, `D86`)**: zero `sorry`, `admit`, `native_decide`,
+  **`bv_decide`** (introduces `Lean.ofReduceBool`, violating `D41`), custom `axiom`,
+  `set_option maxHeartbeats`, or `set_option maxRecDepth` overrides. `#print axioms` on every public
+  theorem must contain **only** `[propext, Classical.choice, Quot.sound]`.
+
+### 2. Circuit verification (`CircuitWP`, `Shape`, `Tactics/Sym`, `D85`)
+
+- **Single-pass `RelocVerified`**: prove `Spec.RelocVerified` / `AssertSpec.RelocVerified` in one
+  pass via `cwp_to_relocVerified` / `cwp_to_assert_relocVerified` + `vcgen` / `circuit_verify` +
+  `grind` (`CircuitWP.lean`, `Tactics/Sym.lean`), deriving `.verified` / `.sound` / `.complete` /
+  `.causal` as 1-line projections. Use `cwp_to_verified` only for non-relocatable circuits that
+  reference `pubInput`.
+- **Five mandatory `Std.WP` + `vcgen` rules**:
+  1. Set `set_option experimental.vcgen true` in every file calling `vcgen`.
+  2. `open scoped Std.WP`, and always qualify **`Std.WP.Triple`** and **`Std.WP.EStackEnd`** inside
+     `namespace Lurk` (to avoid colliding with the 3-wire `Lurk.Triple` shape).
+  3. Keep mode types (`CMode`, `VMMode`) as top-level `inductive`s (never local `let` bindings).
+  4. **Never pass `Std.WP.WP.wp` to unrestricted `simp`** (`WP.trans_apply_eq` loops); unfold at
+     entry boundaries via `dsimp only [Std.WP.WP.wp, cwp]` or targeted `rw [wp_circuit_eq]`.
+  5. Keep `∧` and `∀ out m, n ≤ m → ...` at the **outer lattice head** of `@[spec]` preconditions
+     (outside `match mode with`) so `vcgen` steps through deep `do`-blocks in $O(N)$ without
+     wire-offset arithmetic.
+- **Avoid mode-splitting anti-patterns**: **never** write repetitive `cases mode` /
+  `| .sound | .complete | .causal` 4-way splits at every bind after `vcgen`. Factor mode-uniform
+  `@[spec]` / helper lemmas and let `grind` (or `circuit_verify`) close VCs uniformly across modes.
+- **Shapes & generic gadgets**: implement `LawfulShape` / `ShapeOps` (`Shape.lean`) and
+  `LawfulPubShape` (following `lawfulPubShape_of_iso` in `PublicInput.lean`), and use generic
+  `assertShapeEq`, `condAssertShapeEq`, and `selectShape` instead of per-record offset or mux proofs.
+- **`SymM` DAG tactics (`Tactics/Sym.lean`)**: use `lurk_sym_simp`, `sym_lift_lets`, and
+  `circuit_verify` for shared `let`-DAGs and straight-line coordinate arithmetic instead of
+  `maxRecDepth`, `maxHeartbeats`, or `zeta := false`.
+
+### 3. `@[grind]` & kernel-only `bv_normalize` (`D86`)
+
+- **Prefer `grind`** over long `simp` / `rw` / `omega` / `ring` chains; when a domain lemma is
+  missing, register a clean `@[grind]` rule at the defining module boundary rather than repeating
+  tactic blocks.
+- **Active `@[grind]` rule sets & solvers**:
+  - **Fields & bounds (`Field.lean`)**: `FieldModel.instCharP` activates `Grind.Field` Gröbner-basis
+    solving; `@[grind hom_pred] FieldModel.toNat_lt`, `toNat_{zero,one,natCast_of_lt}`, and
+    `natCast_injective_of_lt` feed `cutsat`.
+  - **Wires, booleans & transcripts**: `Lin.eval_*` / `Lin.wfBelow_*` / `Lin.noPub_*` (`Witness.lean`,
+    `Compiler.lean`), `IsBool` / `bool_constraint_iff` / `isBool_mul_zero_of_sum_*`
+    (`Gadgets/Basic.lean`, `Tactics.lean`), and `IOPattern.step{Absorb,AbsorbN}_mkAbsorb` /
+    `stepSqueezeN_mkSqueeze` (`Gadgets/Transcript.lean`).
+  - **Curve group homs (`Gadgets/CurveGroup.lean`)**:
+    `toWeierstrassPoint_{inf,neg,add,double,scalarMulBits}` and `toWeierstrassPoint_injective`
+    connect curve equations to `AddCommGroup`.
+  - **Arrays & VM collisions**: `Lurk.Nova.ArrayLemmas` (`padPow2Zero_*`, `extract_padPow2Zero*`,
+    `R1CSShape` padding bounds); `VM/Collision.lean` (`QuerySub`, `Ptr.ext`, `mkPair_inj_or_col`,
+    `poseidonCommHash_inj_or_col`); `Lang/BigStep.lean` (`OracleExtends.{refl,trans}`,
+    `CEK.step?_mono`, `BigStep.mono`).
+- **`UInt64` & bitvectors**: use **kernel-only `bv_normalize`** together with
+  `Init.Grind.Homo.UInt64` (`@[grind hom]`) — **never `bv_decide`**.
+- **Large-modulus hygiene (`PastaField.lean`)**: keep `ZMod n` bridge lemmas parameterized by an
+  opaque `n : ℕ` so `ring` / `simp` / `grind` never unfold 255-bit moduli (`Pasta.p`, `Pasta.q`) in
+  `whnf`.
+
+### 4. Proof-side curve, protocol & imperative models (`D87`, `D88`)
+
+- **Proof-only unification (`D4`, `D87`)**: keep all curve/field/protocol unification models
+  (`MontLimbs4Model` in `PastaField.lean`, `TonelliSqrtModel` in `Field/Sqrt.lean`,
+  `FlatCurveModel` / `FlatXYZZModel` in `Curve/Model.lean`, `FlatMSMModel` in `Curve/MSM.lean`,
+  and `(wLen, eLen)`-parameterized `LawfulCommitmentCurve` / `SatRelaxedAt` in
+  `Nova/CommitmentModel.lean`) strictly in `proofs/LurkProofs/`. Never introduce polymorphic
+  typeclasses into concrete hot loops in `Lurk/`.
+- **`Except` provers/verifiers & transcripts**: verify `Except String` protocols with `Std.WP`
+  `vcgen` (`except_eq_ok_of_triple_bot` with `eposts := ⊥` for completeness; `except_of_triple_top`
+  with `eposts := ⊤` + named `Prop` spec `structure`s instead of positional `∧`-chains for
+  soundness) and share pure `initTranscript` helpers across provers, verifiers, and theorem
+  statements (`Lurk/Nova/{IPA,RelaxedNIFS,Spartan,CompressedSNARK}.lean`).
+- **`Id.run do` loops & parallelism**: prove imperative loops using `Std.Do` / `Std.WP` range
+  invariants (zero `__do_jp` references or copied loop bodies) and `Lurk.Util.Parallel` /
+  `LurkProofs.Util.Parallel` (`parallelChunks_eq_seq`, `parallelChunkAll_eq_seq`,
+  `parallelMap_eq_ofFn`).
+- **Lurk VM & semantics**: verify pointer-machine execution via `VM/PointerStep.lean` (`PointerWP`
+  `Except`/`Option` WP → `ExactHonestStep`), verify VM subcircuits through query-logged `VMMode` /
+  semantic `PoseidonPort` coprocessor `@[scoped spec]`s in `VM/StepOps.lean` (never gate-scrape
+  `Array (Op ...)` downstream), use `Lang/BigStep.lean`'s omni-WP and canonical
+  `cek_steps_terminal_has_val`, and derive claim corollaries from the 4 master theorems over
+  `ClaimTarget` / `ValidNovaGenerators` / `ValidNovaCompressionGenerators`
+  (`VM/{NovaComposition,CompressedComposition}.lean`).
 
 ## Git commits
 

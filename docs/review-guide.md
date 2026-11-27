@@ -29,6 +29,13 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-168] Document modernized Lean v4.36.0 proof authoring guidelines in AGENTS.md (2026-11-27)
+
+Documentation only (zero changes to `Lurk/`, `Tests/`, or `proofs/`).
+
+- **Agent proof-authoring guidelines (`AGENTS.md`, "Before you start" & "Proof authoring guidelines (Modern Lean `v4.36.0` infrastructure)")**:
+  Verify the new section accurately codifies `D41` and `D85`–`D88`: subtractive proof-refactoring quality bar, zero `sorry`/`admit`/`native_decide`/`bv_decide`/custom `axiom`/`maxHeartbeats`/`maxRecDepth` policy, single-pass `CircuitWP` (`RelocVerified`), the 5 mandatory `Std.WP`/`vcgen` rules and anti-mode-splitting guidance, active `@[grind]` rule sets & kernel-only `bv_normalize`, opaque-`n` `ZMod n` hygiene, and proof-only curve/Nova/VM unification boundaries.
+
 ## [RG-167] Complete Milestone G3: unify end-to-end claims, retire Causality/* & RelocMode, close G docs (2026-11-27)
 
 Proofs and documentation only (zero changes to `Lurk/` or `Tests/`).
