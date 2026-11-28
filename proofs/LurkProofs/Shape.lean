@@ -383,9 +383,8 @@ end CoreInstances
 
 section GadgetInstances
 
-/-- Low-priority defeq `AllWires` instance for `IVCStateHashInput` (matches `Causality.NovaAugmented`
-definitionally so both modules coexist cleanly until `Causality/` is retired in Wave 2a). -/
-instance (priority := low) instAllWiresIVCStateHashInputShape {stateArity ioArity k : Nat} :
+/-- `AllWires` instance for `IVCStateHashInput`. -/
+instance instAllWiresIVCStateHashInputShape {stateArity ioArity k : Nat} :
     AllWires (IVCStateHashInput stateArity ioArity k) where
   all P inp :=
     P inp.ppDigest ∧
@@ -395,9 +394,8 @@ instance (priority := low) instAllWiresIVCStateHashInputShape {stateArity ioArit
     AllWires.all P inp.U ∧
     P inp.r
 
-/-- Low-priority defeq `AllWires` instance for `IVCHashOut` (matches `Causality.NovaAugmented`
-definitionally). -/
-instance (priority := low) instAllWiresIVCHashOutShape {k : Nat} : AllWires (IVCHashOut k) where
+/-- `AllWires` instance for `IVCHashOut`. -/
+instance instAllWiresIVCHashOutShape {k : Nat} : AllWires (IVCHashOut k) where
   all P out := P out.hNative ∧ AllWires.all P out.hLimbs
 
 private theorem vector_map_congr {k : Nat} {α β : Type} {f g : α → β} {v : Vector α k}

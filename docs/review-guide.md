@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-175] Remove obsolete pre-modernization circuit tactics and hygiene overrides (2026-11-27)
+
+Proofs only (`proofs/LurkProofs/{Shape,Tactics,Tactics/Sym}.lean`, deleted `proofs/LurkProofs/Tactics/{Causality,Loops}.lean`; `-1,734` LOC net; zero changes to `Lurk/` or `Tests/`).
+
+- **Deleted obsolete pre-modernization tactic modules (`proofs/LurkProofs/Tactics/{Causality,Loops}.lean`)**:
+  Verify both deleted files (`590` and `242` LOC) had zero remaining active callers after Milestone `G` migrated all circuit proofs to single-pass 4-mode `Std.WP`/`vcgen`/`circuit_verify`.
+- **Cleaned `proofs/LurkProofs/Tactics.lean` & removed all `set_option hygiene false` overrides**:
+  Verify deletion of all 10 retired 3-pass tactics (`circuit_sound[!]`, `circuit_complete[!]`, `circuit_implements[!]`, `circuit_grind`, `circuit_split`, `circuit_use`, `circuit_step`), dead `TacticMeta`/`Composition` helpers, and all 7 repo-wide `set_option hygiene false` overrides, while preserving `@[lurk_circuit]`, hygiene-clean `circuit_simp`, core `Bind`/`SeqRight`/`scope` `SimpLemmas`, active `@[grind]` field/R1CS helpers, and `Tactics/Sym.lean` re-exports.
+- **Minor cleanup (`proofs/LurkProofs/{Shape,Tactics/Sym}.lean`)**:
+  Verify removal of dead `Tactics.{Loops,Causality}` imports in `Tactics/Sym.lean` and stale `Causality.NovaAugmented`/`Wave 2a` docstrings and obsolete `(priority := low)` annotations on `instAllWiresIVCStateHashInputShape` and `instAllWiresIVCHashOutShape` in `Shape.lean`.
+
 ## [RG-174] Replace HashToCurveMeta zeta workaround with direct forIn early-return lemma (2026-11-27)
 
 Proofs only (`proofs/LurkProofs/Nova/RelaxedR1CS.lean`; zero changes to `Lurk/` or `Tests/`).

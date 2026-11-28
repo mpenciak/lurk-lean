@@ -2,8 +2,6 @@ module
 
 public meta import Lean
 public import LurkProofs.CircuitWP
-public import LurkProofs.Tactics.Loops
-public import LurkProofs.Tactics.Causality
 
 /-!
 # `SymM` Proof Automation (`lurk_sym_simp`, `sym_lift_lets`, `circuit_verify`) (§5.1, D85/D87)
