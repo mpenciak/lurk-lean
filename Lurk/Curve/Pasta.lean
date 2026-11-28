@@ -227,43 +227,70 @@ def addMixed (p : Jacobian) (q : Affine) : Jacobian :=
           let z3 := (pz + h).sqr - z1z1 - hh
           mkFp x3 y3 z3
 
-set_option maxRecDepth 20000 in
+/-- Non-degenerate tail of `Jacobian.add` (`add-2007-bl`, `h ≠ 0`), split out as `@[noinline]` so
+LCNF inlining stays well within default `maxRecDepth` while keeping all intermediate `Limbs4`
+unboxed in registers and destructuring `p` (with `q` borrowed) for in-place `ResetReuse`. -/
+@[noinline] def addFinish (p : Jacobian) (q : @& Jacobian)
+    (u1_0 u1_1 u1_2 u1_3 s1_0 s1_1 s1_2 s1_3
+     h0 h1 h2 h3 r0 r1 r2 r3
+     z1z1_0 z1z1_1 z1z1_2 z1z1_3 z2z2_0 z2z2_1 z2z2_2 z2z2_3 : UInt64)
+    (hu1 : (Limbs4.mk u1_0 u1_1 u1_2 u1_3).toNat < Pasta.p)
+    (hs1 : (Limbs4.mk s1_0 s1_1 s1_2 s1_3).toNat < Pasta.p)
+    (hh : (Limbs4.mk h0 h1 h2 h3).toNat < Pasta.p)
+    (hr : (Limbs4.mk r0 r1 r2 r3).toNat < Pasta.p)
+    (hz1z1 : (Limbs4.mk z1z1_0 z1z1_1 z1z1_2 z1z1_3).toNat < Pasta.p)
+    (hz2z2 : (Limbs4.mk z2z2_0 z2z2_1 z2z2_2 z2z2_3).toNat < Pasta.p) : Jacobian :=
+  let qz := q.z
+  match p with
+  | ⟨_, _, _, _, _, _, _, _, z0, z1, z2, z3, _, _, hz⟩ =>
+    let pz : PallasFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
+    let u1 : PallasFp := ⟨⟨u1_0, u1_1, u1_2, u1_3⟩, hu1⟩
+    let s1 : PallasFp := ⟨⟨s1_0, s1_1, s1_2, s1_3⟩, hs1⟩
+    let h : PallasFp := ⟨⟨h0, h1, h2, h3⟩, hh⟩
+    let r : PallasFp := ⟨⟨r0, r1, r2, r3⟩, hr⟩
+    let z1z1 : PallasFp := ⟨⟨z1z1_0, z1z1_1, z1z1_2, z1z1_3⟩, hz1z1⟩
+    let z2z2 : PallasFp := ⟨⟨z2z2_0, z2z2_1, z2z2_2, z2z2_3⟩, hz2z2⟩
+    let i := h.double.sqr
+    let j := h * i
+    let v := u1 * i
+    let x3 := r.sqr - j - v.double
+    let y3 := r * (v - x3) - s1.double * j
+    let z3 := ((pz + qz).sqr - z1z1 - z2z2) * h
+    mkFp x3 y3 z3
+
 /-- Fast Jacobian + Jacobian addition (`add-2007-bl`, 11M + 5S).
-Handles `p.isInf`, `q.isInf`, `p = q` (doubling), and `p = -q` (infinity). Destructures `p` for
-in-place `ResetReuse`. -/
+Handles `p.isInf`, `q.isInf`, `p = q` (doubling), and `p = -q` (infinity). Passes `p` owned to
+`addFinish` (and `double`) for in-place `ResetReuse`. -/
 def add (p q : Jacobian) : Jacobian :=
   if q.isInf then p
+  else if p.isInf then q
   else
-    match p with
-    | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
-      if (z0 ||| z1 ||| z2 ||| z3) == 0 then q
-      else
-        let px : PallasFp := ⟨⟨x0, x1, x2, x3⟩, hx⟩
-        let py : PallasFp := ⟨⟨y0, y1, y2, y3⟩, hy⟩
-        let pz : PallasFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
-        let qx := q.x
-        let qy := q.y
-        let qz := q.z
-        let z1z1 := pz.sqr
-        let z2z2 := qz.sqr
-        let u1 := px * z2z2
-        let u2 := qx * z1z1
-        let s1 := py * qz * z2z2
-        let s2 := qy * pz * z1z1
-        let h := u2 - u1
-        let r := (s2 - s1).double
-        if limbs4IsZero h.val then
-          if limbs4IsZero r.val then
-            double ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩
-          else inf
-        else
-          let i := h.double.sqr
-          let j := h * i
-          let v := u1 * i
-          let x3 := r.sqr - j - v.double
-          let y3 := r * (v - x3) - s1.double * j
-          let z3 := ((pz + qz).sqr - z1z1 - z2z2) * h
-          mkFp x3 y3 z3
+    let px := p.x
+    let py := p.y
+    let pz := p.z
+    let qx := q.x
+    let qy := q.y
+    let qz := q.z
+    let z1z1 := pz.sqr
+    let z2z2 := qz.sqr
+    let u1 := px * z2z2
+    let u2 := qx * z1z1
+    let s1 := py * qz * z2z2
+    let s2 := qy * pz * z1z1
+    let h := u2 - u1
+    let r := (s2 - s1).double
+    if limbs4IsZero h.val then
+      if limbs4IsZero r.val then double p
+      else inf
+    else
+      addFinish p q
+        u1.val.l0 u1.val.l1 u1.val.l2 u1.val.l3
+        s1.val.l0 s1.val.l1 s1.val.l2 s1.val.l3
+        h.val.l0 h.val.l1 h.val.l2 h.val.l3
+        r.val.l0 r.val.l1 r.val.l2 r.val.l3
+        z1z1.val.l0 z1z1.val.l1 z1z1.val.l2 z1z1.val.l3
+        z2z2.val.l0 z2z2.val.l1 z2z2.val.l2 z2z2.val.l3
+        u1.isLt s1.isLt h.isLt r.isLt z1z1.isLt z2z2.isLt
 
 /-- Point subtraction `p - q`. -/
 @[inline] def sub (p q : Jacobian) : Jacobian :=
@@ -549,43 +576,70 @@ def addMixed (p : Jacobian) (q : Affine) : Jacobian :=
           let z3 := (pz + h).sqr - z1z1 - hh
           mkFp x3 y3 z3
 
-set_option maxRecDepth 20000 in
+/-- Non-degenerate tail of `Jacobian.add` (`add-2007-bl`, `h ≠ 0`), split out as `@[noinline]` so
+LCNF inlining stays well within default `maxRecDepth` while keeping all intermediate `Limbs4`
+unboxed in registers and destructuring `p` (with `q` borrowed) for in-place `ResetReuse`. -/
+@[noinline] def addFinish (p : Jacobian) (q : @& Jacobian)
+    (u1_0 u1_1 u1_2 u1_3 s1_0 s1_1 s1_2 s1_3
+     h0 h1 h2 h3 r0 r1 r2 r3
+     z1z1_0 z1z1_1 z1z1_2 z1z1_3 z2z2_0 z2z2_1 z2z2_2 z2z2_3 : UInt64)
+    (hu1 : (Limbs4.mk u1_0 u1_1 u1_2 u1_3).toNat < Pasta.q)
+    (hs1 : (Limbs4.mk s1_0 s1_1 s1_2 s1_3).toNat < Pasta.q)
+    (hh : (Limbs4.mk h0 h1 h2 h3).toNat < Pasta.q)
+    (hr : (Limbs4.mk r0 r1 r2 r3).toNat < Pasta.q)
+    (hz1z1 : (Limbs4.mk z1z1_0 z1z1_1 z1z1_2 z1z1_3).toNat < Pasta.q)
+    (hz2z2 : (Limbs4.mk z2z2_0 z2z2_1 z2z2_2 z2z2_3).toNat < Pasta.q) : Jacobian :=
+  let qz := q.z
+  match p with
+  | ⟨_, _, _, _, _, _, _, _, z0, z1, z2, z3, _, _, hz⟩ =>
+    let pz : VestaFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
+    let u1 : VestaFp := ⟨⟨u1_0, u1_1, u1_2, u1_3⟩, hu1⟩
+    let s1 : VestaFp := ⟨⟨s1_0, s1_1, s1_2, s1_3⟩, hs1⟩
+    let h : VestaFp := ⟨⟨h0, h1, h2, h3⟩, hh⟩
+    let r : VestaFp := ⟨⟨r0, r1, r2, r3⟩, hr⟩
+    let z1z1 : VestaFp := ⟨⟨z1z1_0, z1z1_1, z1z1_2, z1z1_3⟩, hz1z1⟩
+    let z2z2 : VestaFp := ⟨⟨z2z2_0, z2z2_1, z2z2_2, z2z2_3⟩, hz2z2⟩
+    let i := h.double.sqr
+    let j := h * i
+    let v := u1 * i
+    let x3 := r.sqr - j - v.double
+    let y3 := r * (v - x3) - s1.double * j
+    let z3 := ((pz + qz).sqr - z1z1 - z2z2) * h
+    mkFp x3 y3 z3
+
 /-- Fast Jacobian + Jacobian addition (`add-2007-bl`, 11M + 5S).
-Handles `p.isInf`, `q.isInf`, `p = q` (doubling), and `p = -q` (infinity). Destructures `p` for
-in-place `ResetReuse`. -/
+Handles `p.isInf`, `q.isInf`, `p = q` (doubling), and `p = -q` (infinity). Passes `p` owned to
+`addFinish` (and `double`) for in-place `ResetReuse`. -/
 def add (p q : Jacobian) : Jacobian :=
   if q.isInf then p
+  else if p.isInf then q
   else
-    match p with
-    | ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩ =>
-      if (z0 ||| z1 ||| z2 ||| z3) == 0 then q
-      else
-        let px : VestaFp := ⟨⟨x0, x1, x2, x3⟩, hx⟩
-        let py : VestaFp := ⟨⟨y0, y1, y2, y3⟩, hy⟩
-        let pz : VestaFp := ⟨⟨z0, z1, z2, z3⟩, hz⟩
-        let qx := q.x
-        let qy := q.y
-        let qz := q.z
-        let z1z1 := pz.sqr
-        let z2z2 := qz.sqr
-        let u1 := px * z2z2
-        let u2 := qx * z1z1
-        let s1 := py * qz * z2z2
-        let s2 := qy * pz * z1z1
-        let h := u2 - u1
-        let r := (s2 - s1).double
-        if limbs4IsZero h.val then
-          if limbs4IsZero r.val then
-            double ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩
-          else inf
-        else
-          let i := h.double.sqr
-          let j := h * i
-          let v := u1 * i
-          let x3 := r.sqr - j - v.double
-          let y3 := r * (v - x3) - s1.double * j
-          let z3 := ((pz + qz).sqr - z1z1 - z2z2) * h
-          mkFp x3 y3 z3
+    let px := p.x
+    let py := p.y
+    let pz := p.z
+    let qx := q.x
+    let qy := q.y
+    let qz := q.z
+    let z1z1 := pz.sqr
+    let z2z2 := qz.sqr
+    let u1 := px * z2z2
+    let u2 := qx * z1z1
+    let s1 := py * qz * z2z2
+    let s2 := qy * pz * z1z1
+    let h := u2 - u1
+    let r := (s2 - s1).double
+    if limbs4IsZero h.val then
+      if limbs4IsZero r.val then double p
+      else inf
+    else
+      addFinish p q
+        u1.val.l0 u1.val.l1 u1.val.l2 u1.val.l3
+        s1.val.l0 s1.val.l1 s1.val.l2 s1.val.l3
+        h.val.l0 h.val.l1 h.val.l2 h.val.l3
+        r.val.l0 r.val.l1 r.val.l2 r.val.l3
+        z1z1.val.l0 z1z1.val.l1 z1z1.val.l2 z1z1.val.l3
+        z2z2.val.l0 z2z2.val.l1 z2z2.val.l2 z2z2.val.l3
+        u1.isLt s1.isLt h.isLt r.isLt z1z1.isLt z2z2.isLt
 
 /-- Point subtraction `p - q`. -/
 @[inline] def sub (p q : Jacobian) : Jacobian :=

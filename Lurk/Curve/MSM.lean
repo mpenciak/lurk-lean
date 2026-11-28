@@ -289,7 +289,6 @@ def addMixed (p : FlatXYZZ)
          zz3L.l0, zz3L.l1, zz3L.l2, zz3L.l3,
          zzz3L.l0, zzz3L.l1, zzz3L.l2, zzz3L.l3⟩
 
-set_option maxRecDepth 8000 in
 /-- Fast XYZZ + XYZZ addition (`add-2008-s`, 12M + 2S) for bucket reduction.
 Destructures `p` for in-place `ResetReuse`. -/
 def add (p q : FlatXYZZ) : FlatXYZZ :=
@@ -882,7 +881,6 @@ def addMixed (p : FlatXYZZ)
          zz3L.l0, zz3L.l1, zz3L.l2, zz3L.l3,
          zzz3L.l0, zzz3L.l1, zzz3L.l2, zzz3L.l3⟩
 
-set_option maxRecDepth 8000 in
 /-- Fast XYZZ + XYZZ addition (`add-2008-s`, 12M + 2S) for bucket reduction.
 Destructures `p` for in-place `ResetReuse`. -/
 def add (p q : FlatXYZZ) : FlatXYZZ :=

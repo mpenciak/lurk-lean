@@ -29,6 +29,17 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-173] Remove maxRecDepth overrides from Pasta Jacobian.add and FlatXYZZ.add (2026-11-27)
+
+Runtime curve code (`Lurk/Curve/MSM.lean`, `Lurk/Curve/Pasta.lean`) and matching curve proof (`proofs/LurkProofs/Curve/Pasta.lean`).
+
+- **Removed all 4 runtime `set_option maxRecDepth` overrides (`Lurk/Curve/MSM.lean`, `Lurk/Curve/Pasta.lean`)**:
+  Verify `Pallas.FlatXYZZ.add` / `Vesta.FlatXYZZ.add` drop their `set_option maxRecDepth 8000 in` overrides directly (Lean `v4.36.0` LCNF handles them under default depth) and `Pallas.Jacobian.add` / `Vesta.Jacobian.add` eliminate `set_option maxRecDepth 20000 in` by splitting the non-degenerate `h ≠ 0` tail into `@[noinline] def addFinish (p : Jacobian) (q : @& Jacobian)`.
+- **Performance & RC layout (`Lurk/Curve/Pasta.lean`)**:
+  Verify `addFinish` takes `p` owned, `q` borrowed (`@&`), and the 6 intermediate `Limbs4` values unboxed as 24 `UInt64` arguments (with erased canonical `< Pasta.p`/`q` proof parameters) so `add` tail-calls `addFinish` with zero intermediate `Limbs4` heap allocations, zero typeclasses in hot loops (`D4`/`D87`), and preserved in-place `ResetReuse` on `p`.
+- **Proof alignment (`proofs/LurkProofs/Curve/Pasta.lean`)**:
+  Verify `Pallas.Jacobian.add_eq_jacAdd` and `Vesta.Jacobian.add_eq_jacAdd` (and all public curve/MSM theorem statements) remain unchanged with standard Lean axioms `[propext, Classical.choice, Quot.sound]`.
+
 ## [RG-172] Sync docs/README.md and docs/log.md for proof compression wave and AGENTS.md guidelines (2026-11-27)
 
 Documentation only (`docs/{README,log,review-guide}.md`; zero changes to `Lurk/`, `Tests/`, or `proofs/`).

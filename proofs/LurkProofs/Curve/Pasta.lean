@@ -142,21 +142,18 @@ theorem addMixed_eq_jacAddMixed (p : Jacobian) (q : Affine) :
 theorem add_eq_jacAdd (p q : Jacobian) :
     let t := jacAdd p.x p.y p.z q.x q.y q.z
     p.add q = mkFp t.1 t.2.1 t.2.2 := by
-  cases p with | mk x0 x1 x2 x3 y0 y1 y2 y3 z0 z1 z2 z3 hx hy hz =>
   unfold Jacobian.add jacAdd; sym_lift_lets
   by_cases hZq : q.z = 0
   · simp only [(isInf_iff q).mpr hZq, hZq, ↓reduceIte]; exact (mkFp_xyz _).symm
   · simp only [Bool.eq_false_iff.mpr (fun h => hZq ((isInf_iff q).mp h)), Bool.false_eq_true, ↓reduceIte, hZq]
-    let p' : Jacobian := ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩
-    have hzIff : ((z0 ||| z1 ||| z2 ||| z3) == 0) = true ↔ p'.z = 0 := PallasFp.limbs4IsZero_val_iff p'.z
-    by_cases hZp : p'.z = 0
-    · simp only [hzIff.mpr hZp, Jacobian.z, show (⟨⟨z0, z1, z2, z3⟩, hz⟩ : PallasFp) = 0 from hZp, ↓reduceIte]
-      exact (mkFp_xyz q).symm
-    · simp only [Bool.eq_false_iff.mpr (fun h => hZp (hzIff.mp h)), Bool.false_eq_true, Jacobian.z,
-        show ¬((⟨⟨z0, z1, z2, z3⟩, hz⟩ : PallasFp) = 0) from hZp, ↓reduceIte,
+    by_cases hZp : p.z = 0
+    · simp only [(isInf_iff p).mpr hZp, hZp, ↓reduceIte]; exact (mkFp_xyz q).symm
+    · simp only [Bool.eq_false_iff.mpr (fun h => hZp ((isInf_iff p).mp h)), Bool.false_eq_true, hZp, ↓reduceIte,
         PallasFp.sqr_eq_mul, PallasFp.double_eq_add, PallasFp.limbs4IsZero_val_iff]
-      exact ite_mk_congr (f := fun t => mkFp t.1 t.2.1 t.2.2)
-        (ite_mk_congr (f := fun t => mkFp t.1 t.2.1 t.2.2) (double_eq_jacDouble p') rfl) rfl
+      refine ite_mk_congr (f := fun t => mkFp t.1 t.2.1 t.2.2)
+        (ite_mk_congr (f := fun t => mkFp t.1 t.2.1 t.2.2) (double_eq_jacDouble p) rfl) ?_
+      cases p; unfold Jacobian.addFinish Jacobian.z
+      simp only [PallasFp.sqr_eq_mul, PallasFp.double_eq_add]
 
 end Jacobian
 
@@ -351,21 +348,18 @@ theorem addMixed_eq_jacAddMixed (p : Jacobian) (q : Affine) :
 theorem add_eq_jacAdd (p q : Jacobian) :
     let t := jacAdd p.x p.y p.z q.x q.y q.z
     p.add q = mkFp t.1 t.2.1 t.2.2 := by
-  cases p with | mk x0 x1 x2 x3 y0 y1 y2 y3 z0 z1 z2 z3 hx hy hz =>
   unfold Jacobian.add jacAdd; sym_lift_lets
   by_cases hZq : q.z = 0
   · simp only [(isInf_iff q).mpr hZq, hZq, ↓reduceIte]; exact (mkFp_xyz _).symm
   · simp only [Bool.eq_false_iff.mpr (fun h => hZq ((isInf_iff q).mp h)), Bool.false_eq_true, ↓reduceIte, hZq]
-    let p' : Jacobian := ⟨x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3, hx, hy, hz⟩
-    have hzIff : ((z0 ||| z1 ||| z2 ||| z3) == 0) = true ↔ p'.z = 0 := VestaFp.limbs4IsZero_val_iff p'.z
-    by_cases hZp : p'.z = 0
-    · simp only [hzIff.mpr hZp, Jacobian.z, show (⟨⟨z0, z1, z2, z3⟩, hz⟩ : VestaFp) = 0 from hZp, ↓reduceIte]
-      exact (mkFp_xyz q).symm
-    · simp only [Bool.eq_false_iff.mpr (fun h => hZp (hzIff.mp h)), Bool.false_eq_true, Jacobian.z,
-        show ¬((⟨⟨z0, z1, z2, z3⟩, hz⟩ : VestaFp) = 0) from hZp, ↓reduceIte,
+    by_cases hZp : p.z = 0
+    · simp only [(isInf_iff p).mpr hZp, hZp, ↓reduceIte]; exact (mkFp_xyz q).symm
+    · simp only [Bool.eq_false_iff.mpr (fun h => hZp ((isInf_iff p).mp h)), Bool.false_eq_true, hZp, ↓reduceIte,
         VestaFp.sqr_eq_mul, VestaFp.double_eq_add, VestaFp.limbs4IsZero_val_iff]
-      exact ite_mk_congr (f := fun t => mkFp t.1 t.2.1 t.2.2)
-        (ite_mk_congr (f := fun t => mkFp t.1 t.2.1 t.2.2) (double_eq_jacDouble p') rfl) rfl
+      refine ite_mk_congr (f := fun t => mkFp t.1 t.2.1 t.2.2)
+        (ite_mk_congr (f := fun t => mkFp t.1 t.2.1 t.2.2) (double_eq_jacDouble p) rfl) ?_
+      cases p; unfold Jacobian.addFinish Jacobian.z
+      simp only [VestaFp.sqr_eq_mul, VestaFp.double_eq_add]
 
 end Jacobian
 
