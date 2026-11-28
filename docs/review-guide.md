@@ -29,6 +29,13 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-176] Sync docs/README.md and docs/log.md for curve maxRecDepth, RelaxedR1CS, and tactics cleanup (2026-11-27)
+
+Documentation only (`docs/{README,log,review-guide}.md`; zero changes to `Lurk/`, `Tests/`, or `proofs/`).
+
+- **Updated proof-suite metrics & hygiene summary (`docs/README.md`, `docs/log.md`)**:
+  Verify the recorded `proofs/` totals (`57` files, `59,813` lines, `4,387` `--wfail` jobs; `-1,764L` across `RG-173`–`RG-175` and `-36.7%` vs. post-`G3` `94,541L`), `1,796/1,796` `lake test` checks, and repo-wide zero `maxHeartbeats`/`maxRecDepth`/`zeta := false`/`hygiene false`/`sorry`/`admit`/`native_decide`/`bv_decide`/custom `axiom`s status match `HEAD`.
+
 ## [RG-175] Remove obsolete pre-modernization circuit tactics and hygiene overrides (2026-11-27)
 
 Proofs only (`proofs/LurkProofs/{Shape,Tactics,Tactics/Sym}.lean`, deleted `proofs/LurkProofs/Tactics/{Causality,Loops}.lean`; `-1,734` LOC net; zero changes to `Lurk/` or `Tests/`).

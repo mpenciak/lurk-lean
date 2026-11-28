@@ -272,3 +272,13 @@ Chronological log of sessions that changed the design.
   (`94,372` pre-`G`) down to `61,577` lines (`-32,964L` / `-34.9%` vs. post-`G3`, `-32,795L` /
   `-34.8%` vs. pre-`G`) with `4,391` `--wfail` jobs, zero `sorry`/`maxHeartbeats`/`maxRecDepth`/
   `bv_decide`, and standard axioms `[propext, Classical.choice, Quot.sound]` only (`RG-172`).
+- 2026-11-27. Eliminated the last 4 runtime `set_option maxRecDepth` overrides in
+  `Lurk/Curve/{MSM,Pasta}.lean` (`RG-173`, splitting `Jacobian.add`'s `h ≠ 0` tail into `@[noinline]`
+  unboxed `addFinish` preserving `ResetReuse` on `p` and simplifying `Curve/Pasta.lean` by `-6L`),
+  replaced `HashToCurveMeta`'s `Expr.letE`/`zeta := false` workaround in `Nova/RelaxedR1CS.lean`
+  with a direct `forIn` early-return lemma (`RG-174`, `-24L`), and retired obsolete pre-modernization
+  circuit tactics (`Tactics/{Causality,Loops}.lean` deleted, `Tactics.lean` pruned of dead 3-pass
+  tactics and all 7 `set_option hygiene false` overrides, `RG-175`, `-1,734L`), bringing `proofs/`
+  to `57` files / `59,813` lines (`-36.7%` vs. post-`G3` `94,541L`), `4,387` `--wfail` jobs, and
+  zero active `maxHeartbeats`/`maxRecDepth`/`zeta := false`/`hygiene false`/`sorry`/`admit`/
+  `native_decide`/`bv_decide`/custom `axiom`s repo-wide (`RG-176`).
