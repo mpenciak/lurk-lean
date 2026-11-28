@@ -29,6 +29,15 @@ feasible, each commit records a short list of the highest-leverage items to insp
 
 ---
 
+## [RG-174] Replace HashToCurveMeta zeta workaround with direct forIn early-return lemma (2026-11-27)
+
+Proofs only (`proofs/LurkProofs/Nova/RelaxedR1CS.lean`; zero changes to `Lurk/` or `Tests/`).
+
+- **Deleted meta/zeta workaround (`proofs/LurkProofs/Nova/RelaxedR1CS.lean`)**:
+  Verify removal of `section HashToCurveMeta`, `apply_forIn_let2` (`Expr.letE` scraping), and `solve_hashToCurve` (`simp (config := { zeta := false })`), replaced by a clean `private theorem id_run_forIn_earlyReturn_some` and direct proofs of `pallas_hashToCurveWithParams_isOnCurve` and `vesta_hashToCurveWithParams_isOnCurve` (`-24` LOC net).
+- **Preserved specifications & axioms**:
+  Verify all public theorem signatures in `LurkProofs.Nova.RelaxedR1CS` remain unchanged with zero `zeta := false`/`maxHeartbeats`/`maxRecDepth`/`sorry` and `#print axioms` strictly `[propext, Classical.choice, Quot.sound]`.
+
 ## [RG-173] Remove maxRecDepth overrides from Pasta Jacobian.add and FlatXYZZ.add (2026-11-27)
 
 Runtime curve code (`Lurk/Curve/MSM.lean`, `Lurk/Curve/Pasta.lean`) and matching curve proof (`proofs/LurkProofs/Curve/Pasta.lean`).

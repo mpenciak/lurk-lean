@@ -1495,96 +1495,72 @@ theorem ByteTranscript.squeezePallasArray_size (tr : ByteTranscript) (label : St
     (ByteTranscript.squeezePallasArray tr label n).1.size = n :=
   ByteTranscript.squeezeArrayWith_size _ _ _ tr label n
 
-private theorem forIn_option_early_prop {α : Type} (l : List Nat) (P : α → Prop)
-    (step : Nat → Option (Option α) × Unit → Id (ForInStep (Option (Option α) × Unit)))
-    (hstep : ∀ i ∈ l, ∀ s r, step i s = .done (some (some r), ()) → P r)
-    (hnoNone : ∀ i ∈ l, ∀ s, step i s ≠ .done (some none, ()))
-    (hnoYield : ∀ i ∈ l, ∀ s x, step i s ≠ .yield (some x, ())) :
-    ∀ p, (forIn (m := Id) l ((none : Option (Option α)), ()) step).1 = some (some p) → P p := by
+private theorem id_run_forIn_earlyReturn_some {α : Type} {r : Std.Legacy.Range} (P : α → Prop)
+    {step : Nat → Option (Option α) × Unit → Id (ForInStep (Option (Option α) × Unit))}
+    {k : Option (Option α) × Unit → Id (Option α)}
+    (hk : ∀ st q, (k st).run = some q → st.1 = some (some q))
+    (hstep : ∀ i res, step i (none, ()) = res →
+      match res with
+      | .done (some (some q), ()) => P q
+      | .yield (none, ()) => True
+      | _ => False)
+    {p : α}
+    (h : Id.run (forIn (m := Id) r ((none : Option (Option α)), ()) step >>= k) = some p) :
+    P p := by
+  have hres : (forIn (m := Id) r ((none : Option (Option α)), ()) step).1 = some (some p) :=
+    hk _ p h
+  rw [Std.Legacy.Range.forIn_eq_forIn_range'] at hres
+  generalize List.range' r.start r.size r.step = l at hres
   induction l with
-  | nil => intro _ hp; simp at hp
+  | nil => simp at hres
   | cons i is ih =>
-      intro p hp; rw [List.forIn_cons] at hp
-      cases hs : step i ((none : Option (Option α)), ()) with
-      | done st =>
-          rcases st with ⟨_ | _ | q, _⟩
-          · simp [hs, bind] at hp
-          · exact absurd hs (hnoNone i (List.mem_cons_self ..) _)
-          · simp only [hs, bind] at hp; cases hp; exact hstep i (List.mem_cons_self ..) _ _ hs
-      | yield st =>
-          rcases st with ⟨_ | x, _⟩
-          · simp only [hs, bind] at hp
-            exact ih (fun j hj => hstep j (List.mem_cons_of_mem _ hj))
-              (fun j hj => hnoNone j (List.mem_cons_of_mem _ hj))
-              (fun j hj => hnoYield j (List.mem_cons_of_mem _ hj)) p hp
-          · exact absurd hs (hnoYield i (List.mem_cons_self ..) _ x)
-
-private theorem forIn_let2_early_prop {α A B : Type} (a : A) (b : B)
-    (r : Std.Legacy.Range) (P : α → Prop)
-    (step : A → B → Nat → Option (Option α) × Unit → Id (ForInStep (Option (Option α) × Unit)))
-    (g : Option (Option α) × Unit → Option α) (p : α)
-    (hg : ∀ st q, g st = some q → st.1 = some (some q))
-    (hstep : ∀ i s q, step a b i s = .done (some (some q), ()) → P q)
-    (hnoNone : ∀ i s, step a b i s ≠ .done (some none, ()))
-    (hnoYield : ∀ i s x, step a b i s ≠ .yield (some x, ()))
-    (h : (let x := a; let y := b;
-          have __r := forIn (m := Id) r ((none : Option (Option α)), ()) (step x y);
-          g __r) = some p) : P p := by
-  dsimp only at h; have h1 := hg _ p h; rw [Std.Legacy.Range.forIn_eq_forIn_range'] at h1
-  exact forIn_option_early_prop _ P (step a b) (fun i _ => hstep i)
-    (fun i _ => hnoNone i) (fun i _ => hnoYield i) p h1
-
-section HashToCurveMeta
-open Lean Elab Tactic Meta
-
-local elab "apply_forIn_let2 " hId:ident Pterm:term : tactic => withMainContext do
-  let decl ← getLocalDeclFromUserName hId.getId
-  let some (_, lhs, rhs) := decl.type.eq? | throwError "expected equality"
-  let some (_, pTerm) := rhs.app2? ``Option.some | throwError "expected some p"
-  let .letE n1 t1 a body1 _ := lhs | throwError "expected let1"
-  let .letE n2 t2 b body2 _ := body1 | throwError "expected let2"
-  let .letE n3 t3 forInExpr matchBody _ := body2 | throwError "expected let3"
-  let stepFn := Expr.lam n1 t1 (Expr.lam n2 t2 forInExpr.appArg! .default) .default
-  let gFn := Expr.lam n3 t3 matchBody .default
-  let pf ← mkAppM ``forIn_let2_early_prop #[a, b, forInExpr.appFn!.appFn!.appArg!, ← elabTerm Pterm none, stepFn, gFn, pTerm]
-  let mvars ← (← getMainGoal).apply pf
-  let mh := mvars.getLast!
-  mh.withContext do
-    if ← isDefEq decl.type (← mh.getType) then mh.assign decl.toExpr
-    else throwError "hash loop hypothesis type mismatch"
-  replaceMainGoal mvars.dropLast
-
-local macro "solve_hashToCurve " h:ident P:term : tactic => `(tactic| (
-  simp (config := { zeta := false }) only [Id.run, bind] at $h:ident
-  apply_forIn_let2 $h:ident $P
-  · intro st q hst; rcases st with ⟨_ | _ | r, _⟩ <;> simp [pure] at hst
-    exact congrArg (fun x => some (some x)) hst
-  · intro _ _ q hq; extract_lets x rhs at hq; clear_value x rhs; split at hq
-    · extract_lets p' at hq; clear_value p'; split_ifs at hq with hon
-      · simp only [pure] at hq
-        injection hq with hq; injection hq with hq _; injection hq with hq; injection hq with hq
-        exact hq ▸ hon
-    · simp only [pure] at hq; cases hq
-  · intro _ _ hcon; extract_lets x rhs at hcon; clear_value x rhs; split at hcon
-    · extract_lets p' at hcon; clear_value p'; split_ifs at hcon; simp only [pure] at hcon; cases hcon
-    · simp only [pure] at hcon; cases hcon
-  · intro _ _ _ hcon; extract_lets x' rhs at hcon; clear_value x' rhs; split at hcon
-    · extract_lets p' at hcon; clear_value p'; split_ifs at hcon; simp only [pure] at hcon; cases hcon
-    · simp only [pure] at hcon; cases hcon))
+    rw [List.forIn_cons] at hres
+    have hsi := hstep i _ rfl
+    cases hs : step i (none, ()) with
+    | done st =>
+      rcases st with ⟨_ | _ | q, _⟩ <;> simp [hs] at hsi hres
+      cases hres; exact hsi
+    | yield st =>
+      rcases st with ⟨_ | x, _⟩ <;> simp [hs] at hsi hres
+      exact ih hres
 
 theorem pallas_hashToCurveWithParams_isOnCurve (params : PoseidonParams PallasFp 3) (tag idx : Nat)
     {p : Lurk.Pallas.Affine} (h : Lurk.Pallas.hashToCurveWithParams params tag idx = some p) :
     p.isOnCurve = true := by
   unfold Lurk.Pallas.hashToCurveWithParams at h
-  solve_hashToCurve h (fun q : Lurk.Pallas.Affine => q.isOnCurve = true)
+  extract_lets tagF idxF at h
+  refine id_run_forIn_earlyReturn_some (fun q : Lurk.Pallas.Affine => q.isOnCurve = true)
+    (fun st q hst => ?_) (fun i res hres => ?_) h
+  · rcases st with ⟨_ | _ | r, _⟩ <;> simp [Id.run, pure] at hst
+    exact congrArg (fun x => some (some x)) hst
+  · extract_lets _ x rhs at hres
+    clear_value x rhs
+    split at hres
+    · extract_lets q at hres
+      clear_value q
+      split_ifs at hres with hon <;> subst hres
+      · exact hon
+      · trivial
+    · subst hres; trivial
 
 theorem vesta_hashToCurveWithParams_isOnCurve (params : PoseidonParams VestaFp 3) (tag idx : Nat)
     {p : Lurk.Vesta.Affine} (h : Lurk.Vesta.hashToCurveWithParams params tag idx = some p) :
     p.isOnCurve = true := by
   unfold Lurk.Vesta.hashToCurveWithParams at h
-  solve_hashToCurve h (fun q : Lurk.Vesta.Affine => q.isOnCurve = true)
-
-end HashToCurveMeta
+  extract_lets tagF idxF at h
+  refine id_run_forIn_earlyReturn_some (fun q : Lurk.Vesta.Affine => q.isOnCurve = true)
+    (fun st q hst => ?_) (fun i res hres => ?_) h
+  · rcases st with ⟨_ | _ | r, _⟩ <;> simp [Id.run, pure] at hst
+    exact congrArg (fun x => some (some x)) hst
+  · extract_lets _ x rhs at hres
+    clear_value x rhs
+    split at hres
+    · extract_lets q at hres
+      clear_value q
+      split_ifs at hres with hon <;> subst hres
+      · exact hon
+      · trivial
+    · subst hres; trivial
 
 theorem Pallas.IPA.deriveU_isOnCurve_of_isSome (h : Pallas.IPA.deriveU?.isSome = true) :
     Pallas.IPA.deriveU? = some Pallas.IPA.deriveU ∧ Pallas.IPA.deriveU.isOnCurve = true := by
