@@ -1,4 +1,4 @@
-# (mini) Lurk 2.0
+# (mini) Lurk.lean
 
 A minimal re-implementation of the zero-knowledge Lisp [Lurk](https://github.com/lurk-lab/lurk-beta)
 in Lean 4, targeting recursive SNARKs via Nova over the Pallas/Vesta cycle of curves.
